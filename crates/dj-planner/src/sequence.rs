@@ -150,6 +150,32 @@ impl Planner {
         self.tracks.is_empty()
     }
 
+    /// Whether the planner has this track.
+    pub fn contains(&self, id: TrackId) -> bool {
+        self.index.contains_key(&id)
+    }
+
+    /// Seconds per beat of a track at its global tempo, if it has a grid.
+    pub fn beat_period(&self, id: TrackId) -> Option<f64> {
+        self.prepared(id)?.beat_period()
+    }
+
+    /// An empty set opening with `first` (or the track closest to the arc's start).
+    pub fn begin(&self, first: Option<TrackId>) -> Result<SetPlan, PlanError> {
+        if self.tracks.is_empty() {
+            return Err(PlanError::NoTracks);
+        }
+        let first = match first {
+            Some(id) => self.idx(id)?,
+            None => self.opening(),
+        };
+        Ok(SetPlan {
+            first: self.tracks[first].id(),
+            first_start_s: self.tracks[first].audible().0,
+            steps: Vec::new(),
+        })
+    }
+
     pub(crate) fn prepared(&self, id: TrackId) -> Option<&Prepared> {
         self.index.get(&id).map(|&i| &self.tracks[i])
     }

@@ -326,7 +326,10 @@ fn synced(
                 ) else {
                     continue;
                 };
+                // With a window (skip), the whole transition, ramp included, must lie in it:
+                // earlier is already committed.
                 if a_start < p.a_free_from_s - EPS_S
+                    || p.window.is_some_and(|(lo, _)| a_start < lo - EPS_S)
                     || a_end > p.a.audible().1 + EPS_S
                     || b_free > p.b.audible().1
                 {
