@@ -146,7 +146,8 @@ pub(crate) fn evaluate(analysis: &TrackAnalysis, truth: &GroundTruth) -> Evaluat
             let local: Vec<f64> = truth
                 .beats
                 .iter()
-                .filter(|t| t.time_s >= a && t.time_s < b)
+                // 10 ms of slack so a grid offset cannot pull in the neighbouring beat.
+                .filter(|t| t.time_s >= a - 0.01 && t.time_s < b - 0.01)
                 .map(|t| t.bpm)
                 .collect();
             local.is_empty()

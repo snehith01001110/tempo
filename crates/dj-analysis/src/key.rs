@@ -1,6 +1,8 @@
 //! Key detection from chroma and key templates (ADR 0004).
 
+use dj_core::analysis::BeatGrid;
 use dj_core::config::{KeyConfig, KeyProfile};
+use dj_core::music::KeyRelation;
 use dj_core::music::{Key, KeyEstimate, Mode, PitchClass};
 
 use crate::chroma::Harmony;
@@ -14,7 +16,10 @@ const KK_MINOR: [f32; 12] = [
 ];
 
 /// Key detector version (part of provenance).
-pub const KEY_DETECTOR_VERSION: u32 = 1;
+pub const KEY_DETECTOR_VERSION: u32 = 2;
+
+/// Relative keys within this correlation of each other are decided by phrase-start bass.
+const RELATIVE_TIE_MARGIN: f32 = 0.1;
 
 /// Identity recorded in provenance.
 pub fn key_detector_id(cfg: &KeyConfig) -> String {
@@ -45,7 +50,7 @@ fn pearson(a: &[f32; 12], b: &[f32; 12]) -> f32 {
 ///
 /// Reports no key (zero confidence) when the material is percussive (little harmonic energy)
 /// or atonal (flat chroma), instead of guessing.
-pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig) -> KeyEstimate {
+pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>) -> KeyEstimate {
     let total_h: f64 = harmony.harmonic_energy.iter().map(|&x| f64::from(x)).sum();
     let total_p: f64 = harmony
         .percussive_energy
@@ -104,8 +109,36 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig) -> KeyEstimate {
         }
     }
     scores.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let (best, key) = scores[0];
-    let runner_up = scores[1].0;
+    let (mut best, mut key) = scores[0];
+    let mut runner_up = scores[1].0;
+    // Relative major and minor share their notes; templates alone barely separate them. When
+    // they are the top two and close, prefer the one whose tonic the bass plays more in the
+    // first bar of each phrase (every fourth bar): phrases tend to begin on the tonic chord.
+    let (second_score, second_key) = scores[1];
+    if key.camelot().relation(second_key.camelot()) == KeyRelation::Relative
+        && best - second_score < RELATIVE_TIE_MARGIN
+        && let Some(grid) = grid
+    {
+        let tonic_weight = |k: Key| -> f32 {
+            grid.downbeats()
+                .filter(|b| b.bar >= 1 && (b.bar - 1) % 4 == 0)
+                .filter_map(|b| grid.bar_start_s(b.bar + 1).map(|end| (b.time_s, end)))
+                .map(|(start, end)| {
+                    // The whole bar: bass lines often enter after the downbeat.
+                    let c = harmony.chroma_between(start, end, true);
+                    let total: f32 = c.iter().sum();
+                    if total > 0.0 {
+                        c[usize::from(k.tonic.index())] / total
+                    } else {
+                        0.0
+                    }
+                })
+                .sum()
+        };
+        if tonic_weight(second_key) > tonic_weight(key) {
+            (best, key, runner_up) = (second_score, second_key, best);
+        }
+    }
     // Confidence: how clearly the best key beats the runner-up, scaled by how well it fits.
     let confidence = (((best - runner_up) / 0.1).clamp(0.0, 1.0) * best.clamp(0.0, 1.0)).sqrt();
     KeyEstimate {
@@ -129,7 +162,7 @@ mod tests {
         for spec in dj_fixtures::catalog() {
             let r = dj_fixtures::render(&spec);
             let h = Harmony::new(&r.mono(), r.truth.sample_rate_hz, &cfg);
-            let est = detect(&h, &cfg);
+            let est = detect(&h, &cfg, None);
             let ok = est.key == r.truth.key;
             if !ok {
                 wrong += 1;

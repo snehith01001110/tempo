@@ -167,7 +167,7 @@ impl Analyzer {
             None => (None, Vec::new()),
         };
 
-        let key = key::detect(&harmony, &self.cfg.key);
+        let key = key::detect(&harmony, &self.cfg.key, grid.as_ref());
         let (sections, cues) = match &grid {
             Some(g) => {
                 let bars = structure::bars(g, bounds.end_s);

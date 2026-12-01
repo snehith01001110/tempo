@@ -49,6 +49,10 @@ const MIN_RAW_BEATS: usize = 8;
 /// An alternative tempo octave replaces a model's choice only if this much stronger: the guard
 /// catches gross octave errors, it does not second-guess the model.
 const MODEL_OCTAVE_SWITCH: f64 = 3.0;
+/// A line may not leave this many consecutive strongly supported beats as outliers.
+const MAX_OUTLIER_RUN: usize = 4;
+/// Weight from which a beat's attack counts as strong support.
+const STRONG_SUPPORT: f64 = 0.5;
 /// Half-width of the local quadratic fit used where tempo varies, in beats.
 const LOCAL_HALF_WIDTH: i64 = 8;
 
@@ -527,10 +531,18 @@ fn robust_line(points: &[(i64, f64, f64)], outlier: f64) -> Option<(f64, f64, Ve
     Some((a, b, inlier))
 }
 
+/// Weighted RMS residual of inliers. When enough beats are strongly supported, only those
+/// count: weak attacks (pads, swells) locate less precisely and must not decide the fit.
 fn rms_residual(points: &[(i64, f64, f64)], a: f64, b: f64, inlier: &[bool]) -> f64 {
+    let strong = points.iter().filter(|p| p.2 >= STRONG_SUPPORT).count();
+    let floor = if strong >= 8 {
+        STRONG_SUPPORT
+    } else {
+        f64::MIN_POSITIVE
+    };
     let (mut s, mut w) = (0.0, 0.0);
     for (p, &ok) in points.iter().zip(inlier) {
-        if ok && p.2 > 0.0 {
+        if ok && p.2 >= floor {
             let r = p.1 - (a + b * p.0 as f64);
             s += p.2 * r * r;
             w += p.2;
@@ -570,12 +582,40 @@ fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
         min_beats,
         &mut pieces,
     );
+    // A varying stretch with little strong support (beatless or sparse) borrows the nearest
+    // line instead of following weak, imprecise attacks.
+    let weakly_supported = |p: &Piece| {
+        points[p.lo..=p.hi]
+            .iter()
+            .filter(|q| q.2 >= STRONG_SUPPORT)
+            .count()
+            < 8
+    };
+    let nearest_line = |i: usize| -> Option<(f64, f64)> {
+        pieces
+            .iter()
+            .filter_map(|p| p.line.map(|l| (p, l)))
+            .min_by_key(|(p, _)| {
+                if i < p.lo {
+                    p.lo - i
+                } else {
+                    i.saturating_sub(p.hi)
+                }
+            })
+            .map(|(_, l)| l)
+    };
     let fitted: Vec<f64> = (0..grid.len())
         .map(|i| {
             let piece = pieces.iter().find(|p| p.lo <= i && i <= p.hi);
-            match piece.and_then(|p| p.line) {
-                Some((a, b)) => a + b * grid[i].k as f64,
-                None => local_quadratic(&points, i, outlier).unwrap_or(grid[i].t),
+            match piece {
+                Some(Piece {
+                    line: Some((a, b)), ..
+                }) => a + b * grid[i].k as f64,
+                Some(p) if weakly_supported(p) => match nearest_line(i) {
+                    Some((a, b)) => a + b * grid[i].k as f64,
+                    None => local_quadratic(&points, i, outlier).unwrap_or(grid[i].t),
+                },
+                _ => local_quadratic(&points, i, outlier).unwrap_or(grid[i].t),
             }
         })
         .collect();
@@ -603,7 +643,24 @@ fn split(
             .zip(slice)
             .filter(|(ok, p)| **ok && p.2 > 0.0)
             .count();
-        if rms <= max_rms && inliers * 10 >= weighted * 8 {
+        // Scattered outliers are mis-snapped beats; a run of supported beats off the line is
+        // a tempo change that this line does not describe.
+        let mut run = 0usize;
+        let mut longest_run = 0usize;
+        for (ok, p) in inlier.iter().zip(slice) {
+            // Only strongly supported beats can signal a tempo change; weak attacks (pads,
+            // swells) that miss the line are exactly what the robust fit is meant to ignore.
+            if p.2 < STRONG_SUPPORT {
+                continue;
+            }
+            if *ok {
+                run = 0;
+            } else {
+                run += 1;
+                longest_run = longest_run.max(run);
+            }
+        }
+        if rms <= max_rms && inliers * 10 >= weighted * 9 && longest_run < MAX_OUTLIER_RUN {
             out.push(Piece {
                 lo,
                 hi,
@@ -626,13 +683,19 @@ fn split(
     // Split where the two halves fit best (candidates every beat, both sides >= min_beats).
     let mut best: Option<(usize, f64)> = None;
     for cut in (lo + min_beats)..=(hi + 1 - min_beats) {
+        // Truncated quadratic: outliers cost as much as a residual at the outlier limit, so a
+        // split that leaves a whole tempo region as "outliers" is not free.
         let cost = |a: usize, b: usize| -> f64 {
             let s = &points[a..=b];
             match robust_line(s, outlier) {
-                Some((la, lb, inl)) => {
-                    let r = rms_residual(s, la, lb, &inl);
-                    r * r * s.iter().filter(|p| p.2 > 0.0).count() as f64
-                }
+                Some((la, lb, _)) => s
+                    .iter()
+                    .filter(|p| p.2 > 0.0)
+                    .map(|p| {
+                        let r = p.1 - (la + lb * p.0 as f64);
+                        p.2 * (r * r).min(outlier * outlier)
+                    })
+                    .sum(),
                 None => 0.0,
             }
         };
