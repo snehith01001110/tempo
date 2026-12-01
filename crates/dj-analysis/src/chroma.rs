@@ -1,0 +1,195 @@
+//! Harmonic features: harmonic-percussive separation, tuning estimation and chroma.
+
+use dj_core::config::KeyConfig;
+
+use crate::signal::{Spectrogram, median};
+
+/// Chroma and related per-frame features of a track.
+pub(crate) struct Harmony {
+    /// Frames per second.
+    pub(crate) frame_rate: f64,
+    /// Harmonic chroma per frame (C = index 0), magnitude-compressed, not normalized.
+    pub(crate) chroma: Vec<[f32; 12]>,
+    /// Chroma of the bass register (up to 250 Hz) per frame.
+    pub(crate) bass_chroma: Vec<[f32; 12]>,
+    /// Harmonic energy per frame (within the chroma band).
+    pub(crate) harmonic_energy: Vec<f32>,
+    /// Percussive energy per frame (within the chroma band).
+    pub(crate) percussive_energy: Vec<f32>,
+    /// Estimated tuning offset from A440, in cents.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) tuning_cents: f32,
+}
+
+const N_FFT: usize = 8192;
+const HOP: usize = 2048;
+
+impl Harmony {
+    // Two-dimensional (frame, bin) indexing reads more clearly than zipped iterators here.
+    #[allow(clippy::needless_range_loop)]
+    pub(crate) fn new(signal: &[f32], sample_rate: u32, cfg: &KeyConfig) -> Self {
+        let spec = Spectrogram::new(signal, sample_rate, N_FFT, HOP);
+        let lo_bin = spec.hz_bin(f64::from(cfg.chroma_min_hz)).max(1);
+        let hi_bin = spec.hz_bin(f64::from(cfg.chroma_max_hz));
+        let n_frames = spec.frames.len();
+        let width = hi_bin + 1 - lo_bin;
+        // Magnitudes of the chroma band only (HPSS is the expensive part).
+        let mag: Vec<Vec<f32>> = spec
+            .frames
+            .iter()
+            .map(|f| f[lo_bin..=hi_bin].to_vec())
+            .collect();
+
+        // Harmonic-percussive separation by median filtering (Fitzgerald 2010), soft masks.
+        let half_t = (cfg.hpss_time_kernel_frames / 2) as usize;
+        let half_f = (cfg.hpss_freq_kernel_bins / 2) as usize;
+        let mut harmonic = vec![vec![0.0f32; width]; n_frames];
+        let mut percussive = vec![vec![0.0f32; width]; n_frames];
+        let mut column = Vec::with_capacity(2 * half_t + 1);
+        for b in 0..width {
+            for t in 0..n_frames {
+                column.clear();
+                let t0 = t.saturating_sub(half_t);
+                let t1 = (t + half_t).min(n_frames - 1);
+                column.extend((t0..=t1).map(|u| mag[u][b]));
+                harmonic[t][b] = median(&column);
+            }
+        }
+        for t in 0..n_frames {
+            for b in 0..width {
+                let b0 = b.saturating_sub(half_f);
+                let b1 = (b + half_f).min(width - 1);
+                percussive[t][b] = median(&mag[t][b0..=b1]);
+            }
+        }
+        let mut harmonic_energy = vec![0.0f32; n_frames];
+        let mut percussive_energy = vec![0.0f32; n_frames];
+        let mut h_mag = vec![vec![0.0f32; width]; n_frames];
+        for t in 0..n_frames {
+            for b in 0..width {
+                let (h, p) = (harmonic[t][b], percussive[t][b]);
+                let (h2, p2) = (h * h, p * p);
+                let mask = if h2 + p2 > 0.0 { h2 / (h2 + p2) } else { 0.0 };
+                let m = mag[t][b];
+                h_mag[t][b] = m * mask;
+                harmonic_energy[t] += (m * mask).powi(2);
+                percussive_energy[t] += (m * (1.0 - mask)).powi(2);
+            }
+        }
+
+        let tuning_cents = if cfg.estimate_tuning {
+            estimate_tuning(&h_mag, lo_bin, &spec)
+        } else {
+            0.0
+        };
+
+        // Map each bin to pitch classes with a triangular kernel one semitone wide.
+        let bass_hi = spec.hz_bin(250.0);
+        let mut chroma = vec![[0.0f32; 12]; n_frames];
+        let mut bass_chroma = vec![[0.0f32; 12]; n_frames];
+        let mapping: Vec<(usize, usize, f32, bool)> = (0..width)
+            .filter_map(|b| {
+                let bin = b + lo_bin;
+                let hz = spec.bin_hz(bin);
+                if hz <= 0.0 {
+                    return None;
+                }
+                let midi = 69.0 + 12.0 * (hz / 440.0).log2() - f64::from(tuning_cents) / 100.0;
+                let nearest = midi.round();
+                let w = (1.0 - 2.0 * (midi - nearest).abs()).max(0.0) as f32;
+                (w > 0.0).then(|| {
+                    let pc = (nearest as i64).rem_euclid(12) as usize;
+                    (b, pc, w, bin <= bass_hi)
+                })
+            })
+            .collect();
+        for t in 0..n_frames {
+            for &(b, pc, w, is_bass) in &mapping {
+                // Square-root compression keeps loud partials from dominating.
+                let v = h_mag[t][b].sqrt() * w;
+                chroma[t][pc] += v;
+                if is_bass {
+                    bass_chroma[t][pc] += v;
+                }
+            }
+        }
+        Self {
+            frame_rate: f64::from(sample_rate) / HOP as f64,
+            chroma,
+            bass_chroma,
+            harmonic_energy,
+            percussive_energy,
+            tuning_cents,
+        }
+    }
+
+    /// Frame index nearest to `t` seconds.
+    pub(crate) fn frame_at(&self, t: f64) -> usize {
+        ((t * self.frame_rate).round().max(0.0) as usize).min(self.chroma.len().saturating_sub(1))
+    }
+
+    /// Sum of chroma over `[t0, t1)` seconds.
+    pub(crate) fn chroma_between(&self, t0: f64, t1: f64, bass: bool) -> [f32; 12] {
+        let src = if bass {
+            &self.bass_chroma
+        } else {
+            &self.chroma
+        };
+        let (a, b) = (
+            self.frame_at(t0),
+            self.frame_at(t1).max(self.frame_at(t0) + 1),
+        );
+        let mut out = [0.0f32; 12];
+        for frame in src.iter().take(b.min(src.len())).skip(a) {
+            for (o, v) in out.iter_mut().zip(frame) {
+                *o += v;
+            }
+        }
+        out
+    }
+}
+
+/// Tuning offset in cents from the magnitude-weighted circular mean of spectral-peak deviations.
+fn estimate_tuning(h_mag: &[Vec<f32>], lo_bin: usize, spec: &Spectrogram) -> f32 {
+    let (mut sx, mut sy) = (0.0f64, 0.0f64);
+    for frame in h_mag.iter().step_by(2) {
+        for b in 1..frame.len().saturating_sub(1) {
+            let (l, c, r) = (frame[b - 1], frame[b], frame[b + 1]);
+            if c <= l || c <= r || c <= 0.0 {
+                continue;
+            }
+            // Parabolic interpolation of the peak position.
+            let denom = l - 2.0 * c + r;
+            let delta = if denom.abs() > 1e-12 {
+                0.5 * (l - r) / denom
+            } else {
+                0.0
+            };
+            let hz = spec.bin_hz(b + lo_bin) + f64::from(delta) * spec.bin_hz(1);
+            if hz < 100.0 {
+                continue;
+            }
+            let cents = 1200.0 * (hz / 440.0).log2();
+            let dev = (cents / 100.0 - (cents / 100.0).round()) * std::f64::consts::TAU;
+            let w = f64::from(c);
+            sx += w * dev.cos();
+            sy += w * dev.sin();
+        }
+    }
+    if sx == 0.0 && sy == 0.0 {
+        return 0.0;
+    }
+    (sy.atan2(sx) / std::f64::consts::TAU * 100.0) as f32
+}
+
+/// Cosine similarity of two chroma vectors (0 when either is silent).
+pub(crate) fn cosine(a: &[f32; 12], b: &[f32; 12]) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if na <= 1e-9 || nb <= 1e-9 {
+        0.0
+    } else {
+        dot / (na * nb)
+    }
+}

@@ -22,6 +22,14 @@ dj-fixtures = { path = "crates/dj-fixtures" }
 
 # External crates. Versions and licenses verified 2026-11-30 (see docs/adr/0001-stack.md).
 anyhow = "1.0.105"
+beat-this = { version = "1.1.0", default-features = false }
+ebur128 = "0.1.11"
+libc = "0.2.191"
+realfft = "3.5.1"
+rubato = "5.1.0"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+sha2 = "0.11.3"
+symphonia = { version = "0.6.1", features = ["mp3", "aac", "isomp4", "alac", "aiff"] }
 blake3 = "1.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
 hound = "3.5.1"

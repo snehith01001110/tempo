@@ -23,7 +23,7 @@ onset_hop_ms = 1.5
 snap_window_ms = 35.0
 min_onset_salience = 0.15
 outlier_ms = 12.0
-segment_max_residual_ms = 3.0
+segment_max_residual_ms = 2.0
 segment_min_beats = 16
 
 [analysis.meter]
@@ -38,8 +38,8 @@ hpss_freq_kernel_bins = 17
 chroma_min_hz = 55.0
 chroma_max_hz = 2000.0
 estimate_tuning = true
-min_harmonic_ratio = 0.15
-min_tonalness = 0.1
+min_harmonic_ratio = 0.3
+min_tonalness = 0.07
 
 [analysis.structure]
 phrase_bars = 8
@@ -48,6 +48,7 @@ prior_multiple_of_4 = 0.7
 prior_other = 0.35
 novelty_kernel_bars = 4
 boundary_threshold = 0.3
+novelty_floor = 0.2
 min_section_bars = 2
 
 [analysis.descriptors]

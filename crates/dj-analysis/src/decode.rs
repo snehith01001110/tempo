@@ -1,0 +1,298 @@
+//! The symphonia-based [`Decoder`].
+
+use std::fs::File;
+use std::path::Path;
+
+use dj_core::analysis::{TagSource, TagValue, TrackTags};
+use dj_core::decode::{DecodeError, DecodedAudio, Decoder};
+use dj_core::music::{Camelot, Key, Mode, PitchClass};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error as SymError;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::{MetadataOptions, RawValue, StandardTag, Tag};
+
+/// Extensions this decoder accepts.
+const EXTENSIONS: &[&str] = &[
+    "mp3", "wav", "wave", "flac", "ogg", "oga", "m4a", "mp4", "aac", "alac", "aif", "aiff",
+];
+
+/// Decodes with symphonia 0.6 (gapless trimming on).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SymphoniaDecoder;
+
+impl SymphoniaDecoder {
+    /// Identity recorded in analysis provenance.
+    pub const ID: &'static str = "symphonia-0.6.1";
+
+    fn open(path: &Path) -> Result<Box<dyn FormatReader>, DecodeError> {
+        let file = File::open(path)?;
+        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(ext);
+        }
+        symphonia::default::get_probe()
+            .probe(
+                &hint,
+                mss,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(|e| match e {
+                SymError::IoError(io) => DecodeError::Io(io),
+                other => DecodeError::Unsupported(other.to_string()),
+            })
+    }
+}
+
+impl Decoder for SymphoniaDecoder {
+    fn id(&self) -> &str {
+        Self::ID
+    }
+
+    fn handles_extension(&self, extension: &str) -> bool {
+        EXTENSIONS.contains(&extension)
+    }
+
+    fn decode(&self, path: &Path) -> Result<DecodedAudio, DecodeError> {
+        let mut format = Self::open(path)?;
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or_else(|| DecodeError::Unsupported("no audio track".to_owned()))?;
+        let track_id = track.id;
+        let gapless_info = track.delay.is_some() || track.padding.is_some();
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or_else(|| DecodeError::Unsupported("no audio codec parameters".to_owned()))?
+            .clone();
+        let mut decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
+            .map_err(|e| DecodeError::Unsupported(e.to_string()))?;
+        let codec = decoder.codec_info().short_name.to_owned();
+
+        let mut channels: Vec<Vec<f32>> = Vec::new();
+        let mut sample_rate = params.sample_rate.unwrap_or(0);
+        let mut scratch: Vec<Vec<f32>> = Vec::new();
+        let mut decode_errors = 0usize;
+        loop {
+            let packet = match format.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => break,
+                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    break;
+                }
+                Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
+            };
+            if packet.track_id != track_id {
+                continue;
+            }
+            match decoder.decode(&packet) {
+                Ok(buf) => {
+                    sample_rate = buf.spec().rate();
+                    buf.copy_to_vecs_planar::<f32>(&mut scratch);
+                    if channels.is_empty() {
+                        channels = vec![Vec::new(); scratch.len()];
+                    }
+                    if scratch.len() != channels.len() {
+                        return Err(DecodeError::Corrupt(
+                            "channel count changed mid-stream".to_owned(),
+                        ));
+                    }
+                    for (dst, src) in channels.iter_mut().zip(&scratch) {
+                        dst.extend_from_slice(src);
+                    }
+                }
+                // A damaged packet is skipped, as players do; too many means a broken file.
+                Err(SymError::DecodeError(_)) => {
+                    decode_errors += 1;
+                    if decode_errors > 50 {
+                        return Err(DecodeError::Corrupt("too many damaged packets".to_owned()));
+                    }
+                }
+                Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
+            }
+        }
+        if channels.is_empty() || channels[0].is_empty() || sample_rate == 0 {
+            return Err(DecodeError::Corrupt("no audio decoded".to_owned()));
+        }
+        Ok(DecodedAudio {
+            sample_rate_hz: sample_rate,
+            channels,
+            gapless_trimmed: gapless_info,
+            codec,
+        })
+    }
+
+    fn read_tags(&self, path: &Path) -> Result<TrackTags, DecodeError> {
+        let mut format = Self::open(path)?;
+        let mut tags = TrackTags::default();
+        let mut metadata = format.metadata();
+        let Some(revision) = metadata.skip_to_latest() else {
+            return Ok(tags);
+        };
+        let all = revision.media.tags.iter().chain(
+            revision
+                .per_track
+                .iter()
+                .flat_map(|t| t.metadata.tags.iter()),
+        );
+        for tag in all {
+            absorb_tag(&mut tags, tag);
+        }
+        Ok(tags)
+    }
+}
+
+fn raw_text(value: &RawValue) -> Option<String> {
+    match value {
+        RawValue::String(s) => Some(s.as_str().to_owned()),
+        RawValue::StringList(list) => list.first().cloned(),
+        RawValue::UnsignedInt(n) => Some(n.to_string()),
+        RawValue::SignedInt(n) => Some(n.to_string()),
+        RawValue::Float(f) => Some(f.to_string()),
+        _ => None,
+    }
+}
+
+fn absorb_tag(tags: &mut TrackTags, tag: &Tag) {
+    let key = tag.raw.key.to_ascii_lowercase();
+    let text = raw_text(&tag.raw.value);
+    match &tag.std {
+        Some(StandardTag::TrackTitle(s)) if tags.title.is_none() => {
+            tags.title = Some(s.as_str().to_owned());
+        }
+        Some(StandardTag::Artist(s)) if tags.artist.is_none() => {
+            tags.artist = Some(s.as_str().to_owned());
+        }
+        Some(StandardTag::Album(s)) if tags.album.is_none() => {
+            tags.album = Some(s.as_str().to_owned());
+        }
+        _ => {}
+    }
+    let Some(text) = text else { return };
+    let bpm_source = match key.as_str() {
+        "tbpm" | "tbp" => Some(TagSource::Id3Tbpm),
+        "tmpo" => Some(TagSource::Mp4Tmpo),
+        "bpm" => Some(TagSource::VorbisBpm),
+        _ => None,
+    };
+    let key_source = match key.as_str() {
+        "tkey" | "tke" => Some(TagSource::Id3Tkey),
+        k if k.ends_with("initialkey") && k.starts_with("----") => Some(TagSource::Mp4InitialKey),
+        "initialkey" | "key" => Some(TagSource::VorbisKey),
+        _ => None,
+    };
+    if let (Some(source), None) = (bpm_source, &tags.bpm) {
+        tags.bpm = Some(TagValue {
+            parsed: parse_bpm(&text),
+            raw: text.clone(),
+            source,
+        });
+    }
+    if let (Some(source), None) = (key_source, &tags.key) {
+        tags.key = Some(TagValue {
+            parsed: parse_key(&text),
+            raw: text,
+            source,
+        });
+    }
+}
+
+/// Parses a BPM tag (`124`, `124.00`, `124,5`). Values outside 20..=400 are rejected.
+pub fn parse_bpm(text: &str) -> Option<f64> {
+    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
+    (20.0..=400.0).contains(&value).then_some(value)
+}
+
+/// Parses a key tag in the common notations: `Am`, `A minor`, `A min`, `F#m`, `Gb`, `Ebmin`,
+/// `C`, `C major`, Camelot (`8A`), and Open Key (`1m`, `1d`).
+pub fn parse_key(text: &str) -> Option<Key> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Ok(code) = t.parse::<Camelot>() {
+        return Some(Key::from_camelot(code));
+    }
+    // Open Key: 1d = C major (8B), 1m = A minor (8A); numbers step by fifths like Camelot.
+    let lower = t.to_ascii_lowercase();
+    if let Some((num, mode)) = lower
+        .strip_suffix('d')
+        .map(|n| (n, Mode::Major))
+        .or_else(|| lower.strip_suffix('m').map(|n| (n, Mode::Minor)))
+        && let Ok(n) = num.parse::<u8>()
+        && (1..=12).contains(&n)
+    {
+        let number = (n + 6) % 12 + 1;
+        let letter = if mode == Mode::Major { "B" } else { "A" };
+        return format!("{number}{letter}")
+            .parse::<Camelot>()
+            .ok()
+            .map(Key::from_camelot);
+    }
+    let mut chars = t.chars();
+    let letter = chars.next()?.to_ascii_uppercase();
+    let natural = match letter {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let rest: String = chars.collect();
+    let (accidental, rest) = if let Some(r) = rest.strip_prefix('#').or(rest.strip_prefix('♯')) {
+        (1, r)
+    } else if let Some(r) = rest.strip_prefix('b').or(rest.strip_prefix('♭')) {
+        (-1, r)
+    } else {
+        (0, rest.as_str())
+    };
+    let suffix = rest.trim().to_ascii_lowercase();
+    let mode = match suffix.as_str() {
+        "" | "maj" | "major" | "dur" => Mode::Major,
+        "m" | "min" | "minor" | "moll" => Mode::Minor,
+        _ => return None,
+    };
+    Some(Key::new(PitchClass::wrapping(natural + accidental), mode))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(tonic: i32, mode: Mode) -> Key {
+        Key::new(PitchClass::wrapping(tonic), mode)
+    }
+
+    #[test]
+    fn bpm_tags() {
+        assert_eq!(parse_bpm("124"), Some(124.0));
+        assert_eq!(parse_bpm(" 124.00 "), Some(124.0));
+        assert_eq!(parse_bpm("124,5"), Some(124.5));
+        assert_eq!(parse_bpm("0"), None);
+        assert_eq!(parse_bpm("fast"), None);
+    }
+
+    #[test]
+    fn key_tags() {
+        assert_eq!(parse_key("Am"), Some(key(9, Mode::Minor)));
+        assert_eq!(parse_key("8A"), Some(key(9, Mode::Minor)));
+        assert_eq!(parse_key("8B"), Some(key(0, Mode::Major)));
+        assert_eq!(parse_key("C"), Some(key(0, Mode::Major)));
+        assert_eq!(parse_key("F#m"), Some(key(6, Mode::Minor)));
+        assert_eq!(parse_key("Ebmin"), Some(key(3, Mode::Minor)));
+        assert_eq!(parse_key("Bb major"), Some(key(10, Mode::Major)));
+        assert_eq!(parse_key("1d"), Some(key(0, Mode::Major)));
+        assert_eq!(parse_key("1m"), Some(key(9, Mode::Minor)));
+        assert_eq!(parse_key("2d"), Some(key(7, Mode::Major)));
+        assert_eq!(parse_key("H"), None);
+        assert_eq!(parse_key(""), None);
+    }
+}

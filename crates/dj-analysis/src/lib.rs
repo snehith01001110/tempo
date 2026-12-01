@@ -2,9 +2,22 @@
 //!
 //! Runs in the `dj analyze-worker` child process, never in the audio process. Each model-backed
 //! stage sits behind a trait with a pure-DSP implementation, so the system builds, runs and
-//! passes its tests with no model files present. Implemented in M1.
+//! passes its tests with no model files present.
 
+mod chroma;
+pub mod decode;
+mod describe;
+mod grid;
+pub mod key;
+mod loudness;
 pub mod models;
+pub mod onset;
+pub mod pipeline;
+mod signal;
+mod structure;
+mod tempo;
+pub mod tracker;
 pub mod traits;
 
+pub use pipeline::{ANALYZER_VERSION, Analyzer, Diagnostics, ResolvedTracker, hash_file};
 pub use traits::*;

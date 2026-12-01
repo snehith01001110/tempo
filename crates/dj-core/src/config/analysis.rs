@@ -353,7 +353,7 @@ impl Default for GridConfig {
             snap_window_ms: 35.0,
             min_onset_salience: 0.15,
             outlier_ms: 12.0,
-            segment_max_residual_ms: 3.0,
+            segment_max_residual_ms: 2.0,
             segment_min_beats: 16,
         }
     }
@@ -412,7 +412,8 @@ pub struct KeyConfig {
     pub estimate_tuning: bool,
     /// Harmonic energy share below which the track counts as percussive: no key is reported.
     pub min_harmonic_ratio: f32,
-    /// Chroma tonalness (contrast) below which the track counts as atonal: no key is reported.
+    /// Tonalness (one minus the spectral flatness of the track chroma) below which the track
+    /// counts as atonal: no key is reported.
     pub min_tonalness: f32,
 }
 
@@ -425,8 +426,8 @@ impl Default for KeyConfig {
             chroma_min_hz: 55.0,
             chroma_max_hz: 2_000.0,
             estimate_tuning: true,
-            min_harmonic_ratio: 0.15,
-            min_tonalness: 0.1,
+            min_harmonic_ratio: 0.3,
+            min_tonalness: 0.07,
         }
     }
 }
@@ -452,6 +453,9 @@ pub struct StructureConfig {
     pub novelty_kernel_bars: u32,
     /// Normalized novelty (after the prior) a downbeat needs to become a boundary.
     pub boundary_threshold: f32,
+    /// Novelty is divided by the larger of the track's strongest novelty and this floor, so
+    /// the small fluctuations of a homogeneous track are not stretched into sections.
+    pub novelty_floor: f32,
     /// Shortest section, in bars.
     pub min_section_bars: u32,
 }
@@ -465,6 +469,7 @@ impl Default for StructureConfig {
             prior_other: 0.35,
             novelty_kernel_bars: 4,
             boundary_threshold: 0.3,
+            novelty_floor: 0.2,
             min_section_bars: 2,
         }
     }

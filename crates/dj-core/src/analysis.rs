@@ -138,17 +138,20 @@ pub struct Beat {
     pub weight: f32,
 }
 
-/// A stretch of the grid fitted with one straight line (constant tempo).
+/// A stretch of the grid: either one straight line (constant tempo) or, where the tempo moves
+/// (live drummers, drifts), beats that follow the attacks through a local fit.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GridSegment {
     /// Index of the first beat in [`BeatGrid::beats`].
     pub first_beat: u32,
     /// Index of the last beat (inclusive).
     pub last_beat: u32,
-    /// Tempo of the fitted line, in BPM.
+    /// Tempo of the fitted line (or the mean tempo of a varying segment), in BPM.
     pub bpm: f64,
-    /// RMS distance of weighted beats from the line, in milliseconds.
+    /// RMS distance of attack-supported beats from the grid, in milliseconds.
     pub rms_residual_ms: f32,
+    /// True for a straight-line (constant-tempo) segment.
+    pub constant_tempo: bool,
 }
 
 /// The beat grid: every beat of the track, continuous through beatless passages.
@@ -156,7 +159,7 @@ pub struct GridSegment {
 pub struct BeatGrid {
     /// All beats in time order. The grid has no gaps: beatless passages are interpolated.
     pub beats: Vec<Beat>,
-    /// Constant-tempo segments covering `beats`.
+    /// Segments covering `beats` in order.
     pub segments: Vec<GridSegment>,
     /// Tempo, with the half/double alternative.
     pub tempo: Tempo,

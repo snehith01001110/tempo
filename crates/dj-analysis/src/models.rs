@@ -3,7 +3,15 @@
 //! `scripts/fetch-models` downloads the files; this module is what the analyzers use to verify
 //! a file before loading it, so a model swapped on disk can never be used silently.
 
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::traits::AnalysisError;
 
 /// The manifest text as built into the binary.
 pub const MANIFEST_TOML: &str = include_str!("../../../models/MANIFEST.toml");
@@ -60,6 +68,98 @@ impl Manifest {
     pub fn get(&self, name: &str) -> Option<&ModelEntry> {
         self.model.iter().find(|m| m.name == name)
     }
+}
+
+/// A directory of model files, verified against the embedded manifest before use.
+///
+/// Verification (size and SHA-256) runs once per file per process. A missing or mismatched
+/// file yields [`AnalysisError::ModelUnavailable`], and the caller falls back to DSP.
+pub struct ModelStore {
+    dir: PathBuf,
+    manifest: Option<Manifest>,
+    verified: Mutex<HashMap<String, Result<PathBuf, String>>>,
+}
+
+impl ModelStore {
+    /// A store rooted at `dir`.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            manifest: Manifest::embedded().ok(),
+            verified: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The directory.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The manifest entry for `name`.
+    pub fn entry(&self, name: &str) -> Option<&ModelEntry> {
+        self.manifest.as_ref()?.get(name)
+    }
+
+    /// Whether `name` is present and verifies.
+    pub fn is_available(&self, name: &str) -> bool {
+        self.verified_path(name).is_ok()
+    }
+
+    /// The path of `name` if the file exists and matches the manifest.
+    pub fn verified_path(&self, name: &str) -> Result<PathBuf, AnalysisError> {
+        let mut cache = self
+            .verified
+            .lock()
+            .map_err(|_| AnalysisError::ModelUnavailable("model cache poisoned".to_owned()))?;
+        let result = cache
+            .entry(name.to_owned())
+            .or_insert_with(|| self.verify(name))
+            .clone();
+        result.map_err(AnalysisError::ModelUnavailable)
+    }
+
+    fn verify(&self, name: &str) -> Result<PathBuf, String> {
+        let entry = self
+            .entry(name)
+            .ok_or_else(|| format!("{name} is not in the model manifest"))?;
+        let path = self.dir.join(&entry.file);
+        let meta = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if meta.len() != entry.size_bytes {
+            return Err(format!(
+                "{}: size {} differs from the manifest ({})",
+                path.display(),
+                meta.len(),
+                entry.size_bytes
+            ));
+        }
+        let digest = sha256_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if digest != entry.sha256 {
+            return Err(format!(
+                "{}: SHA-256 {digest} differs from the manifest",
+                path.display()
+            ));
+        }
+        Ok(path)
+    }
+}
+
+/// Lowercase hex SHA-256 of a file.
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 #[cfg(test)]
@@ -156,6 +256,25 @@ mod tests {
             let beat_models = members.iter().filter(|n| **n != "beat_this_mel").count();
             assert_eq!(beat_models, 1, "{set}: {members:?}");
         }
+    }
+
+    #[test]
+    fn store_rejects_missing_and_tampered_files() {
+        let dir = std::env::temp_dir().join(format!("dj-models-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ModelStore::new(&dir);
+        assert!(!store.is_available("beat_this_mel"));
+        // Right size, wrong content.
+        let entry = store.entry("beat_this_mel").unwrap().clone();
+        std::fs::write(dir.join(&entry.file), vec![0u8; entry.size_bytes as usize]).unwrap();
+        let fresh = ModelStore::new(&dir);
+        let err = fresh
+            .verified_path("beat_this_mel")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("SHA-256"), "{err}");
+        assert!(fresh.verified_path("no_such_model").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

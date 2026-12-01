@@ -23,7 +23,7 @@
           "min_onset_salience": 0.15000000596046448,
           "onset_hop_ms": 1.5,
           "outlier_ms": 12.0,
-          "segment_max_residual_ms": 3.0,
+          "segment_max_residual_ms": 2.0,
           "segment_min_beats": 16,
           "snap_window_ms": 35.0
         },
@@ -33,8 +33,8 @@
           "estimate_tuning": true,
           "hpss_freq_kernel_bins": 17,
           "hpss_time_kernel_frames": 17,
-          "min_harmonic_ratio": 0.15000000596046448,
-          "min_tonalness": 0.10000000149011612,
+          "min_harmonic_ratio": 0.30000001192092896,
+          "min_tonalness": 0.07000000029802322,
           "profile": "krumhansl_kessler"
         },
         "meter": {
@@ -50,6 +50,7 @@
         "structure": {
           "boundary_threshold": 0.30000001192092896,
           "min_section_bars": 2,
+          "novelty_floor": 0.20000000298023224,
           "novelty_kernel_bars": 4,
           "phrase_bars": 8,
           "prior_multiple_of_4": 0.699999988079071,
@@ -198,7 +199,7 @@
             "min_onset_salience": 0.15000000596046448,
             "onset_hop_ms": 1.5,
             "outlier_ms": 12.0,
-            "segment_max_residual_ms": 3.0,
+            "segment_max_residual_ms": 2.0,
             "segment_min_beats": 16,
             "snap_window_ms": 35.0
           }
@@ -212,8 +213,8 @@
             "estimate_tuning": true,
             "hpss_freq_kernel_bins": 17,
             "hpss_time_kernel_frames": 17,
-            "min_harmonic_ratio": 0.15000000596046448,
-            "min_tonalness": 0.10000000149011612,
+            "min_harmonic_ratio": 0.30000001192092896,
+            "min_tonalness": 0.07000000029802322,
             "profile": "krumhansl_kessler"
           }
         },
@@ -247,6 +248,7 @@
           "default": {
             "boundary_threshold": 0.30000001192092896,
             "min_section_bars": 2,
+            "novelty_floor": 0.20000000298023224,
             "novelty_kernel_bars": 4,
             "phrase_bars": 8,
             "prior_multiple_of_4": 0.699999988079071,
@@ -565,7 +567,7 @@
           "description": "A straight-line fit whose RMS residual exceeds this is split into segments (drifting or\nchanging tempo), in milliseconds.",
           "type": "number",
           "format": "float",
-          "default": 3.0
+          "default": 2.0
         },
         "segment_min_beats": {
           "description": "Shortest run of beats that may form its own fitted segment.",
@@ -622,13 +624,13 @@
           "description": "Harmonic energy share below which the track counts as percussive: no key is reported.",
           "type": "number",
           "format": "float",
-          "default": 0.15000000596046448
+          "default": 0.30000001192092896
         },
         "min_tonalness": {
-          "description": "Chroma tonalness (contrast) below which the track counts as atonal: no key is reported.",
+          "description": "Tonalness (one minus the spectral flatness of the track chroma) below which the track\ncounts as atonal: no key is reported.",
           "type": "number",
           "format": "float",
-          "default": 0.10000000149011612
+          "default": 0.07000000029802322
         },
         "profile": {
           "description": "Key templates.",
@@ -970,6 +972,12 @@
           "format": "uint32",
           "default": 2,
           "minimum": 0
+        },
+        "novelty_floor": {
+          "description": "Novelty is divided by the larger of the track's strongest novelty and this floor, so\nthe small fluctuations of a homogeneous track are not stretched into sections.",
+          "type": "number",
+          "format": "float",
+          "default": 0.20000000298023224
         },
         "novelty_kernel_bars": {
           "description": "Half-width of the checkerboard novelty kernel, in bars.",
