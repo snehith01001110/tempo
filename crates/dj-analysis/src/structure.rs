@@ -5,7 +5,7 @@ use dj_core::analysis::BeatGrid;
 use dj_core::config::StructureConfig;
 
 use crate::chroma::Harmony;
-use crate::onset::{ONSET_FPS, OnsetEnvelope};
+use crate::onset::{AttackEnvelopes, ONSET_FPS, OnsetEnvelope};
 use crate::traits::Boundary;
 
 /// One bar: its number and time span.
@@ -47,7 +47,12 @@ pub(crate) fn bars(grid: &BeatGrid, end_s: f64) -> Vec<BarSpan> {
 /// bands (decades), the share of energy in each band (natural log), loudness and low-band
 /// energy (decades), and onset density. Chord changes inside a section move energy within
 /// these broad bands far less than a change of instrumentation does.
-fn bar_features(bars: &[BarSpan], onset: &OnsetEnvelope, _harmony: &Harmony) -> Vec<Vec<f32>> {
+fn bar_features(
+    bars: &[BarSpan],
+    onset: &OnsetEnvelope,
+    _harmony: &Harmony,
+    rhythm: &[[f32; 3]],
+) -> Vec<Vec<f32>> {
     const GROUP: usize = 10;
     let groups = OnsetEnvelope::BANDS / GROUP;
     let frames = |b: &BarSpan| {
@@ -57,7 +62,8 @@ fn bar_features(bars: &[BarSpan], onset: &OnsetEnvelope, _harmony: &Harmony) -> 
     };
     let mut feats: Vec<Vec<f32>> = bars
         .iter()
-        .map(|b| {
+        .enumerate()
+        .map(|(bar_index, b)| {
             let (a, e) = frames(b);
             let n = (e - a).max(1) as f32;
             let mut energy = vec![0.0f32; groups];
@@ -81,6 +87,10 @@ fn bar_features(bars: &[BarSpan], onset: &OnsetEnvelope, _harmony: &Harmony) -> 
             v.push((power + 1e-9).log10());
             v.push((low + 1e-9).log10());
             v.push(0.5 * density);
+            // Rhythm pattern: attacks per band on the sixteenth-note grid.
+            if let Some(counts) = rhythm.get(bar_index) {
+                v.extend(counts.iter().copied());
+            }
             v
         })
         .collect();
@@ -103,6 +113,52 @@ const SIMILARITY_SIGMA: f32 = std::f32::consts::FRAC_1_SQRT_2;
 thread_local! {
     static SIGMA_OVERRIDE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
+
+/// Attacks per band on the sixteenth-note grid of each bar (0..1: share of the sixteen slots
+/// with an attack). Describes the drum pattern, which chord changes cannot move.
+pub(crate) fn rhythm_counts(
+    bars: &[BarSpan],
+    beats: &[f64],
+    attacks: &AttackEnvelopes,
+) -> Vec<[f32; 3]> {
+    bars.iter()
+        .map(|bar| {
+            let in_bar: Vec<f64> = beats
+                .iter()
+                .copied()
+                .filter(|&t| t >= bar.start - 1e-3 && t < bar.end - 1e-3)
+                .collect();
+            let mut counts = [0.0f32; 3];
+            let mut slots = 0.0f32;
+            for (i, &t) in in_bar.iter().enumerate() {
+                let next = in_bar.get(i + 1).copied().unwrap_or(bar.end);
+                for q in 0..4 {
+                    let pos = t + (next - t) * f64::from(q) / 4.0;
+                    slots += 1.0;
+                    for (band, count) in counts.iter_mut().enumerate() {
+                        if attacks
+                            .attack_in_band(band, pos, RHYTHM_WINDOW_S)
+                            .is_some_and(|a| a.jump_db >= RHYTHM_MIN_JUMP_DB)
+                        {
+                            *count += 1.0;
+                        }
+                    }
+                }
+            }
+            if slots > 0.0 {
+                for c in &mut counts {
+                    *c /= slots;
+                }
+            }
+            counts
+        })
+        .collect()
+}
+
+/// Half-width of the window around a sixteenth-note slot, in seconds.
+const RHYTHM_WINDOW_S: f64 = 0.012;
+/// Smallest jump that counts as an attack in the rhythm pattern, in dB.
+const RHYTHM_MIN_JUMP_DB: f32 = 9.0;
 
 /// Similarity matrix: `exp(-d^2 / (2 sigma^2))` of bar feature vectors.
 fn self_similarity(feats: &[Vec<f32>]) -> Vec<Vec<f32>> {
@@ -169,11 +225,58 @@ fn novelty(ssm: &[Vec<f32>], k: usize) -> Vec<f32> {
         .collect()
 }
 
+/// Two-sample novelty at each bar over blocks of `k` bars: per dimension, the squared change
+/// of the block means divided by the within-block variance of that change, averaged over
+/// dimensions (about 1 when nothing changes), mapped to 0..1 as `(t - 1) / (t + 2)`.
+/// Patterns that cycle inside a block (a four-bar chord progression) raise the within-block
+/// variance and are discounted; a change of instrumentation moves the means.
+fn contrast_novelty(feats: &[Vec<f32>], k: usize) -> Vec<f32> {
+    let n = feats.len();
+    let dims = feats.first().map_or(0, Vec::len);
+    (0..n)
+        .map(|b| {
+            // Full blocks only: a variance from two or three bars is too unstable. Short
+            // sections near the edges are the short checkerboard's job.
+            if dims == 0 || b < k || b + k > n {
+                return 0.0;
+            }
+            let before = &feats[b.saturating_sub(k)..b];
+            let after = &feats[b..(b + k).min(n)];
+            let stats = |block: &[Vec<f32>], d: usize| {
+                let m = block.iter().map(|f| f[d]).sum::<f32>() / block.len() as f32;
+                let v = block.iter().map(|f| (f[d] - m).powi(2)).sum::<f32>()
+                    / (block.len().max(2) - 1) as f32;
+                (m, v, block.len() as f32)
+            };
+            let t: f32 = (0..dims)
+                .map(|d| {
+                    let (m1, v1, n1) = stats(before, d);
+                    let (m2, v2, n2) = stats(after, d);
+                    // Floor the variance so two identical blocks cannot divide by zero.
+                    let var = (v1 / n1 + v2 / n2).max(CONTRAST_VARIANCE_FLOOR);
+                    (m1 - m2).powi(2) / var
+                })
+                .sum::<f32>()
+                / dims as f32;
+            ((t - 1.0).max(0.0) / (t + 2.0)).min(1.0)
+        })
+        .collect()
+}
+
+/// The short checkerboard counts only where it reaches this multiple of the track's typical
+/// short-kernel value (median of its non-zero values): it must stand out from the track's own
+/// pattern noise.
+const SHORT_KERNEL_NOISE_RATIO: f32 = 2.0;
+
+/// Smallest variance of a block-mean difference, in z-score units squared.
+const CONTRAST_VARIANCE_FLOOR: f32 = 0.05;
+
 /// Section boundaries on downbeats. The first boundary is the first bar.
 pub(crate) fn boundaries(
     bars: &[BarSpan],
     onset: &OnsetEnvelope,
     harmony: &Harmony,
+    rhythm: &[[f32; 3]],
     cfg: &StructureConfig,
 ) -> Vec<Boundary> {
     let Some(first) = bars.first() else {
@@ -186,24 +289,31 @@ pub(crate) fn boundaries(
     if bars.len() < 2 {
         return out;
     }
-    let feats = bar_features(bars, onset, harmony);
+    let feats = bar_features(bars, onset, harmony, rhythm);
     let ssm = self_similarity(&feats);
     // Two scales: half the configured kernel (short tags) and the full kernel.
     let k_full = cfg.novelty_kernel_bars.max(1) as usize;
     let k_half = (k_full / 2).max(1);
     let nov_a = novelty(&ssm, k_half);
-    let nov_b = novelty(&ssm, k_full);
-    // Relative to the track's strongest change, but never stretched past the floor.
-    let raw: Vec<f32> = nov_a.iter().zip(&nov_b).map(|(a, b)| a.max(*b)).collect();
-    let scale = raw
+    let contrast = contrast_novelty(&feats, k_full);
+    // The short checkerboard is relative to its strongest value, never stretched past the
+    // floor; the contrast scale is already absolute (0 = no change).
+    let scale = nov_a
         .iter()
         .copied()
         .fold(0.0f32, f32::max)
         .max(cfg.novelty_floor.max(1e-6));
-    let nov: Vec<f32> = raw.iter().map(|v| v / scale).collect();
+    let nov: Vec<f32> = nov_a
+        .iter()
+        .zip(&contrast)
+        .map(|(a, c)| (a / scale).max(*c))
+        .collect();
     // The short kernel also reacts to repeating two-bar patterns (chord pairs) inside a
     // section. It only counts where its peak stands out against the bars four away; a
     // repeating pattern peaks there too, a genuine short section does not.
+    let mut nonzero: Vec<f32> = nov_a.iter().copied().filter(|&v| v > 1e-3).collect();
+    nonzero.sort_by(|a, b| a.total_cmp(b));
+    let noise = nonzero.get(nonzero.len() / 2).copied().unwrap_or(0.0);
     let nov: Vec<f32> = (0..nov.len())
         .map(|i| {
             // Background: the short kernel at the same bar parity nearby (a repeating two-bar
@@ -219,10 +329,10 @@ pub(crate) fn boundaries(
                 .get(same_parity.len() / 2)
                 .copied()
                 .unwrap_or(0.0);
-            if nov_a[i] > 1.5 * around + 0.02 {
+            if nov_a[i] > 1.5 * around && nov_a[i] >= SHORT_KERNEL_NOISE_RATIO * noise {
                 nov[i]
             } else {
-                nov_b[i] / scale
+                contrast[i]
             }
         })
         .collect();
@@ -315,7 +425,10 @@ mod tests {
                         end: downbeats.get(i + 1).map_or(r.truth.music_end_s, |d| d.1),
                     })
                     .collect();
-                let ssm = self_similarity(&bar_features(&bars, &onset, &harmony));
+                let attacks = AttackEnvelopes::new(&mono, r.truth.sample_rate_hz);
+                let beat_times: Vec<f64> = r.truth.beats.iter().map(|b| b.time_s).collect();
+                let rhythm = rhythm_counts(&bars, &beat_times, &attacks);
+                let ssm = self_similarity(&bar_features(&bars, &onset, &harmony, &rhythm));
                 let k2 = novelty(&ssm, 2);
                 let k4 = novelty(&ssm, 4);
                 let mx = k2.iter().chain(&k4).copied().fold(0.0f32, f32::max);
@@ -381,7 +494,10 @@ mod tests {
                     end: downbeats.get(i + 1).map_or(r.truth.music_end_s, |d| d.1),
                 })
                 .collect();
-            let got: Vec<i32> = boundaries(&bars, &onset, &harmony, &cfg.structure)
+            let attacks = AttackEnvelopes::new(&mono, r.truth.sample_rate_hz);
+            let beat_times: Vec<f64> = r.truth.beats.iter().map(|b| b.time_s).collect();
+            let rhythm = rhythm_counts(&bars, &beat_times, &attacks);
+            let got: Vec<i32> = boundaries(&bars, &onset, &harmony, &rhythm, &cfg.structure)
                 .iter()
                 .map(|b| b.bar)
                 .collect();
@@ -398,8 +514,13 @@ mod tests {
                     "DIFF"
                 }
             );
+            if std::env::var("RHY").is_ok_and(|v| v == name) {
+                for (i, c) in rhythm.iter().enumerate().skip(26).take(12) {
+                    println!("  bar {}: rhythm {:?}", bars[i].bar, c);
+                }
+            }
             if std::env::var("FEAT").is_ok_and(|v| v == name) {
-                let f = bar_features(&bars, &onset, &harmony);
+                let f = bar_features(&bars, &onset, &harmony, &rhythm);
                 for i in 28..38.min(f.len()) {
                     println!(
                         "  bar {}: {:?}",
@@ -409,7 +530,7 @@ mod tests {
                 }
             }
             if std::env::var("NOV").is_ok_and(|v| v == name) {
-                let ssm = self_similarity(&bar_features(&bars, &onset, &harmony));
+                let ssm = self_similarity(&bar_features(&bars, &onset, &harmony, &rhythm));
                 for k in [2usize, 4] {
                     println!(
                         "  k={k}: {:?}",
@@ -419,6 +540,14 @@ mod tests {
                             .collect::<Vec<_>>()
                     );
                 }
+                let f = bar_features(&bars, &onset, &harmony, &rhythm);
+                println!(
+                    "  contrast: {:?}",
+                    contrast_novelty(&f, 4)
+                        .iter()
+                        .map(|x| format!("{x:.2}"))
+                        .collect::<Vec<_>>()
+                );
             }
         }
         println!("diffs: {diffs}");

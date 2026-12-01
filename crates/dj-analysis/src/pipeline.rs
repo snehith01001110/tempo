@@ -171,8 +171,10 @@ impl Analyzer {
         let (sections, cues) = match &grid {
             Some(g) => {
                 let bars = structure::bars(g, bounds.end_s);
+                let beat_times: Vec<f64> = g.beats.iter().map(|b| b.time_s).collect();
+                let rhythm = structure::rhythm_counts(&bars, &beat_times, &attacks);
                 let boundaries =
-                    structure::boundaries(&bars, &onset, &harmony, &self.cfg.structure);
+                    structure::boundaries(&bars, &onset, &harmony, &rhythm, &self.cfg.structure);
                 let sections = describe::sections(&bars, &boundaries, g, &onset, &self.cfg);
                 let cues = describe::cues(&sections, g, (bounds.start_s, bounds.end_s), &self.cfg);
                 (sections, cues)
