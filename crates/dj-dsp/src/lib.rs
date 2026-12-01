@@ -2,7 +2,16 @@
 //!
 //! Everything in this crate is usable on the real-time thread: no allocation after
 //! construction, no locks, no syscalls, no logging, and no panics on valid input.
-//! Implemented in M2 (isolator EQ, SVF filter, echo, limiter, smoothed gain, stretcher wrapper).
+//!
+//! Everything allocates in `new()` only.
+
+pub mod dynamics;
+pub mod filters;
+pub mod stretch;
+
+pub use dynamics::{Echo, Limiter, Smoother};
+pub use filters::{Biquad, Coefficients, Isolator, Svf};
+pub use stretch::SignalsmithStretcher;
 
 /// Time-stretching with pitch preservation, plus independent pitch shifting.
 ///
