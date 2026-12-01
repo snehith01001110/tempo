@@ -124,4 +124,24 @@ impl MediaLibrary {
     pub fn get(&self, id: &TrackId) -> Option<Arc<TrackBuffer>> {
         self.tracks.get(id).cloned()
     }
+
+    /// Whether a track is loaded.
+    pub fn contains(&self, id: &TrackId) -> bool {
+        self.tracks.contains_key(id)
+    }
+
+    /// Drops every track for which `keep` returns false.
+    pub fn retain(&mut self, keep: impl Fn(&TrackId) -> bool) {
+        self.tracks.retain(|id, _| keep(id));
+    }
+
+    /// Number of loaded tracks.
+    pub fn len(&self) -> usize {
+        self.tracks.len()
+    }
+
+    /// Whether no track is loaded.
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
 }

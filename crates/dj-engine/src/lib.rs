@@ -17,7 +17,10 @@ pub mod output;
 
 pub use engine::Engine;
 pub use media::{MediaLibrary, TrackBuffer};
-pub use offline::{Rendered, Swap, render, timeline_length, write_wav};
+pub use offline::{
+    FrameSink, Rendered, Swap, TrackLoader, WavSink, render, render_windowed, timeline_length,
+    write_wav,
+};
 
 use dj_core::ids::TrackId;
 use dj_core::timeline::TimelineError;

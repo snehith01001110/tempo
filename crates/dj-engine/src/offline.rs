@@ -2,12 +2,15 @@
 
 use std::path::Path;
 
+use std::collections::BTreeSet;
+
 use dj_core::config::EngineConfig;
+use dj_core::ids::TrackId;
 use dj_core::timeline::Timeline;
 
 use crate::EngineError;
 use crate::engine::Engine;
-use crate::media::MediaLibrary;
+use crate::media::{MediaLibrary, TrackBuffer};
 
 /// Rendered stereo audio.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +70,148 @@ pub fn render(
         left,
         right,
     })
+}
+
+/// Loads a track for [`render_windowed`].
+pub type TrackLoader<'a> = dyn FnMut(TrackId) -> Result<TrackBuffer, EngineError> + 'a;
+/// Receives rendered stereo frames from [`render_windowed`].
+pub type FrameSink<'a> = dyn FnMut(&[f32], &[f32]) -> Result<(), EngineError> + 'a;
+
+/// How far ahead of the playhead clips are installed (and their tracks loaded), in seconds.
+const WINDOW_AHEAD_S: f64 = 30.0;
+/// How long after its audio ends a clip stays installed, so effect tails finish, in seconds.
+const WINDOW_BEHIND_S: f64 = 12.0;
+/// How often the window moves, in seconds.
+const WINDOW_STEP_S: f64 = 5.0;
+
+/// Renders `frames` frames of a long `timeline` with bounded memory: only clips near the
+/// playhead are installed (as successive timeline revisions, as live playback does), only their
+/// tracks are loaded (through `load`), and output goes to `sink` block by block. The limiter's
+/// look-ahead is compensated, as in [`render`].
+pub fn render_windowed(
+    cfg: &EngineConfig,
+    timeline: &Timeline,
+    frames: usize,
+    load: &mut TrackLoader<'_>,
+    sink: &mut FrameSink<'_>,
+) -> Result<(), EngineError> {
+    let sr = f64::from(cfg.sample_rate_hz);
+    let ahead = (WINDOW_AHEAD_S * sr) as u64;
+    let behind = (WINDOW_BEHIND_S * sr) as u64;
+    let step = (WINDOW_STEP_S * sr) as u64;
+    let mut engine = Engine::new(cfg);
+    let block = engine.block_frames();
+    let mut skip = engine.latency();
+    let mut remaining = frames;
+    let mut media = MediaLibrary::new();
+    let mut revision = 0u64;
+    let mut next_window = 0u64;
+    let mut retired = Vec::new();
+    let (mut bl, mut br) = (vec![0.0f32; block], vec![0.0f32; block]);
+    while remaining > 0 {
+        let now = engine.position();
+        if now >= next_window {
+            let clips: Vec<_> = timeline
+                .clips
+                .iter()
+                .filter(|c| {
+                    c.warp.span().is_some_and(|(start, end)| {
+                        end.saturating_add(behind) >= now && start <= now + ahead
+                    })
+                })
+                .cloned()
+                .collect();
+            let needed: BTreeSet<TrackId> = clips.iter().map(|c| c.media.track_id).collect();
+            media.retain(|id| needed.contains(id));
+            for id in &needed {
+                if !media.contains(id) {
+                    media.insert(*id, load(*id)?);
+                }
+            }
+            revision += 1;
+            let window = Timeline {
+                revision,
+                start_sample: now,
+                clips,
+                ..timeline.clone()
+            };
+            if let Some(old) = engine.install(window, &media)? {
+                retired.push(old);
+            }
+            retired.clear();
+            next_window = now + step;
+        }
+        engine.render_block(&mut bl, &mut br);
+        let from = skip.min(block);
+        skip -= from;
+        let take = (block - from).min(remaining);
+        if take > 0 {
+            sink(&bl[from..from + take], &br[from..from + take])?;
+            remaining -= take;
+        }
+    }
+    Ok(())
+}
+
+/// Streams stereo `f32` frames into a 32-bit float WAV file.
+pub struct WavSink {
+    writer: hound::WavWriter<std::io::BufWriter<std::fs::File>>,
+    path: std::path::PathBuf,
+    peak: f32,
+    frames: u64,
+}
+
+impl WavSink {
+    /// Creates (or truncates) `path`.
+    pub fn create(path: &Path, sample_rate_hz: u32) -> Result<Self, EngineError> {
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: sample_rate_hz,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let writer = hound::WavWriter::create(path, spec)
+            .map_err(|e| EngineError::Output(format!("{}: {e}", path.display())))?;
+        Ok(Self {
+            writer,
+            path: path.to_owned(),
+            peak: 0.0,
+            frames: 0,
+        })
+    }
+
+    /// Appends frames.
+    pub fn write(&mut self, left: &[f32], right: &[f32]) -> Result<(), EngineError> {
+        for (l, r) in left.iter().zip(right) {
+            self.peak = self.peak.max(l.abs()).max(r.abs());
+            self.writer.write_sample(*l).map_err(|e| self.err(&e))?;
+            self.writer.write_sample(*r).map_err(|e| self.err(&e))?;
+        }
+        self.frames += left.len() as u64;
+        Ok(())
+    }
+
+    /// Largest absolute sample written so far.
+    pub fn peak(&self) -> f32 {
+        self.peak
+    }
+
+    /// Frames written so far.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Finishes the file.
+    pub fn finish(self) -> Result<(), EngineError> {
+        let path = self.path.clone();
+        self.writer
+            .finalize()
+            .map_err(|e| EngineError::Output(format!("{}: {e}", path.display())))
+    }
+
+    fn err(&self, e: &hound::Error) -> EngineError {
+        EngineError::Output(format!("{}: {e}", self.path.display()))
+    }
 }
 
 /// Output frames needed to play `timeline` to its end, plus `tail_s` for effect tails.
