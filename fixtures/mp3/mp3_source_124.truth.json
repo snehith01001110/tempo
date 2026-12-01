@@ -1,0 +1,487 @@
+{
+  "name": "mp3_source_124",
+  "sample_rate_hz": 44100,
+  "duration_s": 23.475827664399095,
+  "bpm": 124.0,
+  "acceptable_alt_bpm": null,
+  "beats_per_bar": 4,
+  "expect_low_meter_confidence": false,
+  "beats": [
+    {
+      "time_s": 0.0,
+      "bar": 1,
+      "beat_in_bar": 1,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 0.4838709677419355,
+      "bar": 1,
+      "beat_in_bar": 2,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 0.967741935483871,
+      "bar": 1,
+      "beat_in_bar": 3,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 1.4516129032258065,
+      "bar": 1,
+      "beat_in_bar": 4,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 1.935483870967742,
+      "bar": 2,
+      "beat_in_bar": 1,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 2.4193548387096775,
+      "bar": 2,
+      "beat_in_bar": 2,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 2.903225806451613,
+      "bar": 2,
+      "beat_in_bar": 3,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 3.3870967741935485,
+      "bar": 2,
+      "beat_in_bar": 4,
+      "bpm": 124.0,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 3.870967741935484,
+      "bar": 3,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 4.35483870967742,
+      "bar": 3,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 4.838709677419356,
+      "bar": 3,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 5.322580645161292,
+      "bar": 3,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 5.806451612903228,
+      "bar": 4,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 6.290322580645164,
+      "bar": 4,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 6.7741935483871,
+      "bar": 4,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 7.258064516129036,
+      "bar": 4,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 7.7419354838709715,
+      "bar": 5,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 8.225806451612907,
+      "bar": 5,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 8.709677419354843,
+      "bar": 5,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 9.19354838709678,
+      "bar": 5,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 9.677419354838715,
+      "bar": 6,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 10.161290322580651,
+      "bar": 6,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 10.645161290322587,
+      "bar": 6,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 11.129032258064523,
+      "bar": 6,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 11.612903225806459,
+      "bar": 7,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 12.096774193548395,
+      "bar": 7,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 12.580645161290331,
+      "bar": 7,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 13.064516129032267,
+      "bar": 7,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 13.548387096774203,
+      "bar": 8,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 14.032258064516139,
+      "bar": 8,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 14.516129032258075,
+      "bar": 8,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 15.00000000000001,
+      "bar": 8,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 15.483870967741947,
+      "bar": 9,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 15.967741935483883,
+      "bar": 9,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 16.45161290322582,
+      "bar": 9,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 16.935483870967754,
+      "bar": 9,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 17.41935483870969,
+      "bar": 10,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 17.903225806451626,
+      "bar": 10,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 18.387096774193562,
+      "bar": 10,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 18.870967741935498,
+      "bar": 10,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 19.354838709677434,
+      "bar": 11,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 19.83870967741937,
+      "bar": 11,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 20.322580645161306,
+      "bar": 11,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 20.806451612903242,
+      "bar": 11,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 21.290322580645178,
+      "bar": 12,
+      "beat_in_bar": 1,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 21.774193548387114,
+      "bar": 12,
+      "beat_in_bar": 2,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 22.25806451612905,
+      "bar": 12,
+      "beat_in_bar": 3,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    },
+    {
+      "time_s": 22.741935483870986,
+      "bar": 12,
+      "beat_in_bar": 4,
+      "bpm": 123.99999999999989,
+      "kick": true,
+      "percussive_onset": true
+    }
+  ],
+  "key": {
+    "tonic": 9,
+    "mode": "minor"
+  },
+  "sections": [
+    {
+      "start_bar": 1,
+      "bars": 4,
+      "start_s": 0.0,
+      "end_s": 7.7419354838709715,
+      "role": "intro",
+      "energy": 0.3,
+      "has_beat": true,
+      "has_kick": true,
+      "has_bassline": false,
+      "tonal": false
+    },
+    {
+      "start_bar": 5,
+      "bars": 8,
+      "start_s": 7.7419354838709715,
+      "end_s": 23.22580645161292,
+      "role": "high",
+      "energy": 0.8,
+      "has_beat": true,
+      "has_kick": true,
+      "has_bassline": true,
+      "tonal": true
+    }
+  ],
+  "boundary_bars": [
+    1,
+    5
+  ],
+  "audio_start_s": 0.000022675736961451248,
+  "audio_end_s": 23.47580645161292,
+  "music_end_s": 23.22580645161292,
+  "peak": 0.6309574,
+  "spec": {
+    "name": "mp3_source_124",
+    "purpose": "Source for the committed MP3 fixtures (gapless and non-gapless encodes).",
+    "seed": 19,
+    "sample_rate_hz": 44100,
+    "beats_per_bar": 4,
+    "pickup_beats": 0,
+    "lead_silence_s": 0.0,
+    "tail_silence_s": 0.0,
+    "key": {
+      "tonic": 9,
+      "mode": "minor"
+    },
+    "tempo": {
+      "start_bpm": 124.0,
+      "changes": [],
+      "wobble": null
+    },
+    "kick": {
+      "attack_ms": 1.0,
+      "click": false
+    },
+    "swing": {
+      "ratio": 0.5,
+      "unit_beats": 0.5
+    },
+    "level_db": -3.0,
+    "sections": [
+      {
+        "bars": 4,
+        "role": "intro",
+        "energy": 0.3,
+        "drums": "kick_only",
+        "hats": "none",
+        "bass": false,
+        "chords": false,
+        "lead": false,
+        "crash": false
+      },
+      {
+        "bars": 8,
+        "role": "high",
+        "energy": 0.8,
+        "drums": "four_on_floor",
+        "hats": "offbeat",
+        "bass": true,
+        "chords": true,
+        "lead": false,
+        "crash": true
+      }
+    ],
+    "acceptable_alt_bpm": null,
+    "expect_low_meter_confidence": false
+  }
+}

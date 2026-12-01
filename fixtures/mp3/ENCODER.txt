@@ -1,0 +1,1 @@
+LAME 64bits version 3.100 (http://lame.sf.net)

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Regenerates the committed MP3 fixtures in fixtures/mp3/ from the synthetic source fixture.
+#
+# Needs the LAME encoder on PATH (`brew install lame`). LAME is LGPL; it is used here only as an
+# offline developer tool. It is not linked into or shipped with the product, and the files it
+# produces are encodes of our own synthetic audio. See fixtures/mp3/README.md.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/fixtures/mp3"
+command -v lame >/dev/null || { echo "lame not found (brew install lame)" >&2; exit 1; }
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+cargo run -q --release -p dj-fixtures -- "$work" --mp3-sources --only mp3_source_124 --pcm16 >/dev/null
+src="$work/mp3_source_124.wav"
+common=(--quiet --noreplaygain -q 2 --id3v2-only --ta "dj-fixtures")
+
+# 1. CBR with LAME tag (encoder delay/padding recorded: gapless). Correct tags, plain notation.
+lame "${common[@]}" -b 128 --cbr --tt "mp3_source_124 cbr128" \
+  --tv TBPM=124 --tv TKEY=Am "$src" "$out/mp3_source_124.cbr128.mp3"
+
+# 2. VBR with LAME tag (gapless). Correct tags, Camelot and decimal notation.
+lame "${common[@]}" -V 4 --tt "mp3_source_124 vbr4" \
+  --tv TBPM=124.00 --tv TKEY=8A "$src" "$out/mp3_source_124.vbr4.mp3"
+
+# 3. CBR without LAME tag (-t): no gapless info, so the encoder delay stays in the decoded audio.
+#    Deliberately wrong tags (double tempo, wrong key) for the tag-vs-analysis report.
+lame "${common[@]}" -t -b 128 --cbr --tt "mp3_source_124 cbr128 no lame tag" \
+  --tv TBPM=248 --tv TKEY=C "$src" "$out/mp3_source_124.cbr128.nolametag.mp3"
+
+cp "$work/mp3_source_124.truth.json" "$out/"
+lame --version | head -1 > "$out/ENCODER.txt"
+ls -l "$out"
