@@ -23,11 +23,20 @@ pub(crate) fn bars(grid: &BeatGrid, end_s: f64) -> Vec<BarSpan> {
         .filter(|b| b.bar >= 1)
         .map(|b| (b.bar, b.time_s))
         .collect();
-    let mut out = Vec::with_capacity(downbeats.len());
+    let mut out: Vec<BarSpan> = Vec::with_capacity(downbeats.len());
     for (i, &(bar, start)) in downbeats.iter().enumerate() {
         let end = downbeats.get(i + 1).map_or(end_s, |d| d.1);
         if end > start {
             out.push(BarSpan { bar, start, end });
+        }
+    }
+    // A last bar cut short by the end of the audio (a fade or a final hit) is not a bar.
+    if out.len() >= 2 {
+        let typical = out[out.len() - 2].end - out[out.len() - 2].start;
+        if let Some(last) = out.last()
+            && last.end - last.start < 0.5 * typical
+        {
+            out.pop();
         }
     }
     out

@@ -7,7 +7,11 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod analyze;
 mod config_cmd;
+mod ffi;
+mod paths;
+mod report;
 
 /// Automatic DJ engine.
 #[derive(Debug, Parser)]
@@ -19,11 +23,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Analyze every audio file under a directory into the library (M1).
-    Analyze,
-    /// Background analysis worker process; spawned by `dj analyze` and `dj play` (M1).
+    /// Analyze every audio file under a directory into the library.
+    Analyze(analyze::AnalyzeArgs),
+    /// Background analysis worker process; spawned by `dj analyze`.
     #[command(hide = true)]
-    AnalyzeWorker,
+    AnalyzeWorker(analyze::WorkerArgs),
     /// Render a timeline or an automatic mix to a WAV file (M2, M3).
     Render,
     /// Play a live set with stdin commands (M4).
@@ -41,7 +45,8 @@ fn main() -> ExitCode {
     init_tracing();
     let cli = Cli::parse();
     let result = match cli.command {
-        Command::Analyze | Command::AnalyzeWorker => not_yet("M1"),
+        Command::Analyze(args) => analyze::run(args),
+        Command::AnalyzeWorker(args) => analyze::run_worker(args),
         Command::Render => not_yet("M2"),
         Command::Play | Command::Soak => not_yet("M4"),
         Command::Serve => not_yet("M5"),
@@ -62,8 +67,9 @@ fn not_yet(milestone: &str) -> anyhow::Result<ExitCode> {
 }
 
 fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("DJ_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let filter = tracing_subscriber::EnvFilter::try_from_env("DJ_LOG").unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new("info,symphonia=warn,symphonia_bundle_mp3=warn")
+    });
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

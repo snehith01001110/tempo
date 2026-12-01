@@ -14,9 +14,19 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+dj-analysis.workspace = true
 dj-core.workspace = true
+dj-library.workspace = true
+hound.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+dj-fixtures.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
