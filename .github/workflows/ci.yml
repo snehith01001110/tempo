@@ -33,6 +33,25 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features --locked
 
+  test-models:
+    name: tests (small Beat This! model)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@v6
+        with:
+          path: |
+            models/*.onnx
+          key: models-small-${{ hashFiles('models/MANIFEST.toml') }}
+      - name: Fetch and verify models (small set)
+        run: scripts/fetch-models --set small
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-features --locked
+        env:
+          DJ_MODELS_DIR: ${{ github.workspace }}/models
+
   deny:
     name: cargo-deny (licenses, bans, advisories, sources)
     runs-on: ubuntu-latest # cargo-deny-action is a container action; it reads metadata only

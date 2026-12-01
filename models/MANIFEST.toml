@@ -1,0 +1,58 @@
+# Model files: provenance, licenses and pinned hashes.
+#
+# scripts/fetch-models downloads these files into models/ and refuses any whose SHA-256 or
+# size differs. dj-analysis embeds this manifest and verifies each file again before loading
+# it; a missing or mismatched file falls back to the DSP analyzers.
+#
+# Policy (docs/adr/0002-licensing.md, 0005-model-provenance.md): a model may be listed only if
+# both its code and its published weights carry a license on the allowlist, and its
+# training-data terms have been read and recorded below.
+#
+# Format note: keep one `key = value` per line; scripts/fetch-models parses this file with awk.
+
+manifest_version = 1
+
+[[model]]
+name = "beat_this_mel"
+file = "mel_spectrogram.onnx"
+sets = ["small", "full"]
+sha256 = "fdd59e65c515331308e4c8841edf99972deca646bdf6197744c2a5b7755e3de9"
+size_bytes = 270742
+url = "https://raw.githubusercontent.com/danigb/beat-this-rs/1ae768e78f1ad83b0ed3886241dc29ffde853c40/models/mel_spectrogram.onnx"
+license = "MIT"
+license_url = "https://github.com/danigb/beat-this-rs/blob/1ae768e78f1ad83b0ed3886241dc29ffde853c40/LICENSE"
+upstream = "https://github.com/CPJKU/beat_this"
+checkpoint = "none (log-mel spectrogram front end, no trained weights)"
+converted_by = "danigb/beat-this-rs at 1ae768e, scripts/ckpt2onnx.py"
+retrieved = "2026-11-30"
+training_data_note = "No trained parameters."
+
+[[model]]
+name = "beat_this_small"
+file = "beat_this_small.onnx"
+sets = ["small"]
+sha256 = "a5f8d39d989f31859454ba27afe61c5317ca95e4d9373e6853e5361b8937172f"
+size_bytes = 10555592
+url = "https://raw.githubusercontent.com/danigb/beat-this-rs/1ae768e78f1ad83b0ed3886241dc29ffde853c40/models/beat_this_small.onnx"
+license = "MIT"
+license_url = "https://github.com/CPJKU/beat_this/blob/main/LICENSE"
+upstream = "https://github.com/CPJKU/beat_this"
+checkpoint = "small1 (CPJKU cloud checkpoint, trained on all data except GTZAN)"
+converted_by = "danigb/beat-this-rs at 1ae768e, scripts/ckpt2onnx.py (commit e82b5de added the file)"
+retrieved = "2026-11-30"
+training_data_note = "Upstream README: 'The code and the published model weights are released under the MIT license. Note that some of the training files are fully copyrighted or under limited Creative Commons licenses, and it is up to the user to assess whether this may impact their use case.'"
+
+[[model]]
+name = "beat_this_full"
+file = "beat_this.onnx"
+sets = ["full"]
+sha256 = "5f810debe53459b559127fb55bbad40035bb47cc567b20e501670f968c770f02"
+size_bytes = 83162650
+url = "https://github.com/danigb/beat-this-rs/releases/download/model-large/beat_this.onnx"
+license = "MIT"
+license_url = "https://github.com/CPJKU/beat_this/blob/main/LICENSE"
+upstream = "https://github.com/CPJKU/beat_this"
+checkpoint = "final0 (CPJKU cloud checkpoint, trained on all data except GTZAN)"
+converted_by = "danigb/beat-this-rs, release asset model-large (asset id 432275383, uploaded 2026-05-28; release assets are mutable, so the hash is the pin)"
+retrieved = "2026-11-30"
+training_data_note = "Same upstream statement as beat_this_small."

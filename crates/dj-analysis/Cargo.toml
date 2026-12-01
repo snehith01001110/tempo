@@ -9,7 +9,9 @@ publish.workspace = true
 
 [dependencies]
 dj-core.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

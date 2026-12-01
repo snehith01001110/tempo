@@ -255,7 +255,9 @@ name = "dj-analysis"
 version = "0.1.0"
 dependencies = [
  "dj-core",
+ "serde",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
