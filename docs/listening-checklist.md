@@ -1,0 +1,60 @@
+# Listening checklist
+
+Automated tests measure; they cannot hear. Everything below needs a person listening on a
+proper system, with real music, before the feature is trusted at an event. Record date,
+tracks used and findings next to each item.
+
+## Fixtures (M0)
+
+- [ ] Play a few generated fixtures (`cargo run -p dj-fixtures --release -- fixtures/out`):
+      `house_124_am`, `hiphop_85`, `dembow_96`, `swing_96`, `waltz_3_4_120`. Do they sound like
+      the musical idiom their name claims (kick on the beat, snare where expected, swing
+      audible, chords in the stated key)? Synthetic fixtures that do not sound musical would
+      make analysis tests meaningless.
+- [ ] `kick_sharp_126` vs `kick_soft_126`: the kicks should sound clearly different while the
+      groove is identical.
+
+## Analysis on real tracks (M1)
+
+Use `dj analyze --report` on 20 or more real tracks across genres; it writes a click-overlay WAV
+per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
+
+- [ ] Clicks sit on the kick throughout, including kick-only intros and outros and after
+      breakdowns. No drift by the end of the track.
+- [ ] Accented clicks fall on the musical "one", in kick-only intros too.
+- [ ] Phrase tones mark where a DJ would hear a new section start.
+- [ ] Beatless intros and breakdowns: clicks continue at the right tempo and land back on the
+      kick when drums return.
+- [ ] Live-drummer or swung material: clicks follow the band without flamming.
+- [ ] Full vs small Beat This! model on the same tracks: note any track where they disagree and
+      which one is right.
+- [ ] Key: for tracks where the tag and the analysis disagree, which one is right by ear?
+- [ ] Percussive or atonal tracks are reported without a key.
+- [ ] MP3 gapless: an album with continuous tracks (live or DJ-mix album) shows no gap or
+      overlap when the decoded files are concatenated.
+
+## Engine (M2)
+
+- [ ] Isolator EQ: full kills sound like kills (no residual thump on low kill); flat at unity.
+- [ ] Bass swap over one beat: no gap, no doubled bass, no click.
+- [ ] Time-stretch at ±2%, ±5%, ±10%: artifacts on vocals, pianos and hi-hats.
+- [ ] Pitch shift ±1 semitone: vocal and bass quality.
+- [ ] Limiter: no audible pumping or distortion at −1 dBTP on loud masters.
+- [ ] Filter sweeps: smooth, no zipper noise, resonance not harsh.
+- [ ] Echo-out tails: in time, decay naturally, no clicks when the dry signal stops.
+- [ ] Switching between stretched and bypass paths: inaudible.
+
+## Planner (M3)
+
+- [ ] Each template on suitable real pairs: does it sound like a DJ chose it?
+- [ ] Cross-genre transitions (echo-out, filter fade, cut on the one): musical, not jarring.
+- [ ] Track order: energy arc and key flow feel intentional over a 1-hour render.
+- [ ] Loudness: no transition stands out as a jump or dip.
+
+## Live (M4)
+
+- [ ] `skip` at random moments: never a hard cut, never silence, lands musically.
+- [ ] `play_next` and `play_soon` during a running transition.
+- [ ] Unplug and replug the audio interface mid-set: recovery without a loud transient.
+- [ ] Kill and restart the process mid-set: resumes by fading in at the saved position.
+- [ ] Multi-hour run on the real sound system: no glitches heard.

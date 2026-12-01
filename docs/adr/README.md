@@ -1,0 +1,19 @@
+# Architecture decision records
+
+One file per decision: context, decision, consequences. Add one whenever a choice is not covered
+by the build brief, and prefer, in order: uninterrupted audio, determinism, simplicity.
+Superseded records stay, with their status updated.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-stack.md) | Technology stack and verified versions | Accepted |
+| [0002](0002-licensing.md) | Licensing policy and enforcement | Accepted |
+| [0003](0003-inference-runtime.md) | Inference on rten via the beat-this crate; no ort | Accepted |
+| [0004](0004-key-detection.md) | DSP-only key detection; S-KEY excluded | Accepted |
+| [0005](0005-model-provenance.md) | Pinned third-party ONNX files and model selection | Accepted |
+| [0006](0006-config-split.md) | Split configuration; only analysis parameters key the cache | Accepted |
+| [0007](0007-beat-grid.md) | Beat-grid policy: downbeat vote, continuous grid, tempo octave, attack invariance | Accepted |
+| [0008](0008-structure-prior.md) | Phrase lengths are a prior, not a rule | Accepted |
+| [0009](0009-decoder.md) | Decoder trait; identical decoding for analysis and playback | Accepted |
+| [0010](0010-timeline-format.md) | Timeline JSON format | Accepted |
+| [0011](0011-library-identity.md) | Track identity, cache key, tag hints, permanent failures | Accepted |
