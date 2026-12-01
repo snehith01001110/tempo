@@ -1,0 +1,659 @@
+//! The live session: what has played, what is planned, operator commands, and the timeline the
+//! engine should be playing.
+//!
+//! Deterministic: driven by the engine's rendered position (`now`, in output samples), never by
+//! a wall clock. Steps whose transition starts before `now + lead` are committed; everything
+//! after is replanned on every event and the whole set is recompiled, so the committed past
+//! always compiles to the same audio.
+
+use std::collections::{BTreeSet, HashMap};
+
+use dj_core::config::Config;
+use dj_core::ids::TrackId;
+use dj_core::timeline::Timeline;
+use dj_core::transition::TemplateKind;
+use dj_planner::{Compiled, CutShort, PlanError, Planner, SetPlan, SetState, Step, compile};
+
+/// How far ahead of the rendered position changes may take effect, in seconds. Covers the
+/// render look-ahead and the control loop's own latency.
+const LEAD_S: f64 = 0.5;
+/// Planned transitions kept beyond the committed ones.
+const PLAN_AHEAD: usize = 2;
+/// Clips stay in the engine's timeline this long after their audio ends (effect tails).
+const KEEP_BEHIND_S: f64 = 12.0;
+
+/// What an operator (or, later, a guest) asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandKind {
+    /// This track is the very next one mixed in.
+    PlayNext(TrackId),
+    /// Reach this track within `within` tracks (default from config).
+    PlaySoon {
+        /// The requested track.
+        track: TrackId,
+        /// Deadline in tracks.
+        within: Option<u32>,
+    },
+    /// Leave the current track early (or finish a running transition early).
+    Skip,
+    /// Report the state without changing it.
+    Status,
+}
+
+/// A command with its provenance (ADR 0015).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    /// Who sent it.
+    pub caller: String,
+    /// Caller-chosen id, echoed in the acknowledgement.
+    pub request_id: String,
+    /// Commands with the same key are applied once; repeats get the first acknowledgement.
+    pub idempotency_key: Option<String>,
+    /// What is asked.
+    pub kind: CommandKind,
+}
+
+/// The answer to a command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ack {
+    /// Echo of the request id.
+    pub request_id: String,
+    /// Whether the command was applied.
+    pub accepted: bool,
+    /// Output time (seconds) at which the command audibly takes effect, if it does.
+    pub effective_at_s: Option<f64>,
+    /// Human-readable detail.
+    pub message: String,
+}
+
+/// One entry of the command log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogEntry {
+    /// Output position when the command arrived, in seconds.
+    pub at_s: f64,
+    /// The command.
+    pub command: Command,
+    /// The acknowledgement given.
+    pub ack: Ack,
+}
+
+/// A snapshot for operators.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionStatus {
+    /// Output position, in seconds.
+    pub now_s: f64,
+    /// The track playing (the incoming one once a transition has started).
+    pub current: TrackId,
+    /// The transition in progress: template, from, to, when the outgoing track is out.
+    pub transition: Option<(TemplateKind, TrackId, TrackId, f64)>,
+    /// Upcoming transitions: template, track, start time.
+    pub upcoming: Vec<(TemplateKind, TrackId, f64)>,
+    /// Timeline revision.
+    pub revision: u64,
+    /// Plans that failed to compile and were not applied (planner bugs).
+    pub errors: u64,
+}
+
+/// The session.
+pub struct Session {
+    planner: Planner,
+    config: Config,
+    sr: f64,
+    lead: u64,
+    plan: SetPlan,
+    compiled: Compiled,
+    revision: u64,
+    /// Tracks that must come next, in order (play_next, play_soon routes).
+    queue: Vec<TrackId>,
+    /// `play_soon` deadlines: the track must be at this index of the play order or earlier.
+    deadlines: Vec<(TrackId, usize)>,
+    /// A skip transition waiting to start (with its window); kept through replans.
+    pinned: Option<(Step, (f64, f64))>,
+    log: Vec<LogEntry>,
+    idempotent: HashMap<String, Ack>,
+    errors: u64,
+    dirty: bool,
+}
+
+impl Session {
+    /// Starts a session opening with `first` (or the planner's choice).
+    pub fn new(
+        planner: Planner,
+        config: &Config,
+        first: Option<TrackId>,
+    ) -> Result<Self, PlanError> {
+        let sr = f64::from(config.engine.sample_rate_hz);
+        let opening = planner.begin(first)?;
+        let compiled = compile(&planner, &opening, config)?;
+        let mut session = Self {
+            planner,
+            config: config.clone(),
+            sr,
+            lead: (LEAD_S * sr) as u64,
+            plan: opening,
+            compiled,
+            revision: 0,
+            queue: Vec::new(),
+            deadlines: Vec::new(),
+            pinned: None,
+            log: Vec::new(),
+            idempotent: HashMap::new(),
+            errors: 0,
+            dirty: true,
+        };
+        session.replan(0);
+        Ok(session)
+    }
+
+    /// The planned set (committed and planned steps).
+    pub fn plan(&self) -> &SetPlan {
+        &self.plan
+    }
+
+    /// The compiled set.
+    pub fn compiled(&self) -> &Compiled {
+        &self.compiled
+    }
+
+    /// The command log.
+    pub fn log(&self) -> &[LogEntry] {
+        &self.log
+    }
+
+    fn s(&self, samples: u64) -> f64 {
+        samples as f64 / self.sr
+    }
+
+    /// Number of steps whose transition has started (or starts within the lead).
+    fn committed(&self, now: u64) -> usize {
+        let horizon = self.s(now + self.lead);
+        self.compiled
+            .transitions
+            .iter()
+            .take_while(|t| t.start_s <= horizon)
+            .count()
+    }
+
+    /// Replans everything after the committed steps and recompiles. Keeps the old plan if the
+    /// new one does not compile (audio first).
+    fn replan(&mut self, now: u64) {
+        let fixed = self.committed(now);
+        let mut steps: Vec<Step> = self.plan.steps[..fixed].to_vec();
+        // Requests are kept until their track is committed.
+        let done: BTreeSet<TrackId> = std::iter::once(self.plan.first)
+            .chain(steps.iter().map(|s| s.track))
+            .collect();
+        self.queue.retain(|t| !done.contains(t));
+        self.deadlines.retain(|(t, _)| !done.contains(t));
+        let mut queue = self.queue.clone();
+        // A pinned skip that has started is history; one that no longer starts from the
+        // current track is stale.
+        let current = steps.last().map_or(self.plan.first, |s| s.track);
+        if let Some((p, _)) = &self.pinned
+            && (steps.iter().any(|s| s.transition == p.transition)
+                || p.transition.outgoing != current)
+        {
+            self.pinned = None;
+        }
+        let mut pinned = self.pinned.as_ref().map(|(p, _)| p.clone());
+        let mut candidate = self.plan.clone();
+        while steps.len() < fixed + PLAN_AHEAD {
+            candidate.steps = steps.clone();
+            let state = self.state_from(&candidate);
+            let step = if let Some(p) = pinned.take() {
+                Some(p)
+            } else if let Some(next) = queue.first().copied() {
+                queue.remove(0);
+                if state.history.contains(&next) {
+                    continue;
+                }
+                self.planner.transition(&state, next, false).ok()
+            } else {
+                self.planner.next(&state)
+            };
+            match step {
+                Some(s) => steps.push(s),
+                None => break,
+            }
+        }
+        candidate.steps = steps;
+        match compile(&self.planner, &candidate, &self.config) {
+            Ok(compiled) => {
+                if compiled.timeline.clips != self.compiled.timeline.clips {
+                    self.dirty = true;
+                }
+                self.plan = candidate;
+                self.compiled = compiled;
+            }
+            Err(_) => self.errors += 1,
+        }
+    }
+
+    fn state_from(&self, plan: &SetPlan) -> SetState {
+        let mut history = vec![plan.first];
+        history.extend(plan.steps.iter().map(|s| s.track));
+        let (pitch, free) = match plan.steps.last() {
+            Some(step) => (step.transition.pitch_shift_semitones, step.free_from_s),
+            None => (0, plan.first_start_s),
+        };
+        let len = self.planner.len().max(1);
+        let history = if history.len() >= len {
+            let keep = (len / 2).max(1);
+            history.split_off(history.len() - keep)
+        } else {
+            history
+        };
+        SetState {
+            history,
+            current_pitch: pitch,
+            current_free_from_s: free,
+            set_length: len,
+        }
+    }
+
+    /// Handles a command arriving when the engine has rendered up to `now`.
+    pub fn command(&mut self, command: Command, now: u64) -> Ack {
+        if let Some(key) = &command.idempotency_key
+            && let Some(ack) = self.idempotent.get(key)
+        {
+            let mut ack = ack.clone();
+            ack.request_id = command.request_id.clone();
+            return ack;
+        }
+        let ack = match &command.kind {
+            CommandKind::PlayNext(t) => self.play_next(*t, now, &command.request_id),
+            CommandKind::PlaySoon { track, within } => {
+                let within =
+                    within.unwrap_or(self.config.planner.requests.play_soon_default_within);
+                self.play_soon(*track, within, now, &command.request_id)
+            }
+            CommandKind::Skip => self.skip(now, &command.request_id),
+            CommandKind::Status => Ack {
+                request_id: command.request_id.clone(),
+                accepted: true,
+                effective_at_s: None,
+                message: format!("revision {}", self.revision),
+            },
+        };
+        if let Some(key) = &command.idempotency_key {
+            self.idempotent.insert(key.clone(), ack.clone());
+        }
+        self.log.push(LogEntry {
+            at_s: self.s(now),
+            command,
+            ack: ack.clone(),
+        });
+        ack
+    }
+
+    fn reject(request_id: &str, message: impl Into<String>) -> Ack {
+        Ack {
+            request_id: request_id.to_owned(),
+            accepted: false,
+            effective_at_s: None,
+            message: message.into(),
+        }
+    }
+
+    fn accept(&self, request_id: &str, track: Option<TrackId>, message: &str) -> Ack {
+        let at = track.and_then(|t| {
+            self.compiled
+                .transitions
+                .iter()
+                .find(|x| x.to == t)
+                .map(|x| x.start_s)
+        });
+        Ack {
+            request_id: request_id.to_owned(),
+            accepted: true,
+            effective_at_s: at,
+            message: message.to_owned(),
+        }
+    }
+
+    fn committed_tracks(&self, now: u64) -> BTreeSet<TrackId> {
+        let fixed = self.committed(now);
+        std::iter::once(self.plan.first)
+            .chain(self.plan.steps[..fixed].iter().map(|s| s.track))
+            .collect()
+    }
+
+    fn known(&self, t: TrackId) -> bool {
+        self.planner.contains(t)
+    }
+
+    fn play_next(&mut self, t: TrackId, now: u64, id: &str) -> Ack {
+        if !self.known(t) {
+            return Self::reject(id, "unknown track");
+        }
+        if self.committed_tracks(now).contains(&t) {
+            return Self::reject(id, "already playing or played");
+        }
+        self.queue.retain(|q| *q != t);
+        // Next, unless that would push an earlier play_soon past its deadline.
+        let base = self.committed(now) + 1 + usize::from(self.pinned.is_some());
+        let at = (0..=self.queue.len())
+            .find(|&k| {
+                self.queue.iter().enumerate().skip(k).all(|(j, q)| {
+                    self.deadlines
+                        .iter()
+                        .all(|(d_t, d)| d_t != q || base + j < *d)
+                })
+            })
+            .unwrap_or(self.queue.len());
+        self.queue.insert(at, t);
+        // A pending skip now goes to this track.
+        if at == 0
+            && let Some((_, window)) = self.pinned.clone()
+        {
+            self.pinned = None;
+            self.queue.remove(0);
+            let ack = self.skip_into(now, t, window, id);
+            if !ack.accepted {
+                self.queue.insert(0, t);
+            }
+        }
+        self.replan_with_dwell(now);
+        let message = if at == 0 {
+            "queued next".to_owned()
+        } else {
+            format!("queued after {at} track(s) owed to earlier requests")
+        };
+        self.accept(id, Some(t), &message)
+    }
+
+    fn play_soon(&mut self, t: TrackId, within: u32, now: u64, id: &str) -> Ack {
+        if !self.known(t) {
+            return Self::reject(id, "unknown track");
+        }
+        if self.committed_tracks(now).contains(&t) {
+            return Self::reject(id, "already playing or played");
+        }
+        let fixed = self.committed(now);
+        let base = fixed + 1 + usize::from(self.pinned.is_some());
+        let deadline = fixed + within.max(1) as usize;
+        if let Some(j) = self.queue.iter().position(|q| *q == t)
+            && base + j <= deadline
+        {
+            self.deadlines.push((t, deadline));
+            return self.accept(id, Some(t), "already on its way");
+        }
+        self.queue.retain(|q| *q != t);
+        let slots = (deadline + 1).saturating_sub(base);
+        if slots == 0 {
+            return Self::reject(id, "a pending skip leaves no room before the deadline");
+        }
+        if self.queue.len() < slots {
+            // Room at the end of the queue: bridge tracks when they improve the route.
+            let mut base_plan = self.plan.clone();
+            base_plan.steps.truncate(fixed);
+            let mut state = self.state_from(&base_plan);
+            state.history.extend(self.queue.iter().copied());
+            let budget = (slots - self.queue.len()) as u32;
+            let route = self
+                .planner
+                .route(&state, t, budget)
+                .unwrap_or_else(|_| vec![t]);
+            self.queue.extend(route);
+        } else {
+            // The latest place that still meets this deadline without breaking earlier ones.
+            let keeps = |k: usize| {
+                self.queue.iter().enumerate().skip(k).all(|(j, q)| {
+                    self.deadlines
+                        .iter()
+                        .all(|(d_t, d)| d_t != q || base + j < *d)
+                })
+            };
+            let Some(k) = (0..slots).rev().find(|&k| keeps(k)) else {
+                return Self::reject(id, "conflicts with an earlier request's deadline");
+            };
+            self.queue.insert(k, t);
+        }
+        self.deadlines.push((t, deadline));
+        self.replan(now);
+        self.accept(id, Some(t), &format!("within {within} tracks"))
+    }
+
+    /// Replans; when a transition is still running, the incoming track first plays the minimum
+    /// dwell before the next forced track.
+    fn replan_with_dwell(&mut self, now: u64) {
+        let fixed = self.committed(now);
+        if let Some(i) = fixed.checked_sub(1)
+            && self.running(now).is_some()
+        {
+            let dwell = f64::from(self.config.planner.requests.play_next_min_dwell_beats);
+            let period = self
+                .planner
+                .beat_period(self.plan.steps[i].track)
+                .unwrap_or(0.5);
+            let step = &mut self.plan.steps[i];
+            step.free_from_s = step.free_from_s.max(step.transition.incoming_s) + dwell * period;
+        }
+        self.replan(now);
+    }
+
+    /// Index of the transition whose outgoing track is still audible after `now + lead`.
+    fn running(&self, now: u64) -> Option<usize> {
+        let horizon = self.s(now + self.lead);
+        let fixed = self.committed(now);
+        (0..fixed)
+            .rev()
+            .find(|&i| self.compiled.transitions[i].outgoing_end_s > horizon)
+    }
+
+    fn skip(&mut self, now: u64, id: &str) -> Ack {
+        let req = self.config.planner.requests.clone();
+        if let Some(i) = self.running(now) {
+            // A transition is running: finish it early.
+            let t = &self.compiled.transitions[i];
+            let from = now + self.lead;
+            let period = self.planner.beat_period(t.from).unwrap_or(0.5);
+            let remaining = t.outgoing_end_s - self.s(from);
+            let min = f64::from(req.skip_compress_min_beats) * period;
+            let max = f64::from(req.skip_compress_max_beats) * period;
+            if remaining <= max {
+                return Ack {
+                    request_id: id.to_owned(),
+                    accepted: true,
+                    effective_at_s: Some(t.outgoing_end_s),
+                    message: "transition already finishing".into(),
+                };
+            }
+            let over = remaining.clamp(min, max);
+            self.plan.steps[i].cut_short = Some(CutShort {
+                from_sample: from,
+                over_s: over,
+            });
+            self.replan(now);
+            return Ack {
+                request_id: id.to_owned(),
+                accepted: true,
+                effective_at_s: Some(self.s(from)),
+                message: format!("transition shortened to {over:.1} s"),
+            };
+        }
+        if let Some((p, _)) = &self.pinned {
+            return self.accept(id, Some(p.track), "skip already pending");
+        }
+        let fixed = self.committed(now);
+        let mut base = self.plan.clone();
+        base.steps.truncate(fixed);
+        let state = self.state_from(&base);
+        let Some(current) = state.history.last().copied() else {
+            return Self::reject(id, "nothing playing");
+        };
+        // The track to skip to: the forced or planned next one (already loaded), else the
+        // planner's choice.
+        let next = self
+            .queue
+            .first()
+            .copied()
+            .or_else(|| self.plan.steps.get(fixed).map(|s| s.track))
+            .or_else(|| self.planner.next(&state).map(|s| s.track));
+        let Some(next) = next else {
+            return Self::reject(id, "no track to skip to");
+        };
+        let clip = &self.compiled.timeline.clips[fixed.min(self.compiled.timeline.clips.len() - 1)];
+        let at = now + self.lead;
+        let Some(src) = clip.warp.source_at(at) else {
+            return Self::reject(id, "current track is not playing");
+        };
+        let src_s = src / self.sr;
+        let period = self.planner.beat_period(current).unwrap_or(0.5);
+        let window = (src_s, src_s + f64::from(req.skip_max_wait_beats) * period);
+        let ack = self.skip_into(now, next, window, id);
+        if ack.accepted {
+            self.replan(now);
+            return self.accept(id, Some(next), "skipping");
+        }
+        ack
+    }
+
+    /// Pins an express transition from the current track into `next` within `window`.
+    fn skip_into(&mut self, now: u64, next: TrackId, window: (f64, f64), id: &str) -> Ack {
+        let fixed = self.committed(now);
+        let mut base = self.plan.clone();
+        base.steps.truncate(fixed);
+        let state = self.state_from(&base);
+        match self.planner.skip_step(&state, next, window) {
+            Ok(step) => {
+                self.queue.retain(|q| *q != next);
+                self.pinned = Some((step, window));
+                self.accept(id, Some(next), "skipping")
+            }
+            Err(e) => Self::reject(id, e.to_string()),
+        }
+    }
+
+    /// Advances the session to `now`: replans if the plan horizon moved, and forces a skip if
+    /// the output has been silent for too long (dead-air guard). Returns the timeline to send to
+    /// the engine when it changed.
+    pub fn update(&mut self, now: u64, quiet_samples: u64) -> Option<Timeline> {
+        let dead_air = (self.config.engine.output.dead_air_max_s * self.sr) as u64;
+        if now > dead_air
+            && quiet_samples >= dead_air
+            && self.pinned.is_none()
+            && self.running(now).is_none()
+        {
+            self.errors += 1;
+            let _ = self.skip(now, "dead-air-guard");
+        }
+        let planned_after = self.plan.steps.len().saturating_sub(self.committed(now));
+        if planned_after < PLAN_AHEAD || self.dirty {
+            self.replan(now);
+        }
+        if !self.dirty {
+            return None;
+        }
+        self.dirty = false;
+        self.revision += 1;
+        Some(self.window(now))
+    }
+
+    /// The timeline for the engine: clips still sounding or planned, starting at `now + lead`.
+    pub fn window(&self, now: u64) -> Timeline {
+        let keep = (KEEP_BEHIND_S * self.sr) as u64;
+        let clips = self
+            .compiled
+            .timeline
+            .clips
+            .iter()
+            .filter(|c| c.warp.span().is_some_and(|(_, end)| end + keep >= now))
+            .cloned()
+            .collect();
+        Timeline {
+            revision: self.revision,
+            start_sample: now + self.lead,
+            clips,
+            ..self.compiled.timeline.clone()
+        }
+    }
+
+    /// Tracks the engine needs loaded now: those of the current window.
+    pub fn wanted(&self, now: u64) -> Vec<TrackId> {
+        let set: BTreeSet<TrackId> = self
+            .window(now)
+            .clips
+            .iter()
+            .map(|c| c.media.track_id)
+            .collect();
+        set.into_iter().collect()
+    }
+
+    /// A snapshot for operators.
+    pub fn status(&self, now: u64) -> SessionStatus {
+        let fixed = self.committed(now);
+        let current = self
+            .plan
+            .steps
+            .get(..fixed)
+            .and_then(|s| s.last())
+            .map_or(self.plan.first, |s| s.track);
+        let transition = self.running(now).map(|i| {
+            let t = &self.compiled.transitions[i];
+            (t.template, t.from, t.to, t.outgoing_end_s)
+        });
+        let upcoming = self.compiled.transitions[fixed..]
+            .iter()
+            .map(|t| (t.template, t.to, t.start_s))
+            .collect();
+        SessionStatus {
+            now_s: self.s(now),
+            current,
+            transition,
+            upcoming,
+            revision: self.revision,
+            errors: self.errors,
+        }
+    }
+
+    /// Checks the session's own invariants (for tests and `dj soak`).
+    pub fn check(&self) -> Result<(), String> {
+        let order = self.plan.order();
+        for w in order.windows(2) {
+            if w[0] == w[1] {
+                return Err("a track follows itself".into());
+            }
+        }
+        let n = self.planner.len();
+        if n > 1 {
+            let span = (n / 2).max(1);
+            for (i, t) in order.iter().enumerate() {
+                let start = i.saturating_sub(span);
+                if order[start..i].contains(t) {
+                    return Err(format!("track repeated within {span} tracks"));
+                }
+            }
+        }
+        for (i, step) in self.plan.steps.iter().enumerate() {
+            let prev = if i == 0 {
+                self.plan.first
+            } else {
+                self.plan.steps[i - 1].track
+            };
+            if step.transition.outgoing != prev || step.transition.incoming != step.track {
+                return Err(format!("step {i} does not chain"));
+            }
+        }
+        for (t, d) in &self.deadlines {
+            match order.iter().position(|x| x == t) {
+                Some(pos) if pos > *d => {
+                    return Err(format!("play_soon deadline missed: at {pos}, due by {d}"));
+                }
+                Some(_) => {}
+                None if !self.queue.contains(t) => {
+                    return Err("a play_soon request was lost".into());
+                }
+                None => {}
+            }
+        }
+        let limits = dj_core::timeline::TimelineLimits {
+            decks: self.config.engine.decks,
+            ..Default::default()
+        };
+        self.compiled
+            .timeline
+            .validate(&limits)
+            .map_err(|e| e.to_string())
+    }
+}

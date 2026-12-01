@@ -787,6 +787,11 @@ dependencies = [
 [[package]]
 name = "dj-server"
 version = "0.1.0"
+dependencies = [
+ "dj-core",
+ "dj-engine",
+ "dj-planner",
+]
 
 [[package]]
 name = "dyn-clone"

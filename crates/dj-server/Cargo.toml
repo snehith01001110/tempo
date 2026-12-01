@@ -8,6 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+dj-core.workspace = true
+dj-planner.workspace = true
+
+[dev-dependencies]
+dj-engine.workspace = true
 
 [lints]
 workspace = true

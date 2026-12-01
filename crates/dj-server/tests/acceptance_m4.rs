@@ -1,0 +1,193 @@
+//! M4 acceptance: live session behaviour against a mock device clock.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
+
+mod support;
+
+use dj_core::transition::TemplateKind;
+use dj_server::CommandKind;
+use support::*;
+
+/// Largest sample-to-sample step in `x`.
+fn max_step(x: &[f32]) -> f32 {
+    x.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn skip_starts_an_express_transition_within_the_bound_and_never_cuts() {
+    let mut rig = Rig::new();
+    rig.run(40.0);
+    assert!(rig.session.status(rig.now()).transition.is_none());
+    let now_s = rig.now() as f64 / f64::from(SR);
+    let ack = rig.command(CommandKind::Skip);
+    assert!(ack.accepted, "{ack:?}");
+    let req = &rig.cfg.planner.requests;
+    let period = 60.0 / 124.0;
+    let bound = now_s + 0.5 + f64::from(req.skip_max_wait_beats) * period + 1e-3;
+    let at = ack.effective_at_s.unwrap();
+    println!("skip at {now_s:.2} s takes effect at {at:.2} s (bound {bound:.2} s)");
+    assert!(at <= bound, "{at} > {bound}");
+    let t = rig
+        .session
+        .compiled()
+        .transitions
+        .iter()
+        .find(|t| (t.start_s - at).abs() < 1e-6)
+        .unwrap()
+        .clone();
+    println!(
+        "express template {:?}, outgoing fades over {:.2} s",
+        t.template,
+        t.outgoing_end_s - t.start_s
+    );
+    assert_ne!(t.template, TemplateKind::CutOnOne);
+    assert!(
+        t.outgoing_end_s - t.start_s >= 0.25,
+        "the outgoing track must not be cut"
+    );
+    let from = rig.played.len();
+    rig.run((t.end_s - now_s) + 5.0);
+    // No hard cut: the largest sample step stays far below a pad cut mid-cycle (about 0.12).
+    let step = max_step(&rig.played[from..]);
+    println!("largest sample step through the skip: {step:.4}");
+    assert!(step < 0.05, "{step}");
+    assert_eq!(rig.ctl.status().xruns, 0);
+    assert_eq!(rig.ctl.status().resyncs, 0);
+    assert!(
+        rig.max_quiet < u64::from(SR),
+        "silence of {} samples",
+        rig.max_quiet
+    );
+    rig.session.check().unwrap();
+}
+
+#[test]
+fn skip_during_a_transition_shortens_it() {
+    let mut rig = Rig::new();
+    // Run until a transition is under way with plenty of it left.
+    let mut guard = 0;
+    loop {
+        rig.run(0.5);
+        let now = rig.now();
+        if let Some((_, _, _, out_end)) = rig.session.status(now).transition
+            && out_end - now as f64 / f64::from(SR) > 10.0
+        {
+            break;
+        }
+        guard += 1;
+        assert!(guard < 2_000, "no transition found");
+    }
+    let now = rig.now();
+    let before = rig.session.status(now).transition.unwrap();
+    let ack = rig.command(CommandKind::Skip);
+    assert!(ack.accepted, "{ack:?}");
+    let after = rig
+        .session
+        .compiled()
+        .transitions
+        .iter()
+        .find(|t| t.to == before.2)
+        .unwrap()
+        .clone();
+    let now_s = now as f64 / f64::from(SR);
+    let max = f64::from(rig.cfg.planner.requests.skip_compress_max_beats) * (60.0 / 122.0);
+    println!(
+        "{:?}: outgoing was out at {:.2} s, now at {:.2} s (skip at {now_s:.2} s)",
+        before.0, before.3, after.outgoing_end_s
+    );
+    assert!(after.outgoing_end_s < before.3 - 1.0);
+    assert!(after.outgoing_end_s <= now_s + 0.5 + max + 1e-3);
+    let from = rig.played.len();
+    rig.run(after.end_s - now_s + 4.0);
+    let step = max_step(&rig.played[from..]);
+    println!("largest sample step through the shortened transition: {step:.4}");
+    assert!(step < 0.05, "{step}");
+    assert_eq!(rig.ctl.status().xruns, 0);
+    assert!(
+        rig.max_quiet < u64::from(SR),
+        "silence of {} samples",
+        rig.max_quiet
+    );
+    rig.session.check().unwrap();
+}
+
+/// A small deterministic generator.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+}
+
+#[test]
+fn commands_in_any_state_leave_the_session_valid() {
+    // Fifteen seeds were run while developing; two run here to bound CI time.
+    for seed in [7, 42] {
+        random_commands(seed);
+    }
+}
+
+fn random_commands(seed: u64) {
+    let mut rig = Rig::new();
+    rig.capture = false;
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let mut rng = Lcg(seed);
+    let mut deadlines: Vec<(dj_core::ids::TrackId, usize)> = Vec::new();
+    let mut commands = 0;
+    // About 20 minutes of set time, a command every 2 to 40 seconds.
+    while rig.now() < 20 * 60 * u64::from(SR) {
+        rig.run(2.0 + (rng.next() % 38) as f64);
+        let now = rig.now();
+        let played_before =
+            rig.session.plan().order().len() - rig.session.status(now).upcoming.len();
+        let track = id(names[(rng.next() % 10) as usize]);
+        let kind = match rng.next() % 5 {
+            0 => CommandKind::PlayNext(track),
+            1 => CommandKind::PlaySoon {
+                track,
+                within: Some(1 + (rng.next() % 3) as u32),
+            },
+            2 | 3 => CommandKind::Skip,
+            _ => CommandKind::Status,
+        };
+        let ack = rig.command(kind.clone());
+        commands += 1;
+        if let (CommandKind::PlaySoon { track, within }, true) = (&kind, ack.accepted) {
+            deadlines.push((*track, played_before - 1 + within.unwrap() as usize));
+        }
+        rig.session
+            .check()
+            .unwrap_or_else(|e| panic!("after {kind:?}: {e}"));
+    }
+    rig.run(30.0);
+    let order = rig.session.plan().order();
+    for (track, deadline) in &deadlines {
+        let pos = order.iter().position(|t| t == track);
+        if let Some(pos) = pos {
+            assert!(
+                pos <= *deadline,
+                "deadline missed: at {pos}, due by {deadline}"
+            );
+        }
+    }
+    let status = rig.ctl.status();
+    println!(
+        "{commands} commands, {} tracks, revision {}, xruns {}, resyncs {}, longest quiet {:.2} s, errors {}",
+        order.len(),
+        status.revision,
+        status.xruns,
+        status.resyncs,
+        rig.max_quiet as f64 / f64::from(SR),
+        rig.session.status(rig.now()).errors
+    );
+    assert_eq!(status.xruns, 0);
+    assert_eq!(status.resyncs, 0);
+    assert_eq!(rig.session.status(rig.now()).errors, 0);
+    assert!(rig.max_quiet < 2 * u64::from(SR));
+}
