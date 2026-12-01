@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Records the engine's status stream for the UI's tests and mock mode (UI-14) into
+# ui/src/test/fixtures. Re-run after changing the API's status or library types; the UI's
+# tests fail on recordings that no longer match schemas/api.schema.json.
+#
+# Uses four synthetic fixtures (as crates/dj-cli/tests/live_cli.rs does), no models, and a
+# temporary DJ_HOME, so it never touches ~/Library/Application Support/dj.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+fixtures="$root/fixtures/out"
+if ! compgen -G "$fixtures/*.wav" >/dev/null; then
+  cargo run --quiet --release -p dj-fixtures -- "$fixtures"
+fi
+cargo build --quiet --release -p dj-cli
+
+music="$(mktemp -d)"
+trap 'rm -rf "$music"' EXIT
+for name in house_124_am house_48k_124 drift_linear_122_126 hiphop_85; do
+  cp "$fixtures/$name.wav" "$music/"
+done
+
+node "$root/ui/scripts/record-status.mjs" \
+  --dj "$root/target/release/dj" \
+  --music "$music" \
+  --out "$root/ui/src/test/fixtures"

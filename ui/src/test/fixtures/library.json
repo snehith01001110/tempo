@@ -1,0 +1,53 @@
+{
+  "session_id": "1a233646973-6d08",
+  "tracks": [
+    {
+      "id": "01fadf2ccdec3380dc3295c8751d79aba65454df0336721ac1917030b1f51c21",
+      "name": "drift_linear_122_126",
+      "title": null,
+      "artist": null,
+      "duration_s": 93.66909297052155,
+      "bpm": 122.54308058133861,
+      "key": "D",
+      "camelot": "10B",
+      "energy": 0.73510724,
+      "capability": "full"
+    },
+    {
+      "id": "9538d2df3e745dd5afee43867307ef480980fa6233c3ac7ffbe9cdf176b84f9b",
+      "name": "hiphop_85",
+      "title": null,
+      "artist": null,
+      "duration_s": 68.51471655328798,
+      "bpm": 170.06764108657165,
+      "key": "Cm",
+      "camelot": "5A",
+      "energy": 0.8066284,
+      "capability": "unsynced_only"
+    },
+    {
+      "id": "0791f99d506404c24f92d1255bcc13abfd578f0ea2ca450b0954f9a6dbdf0eb8",
+      "name": "house_124_am",
+      "title": null,
+      "artist": null,
+      "duration_s": 171.0725850340136,
+      "bpm": 123.99995600506185,
+      "key": "Am",
+      "camelot": "8A",
+      "energy": 0.62600553,
+      "capability": "full"
+    },
+    {
+      "id": "34a73be3443cbb5d79d25da9af9af47b9e7f1b711c2deda2a7a464847af25ea1",
+      "name": "house_48k_124",
+      "title": null,
+      "artist": null,
+      "duration_s": 140.10485416666666,
+      "bpm": 123.999963396701,
+      "key": "C#",
+      "camelot": "3B",
+      "energy": 0.7298122,
+      "capability": "full"
+    }
+  ]
+}

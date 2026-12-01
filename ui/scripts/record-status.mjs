@@ -1,0 +1,131 @@
+// Records the engine's status stream while it runs a scripted sequence of commands, for the
+// UI's tests and mock mode (UI-14). Run through scripts/record-ui-fixtures, which builds the
+// engine and prepares a small music folder.
+//
+//   node scripts/record-status.mjs --dj <path to dj> --music <dir> --out <dir>
+//
+// Writes:
+//   set.jsonl     one line per kept status ({"t_ms", "status"}) or command ({"t_ms",
+//                 "command", "ack"}), in order
+//   library.json  GET /v1/library
+//
+// Statuses are thinned: one is kept when anything but the clock, position or metrics changed,
+// and otherwise every 500 ms, so the file stays small and still shows every state.
+
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+function arg(name) {
+  const i = process.argv.indexOf(name);
+  if (i < 0 || !process.argv[i + 1]) throw new Error(`missing ${name}`);
+  return process.argv[i + 1];
+}
+
+const dj = arg("--dj");
+const music = arg("--music");
+const out = arg("--out");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** What decides whether a status is worth keeping between the regular samples. */
+function shape(s) {
+  return JSON.stringify({
+    ...s,
+    now_s: 0,
+    metrics: null,
+    playing: s.playing && { ...s.playing, position_s: s.playing.position_s === null },
+  });
+}
+
+async function main() {
+  const home = mkdtempSync(join(tmpdir(), "dj-record-"));
+  mkdirSync(join(home, "no-models"));
+  const child = spawn(
+    dj,
+    [
+      "serve",
+      music,
+      "--mock",
+      "--first",
+      "house_124_am",
+      "--models",
+      join(home, "no-models"),
+      "--listen",
+      "127.0.0.1:0",
+    ],
+    { env: { ...process.env, DJ_HOME: home }, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const lines = createInterface({ input: child.stdout });
+  const base = await new Promise((resolve, reject) => {
+    child.on("exit", (code) => reject(new Error(`dj exited with ${code}`)));
+    lines.on("line", (line) => {
+      const m = line.match(/^API on (http:\/\/[^/]+)\/v1\//);
+      if (m) resolve(m[1]);
+    });
+  });
+  const records = [];
+  const started = performance.now();
+  const t = () => Math.round(performance.now() - started);
+  let lastShape = "";
+  let lastKept = -Infinity;
+  const ws = new WebSocket(`${base.replace("http", "ws")}/v1/events`);
+  ws.onmessage = (ev) => {
+    const status = JSON.parse(ev.data);
+    const now = t();
+    const sh = shape(status);
+    if (sh !== lastShape || now - lastKept >= 500) {
+      records.push({ t_ms: now, status });
+      lastShape = sh;
+      lastKept = now;
+    }
+  };
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
+
+  let n = 0;
+  async function command(kind) {
+    n += 1;
+    const command = {
+      caller: "recorder",
+      request_id: `rec-${n}`,
+      idempotency_key: `rec-key-${n}`,
+      ...kind,
+    };
+    const res = await fetch(`${base}/v1/commands`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(command),
+    });
+    if (!res.ok) throw new Error(`${JSON.stringify(kind)}: HTTP ${res.status} ${await res.text()}`);
+    records.push({ t_ms: t(), command, ack: await res.json() });
+  }
+
+  await sleep(3000); // playing
+  await command({ kind: "play_soon", track: "hiphop_85", within: 2 });
+  await command({ kind: "play_next", track: "drift" });
+  await command({ kind: "play_next", track: "no-such-track" }); // refused
+  await sleep(2000); // requests pending
+  await command({ kind: "skip" }); // express transition
+  await sleep(25_000); // through the transition into the next track
+
+  const library = await (await fetch(`${base}/v1/library`)).json();
+  ws.close();
+  child.kill("SIGINT");
+  await new Promise((r) => child.once("exit", r));
+  rmSync(home, { recursive: true, force: true });
+
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "set.jsonl"), `${records.map((r) => JSON.stringify(r)).join("\n")}\n`);
+  writeFileSync(join(out, "library.json"), `${JSON.stringify(library, null, 2)}\n`);
+  const statuses = records.filter((r) => r.status).length;
+  process.stdout.write(`recorded ${statuses} statuses and ${n} commands into ${out}\n`);
+}
+
+main().catch((err) => {
+  process.stderr.write(`${err.stack ?? err}\n`);
+  process.exit(1);
+});
