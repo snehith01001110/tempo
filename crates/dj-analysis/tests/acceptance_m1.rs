@@ -24,9 +24,48 @@ use support::Evaluation;
 /// - swing_96: swung sixteenths pull stretches of the grid half a beat off.
 const KNOWN_DSP_LIMITATIONS: &[&str] = &["dnb_170", "hiphop_85", "swing_96"];
 
-/// Analyzes every fixture on a few threads (one analyzer each) and evaluates it.
+/// The M8 songs (vocals, fade-outs, half-time feels, beatless openings) the analysis does not
+/// yet get right: the baseline TR-04 works from (docs/transitions/plan.md). Each entry that
+/// starts passing must be removed, so the lists only shrink.
+const SONGS_FAILING_DSP: &[&str] = &[
+    "ballad_beatless_76",
+    "edm_drop_128",
+    "hiphop_cold_90",
+    "pop_fade_100",
+    "rnb_halftime_70",
+    "rock_live_drift_120",
+    "trap_140",
+];
+/// As above, with the small Beat This! model.
+const SONGS_FAILING_SMALL_MODEL: &[&str] = &[
+    "ballad_beatless_76",
+    "edm_drop_128",
+    "hiphop_cold_90",
+    "pop_fade_100",
+    "rock_live_drift_120",
+    "trap_140",
+];
+
+/// The fixtures M1 was accepted on: the catalog without the M8 songs.
+fn m1_catalog() -> Vec<FixtureSpec> {
+    let songs: BTreeSet<String> = dj_fixtures::songs().into_iter().map(|s| s.name).collect();
+    dj_fixtures::catalog()
+        .into_iter()
+        .filter(|s| !songs.contains(&s.name))
+        .collect()
+}
+
+/// Analyzes the M1 fixtures on a few threads (one analyzer each) and evaluates them.
 fn evaluate_all(with_models: bool, choice: BeatTrackerChoice) -> Vec<Evaluation> {
-    let specs = dj_fixtures::catalog();
+    evaluate(m1_catalog(), with_models, choice)
+}
+
+/// Analyzes `specs` on a few threads (one analyzer each) and evaluates them.
+fn evaluate(
+    specs: Vec<FixtureSpec>,
+    with_models: bool,
+    choice: BeatTrackerChoice,
+) -> Vec<Evaluation> {
     let threads = std::thread::available_parallelism()
         .map_or(2, |n| n.get())
         .clamp(1, 6);
@@ -77,7 +116,41 @@ fn m1_fixtures_with_the_dsp_fallback() {
         "the DSP fallback must pass every fixture except the documented limitations \
          (update KNOWN_DSP_LIMITATIONS and docs/acceptance/m1.md if one now passes)"
     );
-    assert_eq!(results.len(), dj_fixtures::catalog().len());
+    assert_eq!(results.len(), m1_catalog().len());
+}
+
+/// The songs that fail, against the documented list: improving one means updating the list.
+fn check_songs(results: &[Evaluation], known: &[&str], what: &str) {
+    for e in results {
+        println!("{}", e.line());
+    }
+    let failing: BTreeSet<&str> = results
+        .iter()
+        .filter(|e| !e.passes())
+        .map(|e| e.name.as_str())
+        .collect();
+    let known: BTreeSet<&str> = known.iter().copied().collect();
+    assert_eq!(
+        failing, known,
+        "M8 songs failing with {what} changed: remove the ones that now pass from the list \
+         (TR-04 shrinks it); a new failure is a regression"
+    );
+}
+
+#[test]
+fn m8_songs_with_the_dsp_fallback() {
+    let results = evaluate(dj_fixtures::songs(), false, BeatTrackerChoice::Dsp);
+    check_songs(&results, SONGS_FAILING_DSP, "the DSP fallback");
+}
+
+#[test]
+fn m8_songs_with_the_small_model() {
+    if support::models_dir().is_none() {
+        println!("skipped: no model files (run scripts/fetch-models --set small)");
+        return;
+    }
+    let results = evaluate(dj_fixtures::songs(), true, BeatTrackerChoice::BeatThisSmall);
+    check_songs(&results, SONGS_FAILING_SMALL_MODEL, "the small model");
 }
 
 #[test]

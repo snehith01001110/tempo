@@ -7,8 +7,8 @@ use dj_core::analysis::SectionRole::{High, Intro, Low, Outro};
 use dj_core::music::{Key, Mode, PitchClass};
 
 use crate::spec::{
-    DrumPattern as D, FixtureSpec, HatPattern as H, KickSound, SectionSpec, Swing, TempoChange,
-    TempoMap, Wobble, section,
+    DrumPattern as D, FixtureSpec, HatPattern as H, KickSound, Part, SectionSpec, Swing,
+    TempoChange, TempoMap, Vocal, Wobble, section,
 };
 
 /// Every fixture, in a stable order.
@@ -34,8 +34,259 @@ pub fn catalog() -> Vec<FixtureSpec> {
         quiet_122(),
         house_48k_124(),
     ];
+    all.extend(songs());
     all.extend(key_suite());
     all
+}
+
+/// Songs shaped like real records rather than club tracks (M8): vocals most of the time,
+/// short or sparse intros, fade-outs, cold endings, hooks first, half-time feels. Mixing
+/// these well is what open-format DJing needs; the club fixtures above cannot show it.
+pub fn songs() -> Vec<FixtureSpec> {
+    vec![
+        pop_fade_100(),
+        hiphop_cold_90(),
+        rnb_halftime_70(),
+        edm_drop_128(),
+        pop_hook_first_118(),
+        trap_140(),
+        rock_live_drift_120(),
+        ballad_beatless_76(),
+    ]
+}
+
+/// A verse: drums, bass, chords and rhythmic vocal lines.
+fn verse(bars: u32, energy: f32, drums: D, hats: H) -> SectionSpec {
+    section(bars, Low, energy, drums, hats, true, true, false)
+        .sung(Vocal::Verse)
+        .as_part(Part::Verse)
+}
+
+/// A hook: everything, with long sung notes.
+fn hook(bars: u32, energy: f32, drums: D, hats: H) -> SectionSpec {
+    section(bars, High, energy, drums, hats, true, true, true)
+        .sung(Vocal::Hook)
+        .as_part(Part::Hook)
+}
+
+fn pop_fade_100() -> FixtureSpec {
+    FixtureSpec {
+        fade_out_s: 12.0,
+        ..base(
+            "pop_fade_100",
+            "Pop record: 2-bar chord intro, verse/hook/verse/hook/bridge/hook, vocals most of the time, and a 12 s recorded fade-out. Leaving from the fade-out or entering on the sparse intro leaves a hole.",
+            101,
+            100.0,
+            key(0, Mode::Major),
+            vec![
+                section(2, Intro, 0.25, D::None, H::None, false, true, false).as_part(Part::Intro),
+                verse(8, 0.5, D::Backbeat, H::Eighths),
+                hook(8, 0.85, D::Backbeat, H::Eighths),
+                verse(8, 0.5, D::Backbeat, H::Eighths),
+                hook(8, 0.85, D::Backbeat, H::Eighths),
+                section(4, Low, 0.45, D::HalfTime, H::None, true, true, false)
+                    .sung(Vocal::Hook)
+                    .as_part(Part::Bridge),
+                hook(8, 0.9, D::Backbeat, H::Eighths),
+                hook(4, 0.9, D::Backbeat, H::Eighths),
+            ],
+        )
+    }
+}
+
+fn hiphop_cold_90() -> FixtureSpec {
+    base(
+        "hiphop_cold_90",
+        "Hip-hop: 4-bar beat intro, 16-bar verses with the vocal throughout, hooks, and a cold ending on a hit (no fade).",
+        102,
+        90.0,
+        key(9, Mode::Minor),
+        vec![
+            section(4, Intro, 0.45, D::HipHop, H::Eighths, true, false, false).as_part(Part::Intro),
+            verse(16, 0.55, D::HipHop, H::Eighths),
+            hook(8, 0.8, D::HipHop, H::Eighths),
+            verse(16, 0.55, D::HipHop, H::Eighths),
+            hook(8, 0.8, D::HipHop, H::Eighths),
+            section(1, High, 0.9, D::Backbeat, H::None, true, true, false).as_part(Part::Outro),
+        ],
+    )
+}
+
+fn rnb_halftime_70() -> FixtureSpec {
+    FixtureSpec {
+        acceptable_alt_bpm: Some(140.0),
+        ..base(
+            "rnb_halftime_70",
+            "R&B: a beatless sung intro, a half-time feel with sixteenth hats (a tracker may read 140), and a quiet chord outro.",
+            103,
+            70.0,
+            key(4, Mode::Minor),
+            vec![
+                section(4, Intro, 0.3, D::None, H::None, false, true, false)
+                    .sung(Vocal::Hook)
+                    .as_part(Part::Intro),
+                verse(8, 0.5, D::HalfTime, H::Sixteenths),
+                hook(8, 0.75, D::HalfTime, H::Sixteenths),
+                verse(8, 0.5, D::HalfTime, H::Sixteenths),
+                hook(8, 0.75, D::HalfTime, H::Sixteenths),
+                section(4, Outro, 0.25, D::None, H::None, false, true, false).as_part(Part::Outro),
+            ],
+        )
+    }
+}
+
+fn edm_drop_128() -> FixtureSpec {
+    let breakdown = || {
+        section(8, Low, 0.3, D::None, H::None, false, true, true)
+            .sung(Vocal::Hook)
+            .as_part(Part::Breakdown)
+    };
+    let drop =
+        || section(16, High, 1.0, D::FourOnFloor, H::Offbeat, true, true, true).as_part(Part::Drop);
+    base(
+        "edm_drop_128",
+        "EDM: 16-bar kick intro, breakdown with a sung hook, build, drop, again, 16-bar kick outro.",
+        104,
+        128.0,
+        key(5, Mode::Minor),
+        vec![
+            section(
+                16,
+                Intro,
+                0.35,
+                D::KickOnly,
+                H::Offbeat,
+                false,
+                false,
+                false,
+            )
+            .as_part(Part::Intro),
+            breakdown(),
+            section(
+                8,
+                Low,
+                0.6,
+                D::FourOnFloor,
+                H::Sixteenths,
+                false,
+                true,
+                true,
+            )
+            .sung(Vocal::Hook)
+            .as_part(Part::Build),
+            drop(),
+            breakdown(),
+            drop(),
+            section(
+                16,
+                Outro,
+                0.35,
+                D::KickOnly,
+                H::Offbeat,
+                false,
+                false,
+                false,
+            )
+            .as_part(Part::Outro),
+        ],
+    )
+}
+
+fn pop_hook_first_118() -> FixtureSpec {
+    base(
+        "pop_hook_first_118",
+        "Pop that opens straight on the hook, full band and vocal, and ends cold: there is no quiet intro to mix into.",
+        105,
+        118.0,
+        key(2, Mode::Major),
+        vec![
+            hook(8, 0.85, D::Backbeat, H::Eighths),
+            verse(8, 0.55, D::Backbeat, H::Eighths),
+            hook(8, 0.85, D::Backbeat, H::Eighths),
+            verse(8, 0.55, D::Backbeat, H::Eighths),
+            hook(8, 0.9, D::Backbeat, H::Eighths),
+        ],
+    )
+}
+
+fn trap_140() -> FixtureSpec {
+    FixtureSpec {
+        acceptable_alt_bpm: Some(70.0),
+        ..base(
+            "trap_140",
+            "Trap: half-time drums at 140 (reads as 70), sixteenth hats, long 808 bass notes, a hats-and-chords intro.",
+            106,
+            140.0,
+            key(7, Mode::Minor),
+            vec![
+                section(4, Intro, 0.35, D::None, H::Sixteenths, false, true, false)
+                    .as_part(Part::Intro),
+                verse(16, 0.6, D::HalfTime, H::Sixteenths),
+                hook(8, 0.9, D::HalfTime, H::Sixteenths),
+                verse(16, 0.6, D::HalfTime, H::Sixteenths),
+                hook(8, 0.9, D::HalfTime, H::Sixteenths),
+                section(4, Outro, 0.3, D::None, H::None, false, true, false).as_part(Part::Outro),
+            ],
+        )
+    }
+}
+
+fn rock_live_drift_120() -> FixtureSpec {
+    FixtureSpec {
+        tempo: TempoMap {
+            start_bpm: 118.0,
+            changes: vec![TempoChange {
+                at_bar: 1,
+                to_bpm: 122.0,
+                over_bars: 40,
+            }],
+            wobble: Some(Wobble {
+                depth: 0.006,
+                period_bars: 4.0,
+            }),
+        },
+        ..base(
+            "rock_live_drift_120",
+            "Live band: no DJ intro, tempo drifting 118 to 122 with a human wobble, loud to the last bar.",
+            107,
+            118.0,
+            key(9, Mode::Major),
+            vec![
+                verse(8, 0.65, D::Backbeat, H::Eighths),
+                hook(8, 0.9, D::Backbeat, H::Eighths),
+                verse(8, 0.65, D::Backbeat, H::Eighths),
+                hook(8, 0.9, D::Backbeat, H::Eighths),
+                section(8, High, 0.8, D::Backbeat, H::Eighths, true, true, true)
+                    .as_part(Part::Bridge),
+                hook(8, 1.0, D::Backbeat, H::Eighths),
+            ],
+        )
+    }
+}
+
+fn ballad_beatless_76() -> FixtureSpec {
+    FixtureSpec {
+        fade_out_s: 10.0,
+        ..base(
+            "ballad_beatless_76",
+            "Ballad: no drums for the first minute (chords, then bass, under the vocal), then a backbeat, and a fade-out.",
+            108,
+            76.0,
+            key(10, Mode::Major),
+            vec![
+                section(4, Intro, 0.2, D::None, H::None, false, true, false).as_part(Part::Intro),
+                section(8, Low, 0.35, D::None, H::None, false, true, false)
+                    .sung(Vocal::Verse)
+                    .as_part(Part::Verse),
+                section(8, Low, 0.5, D::None, H::None, true, true, false)
+                    .sung(Vocal::Hook)
+                    .as_part(Part::Hook),
+                verse(8, 0.55, D::Backbeat, H::Eighths),
+                hook(8, 0.8, D::Backbeat, H::Eighths),
+                section(4, Outro, 0.3, D::None, H::None, false, true, false).as_part(Part::Outro),
+            ],
+        )
+    }
 }
 
 /// Looks up a fixture by name.
@@ -81,6 +332,7 @@ fn base(
         sections,
         acceptable_alt_bpm: None,
         expect_low_meter_confidence: false,
+        fade_out_s: 0.0,
     }
 }
 

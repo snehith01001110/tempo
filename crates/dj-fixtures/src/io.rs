@@ -57,6 +57,36 @@ pub fn write_fixture(
     Ok(wav_path)
 }
 
+/// Writes the exact stems of a fixture as 32-bit float WAVs, `<dir>/<stem>.wav`, creating
+/// `dir`.
+pub fn write_stems(dir: &Path, rendered: &Rendered) -> Result<(), WriteError> {
+    std::fs::create_dir_all(dir).map_err(|source| WriteError::Truth {
+        path: dir.to_owned(),
+        source,
+    })?;
+    for (stem, channels) in &rendered.stems.stems {
+        let path = dir.join(format!("{}.wav", stem.name()));
+        let wav_err = |source| WriteError::Wav {
+            path: path.clone(),
+            source,
+        };
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: rendered.stems.sample_rate_hz,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).map_err(wav_err)?;
+        let (l, r) = (&channels[0], &channels[1]);
+        for (a, b) in l.iter().zip(r) {
+            w.write_sample(*a).map_err(wav_err)?;
+            w.write_sample(*b).map_err(wav_err)?;
+        }
+        w.finalize().map_err(wav_err)?;
+    }
+    Ok(())
+}
+
 fn write_wav(path: &Path, rendered: &Rendered, format: WavFormat) -> Result<(), WriteError> {
     let wav_err = |source| WriteError::Wav {
         path: path.to_owned(),

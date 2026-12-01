@@ -4,7 +4,7 @@ use dj_core::analysis::SectionRole;
 use dj_core::music::Key;
 use serde::{Deserialize, Serialize};
 
-use crate::spec::FixtureSpec;
+use crate::spec::{FixtureSpec, Part, Vocal};
 
 /// Exact facts about a rendered fixture.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,6 +40,15 @@ pub struct GroundTruth {
     pub music_end_s: f64,
     /// Peak sample magnitude after normalization and `level_db`.
     pub peak: f32,
+    /// Where a recorded fade-out starts, in seconds; `None` for a cold ending.
+    #[serde(default)]
+    pub fade_out_start_s: Option<f64>,
+    /// Every sung line (notes less than a beat apart), in seconds.
+    #[serde(default)]
+    pub vocal_lines: Vec<TruthSpan>,
+    /// What the song opens with.
+    #[serde(default)]
+    pub intro_kind: IntroKind,
     /// The spec that produced this fixture.
     pub spec: FixtureSpec,
 }
@@ -86,4 +95,35 @@ pub struct TruthSection {
     pub has_bassline: bool,
     /// Has pitched material.
     pub tonal: bool,
+    /// A sung part.
+    #[serde(default)]
+    pub vocal: Vocal,
+    /// What the section is in song terms, when labelled.
+    #[serde(default)]
+    pub part: Option<Part>,
+}
+
+/// A span of time.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TruthSpan {
+    /// Start, in seconds.
+    pub start_s: f64,
+    /// End, in seconds.
+    pub end_s: f64,
+}
+
+/// What a song opens with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntroKind {
+    /// No drums.
+    Beatless,
+    /// Drums and nothing pitched.
+    DrumsOnly,
+    /// Drums with bass or harmony.
+    #[default]
+    FullBand,
+    /// A voice from the start.
+    VocalFirst,
 }

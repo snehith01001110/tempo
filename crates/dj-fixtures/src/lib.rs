@@ -19,11 +19,11 @@ mod synth;
 mod tempo;
 mod truth;
 
-pub use catalog::{catalog, find, mp3_sources};
-pub use io::{WavFormat, WriteError, write_fixture};
+pub use catalog::{catalog, find, mp3_sources, songs};
+pub use io::{WavFormat, WriteError, write_fixture, write_stems};
 pub use render::{Rendered, render};
 pub use spec::{
-    DrumPattern, FixtureSpec, HatPattern, KickSound, SectionSpec, Swing, TempoChange, TempoMap,
-    Wobble,
+    DrumPattern, FixtureSpec, HatPattern, KickSound, Part, SectionSpec, Swing, TempoChange,
+    TempoMap, Vocal, Wobble,
 };
-pub use truth::{GroundTruth, TruthBeat, TruthSection};
+pub use truth::{GroundTruth, IntroKind, TruthBeat, TruthSection, TruthSpan};

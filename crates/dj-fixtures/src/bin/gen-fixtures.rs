@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
-use dj_fixtures::{WavFormat, catalog, mp3_sources, render, write_fixture};
+use dj_fixtures::{WavFormat, catalog, mp3_sources, render, write_fixture, write_stems};
 
 /// Generate synthetic audio fixtures with exact ground truth.
 #[derive(Debug, Parser)]
@@ -24,6 +24,9 @@ struct Args {
     /// List fixture names and purposes, then exit.
     #[arg(long)]
     list: bool,
+    /// Also write each fixture's exact stems into `<out-dir>/stems/<name>/<stem>.wav`.
+    #[arg(long)]
+    stems: bool,
 }
 
 #[allow(clippy::print_stdout)] // a generator reports what it wrote
@@ -58,6 +61,9 @@ fn main() -> anyhow::Result<()> {
     for spec in &specs {
         let rendered = render(spec);
         let path = write_fixture(&args.out_dir, &rendered, format)?;
+        if args.stems {
+            write_stems(&args.out_dir.join("stems").join(&spec.name), &rendered)?;
+        }
         println!(
             "{}  {:6.1} s  {}",
             path.display(),

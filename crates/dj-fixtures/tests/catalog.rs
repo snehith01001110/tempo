@@ -281,3 +281,143 @@ fn written_files_round_trip() {
     let truth: dj_fixtures::GroundTruth = serde_json::from_str(&truth_text).unwrap();
     assert_eq!(truth, rendered.truth);
 }
+
+mod songs {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use dj_core::stems::Stem;
+    use dj_fixtures::{IntroKind, Rendered, Vocal, render, songs};
+
+    fn rms_db(x: &[f32]) -> f64 {
+        let p: f64 =
+            x.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>() / x.len().max(1) as f64;
+        10.0 * (p + 1e-20).log10()
+    }
+
+    fn span(r: &Rendered, ch: &[f32], from: f64, to: f64) -> Vec<f32> {
+        let sr = f64::from(r.truth.sample_rate_hz);
+        let (a, b) = ((from * sr) as usize, ((to * sr) as usize).min(ch.len()));
+        ch[a.min(b)..b].to_vec()
+    }
+
+    #[test]
+    fn stems_sum_to_the_mix() {
+        for spec in songs()
+            .iter()
+            .chain(dj_fixtures::find("house_124_am").iter())
+        {
+            let r = render(spec);
+            assert_eq!(r.stems.stems.len(), 4);
+            for (ch, mix) in [(0usize, &r.left), (1, &r.right)] {
+                let mut residual = mix.clone();
+                for (_, chans) in &r.stems.stems {
+                    for (i, v) in chans[ch].iter().enumerate() {
+                        residual[i] -= v;
+                    }
+                }
+                let error = rms_db(&residual) - rms_db(mix);
+                assert!(
+                    error < -60.0,
+                    "{}: stems miss the mix by {error:.1} dB",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vocal_lines_sit_in_sung_sections_and_the_vocal_stem_is_silent_between_them() {
+        for spec in songs() {
+            let r = render(&spec);
+            let sung: Vec<_> = r
+                .truth
+                .sections
+                .iter()
+                .filter(|s| s.vocal != Vocal::None)
+                .collect();
+            assert!(!sung.is_empty(), "{} has vocals", spec.name);
+            assert!(!r.truth.vocal_lines.is_empty(), "{}", spec.name);
+            for line in &r.truth.vocal_lines {
+                assert!(line.end_s > line.start_s);
+                assert!(
+                    sung.iter()
+                        .any(|s| line.start_s >= s.start_s - 1e-6 && line.start_s < s.end_s),
+                    "{}: a line at {:.1} s outside a sung section",
+                    spec.name,
+                    line.start_s
+                );
+            }
+            let vocals = &r.stems.get(Stem::Vocals).unwrap()[0];
+            let inside: f64 = r
+                .truth
+                .vocal_lines
+                .iter()
+                .map(|l| l.end_s - l.start_s)
+                .sum();
+            assert!(inside > 10.0, "{}: {inside:.1} s sung", spec.name);
+            // Between lines (allowing for release tails) the vocal stem is silent.
+            for w in r.truth.vocal_lines.windows(2) {
+                let (from, to) = (w[0].end_s + 0.1, w[1].start_s - 0.01);
+                if to - from > 0.2 {
+                    let gap = span(&r, vocals, from, to);
+                    assert!(
+                        gap.iter().all(|v| v.abs() < 1e-6),
+                        "{}: vocal sound between lines at {from:.1}",
+                        spec.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fade_outs_fall_and_cold_endings_do_not() {
+        for spec in songs() {
+            let r = render(&spec);
+            let t = &r.truth;
+            let end = t.music_end_s;
+            let last = rms_db(&span(&r, &r.left, end - 1.5, end - 0.2));
+            // A cold ending keeps its last section's level to the end; a fade falls from the
+            // music before it.
+            let last_section = t.sections.last().unwrap();
+            let body = match t.fade_out_start_s {
+                Some(start) => rms_db(&span(&r, &r.left, start - 10.0, start)),
+                None => rms_db(&span(
+                    &r,
+                    &r.left,
+                    last_section.start_s,
+                    last_section.start_s + 3.0,
+                )),
+            };
+            match t.fade_out_start_s {
+                Some(start) => {
+                    assert!((end - start - spec.fade_out_s).abs() < 1e-6);
+                    assert!(
+                        body - last > 25.0,
+                        "{}: fade fell only {:.1} dB",
+                        spec.name,
+                        body - last
+                    );
+                }
+                None => assert!(
+                    body - last < 12.0,
+                    "{}: cold ending fell {:.1} dB",
+                    spec.name,
+                    body - last
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn intros_are_what_they_claim() {
+        let kind = |name: &str| render(&dj_fixtures::find(name).unwrap()).truth.intro_kind;
+        assert_eq!(kind("pop_fade_100"), IntroKind::Beatless);
+        assert_eq!(kind("rnb_halftime_70"), IntroKind::VocalFirst);
+        assert_eq!(kind("edm_drop_128"), IntroKind::DrumsOnly);
+        assert_eq!(kind("pop_hook_first_118"), IntroKind::VocalFirst);
+        assert_eq!(kind("ballad_beatless_76"), IntroKind::Beatless);
+        assert_eq!(kind("hiphop_cold_90"), IntroKind::FullBand);
+        assert_eq!(kind("house_124_am"), IntroKind::DrumsOnly);
+    }
+}

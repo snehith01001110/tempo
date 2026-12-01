@@ -3,6 +3,8 @@
 
 use std::f64::consts::{PI, TAU};
 
+use dj_core::stems::Stem;
+
 use crate::spec::KickSound;
 
 /// SplitMix64: tiny, fast and fully determined by its seed.
@@ -28,19 +30,44 @@ impl Rng {
     }
 }
 
-/// A stereo buffer that instruments add into.
+/// A stereo buffer that instruments add into, and one stereo buffer per stem: whatever is
+/// added goes to the mix and to the stem `target` names, so the stems sum to the mix exactly.
 pub(crate) struct Mix {
     pub(crate) sample_rate: f64,
     pub(crate) left: Vec<f32>,
     pub(crate) right: Vec<f32>,
+    /// Per stem, in [`Stem::ALL`] order: (left, right).
+    pub(crate) stems: [(Vec<f32>, Vec<f32>); 4],
+    /// The stem instruments write to now.
+    pub(crate) target: Stem,
 }
 
 impl Mix {
     pub(crate) fn new(sample_rate_hz: u32, frames: usize) -> Self {
+        let buf = || (vec![0.0; frames], vec![0.0; frames]);
         Self {
             sample_rate: f64::from(sample_rate_hz),
             left: vec![0.0; frames],
             right: vec![0.0; frames],
+            stems: [buf(), buf(), buf(), buf()],
+            target: Stem::Other,
+        }
+    }
+
+    fn stem_index(stem: Stem) -> usize {
+        Stem::ALL.iter().position(|s| *s == stem).unwrap_or(3)
+    }
+
+    /// Applies `f(frame, sample)` to the mix and every stem alike (fades, normalization).
+    pub(crate) fn map(&mut self, mut f: impl FnMut(usize, f32) -> f32) {
+        let (left, right, stems) = (&mut self.left, &mut self.right, &mut self.stems);
+        for ch in std::iter::once(left)
+            .chain(std::iter::once(right))
+            .chain(stems.iter_mut().flat_map(|(l, r)| [l, r]))
+        {
+            for (i, s) in ch.iter_mut().enumerate() {
+                *s = f(i, *s);
+            }
         }
     }
 
@@ -57,10 +84,13 @@ impl Mix {
         // Constant-power pan, pan in -1..=1.
         let angle = (f64::from(pan) + 1.0) * PI / 4.0;
         let (gl, gr) = (angle.cos() as f32, angle.sin() as f32);
+        let k = Self::stem_index(self.target);
         for (i, frame) in (start..end).enumerate() {
             let v = render(i);
             self.left[frame] += v * gl;
             self.right[frame] += v * gr;
+            self.stems[k].0[frame] += v * gl;
+            self.stems[k].1[frame] += v * gr;
         }
     }
 }
@@ -227,6 +257,98 @@ pub(crate) fn tone(
             (1.0 - r).max(0.0) * ramp(i, attack)
         };
         table.at(hz * i as f64 / sr) * (env as f32) * gain
+    });
+}
+
+/// A vowel: three formant frequencies (Hz) and their relative gains.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Vowel {
+    formants: [(f64, f64); 3],
+}
+
+impl Vowel {
+    /// "ah"
+    pub(crate) const A: Vowel = Vowel {
+        formants: [(800.0, 1.0), (1150.0, 0.5), (2900.0, 0.25)],
+    };
+    /// "eh"
+    pub(crate) const E: Vowel = Vowel {
+        formants: [(500.0, 1.0), (1750.0, 0.45), (2600.0, 0.2)],
+    };
+    /// "oh"
+    pub(crate) const O: Vowel = Vowel {
+        formants: [(450.0, 1.0), (800.0, 0.6), (2830.0, 0.15)],
+    };
+}
+
+/// Two-pole resonator (band-pass) at `hz` with bandwidth `bw` Hz.
+struct Resonator {
+    a1: f64,
+    a2: f64,
+    gain: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl Resonator {
+    fn new(hz: f64, bw: f64, sr: f64) -> Self {
+        let r = (-PI * bw / sr).exp();
+        Self {
+            a1: 2.0 * r * (TAU * hz / sr).cos(),
+            a2: -r * r,
+            gain: 1.0 - r,
+            y1: 0.0,
+            y2: 0.0,
+        }
+    }
+
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.gain * x + self.a1 * self.y1 + self.a2 * self.y2;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y
+    }
+}
+
+/// A sung syllable: a buzzy glottal source through three formant resonators, with vibrato
+/// after the onset and short attack and release. Centred, as lead vocals are mixed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn vocal(
+    mix: &mut Mix,
+    source: &Wavetable,
+    at_s: f64,
+    len_s: f64,
+    hz: f64,
+    gain: f32,
+    vowel: Vowel,
+) {
+    let sr = mix.sample_rate;
+    let release_s = 0.06;
+    let total = len_s + release_s;
+    let attack = 0.025 * sr;
+    let hold = len_s * sr;
+    let release = release_s * sr;
+    let mut formants: Vec<(Resonator, f64)> = vowel
+        .formants
+        .iter()
+        .map(|&(f, g)| (Resonator::new(f, 80.0 + f * 0.06, sr), g))
+        .collect();
+    let mut phase = 0.0f64;
+    mix.add(at_s, total, 0.0, |i| {
+        let t = i as f64 / sr;
+        // Vibrato: 5.5 Hz, ±25 cents, fading in after 150 ms.
+        let depth = ((t - 0.15) / 0.2).clamp(0.0, 1.0) * 0.25 / 12.0;
+        let f = hz * 2f64.powf(depth * (TAU * 5.5 * t).sin());
+        phase += f / sr;
+        let src = f64::from(source.at(phase));
+        let v: f64 = formants.iter_mut().map(|(r, g)| *g * r.run(src)).sum();
+        let env = if (i as f64) < hold {
+            ramp(i, attack)
+        } else {
+            let r = (i as f64 - hold) / release.max(1.0);
+            (1.0 - r).max(0.0) * ramp(i, attack)
+        };
+        (v * 6.0 * env) as f32 * gain
     });
 }
 

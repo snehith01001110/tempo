@@ -42,6 +42,10 @@ pub struct FixtureSpec {
     /// The fixture is built so that a 4/4 downbeat phase cannot or should not be determined
     /// (kick only throughout, or 3/4): analysis should report low meter confidence.
     pub expect_low_meter_confidence: bool,
+    /// A recorded fade-out over the last this-many seconds of the music (as pop records end):
+    /// the level falls 40 dB, linear in dB. 0 for a cold ending.
+    #[serde(default)]
+    pub fade_out_s: f64,
 }
 
 /// Tempo as a function of beat position.
@@ -159,6 +163,61 @@ pub struct SectionSpec {
     pub lead: bool,
     /// Crash cymbal on the section's first downbeat.
     pub crash: bool,
+    /// A sung part.
+    #[serde(default)]
+    pub vocal: Vocal,
+    /// What the section is in song terms, recorded as ground truth (`None`: not labelled).
+    #[serde(default)]
+    pub part: Option<Part>,
+}
+
+impl SectionSpec {
+    /// The same section with a sung part.
+    pub fn sung(mut self, vocal: Vocal) -> Self {
+        self.vocal = vocal;
+        self
+    }
+
+    /// The same section labelled as `part`.
+    pub fn as_part(mut self, part: Part) -> Self {
+        self.part = Some(part);
+        self
+    }
+}
+
+/// A synthetic sung part: a formant-shaped voice on the chord tones, in lines with gaps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Vocal {
+    /// No voice.
+    #[default]
+    None,
+    /// Rhythmic syllables on eighths, in 4-bar lines that rest in their last bar.
+    Verse,
+    /// Long sung notes, higher and louder, in 4-bar lines that rest on their last beat.
+    Hook,
+}
+
+/// What a section is, in song terms (ground truth for the mix map).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    /// Before the song proper.
+    Intro,
+    /// A verse.
+    Verse,
+    /// The hook (chorus).
+    Hook,
+    /// A bridge or middle eight.
+    Bridge,
+    /// A breakdown: drums out, tension.
+    Breakdown,
+    /// A build towards a drop.
+    Build,
+    /// The drop.
+    Drop,
+    /// After the song proper.
+    Outro,
 }
 
 /// Kick and snare patterns.
@@ -221,5 +280,7 @@ pub(crate) fn section(
         chords,
         lead,
         crash: matches!(role, SectionRole::High),
+        vocal: Vocal::None,
+        part: None,
     }
 }
