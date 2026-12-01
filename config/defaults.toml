@@ -139,3 +139,7 @@ dead_air_threshold_dbfs = -50.0
 dead_air_max_s = 2.0
 persist_interval_ms = 1000
 reopen_retry_ms = 500
+
+[library]
+analysis_workers = 0
+max_attempts = 3

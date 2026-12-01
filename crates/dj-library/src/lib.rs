@@ -1,3 +1,548 @@
-//! The track library: SQLite index, content hashing, analysis cache and the analysis job table.
+//! The track library: SQLite index, content hashing, analysis cache and the analysis job table
+//! (ADR 0011).
 //!
-//! Implemented in M1.
+//! A track is the BLAKE3 hash of its file. Files are remembered by `(path, size, mtime)`, so a
+//! re-scan of an unchanged folder hashes nothing. An analysis is current when its cache key
+//! (analyzer version, analysis-config fingerprint, decoder, beat tracker and key detector)
+//! matches; anything else is queued. Workers claim jobs transactionally; a job whose worker
+//! died is re-queued, and after the configured number of attempts the track is recorded as
+//! failed and stays playable with a plain crossfade only.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use dj_core::analysis::{AnalysisFailure, AnalysisOutcome, AnalysisProvenance};
+use dj_core::ids::{Digest, TrackId};
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// Schema version stored in the `meta` table.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Library errors.
+#[derive(Debug, thiserror::Error)]
+pub enum LibraryError {
+    /// SQLite failed.
+    #[error("library database: {0}")]
+    Sql(#[from] rusqlite::Error),
+    /// Reading a file failed.
+    #[error("reading {path}: {source}")]
+    Io {
+        /// File.
+        path: PathBuf,
+        /// Cause.
+        source: std::io::Error,
+    },
+    /// A stored analysis could not be (de)serialized.
+    #[error("stored analysis is malformed: {0}")]
+    Json(#[from] serde_json::Error),
+    /// The database was created by a newer, incompatible build.
+    #[error("library schema version {found} is newer than this build supports ({SCHEMA_VERSION})")]
+    SchemaTooNew {
+        /// Version found.
+        found: u32,
+    },
+}
+
+type Result<T> = std::result::Result<T, LibraryError>;
+
+/// Everything that makes an analysis result stale when it changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CacheKeyParts {
+    /// Analysis code version.
+    pub analyzer_version: u32,
+    /// Fingerprint of the analysis configuration.
+    pub config_fingerprint: Digest,
+    /// Decoder identity.
+    pub decoder: String,
+    /// Beat tracker that would run now.
+    pub beat_tracker: String,
+    /// Key detector identity.
+    pub key_detector: String,
+}
+
+impl CacheKeyParts {
+    /// The cache key: a digest over all parts.
+    pub fn key(&self) -> String {
+        let text = format!(
+            "{}|{}|{}|{}|{}",
+            self.analyzer_version,
+            self.config_fingerprint,
+            self.decoder,
+            self.beat_tracker,
+            self.key_detector
+        );
+        Digest::of_bytes(text.as_bytes()).to_hex()
+    }
+
+    /// The provenance a failure under this key is recorded with.
+    pub fn provenance(&self) -> AnalysisProvenance {
+        AnalysisProvenance {
+            analyzer_version: self.analyzer_version,
+            config_fingerprint: self.config_fingerprint,
+            decoder: self.decoder.clone(),
+            beat_tracker: self.beat_tracker.clone(),
+            key_detector: self.key_detector.clone(),
+        }
+    }
+}
+
+/// What a scan did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScanReport {
+    /// Audio files found.
+    pub files: usize,
+    /// Files hashed because they were new or changed.
+    pub hashed: usize,
+    /// Distinct tracks among the files found.
+    pub tracks: usize,
+}
+
+/// A claimed analysis job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    /// Track to analyze.
+    pub track_id: TrackId,
+    /// File to read.
+    pub path: PathBuf,
+    /// Cache key the result must be stored under.
+    pub cache_key: String,
+    /// Attempts so far, including this one.
+    pub attempts: u32,
+}
+
+/// Job counts by state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JobCounts {
+    /// Waiting for a worker.
+    pub queued: usize,
+    /// Claimed by a worker.
+    pub running: usize,
+    /// Failed for good.
+    pub failed: usize,
+}
+
+/// A track row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackRow {
+    /// Identity.
+    pub track_id: TrackId,
+    /// A path the track was found at.
+    pub path: PathBuf,
+    /// Stored analysis, if any.
+    pub outcome: Option<AnalysisOutcome>,
+}
+
+/// The library database.
+pub struct Library {
+    conn: Connection,
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos() as i64)
+}
+
+fn parse_id(text: &str) -> Result<TrackId> {
+    text.parse::<Digest>().map(TrackId).map_err(|_| {
+        LibraryError::Sql(rusqlite::Error::InvalidColumnType(
+            0,
+            "track_id".to_owned(),
+            rusqlite::types::Type::Text,
+        ))
+    })
+}
+
+impl Library {
+    /// Opens (creating if needed) the library at `path`.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| LibraryError::Io {
+                path: parent.to_owned(),
+                source,
+            })?;
+        }
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    /// An in-memory library (tests).
+    pub fn in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_secs(30))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS tracks (
+                 track_id TEXT PRIMARY KEY,
+                 path TEXT NOT NULL,
+                 added_at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS files (
+                 path TEXT PRIMARY KEY,
+                 size INTEGER NOT NULL,
+                 mtime_ns INTEGER NOT NULL,
+                 track_id TEXT NOT NULL REFERENCES tracks(track_id));
+             CREATE TABLE IF NOT EXISTS analyses (
+                 track_id TEXT PRIMARY KEY REFERENCES tracks(track_id),
+                 cache_key TEXT NOT NULL,
+                 outcome TEXT NOT NULL,
+                 analyzed_at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS jobs (
+                 track_id TEXT PRIMARY KEY REFERENCES tracks(track_id),
+                 path TEXT NOT NULL,
+                 cache_key TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'failed')),
+                 attempts INTEGER NOT NULL DEFAULT 0,
+                 worker INTEGER,
+                 claimed_at INTEGER,
+                 last_error TEXT);",
+        )?;
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match stored.and_then(|v| v.parse::<u32>().ok()) {
+            Some(v) if v > SCHEMA_VERSION => return Err(LibraryError::SchemaTooNew { found: v }),
+            Some(_) => {}
+            None => {
+                conn.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+                    params![SCHEMA_VERSION.to_string()],
+                )?;
+            }
+        }
+        Ok(Self { conn })
+    }
+
+    /// Total row changes made through this connection (for no-op checks).
+    pub fn total_changes(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
+    /// Finds audio files under `root` (by extension, via `accept`) and records new or changed
+    /// ones. Unchanged files are not read.
+    pub fn scan(&mut self, root: &Path, accept: &dyn Fn(&Path) -> bool) -> Result<ScanReport> {
+        let mut files = Vec::new();
+        collect_files(root, accept, &mut files)?;
+        files.sort();
+        let mut report = ScanReport {
+            files: files.len(),
+            ..ScanReport::default()
+        };
+        let mut tracks = std::collections::BTreeSet::new();
+        for path in files {
+            let meta = std::fs::metadata(&path).map_err(|source| LibraryError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let size = meta.len() as i64;
+            let mtime = mtime_ns(&meta);
+            let key = path.to_string_lossy().into_owned();
+            let known: Option<(i64, i64, String)> = self
+                .conn
+                .query_row(
+                    "SELECT size, mtime_ns, track_id FROM files WHERE path = ?1",
+                    params![key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let track_id = match known {
+                Some((s, m, id)) if s == size && m == mtime => parse_id(&id)?,
+                _ => {
+                    let id = hash_file(&path)?;
+                    report.hashed += 1;
+                    let tx = self.conn.transaction()?;
+                    tx.execute(
+                        "INSERT OR IGNORE INTO tracks (track_id, path, added_at) VALUES (?1, ?2, ?3)",
+                        params![id.to_string(), key, now_unix()],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO files (path, size, mtime_ns, track_id) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT(path) DO UPDATE SET size = ?2, mtime_ns = ?3, track_id = ?4",
+                        params![key, size, mtime, id.to_string()],
+                    )?;
+                    tx.commit()?;
+                    id
+                }
+            };
+            tracks.insert(track_id);
+        }
+        report.tracks = tracks.len();
+        Ok(report)
+    }
+
+    /// Queues every track whose stored analysis is missing or was made under a different cache
+    /// key. Tracks already queued or running under the same key are left alone. Returns the
+    /// number of jobs created or reset.
+    pub fn enqueue_stale(&mut self, key: &CacheKeyParts) -> Result<usize> {
+        let cache_key = key.key();
+        let stale: Vec<(String, String)> = {
+            // Only tracks some current file still points to, analyzed from that file.
+            let mut stmt = self.conn.prepare(
+                "SELECT f.track_id, MIN(f.path) FROM files f
+                 LEFT JOIN analyses a ON a.track_id = f.track_id
+                 LEFT JOIN jobs j ON j.track_id = f.track_id
+                 WHERE (a.cache_key IS NULL OR a.cache_key != ?1)
+                   AND (j.cache_key IS NULL OR j.cache_key != ?1)
+                 GROUP BY f.track_id",
+            )?;
+            stmt.query_map(params![cache_key], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        if stale.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        for (id, path) in &stale {
+            tx.execute(
+                "INSERT INTO jobs (track_id, path, cache_key, state, attempts)
+                 VALUES (?1, ?2, ?3, 'queued', 0)
+                 ON CONFLICT(track_id) DO UPDATE SET path = ?2, cache_key = ?3,
+                     state = 'queued', attempts = 0, worker = NULL, claimed_at = NULL,
+                     last_error = NULL",
+                params![id, path, cache_key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(stale.len())
+    }
+
+    /// Claims the next queued job for `worker`.
+    pub fn claim_job(&mut self, worker: u32) -> Result<Option<Job>> {
+        let row: Option<(String, String, String, u32)> = self
+            .conn
+            .query_row(
+                "UPDATE jobs SET state = 'running', worker = ?1, claimed_at = ?2,
+                     attempts = attempts + 1
+                 WHERE track_id = (SELECT track_id FROM jobs WHERE state = 'queued'
+                                   ORDER BY rowid LIMIT 1)
+                 RETURNING track_id, path, cache_key, attempts",
+                params![worker, now_unix()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        row.map(|(id, path, cache_key, attempts)| {
+            Ok(Job {
+                track_id: parse_id(&id)?,
+                path: PathBuf::from(path),
+                cache_key,
+                attempts,
+            })
+        })
+        .transpose()
+    }
+
+    /// Stores a finished analysis and removes its job.
+    pub fn complete_job(&mut self, job: &Job, outcome: &AnalysisOutcome) -> Result<()> {
+        let json = serde_json::to_string(outcome)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4",
+            params![job.track_id.to_string(), job.cache_key, json, now_unix()],
+        )?;
+        tx.execute(
+            "DELETE FROM jobs WHERE track_id = ?1",
+            params![job.track_id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records a failed attempt. Below `max_attempts` the job is queued again; at the limit the
+    /// failure is stored as the track's analysis outcome (playable, plain crossfade only).
+    /// Returns true when the failure is permanent.
+    pub fn fail_job(
+        &mut self,
+        job: &Job,
+        error: &str,
+        max_attempts: u32,
+        key: &CacheKeyParts,
+    ) -> Result<bool> {
+        if job.attempts < max_attempts {
+            self.conn.execute(
+                "UPDATE jobs SET state = 'queued', worker = NULL, claimed_at = NULL,
+                     last_error = ?2 WHERE track_id = ?1",
+                params![job.track_id.to_string(), error],
+            )?;
+            return Ok(false);
+        }
+        let outcome = AnalysisOutcome::Failed(AnalysisFailure {
+            reason: error.to_owned(),
+            attempts: job.attempts,
+            provenance: key.provenance(),
+        });
+        let json = serde_json::to_string(&outcome)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4",
+            params![job.track_id.to_string(), job.cache_key, json, now_unix()],
+        )?;
+        tx.execute(
+            "UPDATE jobs SET state = 'failed', worker = NULL, last_error = ?2 WHERE track_id = ?1",
+            params![job.track_id.to_string(), error],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Returns jobs claimed by workers that are no longer alive to the queue, or fails them
+    /// for good if they have used up their attempts. Returns how many were recovered.
+    pub fn recover_orphans(
+        &mut self,
+        live_workers: &[u32],
+        max_attempts: u32,
+        key: &CacheKeyParts,
+    ) -> Result<usize> {
+        let running: Vec<(String, String, String, u32, Option<u32>)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT track_id, path, cache_key, attempts, worker FROM jobs WHERE state = 'running'",
+            )?;
+            stmt.query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<std::result::Result<_, _>>()?
+        };
+        let mut recovered = 0;
+        for (id, path, cache_key, attempts, worker) in running {
+            if worker.is_some_and(|w| live_workers.contains(&w)) {
+                continue;
+            }
+            let job = Job {
+                track_id: parse_id(&id)?,
+                path: PathBuf::from(path),
+                cache_key,
+                attempts,
+            };
+            self.fail_job(
+                &job,
+                "analysis worker exited unexpectedly",
+                max_attempts,
+                key,
+            )?;
+            recovered += 1;
+        }
+        Ok(recovered)
+    }
+
+    /// Job counts by state.
+    pub fn job_counts(&self) -> Result<JobCounts> {
+        let mut counts = JobCounts::default();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT state, COUNT(*) FROM jobs GROUP BY state")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (state, n) = row?;
+            let n = n as usize;
+            match state.as_str() {
+                "queued" => counts.queued = n,
+                "running" => counts.running = n,
+                "failed" => counts.failed = n,
+                _ => {}
+            }
+        }
+        Ok(counts)
+    }
+
+    /// Every track some current file points to, with its stored analysis, ordered by path.
+    pub fn tracks(&self) -> Result<Vec<TrackRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.track_id, MIN(f.path) AS p, a.outcome FROM files f
+             LEFT JOIN analyses a ON a.track_id = f.track_id
+             GROUP BY f.track_id ORDER BY p",
+        )?;
+        let rows: Vec<(String, String, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        rows.into_iter()
+            .map(|(id, path, outcome)| {
+                Ok(TrackRow {
+                    track_id: parse_id(&id)?,
+                    path: PathBuf::from(path),
+                    outcome: outcome.map(|o| serde_json::from_str(&o)).transpose()?,
+                })
+            })
+            .collect()
+    }
+
+    /// When each analysis was stored (unix seconds), keyed by track (for no-op checks).
+    pub fn analysis_times(&self) -> Result<Vec<(TrackId, i64)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id, analyzed_at FROM analyses ORDER BY track_id")?;
+        let rows: Vec<(String, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        rows.into_iter()
+            .map(|(id, t)| Ok((parse_id(&id)?, t)))
+            .collect()
+    }
+}
+
+fn collect_files(dir: &Path, accept: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>) -> Result<()> {
+    let entries = std::fs::read_dir(dir).map_err(|source| LibraryError::Io {
+        path: dir.to_owned(),
+        source,
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|source| LibraryError::Io {
+            path: dir.to_owned(),
+            source,
+        })?;
+        let path = entry.path();
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let ty = entry.file_type().map_err(|source| LibraryError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        if ty.is_dir() {
+            collect_files(&path, accept, out)?;
+        } else if ty.is_file() && accept(&path) {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// BLAKE3 of a file's bytes.
+pub fn hash_file(path: &Path) -> Result<TrackId> {
+    use std::io::Read;
+    let io = |source| LibraryError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut file = std::fs::File::open(path).map_err(io)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf).map_err(io)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(TrackId(Digest::from_bytes(*hasher.finalize().as_bytes())))
+}
+
+#[cfg(test)]
+mod tests;

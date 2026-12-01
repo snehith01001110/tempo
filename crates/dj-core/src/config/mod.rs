@@ -15,10 +15,12 @@
 
 mod analysis;
 mod engine;
+mod library;
 mod planner;
 
 pub use analysis::*;
 pub use engine::*;
+pub use library::*;
 pub use planner::*;
 
 use schemars::JsonSchema;
@@ -40,6 +42,8 @@ pub struct Config {
     pub planner: PlannerConfig,
     /// Audio engine parameters: rendering, gain staging, fail-safes.
     pub engine: EngineConfig,
+    /// Library and analysis-worker parameters.
+    pub library: LibraryConfig,
 }
 
 impl Default for Config {
@@ -49,6 +53,7 @@ impl Default for Config {
             analysis: AnalysisConfig::default(),
             planner: PlannerConfig::default(),
             engine: EngineConfig::default(),
+            library: LibraryConfig::default(),
         }
     }
 }
@@ -98,6 +103,7 @@ impl Config {
         self.analysis.validate()?;
         self.planner.validate()?;
         self.engine.validate()?;
+        self.library.validate()?;
         Ok(())
     }
 }

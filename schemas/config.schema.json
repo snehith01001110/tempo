@@ -110,6 +110,14 @@
         }
       }
     },
+    "library": {
+      "description": "Library and analysis-worker parameters.",
+      "$ref": "#/$defs/LibraryConfig",
+      "default": {
+        "analysis_workers": 0,
+        "max_attempts": 3
+      }
+    },
     "planner": {
       "description": "Set-planning parameters: selection, transitions, requests, skip.",
       "$ref": "#/$defs/PlannerConfig",
@@ -694,6 +702,27 @@
           "const": "krumhansl_kessler"
         }
       ]
+    },
+    "LibraryConfig": {
+      "description": "How the library runs analysis.",
+      "type": "object",
+      "properties": {
+        "analysis_workers": {
+          "description": "Number of `dj analyze-worker` processes. 0 means half the CPU cores (at least one).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "max_attempts": {
+          "description": "Attempts per track before its analysis is recorded as failed for good (the track then\nstays playable with a plain crossfade only).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "MeterConfig": {
       "description": "Meter and downbeat phase.\n\nDownbeat phase is decided once per track by a confidence-weighted vote across all bars and\ncarried through sections where the tracker is unsure (kick-only intros and outros). A weak\nvote yields a low `meter_confidence`.",
