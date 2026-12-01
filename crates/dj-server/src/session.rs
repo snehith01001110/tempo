@@ -50,7 +50,7 @@ pub struct Snapshot {
 
 /// What an operator (or, later, a guest) asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", content = "args", rename_all = "snake_case")]
 pub enum CommandKind {
     /// This track is the very next one mixed in.
     PlayNext(TrackId),
@@ -769,5 +769,45 @@ impl Session {
             .timeline
             .validate(&limits)
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dj_core::ids::{Digest, TrackId};
+
+    use super::*;
+
+    #[test]
+    fn every_command_kind_serializes_for_the_log() {
+        let t = TrackId(Digest::of_bytes(b"t"));
+        for kind in [
+            CommandKind::PlayNext(t),
+            CommandKind::PlaySoon {
+                track: t,
+                within: Some(2),
+            },
+            CommandKind::Skip,
+            CommandKind::Status,
+        ] {
+            let entry = LogEntry {
+                at_s: 1.0,
+                command: Command {
+                    caller: "c".into(),
+                    request_id: "r".into(),
+                    idempotency_key: None,
+                    kind,
+                },
+                ack: Ack {
+                    request_id: "r".into(),
+                    accepted: true,
+                    effective_at_s: None,
+                    message: String::new(),
+                },
+            };
+            let text = serde_json::to_string(&entry).unwrap();
+            let back: LogEntry = serde_json::from_str(&text).unwrap();
+            assert_eq!(back, entry);
+        }
     }
 }
