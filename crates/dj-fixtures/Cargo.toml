@@ -1,0 +1,13 @@
+[package]
+name = "dj-fixtures"
+description = "Synthetic audio fixtures with exact ground truth. Test support only; never linked into the dj binary."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

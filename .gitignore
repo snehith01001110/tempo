@@ -1,0 +1,9 @@
+/target
+.DS_Store
+
+# Model weights are fetched by scripts/fetch-models and verified against models/MANIFEST.toml.
+/models/*.onnx
+/models/*.part
+
+# Generated fixtures (see crates/dj-fixtures). Committed MP3 fixtures live in fixtures/mp3.
+/fixtures/out/

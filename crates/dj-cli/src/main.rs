@@ -1,0 +1,65 @@
+//! The `dj` binary.
+//!
+//! Subcommands are wired up milestone by milestone; a subcommand whose milestone has not landed
+//! exits with status 2 and says which milestone delivers it.
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+/// Automatic DJ engine.
+#[derive(Debug, Parser)]
+#[command(name = "dj", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Analyze every audio file under a directory into the library (M1).
+    Analyze,
+    /// Background analysis worker process; spawned by `dj analyze` and `dj play` (M1).
+    #[command(hide = true)]
+    AnalyzeWorker,
+    /// Render a timeline or an automatic mix to a WAV file (M2, M3).
+    Render,
+    /// Play a live set with stdin commands (M4).
+    Play,
+    /// Serve the HTTP/WebSocket API (M5).
+    Serve,
+    /// Drive randomized commands against the offline clock for hours (M4).
+    Soak,
+}
+
+fn main() -> ExitCode {
+    init_tracing();
+    let cli = Cli::parse();
+    let result = match cli.command {
+        Command::Analyze | Command::AnalyzeWorker => not_yet("M1"),
+        Command::Render => not_yet("M2"),
+        Command::Play | Command::Soak => not_yet("M4"),
+        Command::Serve => not_yet("M5"),
+    };
+    match result {
+        Ok(code) => code,
+        Err(err) => {
+            tracing::error!("{err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn not_yet(milestone: &str) -> anyhow::Result<ExitCode> {
+    tracing::error!("this subcommand lands in milestone {milestone}");
+    Ok(ExitCode::from(2))
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_env("DJ_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+}

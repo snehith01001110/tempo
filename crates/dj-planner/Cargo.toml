@@ -1,0 +1,13 @@
+[package]
+name = "dj-planner"
+description = "Pure, deterministic set planning: scoring, sequencing, transitions, compilation to a Timeline."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

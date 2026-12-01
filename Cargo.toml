@@ -1,0 +1,65 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[workspace.dependencies]
+# Internal crates.
+dj-core = { path = "crates/dj-core" }
+dj-dsp = { path = "crates/dj-dsp" }
+dj-analysis = { path = "crates/dj-analysis" }
+dj-library = { path = "crates/dj-library" }
+dj-planner = { path = "crates/dj-planner" }
+dj-engine = { path = "crates/dj-engine" }
+dj-server = { path = "crates/dj-server" }
+dj-fixtures = { path = "crates/dj-fixtures" }
+
+# External crates. Versions and licenses verified 2026-11-30 (see docs/adr/0001-stack.md).
+anyhow = "1.0.105"
+blake3 = "1.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+hound = "3.5.1"
+proptest = "1.12.0"
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+# `float_roundtrip` makes f64 parsing exact, which the Timeline round-trip contract relies on.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[workspace.lints.rust]
+# `unsafe` is only permitted in dj-dsp and FFI wrapper modules, each use with a
+# `// SAFETY:` comment. `scripts/check-unsafe` enforces where `allow(unsafe_code)` may appear.
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stderr = "warn"
+print_stdout = "warn"
+
+[profile.dev]
+# DSP-heavy tests are unbearably slow at opt-level 0.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+debug = "line-tables-only"
