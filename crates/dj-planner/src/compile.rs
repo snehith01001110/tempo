@@ -21,6 +21,12 @@ use crate::track::Prepared;
 const ENTRY_PREROLL_S: f64 = 0.02;
 /// How long A's dry signal takes to stop at an echo-out pivot, in seconds.
 const ECHO_DRY_STOP_S: f64 = 0.01;
+/// The outgoing track's fader is held up where the predicted mix would otherwise sag more
+/// than this below the target level, in LU.
+const FILL_TOLERANCE_LU: f64 = 1.5;
+/// Spacing of fader points in unsynced fades, in seconds.
+const FADE_STEP_S: f64 = 0.5;
+
 /// Filter fully open, in Hz.
 const FILTER_OPEN_HZ: f32 = 20.0;
 const LPF_OPEN_HZ: f32 = 20_000.0;
@@ -85,8 +91,18 @@ impl LaneB {
         self.0.push(LanePoint { at, value, shape });
     }
 
-    fn build(self) -> Option<AutomationLane> {
-        (!self.0.is_empty()).then_some(AutomationLane { points: self.0 })
+    /// The lane, with points before `start` (where the clip takes its deck) moved to `start`;
+    /// the latest value at that instant wins.
+    fn build(self, start: u64) -> Option<AutomationLane> {
+        let mut points: Vec<LanePoint> = Vec::with_capacity(self.0.len());
+        for p in self.0 {
+            let at = p.at.max(start);
+            match points.last_mut() {
+                Some(last) if last.at == at => *last = LanePoint { at, ..p },
+                _ => points.push(LanePoint { at, ..p }),
+            }
+        }
+        (!points.is_empty()).then_some(AutomationLane { points })
     }
 }
 
@@ -165,6 +181,7 @@ impl ClipB {
     }
 
     fn build(self) -> Clip {
+        let start = self.anchors[0].output_sample;
         let l = self.lanes;
         Clip {
             deck: self.deck,
@@ -177,14 +194,14 @@ impl ClipB {
                 anchors: self.anchors,
             },
             lanes: DeckLanes {
-                gain: l.gain.build(),
-                eq_low: l.eq_low.build(),
-                hpf_hz: l.hpf.build(),
-                lpf_hz: l.lpf.build(),
-                echo_send: l.send.build(),
-                echo_feedback: l.feedback.build(),
-                echo_delay_samples: l.delay.build(),
-                pitch_semitones: l.pitch.build(),
+                gain: l.gain.build(start),
+                eq_low: l.eq_low.build(start),
+                hpf_hz: l.hpf.build(start),
+                lpf_hz: l.lpf.build(start),
+                echo_send: l.send.build(start),
+                echo_feedback: l.feedback.build(start),
+                echo_delay_samples: l.delay.build(start),
+                pitch_semitones: l.pitch.build(start),
                 ..DeckLanes::default()
             },
         }
@@ -320,6 +337,15 @@ fn synced(
         );
     }
     let tr = &cfg.transitions;
+    let a_src = |m: f64| a.beat_time(a0 as f64 + m);
+    let b_src = |m: f64| b.beat_time(b0 as f64 + ratio * m);
+    let levels = Levels {
+        a: |m: f64| a_src(m).map_or(f64::NEG_INFINITY, |t| a.level_db(t)),
+        b: |m: f64| b_src(m).map_or(f64::NEG_INFINITY, |t| b.level_db(t)),
+        before: a_src(0.0).map_or(-14.0, |t| a.level_db(t - 1.5)),
+        after: b_src(len).map_or(-14.0, |t| b.level_db(t + 3.0)),
+        len,
+    };
     match spec.template {
         TemplateKind::QuickBlend => {
             let mid = (len / 2.0).floor();
@@ -336,8 +362,7 @@ fn synced(
                 .eq_low
                 .at(at(mid - 1.0), 1.0, CurveShape::Linear);
             a_clip.lanes.eq_low.at(at(mid), 0.0, CurveShape::Hold);
-            a_clip.lanes.gain.at(at(mid), 1.0, CurveShape::EqualPower);
-            a_clip.lanes.gain.at(at(len), 0.0, CurveShape::Hold);
+            synced_fade_out(a_clip, &levels, mid, len, |_| 1.0, &at);
             b_clip.lanes.gain.at(at(0.0), 0.0, CurveShape::EqualPower);
             b_clip.lanes.gain.at(at(mid), 1.0, CurveShape::Hold);
             b_clip.lanes.eq_low.at(at(0.0), 0.0, CurveShape::Hold);
@@ -348,14 +373,32 @@ fn synced(
             b_clip.lanes.eq_low.at(at(mid), 1.0, CurveShape::Hold);
         }
         _ => {
-            // Bass swap at the overlap's midpoint, on a bar line.
+            // B rises to its blend level by the midpoint (a bar line), A fades from there.
+            // The bass swaps at the first bar from the midpoint where B's own material is
+            // loud enough to carry the mix, else on the overlap's last beat (B's drop): A
+            // keeps its low end while B is still in a quiet intro.
             let beats_per_bar = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
-            let swap = ((len / 2.0) / beats_per_bar).floor().max(1.0) * beats_per_bar;
+            let mid = ((len / 2.0) / beats_per_bar).floor().max(1.0) * beats_per_bar;
+            let target = |m: f64| levels.before + (levels.after - levels.before) * (m / len);
+            let mut swap = len;
+            let mut m = mid;
+            while m < len {
+                if (levels.b)(m) >= target(m) - FILL_TOLERANCE_LU {
+                    swap = m;
+                    break;
+                }
+                m += beats_per_bar;
+            }
             let swap_len = tr.bass_swap_beats.clamp(0.0, swap);
             let level = tr.blend_incoming_level;
+            // B rises to its blend level, then to full over the swap: once it carries the low
+            // end it carries the mix.
             b_clip.lanes.gain.at(at(0.0), 0.0, CurveShape::EqualPower);
-            b_clip.lanes.gain.at(at(swap), level, CurveShape::Linear);
-            b_clip.lanes.gain.at(at(len), 1.0, CurveShape::Hold);
+            b_clip
+                .lanes
+                .gain
+                .at(at(swap - swap_len), level, CurveShape::Linear);
+            b_clip.lanes.gain.at(at(swap), 1.0, CurveShape::Hold);
             b_clip.lanes.eq_low.at(at(0.0), 0.0, CurveShape::Hold);
             b_clip
                 .lanes
@@ -367,8 +410,10 @@ fn synced(
                 .eq_low
                 .at(at(swap - swap_len), 1.0, CurveShape::Linear);
             a_clip.lanes.eq_low.at(at(swap), 0.0, CurveShape::Hold);
-            a_clip.lanes.gain.at(at(swap), 1.0, CurveShape::EqualPower);
-            a_clip.lanes.gain.at(at(len), 0.0, CurveShape::Hold);
+            // Until the swap B's low end is cut: count it as carrying nothing (conservative,
+            // so A stays up while B's lows are out).
+            let incoming = |m: f64| if m >= swap { 1.0 } else { 0.0 };
+            synced_fade_out(a_clip, &levels, mid, len, incoming, &at);
         }
     }
     let placed = PlacedTransition {
@@ -474,27 +519,23 @@ fn unsynced(
                     .lpf
                     .at(at(end), tr.filter_closed_hz, CurveShape::Hold);
             }
-            a_clip.lanes.gain.at(at(mid), 1.0, CurveShape::EqualPower);
-            a_clip.lanes.gain.at(at(end), 0.0, CurveShape::Hold);
             b_clip
                 .lanes
                 .gain
                 .at(at(pivot_s), 0.0, CurveShape::EqualPower);
             b_clip.lanes.gain.at(at(mid), 1.0, CurveShape::Hold);
+            unsynced_fade_out(a_clip, a, b, spec, pivot_s, mid, end, |_| 1.0, sr);
             (pivot_s, end, end)
         }
         _ => {
             let end = pivot_s + len_s;
-            a_clip
-                .lanes
-                .gain
-                .at(at(pivot_s), 1.0, CurveShape::EqualPower);
-            a_clip.lanes.gain.at(at(end), 0.0, CurveShape::Hold);
             b_clip
                 .lanes
                 .gain
                 .at(at(pivot_s), 0.0, CurveShape::EqualPower);
             b_clip.lanes.gain.at(at(end), 1.0, CurveShape::Hold);
+            let incoming = |x: f64| (std::f64::consts::FRAC_PI_2 * x).sin();
+            unsynced_fade_out(a_clip, a, b, spec, pivot_s, pivot_s, end, incoming, sr);
             (pivot_s, end, end)
         }
     };
@@ -508,4 +549,95 @@ fn unsynced(
         end_s,
     };
     (b_clip, placed)
+}
+
+/// Predicted levels around a synced overlap, in LUFS, by master beat.
+struct Levels<FA: Fn(f64) -> f64, FB: Fn(f64) -> f64> {
+    a: FA,
+    b: FB,
+    /// A alone, just before the overlap.
+    before: f64,
+    /// B alone, just after it.
+    after: f64,
+    len: f64,
+}
+
+/// Fader level for the outgoing track that keeps the predicted mix no more than
+/// [`FILL_TOLERANCE_LU`] below `target_db`, given the incoming track at fader `gb`.
+fn fill_gain(a_db: f64, b_db: f64, gb: f64, target_db: f64) -> f64 {
+    let power = |db: f64| 10f64.powf(db / 10.0);
+    let need = power(target_db - FILL_TOLERANCE_LU) - gb * gb * power(b_db);
+    if need <= 0.0 || !a_db.is_finite() {
+        0.0
+    } else {
+        (need / power(a_db)).sqrt().min(1.0)
+    }
+}
+
+/// A's fade-out over master beats `from..len`, one point per beat: an equal-power fall, held
+/// up where B is still too quiet to carry the mix (a quiet intro), always reaching zero on beat
+/// `len`. `incoming(m)` is B's fader at master beat `m`.
+fn synced_fade_out<FA, FB, FI, FT>(
+    a_clip: &mut ClipB,
+    levels: &Levels<FA, FB>,
+    from: f64,
+    len: f64,
+    incoming: FI,
+    at: &FT,
+) where
+    FA: Fn(f64) -> f64,
+    FB: Fn(f64) -> f64,
+    FI: Fn(f64) -> f64,
+    FT: Fn(f64) -> u64,
+{
+    let span = (len - from).max(1.0);
+    let mut m = from;
+    while m < len {
+        let x = (m - from) / span;
+        let target = levels.before + (levels.after - levels.before) * (m / levels.len.max(1.0));
+        let template = (std::f64::consts::FRAC_PI_2 * x).cos();
+        let fill = fill_gain((levels.a)(m), (levels.b)(m), incoming(m), target);
+        a_clip
+            .lanes
+            .gain
+            .at(at(m), template.max(fill) as f32, CurveShape::Linear);
+        m += 1.0;
+    }
+    a_clip.lanes.gain.at(at(len), 0.0, CurveShape::Hold);
+}
+
+/// Unsynced version of [`synced_fade_out`]: points every [`FADE_STEP_S`] from `from_s` to
+/// `end_s` (output seconds), both tracks at native speed from the pivot.
+#[allow(clippy::too_many_arguments)]
+fn unsynced_fade_out(
+    a_clip: &mut ClipB,
+    a: &Prepared,
+    b: &Prepared,
+    spec: &TransitionSpec,
+    pivot_s: f64,
+    from_s: f64,
+    end_s: f64,
+    incoming: impl Fn(f64) -> f64,
+    sr: f64,
+) {
+    let a_src = |t: f64| spec.outgoing_s + (t - pivot_s);
+    let b_src = |t: f64| spec.incoming_s + (t - pivot_s);
+    let before = a.level_db(spec.outgoing_s - 1.5);
+    let after = b.level_db(b_src(end_s) + 3.0);
+    let span = (end_s - from_s).max(1e-3);
+    let whole = (end_s - pivot_s).max(1e-3);
+    let mut t = from_s;
+    while t < end_s - 1e-9 {
+        let x = (t - from_s) / span;
+        let target = before + (after - before) * ((t - pivot_s) / whole);
+        let template = (std::f64::consts::FRAC_PI_2 * x).cos();
+        let gb = incoming((t - pivot_s) / whole);
+        let fill = fill_gain(a.level_db(a_src(t)), b.level_db(b_src(t)), gb, target);
+        a_clip
+            .lanes
+            .gain
+            .at(smp(t, sr), template.max(fill) as f32, CurveShape::Linear);
+        t += FADE_STEP_S;
+    }
+    a_clip.lanes.gain.at(smp(end_s, sr), 0.0, CurveShape::Hold);
 }

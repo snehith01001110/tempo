@@ -31,6 +31,7 @@ prop_compose! {
         stability in prop::sample::select(vec![0.95f32, 0.9, 0.5]),
         meter in prop::sample::select(vec![0.9f32, 0.7, 0.3]),
         artist in prop::option::weighted(0.5, prop::sample::select(ARTISTS.to_vec())),
+        offset_s in prop::sample::select(vec![0.0f64, 0.004, 0.05, 1.5]),
     ) -> Synth {
         Synth {
             name: format!("t{i}"),
@@ -45,7 +46,7 @@ prop_compose! {
             grid_stability: stability,
             meter_confidence: meter,
             artist: artist.map(str::to_owned),
-            offset_s: 0.05,
+            offset_s,
         }
     }
 }

@@ -37,6 +37,8 @@ pub(crate) struct Prepared {
     pub(crate) phrase_starts: Vec<i32>,
     /// Loudness normalization gain, in dB.
     pub(crate) trim_db: f32,
+    /// Loudness every track is normalized to, in LUFS.
+    target_lufs: f64,
 }
 
 impl Prepared {
@@ -71,6 +73,7 @@ impl Prepared {
             downbeats,
             phrase_starts,
             trim_db,
+            target_lufs: engine.gain.target_loudness_lufs,
         }
     }
 
@@ -102,6 +105,21 @@ impl Prepared {
             Some(a) => (a.bounds.start_s, a.bounds.end_s.min(self.track.duration_s)),
             None => (0.0, self.track.duration_s),
         }
+    }
+
+    /// Short-term loudness (3 s window centred on `t`) after loudness normalization, in LUFS.
+    /// The normalization target when unknown.
+    pub(crate) fn level_db(&self, t: f64) -> f64 {
+        let Some(l) = self.analysis().map(|a| &a.loudness) else {
+            return self.target_lufs;
+        };
+        let n = l.short_term_lufs.len();
+        if n == 0 || l.short_term_hop_s <= 0.0 {
+            return self.target_lufs;
+        }
+        // Entry i covers the 3 s ending at (i + 1) × hop.
+        let i = (((t + 1.5) / l.short_term_hop_s).round() as i64 - 1).clamp(0, n as i64 - 1);
+        f64::from(l.short_term_lufs[i as usize]) + f64::from(self.trim_db)
     }
 
     /// Track energy, 0..1 (0.5 when unknown).

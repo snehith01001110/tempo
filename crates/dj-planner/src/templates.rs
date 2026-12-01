@@ -468,32 +468,42 @@ fn unsynced(
                     tempo_gap: None,
                 });
             }
-            // Filter fade across a beatless stretch of B (from its entry) or of A (from the
-            // pivot), so mismatched beats never play together.
-            let beatless =
-                p.b.beatless_until(entry.time)
-                    .map(|end| end - entry.time)
-                    .or_else(|| p.a.beatless_until(exit.time).map(|end| end - exit.time));
-            if let Some(available) = beatless {
-                let max = if p.express {
-                    tr.filter_fade_min_beats
-                } else {
-                    tr.filter_fade_max_beats
-                };
-                let fit = ((available / period) as u32 / 4 * 4).min(max);
-                let a_room = ((a_end - exit.time) / period) as u32;
-                let length = fit.min(a_room / 4 * 4);
-                if length >= tr.filter_fade_min_beats
-                    && entry.time + f64::from(length) * period <= p.b.audible().1
-                {
+            // Filter fade across a beatless stretch of B (B's beat arrives as A leaves) or of
+            // A (from the pivot), so mismatched beats never play together.
+            let max = if p.express {
+                tr.filter_fade_min_beats
+            } else {
+                tr.filter_fade_max_beats
+            };
+            let cap = (f64::from(max) * period).min(a_end - exit.time);
+            let fade = if let Some(b_end) = p.b.beatless_until(entry.time) {
+                // B enters late enough in its beatless stretch that the stretch ends exactly
+                // when the fade does: no gap opens before B's beat. Where A has filtered away,
+                // B's intro carries the mix alone, so it must be loud enough to.
+                let length_s = (b_end - entry.time).min(cap);
+                let floor = p.a.level_db(exit.time - 1.5).min(p.b.level_db(b_end + 3.0))
+                    - tr.filter_fade_max_dip_lu;
+                (p.b.level_db(b_end - 1.5) >= floor).then_some((b_end - length_s, length_s))
+            } else {
+                p.a.beatless_until(exit.time)
+                    .map(|a_beatless_end| (entry.time, (a_beatless_end - exit.time).min(cap)))
+            };
+            if let Some((b_in, length_s)) = fade {
+                let length = (length_s / period).round() as u32;
+                if length >= tr.filter_fade_min_beats && b_in + length_s <= p.b.audible().1 {
                     let t = TemplateKind::FilterFade;
+                    let mut spec = common(t, length, length_s);
+                    if b_in > entry.time + EPS_S {
+                        spec.incoming_s = b_in;
+                        spec.incoming_bar = None;
+                    }
                     out.offer(Choice {
-                        spec: common(t, length, f64::from(length) * period),
+                        spec,
                         cost: cfg.templates.get(t).base
                             + cue_cost(cfg, exit, entry)
                             + body_cost(cfg, p, exit, entry)
                             + harmony(cfg, p, t, 0),
-                        b_free_from_s: entry.time + f64::from(length) * period,
+                        b_free_from_s: b_in + length_s,
                         tempo_gap: None,
                     });
                 }
