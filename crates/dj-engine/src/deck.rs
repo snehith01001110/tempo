@@ -8,7 +8,7 @@ use dj_core::timeline::{Clip, LaneParam, WarpMap};
 use dj_dsp::{Echo, Isolator, SignalsmithStretcher, Smoother, Svf, TimeStretcher};
 
 use crate::lanes::fill;
-use crate::media::TrackBuffer;
+use crate::media::{StemBuffers, TrackBuffer};
 
 /// Fade applied where a warp span starts or ends, so a clip can never start or stop with a
 /// click even if its automation forgot to fade.
@@ -36,7 +36,9 @@ const P_SEND: usize = 7;
 const P_FEEDBACK: usize = 8;
 const P_DELAY: usize = 9;
 const P_PITCH: usize = 10;
-const PARAMS: usize = 11;
+/// Stem gains, in `Stem::ALL` order.
+const P_STEMS: usize = 11;
+const PARAMS: usize = 15;
 
 /// A clip resolved against loaded media, with the interval it owns its deck.
 #[derive(Clone, Debug)]
@@ -44,6 +46,7 @@ pub(crate) struct ResolvedClip {
     pub(crate) index: usize,
     pub(crate) track_id: TrackId,
     pub(crate) track: Arc<TrackBuffer>,
+    pub(crate) stems: Option<Arc<StemBuffers>>,
     pub(crate) owned_from: u64,
     pub(crate) owned_to: u64,
 }
@@ -86,6 +89,7 @@ pub(crate) struct Deck {
 fn neutral(p: usize, cfg: &EngineConfig) -> f32 {
     match p {
         P_GAIN | P_LOW | P_MID | P_HIGH => 1.0,
+        p if p >= P_STEMS => 1.0,
         P_HPF => cfg.filter.min_cutoff_hz.ln() as f32,
         P_LPF => cfg.filter.max_cutoff_hz.ln() as f32,
         P_Q => std::f32::consts::FRAC_1_SQRT_2,
@@ -165,7 +169,12 @@ impl Deck {
             self.start_clip(clip, cfg, t0);
         }
         self.active = Some(identity);
-        let track = &resolved.track;
+        // Stem mode: the clip has stem lanes and the track's stems are loaded (ADR 0017).
+        let stems = resolved
+            .stems
+            .as_deref()
+            .filter(|_| clip.lanes.stems.is_some());
+        let mix = &*resolved.track;
 
         // Automation targets, then smoothing.
         let lanes = &clip.lanes;
@@ -180,7 +189,8 @@ impl Deck {
             P_SEND => lanes.echo_send.as_ref(),
             P_FEEDBACK => lanes.echo_feedback.as_ref(),
             P_DELAY => lanes.echo_delay_samples.as_ref(),
-            _ => lanes.pitch_semitones.as_ref(),
+            P_PITCH => lanes.pitch_semitones.as_ref(),
+            _ => lanes.stems.as_ref().and_then(|s| stem_lane(s, p - P_STEMS)),
         };
         for p in 0..PARAMS {
             let buf = &mut self.params[p][..n];
@@ -203,12 +213,23 @@ impl Deck {
         let (span_start, span_end) = warp.span().unwrap_or((0, 0));
         for i in 0..n {
             let t = t0 + i as u64;
+            let source = Source {
+                mix,
+                stems,
+                gains: std::array::from_fn(|k| self.params[P_STEMS + k][i]),
+            };
             let (l, r) = warp
                 .source_at(t)
-                .map_or((0.0, 0.0), |pos| track.sample(pos));
+                .map_or((0.0, 0.0), |pos| source.sample(pos));
             self.dry_l[i] = l;
             self.dry_r[i] = r;
         }
+        // The stretcher's input uses the stem gains at the block start.
+        let track = Source {
+            mix,
+            stems,
+            gains: std::array::from_fn(|k| self.params[P_STEMS + k][0]),
+        };
 
         // Path selection (ADR 0013). The bypass path above already follows the warp map
         // exactly (resampling, so pitch follows the ratio). The stretcher is engaged ahead of
@@ -246,7 +267,7 @@ impl Deck {
             self.xfade = 0.0;
         }
         if (need_now || need_soon) && !self.engaged {
-            self.engage(warp, track, t0, ratio);
+            self.engage(warp, &track, t0, ratio);
             self.warm_at = t0 + self.settle;
         }
         if self.engaged {
@@ -255,11 +276,11 @@ impl Deck {
             let expected = warp_extrapolated(warp, t0 as f64 + self.latency_out) + self.latency_in;
             if (expected - self.cursor as f64).abs() > self.max_drift {
                 self.resyncs += 1;
-                self.engage(warp, track, t0, ratio);
+                self.engage(warp, &track, t0, ratio);
                 self.warm_at = t0 + self.settle;
             }
             self.stretcher.set_pitch_semitones(pitch);
-            self.run_stretcher(warp, track, t0, n);
+            self.run_stretcher(warp, &track, t0, n);
             // Until the stretcher is warm, the bypass path carries the deck.
             let target = if t0 >= self.warm_at { 1.0 } else { 0.0 };
             for i in 0..n {
@@ -397,10 +418,19 @@ impl Deck {
         for (p, value) in start.into_iter().enumerate() {
             self.smoothers[p].set(value.unwrap_or_else(|| neutral(p, cfg)));
         }
+        for k in 0..4 {
+            let value = lanes
+                .stems
+                .as_ref()
+                .and_then(|s| stem_lane(s, k))
+                .and_then(|l| l.value_at(t0))
+                .unwrap_or(1.0);
+            self.smoothers[P_STEMS + k].set(value);
+        }
     }
 
     /// Starts the stretcher so its output is aligned with the warp target from `t0` on.
-    fn engage(&mut self, warp: &WarpMap, track: &TrackBuffer, t0: u64, ratio: f64) {
+    fn engage(&mut self, warp: &WarpMap, track: &Source<'_>, t0: u64, ratio: f64) {
         self.stretcher.reset();
         let lead = warp_extrapolated(warp, t0 as f64 + self.latency_out) + self.latency_in;
         self.cursor = lead.round() as i64;
@@ -417,7 +447,7 @@ impl Deck {
 
     /// Produces `n` stretched frames into `st_l`/`st_r`. The input cursor is corrected every
     /// block towards the warp target (plus the stretcher's latency), so drift cannot accumulate.
-    fn run_stretcher(&mut self, warp: &WarpMap, track: &TrackBuffer, t0: u64, n: usize) {
+    fn run_stretcher(&mut self, warp: &WarpMap, track: &Source<'_>, t0: u64, n: usize) {
         let target =
             warp_extrapolated(warp, (t0 + n as u64) as f64 + self.latency_out) + self.latency_in;
         let max_in = self.st_in.len() / 2;
@@ -468,4 +498,42 @@ fn warp_extrapolated(warp: &WarpMap, t: f64) -> f64 {
     let span = (b.output_sample as f64 - a.output_sample as f64).max(1.0);
     let slope = (b.source_frame - a.source_frame) / span;
     a.source_frame + slope * (t - a.output_sample as f64)
+}
+
+/// The lane of stem `k` (in `Stem::ALL` order).
+fn stem_lane(
+    s: &dj_core::timeline::StemLanes,
+    k: usize,
+) -> Option<&dj_core::timeline::AutomationLane> {
+    match k {
+        0 => s.drums.as_ref(),
+        1 => s.bass.as_ref(),
+        2 => s.vocals.as_ref(),
+        _ => s.other.as_ref(),
+    }
+}
+
+/// What a deck reads: the mix, or its stems weighted by their gains.
+struct Source<'a> {
+    mix: &'a TrackBuffer,
+    stems: Option<&'a StemBuffers>,
+    gains: [f32; 4],
+}
+
+impl Source<'_> {
+    #[inline]
+    fn sample(&self, pos: f64) -> (f32, f32) {
+        let Some(stems) = self.stems else {
+            return self.mix.sample(pos);
+        };
+        let (mut l, mut r) = (0.0, 0.0);
+        for (stem, g) in stems.stems.iter().zip(self.gains) {
+            if let Some(buf) = stem {
+                let (x, y) = buf.sample(pos);
+                l += x * g;
+                r += y * g;
+            }
+        }
+        (l, r)
+    }
 }

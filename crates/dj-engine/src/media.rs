@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use dj_core::decode::{DecodedAudio, Decoder};
 use dj_core::ids::TrackId;
+use dj_core::stems::{Stem, StemAudio};
 use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::{Fft, FixedSync, Resampler};
 
@@ -103,10 +104,38 @@ impl TrackBuffer {
     }
 }
 
-/// Loaded tracks by identity.
+/// A track's separated stems at the engine rate, in [`Stem::ALL`] order (`None` where the
+/// separator gave no such stem). Summed they reproduce the track.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StemBuffers {
+    /// Drums, bass, vocals, other.
+    pub stems: [Option<TrackBuffer>; 4],
+}
+
+impl StemBuffers {
+    /// Converts separated stems (any rate) to the engine rate.
+    pub fn from_audio(audio: &StemAudio, engine_rate: u32) -> Result<Self, EngineError> {
+        let mut out = Self::default();
+        for (i, stem) in Stem::ALL.iter().enumerate() {
+            if let Some(channels) = audio.get(*stem) {
+                let decoded = DecodedAudio {
+                    sample_rate_hz: audio.sample_rate_hz,
+                    channels: channels.to_vec(),
+                    gapless_trimmed: true,
+                    codec: "stems".into(),
+                };
+                out.stems[i] = Some(TrackBuffer::from_decoded(&decoded, engine_rate)?);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Loaded tracks by identity, with their stems when available.
 #[derive(Clone, Debug, Default)]
 pub struct MediaLibrary {
     tracks: HashMap<TrackId, Arc<TrackBuffer>>,
+    stems: HashMap<TrackId, Arc<StemBuffers>>,
 }
 
 impl MediaLibrary {
@@ -125,6 +154,16 @@ impl MediaLibrary {
         self.tracks.get(id).cloned()
     }
 
+    /// Adds a track's stems (the track itself must be inserted too).
+    pub fn insert_stems(&mut self, id: TrackId, stems: StemBuffers) {
+        self.stems.insert(id, Arc::new(stems));
+    }
+
+    /// A track's loaded stems.
+    pub fn get_stems(&self, id: &TrackId) -> Option<Arc<StemBuffers>> {
+        self.stems.get(id).cloned()
+    }
+
     /// Whether a track is loaded.
     pub fn contains(&self, id: &TrackId) -> bool {
         self.tracks.contains_key(id)
@@ -133,6 +172,7 @@ impl MediaLibrary {
     /// Drops every track for which `keep` returns false.
     pub fn retain(&mut self, keep: impl Fn(&TrackId) -> bool) {
         self.tracks.retain(|id, _| keep(id));
+        self.stems.retain(|id, _| keep(id));
     }
 
     /// Number of loaded tracks.

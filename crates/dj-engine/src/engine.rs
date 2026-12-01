@@ -69,6 +69,7 @@ pub fn prepare(
         schedule[usize::from(clip.deck)].push(ResolvedClip {
             index,
             track_id: clip.media.track_id,
+            stems: media.get_stems(&clip.media.track_id),
             track,
             owned_from: from,
             owned_to: u64::MAX,

@@ -20,7 +20,7 @@ pub mod output;
 pub use device::CpalOutput;
 pub use engine::{Engine, PreparedTimeline, prepare};
 pub use live::{Controller, LiveStatus, Renderer, RingSource, live};
-pub use media::{MediaLibrary, TrackBuffer};
+pub use media::{MediaLibrary, StemBuffers, TrackBuffer};
 pub use offline::{
     FrameSink, Rendered, Swap, TrackLoader, WavSink, render, render_windowed, timeline_length,
     write_wav,
