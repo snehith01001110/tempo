@@ -6,6 +6,7 @@
 
 pub mod analysis;
 pub mod config;
+pub mod decode;
 pub mod ids;
 pub mod music;
 pub mod stems;

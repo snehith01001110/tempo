@@ -253,6 +253,10 @@ dependencies = [
 [[package]]
 name = "dj-analysis"
 version = "0.1.0"
+dependencies = [
+ "dj-core",
+ "thiserror",
+]
 
 [[package]]
 name = "dj-cli"
@@ -285,6 +289,9 @@ version = "0.1.0"
 [[package]]
 name = "dj-engine"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "dj-fixtures"
