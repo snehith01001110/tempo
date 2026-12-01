@@ -4,14 +4,14 @@
 #
 #   scripts/console [options] [MUSIC_DIR] [-- extra dj serve arguments]
 #
-# MUSIC_DIR defaults to the synthetic test tracks (fixtures/out, rendered on first use),
-# played silently. With a folder of your own it plays through the sound card.
+# Plays through the sound card, like the real application. MUSIC_DIR defaults to the
+# synthetic test tracks (fixtures/out, rendered on first use); give it a folder of your own
+# music to hear a real set.
 #
 # Options:
 #   --dev          Edit the UI live: Vite with hot reload on :5173 (opened instead of :7878).
 #                  Save a .tsx or .css file and the page updates without restarting anything.
 #   --mock         Silent virtual device instead of the sound card.
-#   --audio        The sound card even for the test tracks.
 #   --resume       Continue the last set (same track, position, requests) instead of a new one.
 #   --reanalyze    Forget cached analysis for this state and analyse the folder again.
 #   --reset        Delete this state (library cache, saved session, command log) first.
@@ -28,7 +28,7 @@
 # where it stopped. The engine's log is also written to <state>/serve.log.
 #
 # Examples:
-#   scripts/console                          test tracks, silent, opens the console
+#   scripts/console                          test tracks, opens the console
 #   scripts/console --dev                    same, with live UI editing
 #   scripts/console ~/Music/set              your music through the sound card
 #   scripts/console ~/Music/set --resume     continue that set after stopping it
@@ -45,7 +45,6 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dev) dev=1 ;;
     --mock) mock=1 ;;
-    --audio) mock=0 ;;
     --resume) resume=1 ;;
     --reanalyze) reanalyze=1 ;;
     --reset) reset=1 ;;
@@ -97,7 +96,6 @@ if [ -z "$music" ]; then
     say "rendering the synthetic test tracks into fixtures/out (once)"
     cargo run --quiet --release -p dj-fixtures -- "$music" >/dev/null
   fi
-  [ -z "$mock" ] && mock=1
   [ -z "$first" ] && first="house_124_am"
 fi
 [ -d "$music" ] || die "no such folder: $music"
