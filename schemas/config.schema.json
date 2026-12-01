@@ -62,7 +62,7 @@
           "max_bpm": 215.0,
           "min_bpm": 55.0,
           "octave_prior_center_bpm": 120.0,
-          "octave_prior_width_octaves": 1.0
+          "octave_prior_width_octaves": 0.6
         }
       }
     },
@@ -272,7 +272,7 @@
             "max_bpm": 215.0,
             "min_bpm": 55.0,
             "octave_prior_center_bpm": 120.0,
-            "octave_prior_width_octaves": 1.0
+            "octave_prior_width_octaves": 0.6
           }
         }
       },
@@ -1075,7 +1075,7 @@
           "description": "Width (one standard deviation) of that prior, in octaves.",
           "type": "number",
           "format": "double",
-          "default": 1.0
+          "default": 0.6
         }
       },
       "additionalProperties": false

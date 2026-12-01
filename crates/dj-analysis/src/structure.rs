@@ -206,13 +206,20 @@ pub(crate) fn boundaries(
     // repeating pattern peaks there too, a genuine short section does not.
     let nov: Vec<f32> = (0..nov.len())
         .map(|i| {
-            let around = [i.checked_sub(4), Some(i + 4)]
-                .into_iter()
+            // Background: the short kernel at the same bar parity nearby (a repeating two-bar
+            // pattern shows up there too).
+            let mut same_parity: Vec<f32> = (1..=4usize)
+                .flat_map(|m| [i.checked_sub(2 * m), Some(i + 2 * m)])
                 .flatten()
                 .filter(|&j| j < nov_a.len())
                 .map(|j| nov_a[j])
-                .fold(0.0f32, f32::max);
-            if nov_a[i] > 1.5 * around {
+                .collect();
+            same_parity.sort_by(|a, b| a.total_cmp(b));
+            let around = same_parity
+                .get(same_parity.len() / 2)
+                .copied()
+                .unwrap_or(0.0);
+            if nov_a[i] > 1.5 * around + 0.02 {
                 nov[i]
             } else {
                 nov_b[i] / scale

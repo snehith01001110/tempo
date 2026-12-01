@@ -73,6 +73,10 @@ pub(crate) struct Evaluation {
     pub(crate) key: String,
     pub(crate) boundaries: Vec<i32>,
     pub(crate) boundaries_ok: bool,
+    /// The grid is in the fixture's declared alternate tempo octave.
+    pub(crate) alt_octave: bool,
+    /// The analysis abstained on the downbeat (low meter confidence) instead of answering.
+    pub(crate) abstained: bool,
 }
 
 impl Evaluation {
@@ -109,7 +113,12 @@ impl Evaluation {
             self.boundaries,
             mark(self.boundaries_ok),
             if self.passes() { "PASS" } else { "FAIL" }
-        )
+        ) + if self.alt_octave { " (alt octave)" } else { "" }
+            + if self.abstained {
+                " (abstained on downbeats)"
+            } else {
+                ""
+            }
     }
 }
 
@@ -120,7 +129,13 @@ fn mark(ok: bool) -> &'static str {
 /// Meter confidence at or above this counts as "trusted" (planner default).
 pub(crate) const METER_TRUSTED: f32 = 0.5;
 
-pub(crate) fn evaluate(analysis: &TrackAnalysis, truth: &GroundTruth) -> Evaluation {
+/// `allow_abstain`: a low meter confidence counts as an acceptable answer on downbeats (the
+/// planner then uses unsynced transitions only). Used for the DSP fallback, never for models.
+pub(crate) fn evaluate(
+    analysis: &TrackAnalysis,
+    truth: &GroundTruth,
+    allow_abstain: bool,
+) -> Evaluation {
     let grid = analysis.grid.as_ref().expect("a grid");
     let constant = truth.spec.tempo.changes.is_empty() && truth.spec.tempo.wobble.is_none();
     let rel = |a: f64, b: f64| (a - b).abs() / b;
@@ -155,6 +170,12 @@ pub(crate) fn evaluate(analysis: &TrackAnalysis, truth: &GroundTruth) -> Evaluat
         })
     };
 
+    // In the fixture's declared alternate octave, beats are compared at that ratio.
+    let alt_octave = truth
+        .acceptable_alt_bpm
+        .is_some_and(|alt| rel(bpm, alt) <= BPM_TOLERANCE);
+    let ratio = if alt_octave { bpm / truth.bpm } else { 1.0 };
+
     // Beats: one-to-one inside the truth range.
     let first = truth.beats.first().unwrap().time_s;
     let last = truth.beats.last().unwrap().time_s;
@@ -186,8 +207,22 @@ pub(crate) fn evaluate(analysis: &TrackAnalysis, truth: &GroundTruth) -> Evaluat
             }
         }
     }
-    let missing = truth.beats.len() - matched;
-    let extra = in_range.len() - matched;
+    let mut missing = truth.beats.len() - matched;
+    let mut extra = in_range.len() - matched;
+    if alt_octave {
+        // Double time: every true beat present, one extra beat between each pair.
+        // Half time: every grid beat a true beat, every other true beat absent.
+        let expected = if ratio > 1.0 {
+            (truth.beats.len().saturating_sub(1), 0usize)
+        } else {
+            (0usize, truth.beats.len() / 2)
+        };
+        let close = |a: usize, b: usize| a.abs_diff(b) <= 2;
+        if close(extra, expected.0) && close(missing, expected.1) {
+            extra = 0;
+            missing = 0;
+        }
+    }
     let mut abs: Vec<f64> = errors.iter().map(|e| e.abs() * 1e3).collect();
     abs.sort_by(|a, b| a.total_cmp(b));
     let beat_max_ms = abs.last().copied().unwrap_or(f64::INFINITY);
@@ -198,17 +233,20 @@ pub(crate) fn evaluate(analysis: &TrackAnalysis, truth: &GroundTruth) -> Evaluat
     let beat_mean_signed_ms = errors.iter().sum::<f64>() / errors.len().max(1) as f64 * 1e3;
 
     let low_expected = truth.expect_low_meter_confidence;
+    let abstained = !low_expected && allow_abstain && grid.meter_confidence < METER_TRUSTED;
     let meter_ok = if low_expected {
         grid.meter_confidence < METER_TRUSTED
     } else {
-        grid.meter_confidence >= METER_TRUSTED
+        abstained || grid.meter_confidence >= METER_TRUSTED
     };
-    // Downbeat phase is only checked where the meter is determinable.
-    let downbeats_ok = low_expected || downbeats_ok;
+    // Downbeat phase is only checked where the meter is determinable and the analysis
+    // answered, and bars only exist in the fixture's own octave.
+    let downbeats_ok = low_expected || abstained || alt_octave || downbeats_ok;
 
     let key_ok = analysis.key.key == truth.key;
     let boundaries: Vec<i32> = analysis.sections.iter().map(|s| s.start_bar).collect();
-    let boundaries_ok = low_expected || boundaries == truth.boundary_bars;
+    let boundaries_ok =
+        low_expected || abstained || alt_octave || boundaries == truth.boundary_bars;
     Evaluation {
         name: truth.name.clone(),
         tracker: analysis.provenance.beat_tracker.clone(),
@@ -229,5 +267,7 @@ pub(crate) fn evaluate(analysis: &TrackAnalysis, truth: &GroundTruth) -> Evaluat
         key: analysis.key.key.map_or("-".to_owned(), |k| k.to_string()),
         boundaries,
         boundaries_ok,
+        alt_octave,
+        abstained,
     }
 }

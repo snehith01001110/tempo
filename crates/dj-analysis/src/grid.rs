@@ -410,42 +410,96 @@ fn predict_all(slots: &[Slot], bounds: (f64, f64)) -> Option<Vec<Slot>> {
     Some(head)
 }
 
-/// Beats per region in the half-beat phase check.
-const PHASE_REGION_BEATS: usize = 32;
-/// The off-beat must be this much more salient than the beat to shift a region.
-const PHASE_SWITCH_RATIO: f32 = 1.3;
+/// Cost of switching between "in phase" and "slipped by half a beat", in units of per-beat
+/// log evidence: a slip must be supported by several beats before it is believed.
+const PHASE_SWITCH_COST: f64 = 6.0;
+/// Shortest stretch accepted as slipped, in beats.
+const PHASE_MIN_RUN: usize = 8;
 
-/// Checks each region of the predicted grid for a half-beat slip: beats should sit on the
-/// kicks and snares (attack bands below 4 kHz), not on the off-beat hats and bass. Returns the
-/// grid with slipped regions shifted by half a beat, or `None` if nothing changed.
+/// Finds stretches of the predicted grid that slipped by half a beat onto the off-beats. Beats
+/// should sit on the kicks and snares (the loudest attacks below 4 kHz), not on off-beat bass
+/// and hats. A two-state Viterbi pass over per-beat evidence (log ratio of off-beat to on-beat
+/// backbone level) with a switching cost finds the slipped stretches, which are moved by half
+/// a beat. Returns `None` if nothing changed.
 fn correct_phase(
     grid: &[Slot],
     attacks: &AttackEnvelopes,
     cfg: &AnalysisConfig,
 ) -> Option<Vec<Slot>> {
+    if grid.len() < PHASE_MIN_RUN {
+        return None;
+    }
     let window = 0.5 * f64::from(cfg.grid.snap_window_ms) / 1e3;
-    let backbone = |t: f64| -> f32 {
+    // Kicks and snares are the loudest attacks below 4 kHz; off-beat bass and hats are
+    // quieter. Jumps saturate (any onset after a quiet moment jumps far), so compare levels.
+    let backbone = |t: f64| -> f64 {
         [0usize, 1]
             .iter()
             .filter_map(|&band| attacks.attack_in_band(band, t, window))
-            .map(|a| a.jump_db)
-            .fold(0.0f32, f32::max)
+            .map(|a| f64::from(10f32.powf(a.peak_db / 20.0)))
+            .fold(0.0f64, f64::max)
     };
+    let half_period = |i: usize| -> f64 {
+        let j = if i + 1 < grid.len() {
+            i + 1
+        } else {
+            i.saturating_sub(1)
+        };
+        0.5 * (grid[j].t - grid[i].t).abs() / (grid[j].k - grid[i].k).abs().max(1) as f64
+    };
+    let evidence: Vec<f64> = (0..grid.len())
+        .map(|i| {
+            let on = backbone(grid[i].t);
+            let off = backbone(grid[i].t + half_period(i));
+            let eps = 1e-4;
+            ((off + eps) / (on + eps)).ln().clamp(-3.0, 3.0)
+        })
+        .collect();
+    // Viterbi: state 0 = in phase (score -e), state 1 = slipped (score +e).
+    let n = grid.len();
+    let mut score = [[0.0f64; 2]; 2];
+    let mut back = vec![[0u8; 2]; n];
+    score[0] = [-evidence[0], evidence[0] - PHASE_SWITCH_COST];
+    for i in 1..n {
+        let prev = score[0];
+        let mut next = [0.0f64; 2];
+        for (state, gain) in [(0usize, -evidence[i]), (1, evidence[i])] {
+            let stay = prev[state];
+            let switch = prev[1 - state] - PHASE_SWITCH_COST;
+            if stay >= switch {
+                next[state] = stay + gain;
+                back[i][state] = state as u8;
+            } else {
+                next[state] = switch + gain;
+                back[i][state] = (1 - state) as u8;
+            }
+        }
+        score[0] = next;
+    }
+    let mut state = if score[0][1] > score[0][0] { 1u8 } else { 0u8 };
+    let mut states = vec![0u8; n];
+    for i in (0..n).rev() {
+        states[i] = state;
+        state = back[i][usize::from(state)];
+    }
+    // Apply only runs long enough to be believed.
     let mut out = grid.to_vec();
     let mut changed = false;
-    for region in out.chunks_mut(PHASE_REGION_BEATS) {
-        if region.len() < 8 {
-            continue;
-        }
-        let period = (region[region.len() - 1].t - region[0].t)
-            / (region[region.len() - 1].k - region[0].k).max(1) as f64;
-        let on: f32 = region.iter().map(|s| backbone(s.t)).sum();
-        let off: f32 = region.iter().map(|s| backbone(s.t + 0.5 * period)).sum();
-        if off > PHASE_SWITCH_RATIO * on {
-            for s in region.iter_mut() {
-                s.t += 0.5 * period;
+    let mut i = 0;
+    while i < n {
+        if states[i] == 1 {
+            let start = i;
+            while i < n && states[i] == 1 {
+                i += 1;
             }
-            changed = true;
+            if i - start >= PHASE_MIN_RUN {
+                for (j, slot) in out.iter_mut().enumerate().take(i).skip(start) {
+                    slot.t += half_period(j);
+                }
+                changed = true;
+            }
+        } else {
+            i += 1;
         }
     }
     changed.then_some(out)
@@ -604,6 +658,24 @@ fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
             })
             .map(|(_, l)| l)
     };
+    // A varying stretch that the neighbouring line explains anyway (its strongly supported
+    // beats sit within tolerance of it) is part of that line: often the "variation" is just a
+    // few bad snaps near the end of the track.
+    let neighbour_fits = |p: &Piece| -> bool {
+        let Some((a, b)) = nearest_line(p.lo).or_else(|| nearest_line(p.hi)) else {
+            return false;
+        };
+        let strong: Vec<f64> = points[p.lo..=p.hi]
+            .iter()
+            .filter(|q| q.2 >= STRONG_SUPPORT)
+            .map(|q| (q.1 - (a + b * q.0 as f64)).abs())
+            .collect();
+        if strong.is_empty() {
+            return true;
+        }
+        let within = strong.iter().filter(|r| **r <= outlier).count();
+        within * 10 >= strong.len() * 9
+    };
     let fitted: Vec<f64> = (0..grid.len())
         .map(|i| {
             let piece = pieces.iter().find(|p| p.lo <= i && i <= p.hi);
@@ -611,7 +683,7 @@ fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
                 Some(Piece {
                     line: Some((a, b)), ..
                 }) => a + b * grid[i].k as f64,
-                Some(p) if weakly_supported(p) => match nearest_line(i) {
+                Some(p) if weakly_supported(p) || neighbour_fits(p) => match nearest_line(i) {
                     Some((a, b)) => a + b * grid[i].k as f64,
                     None => local_quadratic(&points, i, outlier).unwrap_or(grid[i].t),
                 },
@@ -732,6 +804,16 @@ fn local_quadratic(points: &[(i64, f64, f64)], i: usize, outlier: f64) -> Option
             (x, p.1, p.2 * tri)
         })
         .collect();
+    // At the edges of the grid the window is one-sided; a quadratic would extrapolate its
+    // curvature, so fit a line instead.
+    let one_sided =
+        i < LOCAL_HALF_WIDTH as usize || i + (LOCAL_HALF_WIDTH as usize) >= points.len();
+    if one_sided && local.len() >= 2 {
+        let pts: Vec<(i64, f64, f64)> = local.iter().map(|&(x, t, w)| (x as i64, t, w)).collect();
+        if let Some((a, _)) = line_fit(&pts) {
+            return Some(a);
+        }
+    }
     if local.len() < 4 {
         // Too few attacks nearby: fall back to a line over a wider neighbourhood.
         let lo = i.saturating_sub(4 * LOCAL_HALF_WIDTH as usize);

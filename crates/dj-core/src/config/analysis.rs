@@ -315,7 +315,7 @@ impl Default for TempoConfig {
             min_bpm: 55.0,
             max_bpm: 215.0,
             octave_prior_center_bpm: 120.0,
-            octave_prior_width_octaves: 1.0,
+            octave_prior_width_octaves: 0.6,
             alternate_tempo_min_ratio: 0.5,
         }
     }

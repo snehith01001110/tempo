@@ -31,7 +31,7 @@ fn probe_all() {
                 fails += 1;
                 continue;
             }
-            let e = support::evaluate(&a, &r.truth);
+            let e = support::evaluate(&a, &r.truth, !with_models);
             if !e.passes() {
                 fails += 1;
             }
