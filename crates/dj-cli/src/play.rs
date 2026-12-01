@@ -366,7 +366,7 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
             .find(|t| t.from == from && t.to == to)
             .map_or(0.0, |t| t.start_s);
         TransitionView {
-            template: format!("{template:?}"),
+            template,
             from: track_view(from, library),
             to: track_view(to, library),
             start_s: start,
@@ -377,7 +377,7 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
         .iter()
         .filter(|t| t.start_s > now_s)
         .map(|t| TransitionView {
-            template: format!("{:?}", t.template),
+            template: t.template,
             from: track_view(t.from, library),
             to: track_view(t.to, library),
             start_s: t.start_s,

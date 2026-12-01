@@ -20,7 +20,7 @@ M3 planner, M4 live playback (groundwork done at M4), M5 API, M6 stem interfaces
 | License and advisory audit | `cargo deny check` |
 | Fetch all models (full + small) | `scripts/fetch-models` |
 | Write fixtures to disk | `cargo run -p dj-fixtures --release -- fixtures/out` |
-| Regenerate golden files | `DJ_UPDATE_GOLDEN=1 cargo test -p dj-core`, then review the diff |
+| Regenerate golden files | `DJ_UPDATE_GOLDEN=1 cargo test -p dj-core -p dj-server`, then review the diff |
 | Regenerate MP3 fixtures | `scripts/make-mp3-fixtures` (needs `lame`) |
 | Print default config | `cargo run -p dj-cli -- config defaults` |
 | Analyze a folder (with report) | `cargo run --release -p dj-cli -- analyze <dir> --db /tmp/lib.sqlite --report /tmp/report` |

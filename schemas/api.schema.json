@@ -1,0 +1,371 @@
+{
+  "$defs": {
+    "Ack": {
+      "additionalProperties": false,
+      "description": "The answer to a command.",
+      "properties": {
+        "accepted": {
+          "description": "Whether the command was applied.",
+          "type": "boolean"
+        },
+        "effective_at_s": {
+          "description": "Output time (seconds) at which the command audibly takes effect, if it does.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Human-readable detail.",
+          "type": "string"
+        },
+        "request_id": {
+          "description": "Echo of the request id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "accepted",
+        "effective_at_s",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ApiCommand": {
+      "description": "A command as it arrives over HTTP.",
+      "oneOf": [
+        {
+          "description": "The track is the very next one mixed in.",
+          "properties": {
+            "kind": {
+              "const": "play_next",
+              "type": "string"
+            },
+            "track": {
+              "description": "Track id or name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "track"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reach the track within `within` tracks.",
+          "properties": {
+            "kind": {
+              "const": "play_soon",
+              "type": "string"
+            },
+            "track": {
+              "description": "Track id or name.",
+              "type": "string"
+            },
+            "within": {
+              "description": "Deadline in tracks (default from config).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "track"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Leave the current track early, or finish a running transition early.",
+          "properties": {
+            "kind": {
+              "const": "skip",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change nothing; acknowledge with the current revision.",
+          "properties": {
+            "kind": {
+              "const": "status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "caller": {
+          "description": "Who sends it.",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "default": null,
+          "description": "Applied once per key; repeats get the first acknowledgement. The `Idempotency-Key`\nheader fills it when the body leaves it out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "description": "Caller-chosen id, echoed in the acknowledgement.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "caller",
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "MetricsView": {
+      "additionalProperties": false,
+      "description": "Engine and session health.",
+      "properties": {
+        "block_budget_us": {
+          "description": "Real-time budget of one block, in µs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dropped_timelines": {
+          "description": "Timelines dropped because the renderer's queue was full.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limiter_reduction_db": {
+          "description": "Deepest limiter gain reduction over the last second, in dB.",
+          "format": "float",
+          "type": "number"
+        },
+        "plan_errors": {
+          "description": "Plans that failed to compile, and dead-air interventions.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "render_max_us": {
+          "description": "Longest block render time, in µs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "render_p99_us": {
+          "description": "99th percentile of block render time, in µs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resyncs": {
+          "description": "Stretcher re-seeks (planner bugs).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ring_capacity_frames": {
+          "description": "Ring capacity, in frames.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ring_low_frames": {
+          "description": "Fewest frames left in the render ring at a device callback, over the last second.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "xruns": {
+          "description": "Device underruns since start.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "xruns",
+        "ring_low_frames",
+        "ring_capacity_frames",
+        "render_p99_us",
+        "render_max_us",
+        "block_budget_us",
+        "limiter_reduction_db",
+        "resyncs",
+        "plan_errors",
+        "dropped_timelines"
+      ],
+      "type": "object"
+    },
+    "StatusView": {
+      "additionalProperties": false,
+      "description": "What the control loop publishes.",
+      "properties": {
+        "metrics": {
+          "$ref": "#/$defs/MetricsView",
+          "description": "Health counters."
+        },
+        "now_s": {
+          "description": "Output position, in seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "playing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrackView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The track playing."
+        },
+        "revision": {
+          "description": "Timeline revision.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransitionView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The transition in progress."
+        },
+        "upcoming": {
+          "description": "The next transitions.",
+          "items": {
+            "$ref": "#/$defs/TransitionView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "now_s",
+        "revision",
+        "playing",
+        "transition",
+        "upcoming",
+        "metrics"
+      ],
+      "type": "object"
+    },
+    "TemplateKind": {
+      "description": "The transition techniques the planner can choose from.\n\nEach template is a pure function from two cue points and their analysis to a\n[`TransitionSpec`]. Each has preconditions (checked by the planner) and an \"express\" variant\nthat `skip` uses to leave a track quickly without a hard cut.",
+      "oneOf": [
+        {
+          "const": "blend_bass_swap",
+          "description": "The long blend of beatmatched dance music. B enters on a phrase start with its lows\nremoved; both play for 16, 32 or 64 beats; at a phrase boundary the low band swaps from A\nto B over about one beat so only one bassline ever plays; then A fades out.\n\nNeeds: tempo gap within the free-sync limit (after half/double matching), trusted grids\nand meter on both tracks, and an overlap of A's outro with B's intro.",
+          "type": "string"
+        },
+        {
+          "const": "quick_blend",
+          "description": "A short synced blend (8 to 16 beats) when there is no room for a long overlap. A is swept\nout with a rising high-pass while B lands on its phrase start.\n\nNeeds: synced pair, trusted grids.",
+          "type": "string"
+        },
+        {
+          "const": "tempo_ramp_blend",
+          "description": "A synced blend for tempo gaps between the free-sync and ramp limits. Tempo moves\ngradually (no faster than the configured change per bar) before, during and after the\noverlap, so both tracks play at native speed outside it.\n\nNeeds: tempo gap within the ramp limit, trusted grids.",
+          "type": "string"
+        },
+        {
+          "const": "echo_out",
+          "description": "Works for any pair. A's last phrase feeds a tempo-synced echo and its dry signal stops on\na phrase boundary; the echo tail decays while B drops on its one. Key and tempo barely\nmatter because only a decaying tail overlaps B.",
+          "type": "string"
+        },
+        {
+          "const": "filter_fade",
+          "description": "A filter sweep (low-pass closing or high-pass opening) carries one track out while the\nother comes in across a beatless passage, so mismatched beats never play together.\n\nNeeds: a beatless intro on B or a beatless outro on A.",
+          "type": "string"
+        },
+        {
+          "const": "cut_on_one",
+          "description": "A clean edit on a phrase boundary: A stops and B starts on its one, joined by a 5 to 10 ms\ncrossfade so the cut cannot click. Works for any pair; the classic way to switch genre.",
+          "type": "string"
+        },
+        {
+          "const": "plain_crossfade",
+          "description": "An equal-power crossfade without beat alignment. The fallback when analysis is missing\nor untrusted, and the fail-safe when no other plan is valid near the end of a track.",
+          "type": "string"
+        }
+      ]
+    },
+    "TrackView": {
+      "additionalProperties": false,
+      "description": "A track as the API shows it.",
+      "properties": {
+        "id": {
+          "description": "Content hash, hex.",
+          "type": "string"
+        },
+        "name": {
+          "description": "File name without extension.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TransitionView": {
+      "additionalProperties": false,
+      "description": "A transition as the API shows it.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/TrackView",
+          "description": "Outgoing track."
+        },
+        "outgoing_end_s": {
+          "description": "Output time the outgoing track is out, in seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "start_s": {
+          "description": "Output time it starts (or started), in seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateKind",
+          "description": "The transition technique."
+        },
+        "to": {
+          "$ref": "#/$defs/TrackView",
+          "description": "Incoming track."
+        }
+      },
+      "required": [
+        "template",
+        "from",
+        "to",
+        "start_s",
+        "outgoing_end_s"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Wire types of the dj HTTP and WebSocket API (docs/api.md). Generated from dj-server; do not edit.",
+  "title": "dj API"
+}

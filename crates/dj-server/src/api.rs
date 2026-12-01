@@ -19,6 +19,8 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use dj_core::transition::TemplateKind;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -31,7 +33,7 @@ const QUEUE: usize = 64;
 
 /// What an API command asks for. Tracks are given by id (hex) or by file name (or its start);
 /// the control loop resolves them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ApiKind {
     /// The track is the very next one mixed in.
@@ -53,7 +55,7 @@ pub enum ApiKind {
 }
 
 /// A command as it arrives over HTTP.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ApiCommand {
     /// Who sends it.
     pub caller: String,
@@ -78,7 +80,8 @@ pub struct ApiRequest {
 }
 
 /// A track as the API shows it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TrackView {
     /// Content hash, hex.
     pub id: String,
@@ -87,10 +90,11 @@ pub struct TrackView {
 }
 
 /// A transition as the API shows it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TransitionView {
-    /// Template name.
-    pub template: String,
+    /// The transition technique.
+    pub template: TemplateKind,
     /// Outgoing track.
     pub from: TrackView,
     /// Incoming track.
@@ -102,7 +106,8 @@ pub struct TransitionView {
 }
 
 /// Engine and session health.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MetricsView {
     /// Device underruns since start.
     pub xruns: u64,
@@ -127,7 +132,8 @@ pub struct MetricsView {
 }
 
 /// What the control loop publishes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct StatusView {
     /// Output position, in seconds.
     pub now_s: f64,

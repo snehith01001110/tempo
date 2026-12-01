@@ -905,6 +905,7 @@ dependencies = [
  "dj-engine",
  "dj-planner",
  "futures-util",
+ "schemars",
  "serde",
  "serde_json",
  "tokio",

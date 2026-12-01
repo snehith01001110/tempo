@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use dj_core::config::Config;
@@ -81,7 +82,8 @@ pub struct Command {
 }
 
 /// The answer to a command.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Ack {
     /// Echo of the request id.
     pub request_id: String,

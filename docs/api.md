@@ -60,17 +60,28 @@ Semantics (ADR 0015):
   "now_s": 412.3,
   "revision": 57,
   "playing": {"id": "5f81…", "name": "house_124_am"},
-  "transition": {"template": "BlendBassSwap", "from": {…}, "to": {…}, "start_s": 398.1, "outgoing_end_s": 413.6},
-  "upcoming": [{"template": "EchoOut", "from": {…}, "to": {…}, "start_s": 560.2, "outgoing_end_s": 562.4}],
+  "transition": {"template": "blend_bass_swap", "from": {…}, "to": {…}, "start_s": 398.1, "outgoing_end_s": 413.6},
+  "upcoming": [{"template": "echo_out", "from": {…}, "to": {…}, "start_s": 560.2, "outgoing_end_s": 562.4}],
   "metrics": {"xruns": 0, "ring_low_frames": 9216, "ring_capacity_frames": 9600, "render_p99_us": 256,
               "render_max_us": 610, "block_budget_us": 2666, "limiter_reduction_db": 0.4,
               "resyncs": 0, "plan_errors": 0, "dropped_timelines": 0}
 }
 ```
 
+`template` is one of the planner's techniques in snake case (`blend_bass_swap`,
+`quick_blend`, `tempo_ramp_blend`, `echo_out`, …); the schema lists them all.
+
 `GET /v1/events` is a WebSocket. It sends the status as a JSON text message on connect and
 again whenever it changes. The control loop publishes every 20 ms; unchanged states are not
 re-sent.
+
+## Schema
+
+`schemas/api.schema.json` describes every type above, one definition each under `$defs`:
+`ApiCommand` as the server reads it, and `Ack` and `StatusView` (with the types they contain)
+as the server writes them. In a response every field is present; a missing value is `null`.
+It is generated from `dj-server` and checked by its tests; the UI's TypeScript types are
+generated from it (ADR 0018). Regenerate with `DJ_UPDATE_GOLDEN=1 cargo test -p dj-server`.
 
 ## Metrics
 
