@@ -94,6 +94,56 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  e2e:
+    name: UI end to end (dj serve, Chromium, audio smoke check)
+    needs: ui
+    runs-on: macos-26 # the engine's only platform
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build dj
+        run: cargo build --release --locked -p dj-cli
+      - name: Render fixtures
+        run: cargo run --release --locked -p dj-fixtures -- fixtures/out
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
+      - name: The built UI from the ui job
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ui/dist
+      - name: Build the component kit for the accessibility check
+        run: npm run build:kit
+        working-directory: ui
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
+      - name: Install Chromium
+        run: npx playwright install chromium
+        working-directory: ui
+      - name: End-to-end tests
+        run: npm run e2e
+        working-directory: ui
+        env:
+          AUDIO_CHECK_S: "60"
+      - name: Screenshots and report (what a reviewer looks at)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-e2e
+          path: |
+            ui/test-results
+            ui/playwright-report
+          retention-days: 14
+
   deny:
     name: cargo-deny (licenses, bans, advisories, sources)
     runs-on: ubuntu-latest # cargo-deny-action is a container action; it reads metadata only

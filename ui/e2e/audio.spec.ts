@@ -1,0 +1,58 @@
+// Audio first: an open console must not disturb the engine. Two runs of equal length on the
+// silent virtual device, one with no browser page and one with the console open, compared on
+// the engine's own metrics.
+//
+// A smoke test only. The mock device is a sleeping thread, not CoreAudio, and render p99 is a
+// log2 bucket edge since start (it hides anything short of a doubling), so the check uses
+// underruns and the longest block render time. The real check, on a sound card, is on
+// docs/ui/visual-checklist.md.
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import { metrics, startEngine, workspace } from "./engine.ts";
+
+const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
+const SECONDS = Number(process.env.AUDIO_CHECK_S ?? 60);
+
+test(`an open console does not disturb the engine (${SECONDS} s each)`, async ({ page }) => {
+  test.setTimeout((SECONDS * 2 + 120) * 1000);
+
+  const quiet = await startEngine({ ...workspace(), port: 7983, ui: DIST });
+  await new Promise((r) => setTimeout(r, SECONDS * 1000));
+  const alone = await metrics(quiet.url);
+  await quiet.stop();
+
+  const watched = await startEngine({ ...workspace(), port: 7984, ui: DIST });
+  await page.goto(`${watched.url}/`);
+  await expect(page.getByText("Engine connection: live")).toBeVisible();
+  await page.waitForTimeout(SECONDS * 1000);
+  const open = await metrics(watched.url);
+  await watched.stop();
+
+  const report = {
+    alone: {
+      xruns: alone.dj_xruns_total,
+      render_max_us: alone.dj_render_max_microseconds,
+      render_p99_us: alone.dj_render_p99_microseconds,
+    },
+    with_page: {
+      xruns: open.dj_xruns_total,
+      render_max_us: open.dj_render_max_microseconds,
+      render_p99_us: open.dj_render_p99_microseconds,
+    },
+    budget_us: open.dj_block_budget_microseconds,
+  };
+  await test
+    .info()
+    .attach("metrics", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
+  process.stdout.write(`${JSON.stringify(report)}\n`);
+
+  expect(alone.dj_xruns_total).toBe(0);
+  expect(open.dj_xruns_total).toBe(0);
+  const budget = open.dj_block_budget_microseconds ?? 0;
+  const before = alone.dj_render_max_microseconds ?? 0;
+  const after = open.dj_render_max_microseconds ?? 0;
+  // "Not meaningfully above": within twice the quiet run plus a quarter-millisecond of
+  // scheduling noise, and always inside the real-time budget of a block.
+  expect(after).toBeLessThanOrEqual(Math.max(2 * before, before + 250));
+  expect(after).toBeLessThan(budget);
+});

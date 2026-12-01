@@ -64,3 +64,11 @@ test("the kit renders every primitive", () => {
   expect(screen.getAllByRole("progressbar")).toHaveLength(2);
   expect(screen.getAllByRole("alert")).toHaveLength(2);
 });
+
+test("a badge's tone class is applied together with the badge class", async () => {
+  const { Badge } = await import("./primitives.tsx");
+  render(<Badge tone="ok">live</Badge>);
+  const badge = screen.getByText("live");
+  expect(badge.className).toMatch(/badge/);
+  expect(badge.className).toMatch(/tone-ok/);
+});

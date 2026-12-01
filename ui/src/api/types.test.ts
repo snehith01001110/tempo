@@ -3,7 +3,7 @@
 import type { ApiCommand, StatusView, TemplateKind, TransitionView } from "./types.gen.ts";
 
 test("a command narrows on kind", () => {
-  const describe = (c: ApiCommand): string => {
+  const summarize = (c: ApiCommand): string => {
     switch (c.kind) {
       case "play_next":
         return c.track;
@@ -16,10 +16,10 @@ test("a command narrows on kind", () => {
         return "status";
     }
   };
-  expect(describe({ caller: "t", request_id: "r", kind: "skip" })).toBe(undefined);
-  expect(describe({ caller: "t", request_id: "r", kind: "play_soon", track: "x", within: 2 })).toBe(
-    "x within 2",
-  );
+  expect(summarize({ caller: "t", request_id: "r", kind: "skip" })).toBe(undefined);
+  expect(
+    summarize({ caller: "t", request_id: "r", kind: "play_soon", track: "x", within: 2 }),
+  ).toBe("x within 2");
 });
 
 test("a template is a union of string literals, so a label map must be exhaustive", () => {

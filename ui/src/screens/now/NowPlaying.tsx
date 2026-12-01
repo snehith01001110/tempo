@@ -27,7 +27,7 @@ function Playing() {
     <Panel title="Now playing" className={s.hero}>
       <div className={s.heroTop}>
         <div>
-          <h2 className={s.title}>{label}</h2>
+          <h3 className={s.title}>{label}</h3>
           {label !== track.name && <p className={s.subtitle}>{track.name}</p>}
         </div>
         <Button

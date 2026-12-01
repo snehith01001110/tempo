@@ -142,10 +142,18 @@
   white-space: nowrap;
   color: var(--color-text-muted);
 }
-.badge.tone-ok,
-.badge.tone-warn,
+.badge {
+  width: fit-content;
+}
+/* Two classes, so the tone wins over .badge's muted colour. */
+.badge.tone-ok {
+  color: var(--color-ok);
+}
+.badge.tone-warn {
+  color: var(--color-warn);
+}
 .badge.tone-danger {
-  border-color: currentColor;
+  color: var(--color-danger);
 }
 
 .banner {
@@ -160,9 +168,11 @@
 }
 .banner.tone-warn {
   border-left-color: var(--color-warn);
+  color: var(--color-text);
 }
 .banner.tone-danger {
   border-left-color: var(--color-danger);
+  color: var(--color-text);
 }
 
 .toastRegion {
@@ -192,6 +202,12 @@
 .toast.tone-danger {
   border-left-color: var(--color-danger);
 }
+/* The tone colours the border and the title; the text stays at full contrast. */
+.toast.tone-ok,
+.toast.tone-warn,
+.toast.tone-danger {
+  color: var(--color-text);
+}
 .toastBody {
   flex: 1;
   min-width: 0;
@@ -208,4 +224,15 @@
   color: var(--color-text-muted);
   font-size: var(--text-lg);
   cursor: pointer;
+}
+
+/* After .toastTitle: the tone colours the title. */
+.toast.tone-ok .toastTitle {
+  color: var(--color-ok);
+}
+.toast.tone-warn .toastTitle {
+  color: var(--color-warn);
+}
+.toast.tone-danger .toastTitle {
+  color: var(--color-danger);
 }

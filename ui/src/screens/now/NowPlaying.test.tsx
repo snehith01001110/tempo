@@ -17,7 +17,7 @@ test("playing: the track, its position, what is next", () => {
   const { socket } = renderApp();
   act(() => socket().send(playing));
   const now = panel("Now playing");
-  expect(within(now).getByRole("heading", { name: "house_124_am" })).toBeInTheDocument();
+  expect(within(now).getByRole("heading", { level: 3, name: "house_124_am" })).toBeInTheDocument();
   const bar = within(now).getByRole("progressbar", { name: "Position in the track" });
   // The clock may have advanced a little since the message arrived.
   expect(Number(bar.getAttribute("aria-valuenow"))).toBeCloseTo(
@@ -76,7 +76,7 @@ test("after the skip: the next track is playing", () => {
   const { socket } = renderApp();
   act(() => socket().send(after));
   expect(
-    within(panel("Now playing")).getByRole("heading", { name: "house_48k_124" }),
+    within(panel("Now playing")).getByRole("heading", { level: 3, name: "house_48k_124" }),
   ).toBeInTheDocument();
   expect(within(panel("Now playing")).getByRole("progressbar")).toBeInTheDocument();
 });
