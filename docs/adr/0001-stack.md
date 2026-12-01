@@ -28,7 +28,7 @@ cargo-deny.
 | Errors, logging | thiserror, anyhow, tracing | 2.0.21, 1.0.105, 0.1.44 | MIT/Apache | |
 | Config, schemas | serde, serde_json, toml, schemars | 1.0.229, 1.0.154, 1.2.3, 1.2.3 | MIT/Apache | `serde_json` with `float_roundtrip` for exact Timeline round trips. |
 | Hashing | blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 | Content hashes and config fingerprints. |
-| Tests | proptest, criterion, assert_no_alloc | 1.12.0, 0.8.2, 1.1.2 | MIT/Apache; BSD-1-Clause | assert_no_alloc may be replaced in M2 (see below). |
+| Tests | proptest, criterion, assert_no_alloc | 1.12.0, 0.8.2, 1.1.2 | MIT/Apache; BSD-1-Clause | Render-loop allocation check for Rust code (see below). |
 | WAV I/O | hound | 3.5.1 | Apache-2.0 | Fixtures and offline render output. |
 
 Swappable components sit behind traits in the crate that owns them: `Decoder` (dj-core),
@@ -45,7 +45,10 @@ The toolchain is pinned in `rust-toolchain.toml` (1.94.1, edition 2024).
 - beat-this pins `rten 0.24` and `rubato 3`, so the lock file carries two versions of each
   (accepted; cargo-deny reports duplicates as warnings).
 - `assert_no_alloc` only sees Rust's global allocator, not C/C++ `malloc`/`new` (Signalsmith,
-  CoreAudio). M2 will test a macOS malloc-zone counter: if it also catches Rust allocations,
-  it replaces `assert_no_alloc` so there is one mechanism. M2 also checks whether Signalsmith
-  allocates inside `process()`.
+  CoreAudio). M2 result: a `malloc_logger` hook counted nothing, not even a Rust `Vec`, so it
+  cannot replace `assert_no_alloc`, which stays for Rust code (a canary check confirmed it
+  counts allocations). For Signalsmith, which is C++, a dj-dsp test reads the malloc zone's
+  bytes in use around 2,000 `process()` calls: unchanged (1,022,512 bytes before and after). The
+  only allocation in `process()` is the growth of its `peaks` vector, which a noise warm-up at
+  construction pre-sizes (ADR 0013).
 - Versions move. Re-verify license and API before bumping any crate in the table.

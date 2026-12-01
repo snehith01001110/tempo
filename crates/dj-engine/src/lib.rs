@@ -1,6 +1,48 @@
 //! The audio engine.
 //!
 //! Knows no music theory: it follows warp maps and automation lanes from a `Timeline`. The same
-//! code path renders offline (to WAV) and live. Implemented in M2 (offline) and M4 (live).
+//! code path renders offline (to WAV, see [`offline`]) and live (M4).
+//!
+//! Signal flow per deck: source (bypass read, or the time-stretcher when the playback ratio is
+//! not 1 or pitch is shifted, crossfaded over 20 ms) -> edge fade -> trim -> isolator EQ ->
+//! HPF -> LPF -> fader -> echo send/return. Decks sum into the master bus -> master gain ->
+//! true-peak limiter. Every parameter is slew-limited.
 
+mod deck;
+pub mod engine;
+mod lanes;
+pub mod media;
+pub mod offline;
 pub mod output;
+
+pub use engine::Engine;
+pub use media::{MediaLibrary, TrackBuffer};
+pub use offline::{Rendered, Swap, render, timeline_length, write_wav};
+
+use dj_core::ids::TrackId;
+use dj_core::timeline::TimelineError;
+
+/// Engine errors. None of these can occur inside the render loop.
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    /// The timeline is malformed or violates the engine's limits.
+    #[error("invalid timeline: {0}")]
+    Timeline(TimelineError),
+    /// The timeline's sample rate differs from the engine's.
+    #[error("timeline is at {timeline} Hz but the engine runs at {engine} Hz")]
+    SampleRate {
+        /// Timeline rate.
+        timeline: u32,
+        /// Engine rate.
+        engine: u32,
+    },
+    /// A clip's track is not loaded.
+    #[error("track {0} is not loaded")]
+    MissingMedia(TrackId),
+    /// A track could not be loaded.
+    #[error("loading media: {0}")]
+    Load(String),
+    /// Writing output failed.
+    #[error("writing output: {0}")]
+    Output(String),
+}

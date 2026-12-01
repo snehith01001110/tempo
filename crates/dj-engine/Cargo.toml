@@ -8,7 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+dj-core.workspace = true
+dj-dsp.workspace = true
+hound.workspace = true
+rubato.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+assert_no_alloc = { version = "1.1.2", features = ["warn_debug"] }
 
 [lints]
 workspace = true

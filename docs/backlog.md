@@ -6,8 +6,7 @@ forgotten.
 | Item | Why | Where decided | When |
 |---|---|---|---|
 | macOS AudioToolbox `Decoder` for AAC, HE-AAC and ALAC with gapless trimming | Store-bought tracks are often `.m4a`; symphonia decodes AAC-LC only, without gapless | ADR 0009 | after M1 |
-| Test a macOS malloc-zone counter for the render loop; if it also catches Rust allocations, drop `assert_no_alloc` | One mechanism that also sees C/C++ allocations | ADR 0001 | M2 |
-| Check whether `signalsmith-stretch` allocates inside `process()` | Real-time safety of the stretcher | ADR 0001 | M2 |
+| Upstream a `reserve` for Signalsmith Stretch's `peaks` vector | `process()` can grow it; today a warm-up and a heap-growth test cover it (ADR 0013) | ADR 0013 | before M4 soak |
 | Generate a third-party notices file for release builds | MIT/Apache/BSD attribution; MPL-2.0 source availability (symphonia) | ADR 0002 | before first release |
 | Legal review of Beat This! training-data note | Upstream leaves the assessment to users | ADR 0002, 0005 | before first release |
 | Key model follow-up 1: retrain S-KEY on audio we have rights to | Better key accuracy than templates | ADR 0004 | unscheduled |

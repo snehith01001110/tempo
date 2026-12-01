@@ -42,7 +42,11 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] Limiter: no audible pumping or distortion at −1 dBTP on loud masters.
 - [ ] Filter sweeps: smooth, no zipper noise, resonance not harsh.
 - [ ] Echo-out tails: in time, decay naturally, no clicks when the dry signal stops.
-- [ ] Switching between stretched and bypass paths: inaudible.
+- [ ] Fading from bypass into the stretcher as a tempo change starts: inaudible.
+- [ ] A track left on the stretcher at ratio 1 after a tempo ramp (ADR 0013): compare with
+      bypass on vocals, pianos and hi-hats; is the difference audible?
+- [ ] A stretch needed without warning (resampling until the stretcher is warm, then a 20 ms
+      fade): any audible pitch wobble?
 
 ## Planner (M3)
 

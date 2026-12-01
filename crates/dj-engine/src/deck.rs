@@ -1,0 +1,469 @@
+//! One deck: follows a clip's warp map and applies its automation.
+
+use std::sync::Arc;
+
+use dj_core::config::EngineConfig;
+use dj_core::ids::TrackId;
+use dj_core::timeline::{Clip, LaneParam, WarpMap};
+use dj_dsp::{Echo, Isolator, SignalsmithStretcher, Smoother, Svf, TimeStretcher};
+
+use crate::lanes::fill;
+use crate::media::TrackBuffer;
+
+/// Fade applied where a warp span starts or ends, so a clip can never start or stop with a
+/// click even if its automation forgot to fade.
+const EDGE_FADE_MS: f64 = 2.0;
+/// The stretcher is engaged this long before it is needed, in 256-sample steps checked ahead.
+const PREENGAGE_MS: f64 = 200.0;
+const PREENGAGE_STEP: u64 = 256;
+/// A playback ratio this close to 1 needs no stretcher.
+const RATIO_EPSILON: f64 = 1e-7;
+/// A pitch shift this small (semitones) needs no stretcher.
+const PITCH_EPSILON: f32 = 1e-4;
+/// Fader gain below which a deck is treated as silent (-80 dB): only then may it leave the
+/// stretcher.
+const SILENT_GAIN: f32 = 1e-4;
+
+/// Smoothed parameters, in lane order.
+const P_GAIN: usize = 0;
+const P_LOW: usize = 1;
+const P_MID: usize = 2;
+const P_HIGH: usize = 3;
+const P_HPF: usize = 4;
+const P_LPF: usize = 5;
+const P_Q: usize = 6;
+const P_SEND: usize = 7;
+const P_FEEDBACK: usize = 8;
+const P_DELAY: usize = 9;
+const P_PITCH: usize = 10;
+const PARAMS: usize = 11;
+
+/// A clip resolved against loaded media, with the interval it owns its deck.
+#[derive(Clone, Debug)]
+pub(crate) struct ResolvedClip {
+    pub(crate) index: usize,
+    pub(crate) track_id: TrackId,
+    pub(crate) track: Arc<TrackBuffer>,
+    pub(crate) owned_from: u64,
+    pub(crate) owned_to: u64,
+}
+
+pub(crate) struct Deck {
+    sample_rate: f64,
+    stretcher: SignalsmithStretcher,
+    latency_in: f64,
+    latency_out: f64,
+    preroll: usize,
+    xfade_step: f32,
+    edge_fade: f64,
+    preengage_steps: usize,
+    settle: u64,
+    max_drift: f64,
+    warm_at: u64,
+    resyncs: u64,
+    // State.
+    active: Option<(TrackId, u64)>,
+    engaged: bool,
+    xfade: f32,
+    cursor: i64,
+    isolator: Isolator,
+    hpf: Svf,
+    lpf: Svf,
+    echo: Echo,
+    smoothers: [Smoother; PARAMS],
+    // Block scratch.
+    params: [Vec<f32>; PARAMS],
+    dry_l: Vec<f32>,
+    dry_r: Vec<f32>,
+    st_l: Vec<f32>,
+    st_r: Vec<f32>,
+    st_in: Vec<f32>,
+    st_out: Vec<f32>,
+    preroll_buf: Vec<f32>,
+}
+
+/// Neutral value of each smoothed parameter.
+fn neutral(p: usize, cfg: &EngineConfig) -> f32 {
+    match p {
+        P_GAIN | P_LOW | P_MID | P_HIGH => 1.0,
+        P_HPF => cfg.filter.min_cutoff_hz.ln() as f32,
+        P_LPF => cfg.filter.max_cutoff_hz.ln() as f32,
+        P_Q => std::f32::consts::FRAC_1_SQRT_2,
+        P_DELAY => 1.0,
+        _ => 0.0,
+    }
+}
+
+impl Deck {
+    pub(crate) fn new(cfg: &EngineConfig, block: usize) -> Self {
+        let sr = f64::from(cfg.sample_rate_hz);
+        let stretcher = SignalsmithStretcher::new(cfg.sample_rate_hz);
+        let latency_in = stretcher.input_latency() as f64;
+        let latency_out = stretcher.output_latency() as f64;
+        let preroll = stretcher.input_latency() * 2;
+        let xfade_frames = (cfg.stretch.bypass_crossfade_ms / 1e3 * sr).max(1.0);
+        let smoothers =
+            std::array::from_fn(|p| Smoother::new(neutral(p, cfg), cfg.gain.param_slew_ms, sr));
+        // Ratio is at most 2 (timeline limits), plus catch-up slack.
+        let max_in = 4 * block + 64;
+        Self {
+            sample_rate: sr,
+            stretcher,
+            latency_in,
+            latency_out,
+            preroll,
+            xfade_step: (1.0 / xfade_frames) as f32,
+            edge_fade: (EDGE_FADE_MS / 1e3 * sr).max(1.0),
+            preengage_steps: ((PREENGAGE_MS / 1e3 * sr) / PREENGAGE_STEP as f64).ceil() as usize,
+            settle: (latency_in + latency_out + 0.02 * sr) as u64,
+            max_drift: (cfg.stretch.max_drift_ms / 1e3 * sr).max(1.0),
+            warm_at: 0,
+            resyncs: 0,
+            active: None,
+            engaged: false,
+            xfade: 0.0,
+            cursor: 0,
+            isolator: Isolator::new(cfg.eq.low_mid_hz, cfg.eq.mid_high_hz, sr),
+            hpf: Svf::new(true, sr),
+            lpf: Svf::new(false, sr),
+            echo: Echo::new(
+                (cfg.echo.max_delay_s * sr) as usize,
+                cfg.echo.tail_highpass_hz,
+                cfg.echo.tail_lowpass_hz,
+                sr,
+            ),
+            smoothers,
+            params: std::array::from_fn(|_| vec![0.0; block]),
+            dry_l: vec![0.0; block],
+            dry_r: vec![0.0; block],
+            st_l: vec![0.0; block],
+            st_r: vec![0.0; block],
+            st_in: vec![0.0; 2 * max_in],
+            st_out: vec![0.0; 2 * block],
+            preroll_buf: vec![0.0; 2 * preroll],
+        }
+    }
+
+    /// Renders `n` frames starting at output sample `t0` for `clip` and adds them to the bus.
+    pub(crate) fn render(
+        &mut self,
+        clip: Option<(&ResolvedClip, &Clip)>,
+        cfg: &EngineConfig,
+        t0: u64,
+        n: usize,
+        bus_l: &mut [f32],
+        bus_r: &mut [f32],
+    ) {
+        let Some((resolved, clip)) = clip else {
+            self.active = None;
+            return;
+        };
+        let identity = (resolved.track_id, resolved.owned_from);
+        if self.active.is_none_or(|(id, _)| id != resolved.track_id) {
+            self.start_clip(clip, cfg, t0);
+        }
+        self.active = Some(identity);
+        let track = &resolved.track;
+
+        // Automation targets, then smoothing.
+        let lanes = &clip.lanes;
+        let lane_for = |p: usize| match p {
+            P_GAIN => lanes.gain.as_ref(),
+            P_LOW => lanes.eq_low.as_ref(),
+            P_MID => lanes.eq_mid.as_ref(),
+            P_HIGH => lanes.eq_high.as_ref(),
+            P_HPF => lanes.hpf_hz.as_ref(),
+            P_LPF => lanes.lpf_hz.as_ref(),
+            P_Q => lanes.filter_q.as_ref(),
+            P_SEND => lanes.echo_send.as_ref(),
+            P_FEEDBACK => lanes.echo_feedback.as_ref(),
+            P_DELAY => lanes.echo_delay_samples.as_ref(),
+            _ => lanes.pitch_semitones.as_ref(),
+        };
+        for p in 0..PARAMS {
+            let buf = &mut self.params[p][..n];
+            fill(lane_for(p), neutral(p, cfg), t0, buf);
+            if p == P_HPF || p == P_LPF {
+                for v in buf.iter_mut() {
+                    *v = v.max(1.0).ln();
+                }
+            }
+            self.smoothers[p].run(buf);
+            if p == P_HPF || p == P_LPF {
+                for v in buf.iter_mut() {
+                    *v = v.exp();
+                }
+            }
+        }
+
+        // Source: bypass path (direct, interpolated) for every sample in the warp span.
+        let warp = &clip.warp;
+        let (span_start, span_end) = warp.span().unwrap_or((0, 0));
+        for i in 0..n {
+            let t = t0 + i as u64;
+            let (l, r) = warp
+                .source_at(t)
+                .map_or((0.0, 0.0), |pos| track.sample(pos));
+            self.dry_l[i] = l;
+            self.dry_r[i] = r;
+        }
+
+        // Path selection (ADR 0013). The bypass path above already follows the warp map
+        // exactly (resampling, so pitch follows the ratio). The stretcher is engaged ahead of
+        // time where the timeline needs it, and faded in only once it has warmed up: until its
+        // phase has drifted (it drifts while the ratio is not 1), it is phase-locked to the
+        // source, so the fade is seamless. Once it may have drifted, switching back to bypass
+        // could cancel (two copies of the same audio with arbitrary relative phase), so the
+        // deck only returns to bypass where it is silent.
+        let in_span = t0 + (n as u64) > span_start && t0 <= span_end;
+        let ratio = block_ratio(warp, t0, n);
+        let pitch = self.params[P_PITCH][0];
+        let need_now = in_span
+            && ((ratio - 1.0).abs() > RATIO_EPSILON
+                || self.params[P_PITCH][..n]
+                    .iter()
+                    .any(|p| p.abs() > PITCH_EPSILON));
+        let need_soon = (1..=self.preengage_steps).any(|k| {
+            let t = t0 + (n as u64) + k as u64 * PREENGAGE_STEP;
+            let covered = t <= span_end && t + PREENGAGE_STEP > span_start;
+            covered
+                && ((block_ratio(warp, t, PREENGAGE_STEP as usize) - 1.0).abs() > RATIO_EPSILON
+                    || lanes
+                        .pitch_semitones
+                        .as_ref()
+                        .and_then(|l| l.value_at(t))
+                        .is_some_and(|p| p.abs() > PITCH_EPSILON))
+        });
+        let audible = in_span
+            && self.params[P_GAIN][..n]
+                .iter()
+                .any(|g| g.abs() > SILENT_GAIN);
+        if self.engaged && !need_now && !need_soon && !audible {
+            // Silent: return to bypass at once; the stretcher re-locks when next engaged.
+            self.engaged = false;
+            self.xfade = 0.0;
+        }
+        if (need_now || need_soon) && !self.engaged {
+            self.engage(warp, track, t0, ratio);
+            self.warm_at = t0 + self.settle;
+        }
+        if self.engaged {
+            // The input cursor normally sits on the warp target; a large error means the
+            // timeline's source position jumped (a planner bug). Re-seek and count it.
+            let expected = warp_extrapolated(warp, t0 as f64 + self.latency_out) + self.latency_in;
+            if (expected - self.cursor as f64).abs() > self.max_drift {
+                self.resyncs += 1;
+                self.engage(warp, track, t0, ratio);
+                self.warm_at = t0 + self.settle;
+            }
+            self.stretcher.set_pitch_semitones(pitch);
+            self.run_stretcher(warp, track, t0, n);
+            // Until the stretcher is warm, the bypass path carries the deck.
+            let target = if t0 >= self.warm_at { 1.0 } else { 0.0 };
+            for i in 0..n {
+                if self.xfade < target {
+                    self.xfade = (self.xfade + self.xfade_step).min(1.0);
+                }
+                let x = self.xfade;
+                // Linear: at the fade-in the two paths are phase-locked (correlated).
+                let (gb, gs) = (1.0 - x, x);
+                self.dry_l[i] = self.dry_l[i] * gb + self.st_l[i] * gs;
+                self.dry_r[i] = self.dry_r[i] * gb + self.st_r[i] * gs;
+            }
+        }
+
+        // Edge fades at the span boundaries; silence outside.
+        let (dry_l, dry_r) = (&mut self.dry_l[..n], &mut self.dry_r[..n]);
+        for i in 0..n {
+            let t = (t0 + i as u64) as f64;
+            let from_start = t - span_start as f64;
+            let to_end = span_end as f64 - t;
+            let g = if from_start < 0.0 || to_end < 0.0 {
+                0.0
+            } else {
+                let e = (from_start / self.edge_fade)
+                    .min(to_end / self.edge_fade)
+                    .min(1.0);
+                (0.5 - 0.5 * (std::f64::consts::PI * e).cos()) as f32
+            };
+            dry_l[i] *= g;
+            dry_r[i] *= g;
+        }
+
+        // Trim, EQ, filters, fader.
+        let trim = 10f32.powf(clip.trim_db / 20.0);
+        for v in dry_l.iter_mut().chain(dry_r.iter_mut()) {
+            *v *= trim;
+        }
+        self.isolator.process(
+            dry_l,
+            dry_r,
+            &self.params[P_LOW][..n],
+            &self.params[P_MID][..n],
+            &self.params[P_HIGH][..n],
+        );
+        if lanes.hpf_hz.is_some() {
+            self.hpf.process(
+                dry_l,
+                dry_r,
+                &self.params[P_HPF][..n],
+                &self.params[P_Q][..n],
+            );
+        }
+        if lanes.lpf_hz.is_some() {
+            self.lpf.process(
+                dry_l,
+                dry_r,
+                &self.params[P_LPF][..n],
+                &self.params[P_Q][..n],
+            );
+        }
+        let gain = &self.params[P_GAIN][..n];
+        for i in 0..n {
+            dry_l[i] *= gain[i];
+            dry_r[i] *= gain[i];
+        }
+
+        // Echo: post-fader send, wet added to the deck output (tails outlive the dry signal).
+        if lanes.echo_delay_samples.is_some() {
+            // Wet is accumulated into the stretch scratch buffers (free at this point).
+            let (wet_l, wet_r) = (&mut self.st_l[..n], &mut self.st_r[..n]);
+            wet_l.fill(0.0);
+            wet_r.fill(0.0);
+            self.echo.process(
+                dry_l,
+                dry_r,
+                wet_l,
+                wet_r,
+                &self.params[P_SEND][..n],
+                &self.params[P_FEEDBACK][..n],
+                &self.params[P_DELAY][..n],
+            );
+            for i in 0..n {
+                dry_l[i] += wet_l[i];
+                dry_r[i] += wet_r[i];
+            }
+        }
+        for i in 0..n {
+            bus_l[i] += dry_l[i];
+            bus_r[i] += dry_r[i];
+        }
+    }
+
+    /// Times the stretcher had to re-seek after a source jump.
+    pub(crate) fn resyncs(&self) -> u64 {
+        self.resyncs
+    }
+
+    fn start_clip(&mut self, clip: &Clip, cfg: &EngineConfig, t0: u64) {
+        self.engaged = false;
+        self.xfade = 0.0;
+        self.stretcher.reset();
+        self.hpf.reset();
+        self.lpf.reset();
+        self.echo.reset();
+        self.isolator = Isolator::new(cfg.eq.low_mid_hz, cfg.eq.mid_high_hz, self.sample_rate);
+        // Parameters start at the clip's values (the deck was silent until now).
+        let lanes = &clip.lanes;
+        let at = |lane: Option<&dj_core::timeline::AutomationLane>, p: LaneParam| {
+            lane.and_then(|l| l.value_at(t0)).or(p.neutral())
+        };
+        let start = [
+            at(lanes.gain.as_ref(), LaneParam::Gain),
+            at(lanes.eq_low.as_ref(), LaneParam::EqLow),
+            at(lanes.eq_mid.as_ref(), LaneParam::EqMid),
+            at(lanes.eq_high.as_ref(), LaneParam::EqHigh),
+            lanes
+                .hpf_hz
+                .as_ref()
+                .and_then(|l| l.value_at(t0))
+                .map(|v| v.max(1.0).ln()),
+            lanes
+                .lpf_hz
+                .as_ref()
+                .and_then(|l| l.value_at(t0))
+                .map(|v| v.max(1.0).ln()),
+            at(lanes.filter_q.as_ref(), LaneParam::FilterQ),
+            at(lanes.echo_send.as_ref(), LaneParam::EchoSend),
+            at(lanes.echo_feedback.as_ref(), LaneParam::EchoFeedback),
+            lanes
+                .echo_delay_samples
+                .as_ref()
+                .and_then(|l| l.value_at(t0)),
+            at(lanes.pitch_semitones.as_ref(), LaneParam::PitchSemitones),
+        ];
+        for (p, value) in start.into_iter().enumerate() {
+            self.smoothers[p].set(value.unwrap_or_else(|| neutral(p, cfg)));
+        }
+    }
+
+    /// Starts the stretcher so its output is aligned with the warp target from `t0` on.
+    fn engage(&mut self, warp: &WarpMap, track: &TrackBuffer, t0: u64, ratio: f64) {
+        self.stretcher.reset();
+        let lead = warp_extrapolated(warp, t0 as f64 + self.latency_out) + self.latency_in;
+        self.cursor = lead.round() as i64;
+        let pre = self.preroll as i64;
+        for k in 0..self.preroll {
+            let (l, r) = track.sample((self.cursor - pre + k as i64) as f64);
+            self.preroll_buf[2 * k] = l;
+            self.preroll_buf[2 * k + 1] = r;
+        }
+        self.stretcher.seek(&self.preroll_buf, ratio.max(0.25));
+        self.engaged = true;
+        self.xfade = 0.0;
+    }
+
+    /// Produces `n` stretched frames into `st_l`/`st_r`. The input cursor is corrected every
+    /// block towards the warp target (plus the stretcher's latency), so drift cannot accumulate.
+    fn run_stretcher(&mut self, warp: &WarpMap, track: &TrackBuffer, t0: u64, n: usize) {
+        let target =
+            warp_extrapolated(warp, (t0 + n as u64) as f64 + self.latency_out) + self.latency_in;
+        let max_in = self.st_in.len() / 2;
+        let frames_in = ((target.round() as i64) - self.cursor).clamp(0, max_in as i64) as usize;
+        for k in 0..frames_in {
+            let (l, r) = track.sample((self.cursor + k as i64) as f64);
+            self.st_in[2 * k] = l;
+            self.st_in[2 * k + 1] = r;
+        }
+        self.stretcher
+            .process(&self.st_in[..2 * frames_in], &mut self.st_out[..2 * n]);
+        self.cursor += frames_in as i64;
+        for i in 0..n {
+            self.st_l[i] = self.st_out[2 * i];
+            self.st_r[i] = self.st_out[2 * i + 1];
+        }
+    }
+}
+
+/// Playback ratio over a block (1.0 where the warp does not cover it).
+fn block_ratio(warp: &WarpMap, t0: u64, n: usize) -> f64 {
+    match (warp.source_at(t0), warp.source_at(t0 + n as u64)) {
+        (Some(a), Some(b)) => (b - a) / n as f64,
+        _ => warp
+            .ratio_at(t0)
+            .or_else(|| warp.ratio_at(t0 + n as u64 - 1))
+            .unwrap_or(1.0),
+    }
+}
+
+/// Source position at (fractional) output time `t`, extrapolating linearly beyond the anchors.
+fn warp_extrapolated(warp: &WarpMap, t: f64) -> f64 {
+    let anchors = &warp.anchors;
+    let (Some(first), Some(last)) = (anchors.first(), anchors.last()) else {
+        return 0.0;
+    };
+    let seg = if t <= first.output_sample as f64 {
+        (anchors[0], anchors[1.min(anchors.len() - 1)])
+    } else if t >= last.output_sample as f64 {
+        (anchors[anchors.len().saturating_sub(2)], *last)
+    } else {
+        let after = anchors
+            .partition_point(|a| (a.output_sample as f64) <= t)
+            .clamp(1, anchors.len() - 1);
+        (anchors[after - 1], anchors[after])
+    };
+    let (a, b) = seg;
+    let span = (b.output_sample as f64 - a.output_sample as f64).max(1.0);
+    let slope = (b.source_frame - a.source_frame) / span;
+    a.source_frame + slope * (t - a.output_sample as f64)
+}
