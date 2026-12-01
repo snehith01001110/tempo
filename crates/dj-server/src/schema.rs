@@ -9,6 +9,7 @@ use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value};
 
 use crate::api::{ApiCommand, StatusView};
+use crate::library::LibraryView;
 use crate::session::Ack;
 
 /// Builds the schema document.
@@ -30,6 +31,7 @@ pub fn api_schema() -> Result<Value, String> {
         .into_generator();
     add::<Ack>(&mut responses);
     add::<StatusView>(&mut responses);
+    add::<LibraryView>(&mut responses);
     merge(&mut defs, responses.take_definitions(true))?;
 
     let mut doc = Map::new();
@@ -132,6 +134,8 @@ mod tests {
             "MetricsView",
             "PlayingView",
             "RequestView",
+            "LibraryView",
+            "LibraryTrack",
         ] {
             let def = &doc["$defs"][name];
             let props: Vec<&String> = def["properties"].as_object().unwrap().keys().collect();

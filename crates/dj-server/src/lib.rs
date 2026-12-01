@@ -5,6 +5,7 @@
 pub mod api;
 #[cfg(test)]
 mod golden;
+pub mod library;
 pub mod schema;
 pub mod session;
 
@@ -13,5 +14,6 @@ pub use api::{
     PlayingView, RequestView, STATUS_STEP_S, StatusView, TrackView, TransitionView, serve,
     status_sample,
 };
+pub use library::{LibraryTrack, LibraryView, library_tracks};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};

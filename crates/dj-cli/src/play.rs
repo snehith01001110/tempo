@@ -121,6 +121,8 @@ fn run_live(
     let snapshot_path = state_dir.join(SNAPSHOT_FILE);
     let sr = config.engine.sample_rate_hz;
     let planner = Planner::new(library.plan.clone(), &config);
+    // Read before the planner moves into the session.
+    let listed = dj_server::library_tracks(&library.plan, &planner, |id| library.name(id));
     let mut session = if args.resume && snapshot_path.exists() {
         let text = std::fs::read_to_string(&snapshot_path)?;
         let snapshot: Snapshot = serde_json::from_str(&text)
@@ -174,6 +176,7 @@ fn run_live(
         Some(addr) => {
             let options = ApiOptions {
                 session_id: session_id(),
+                library: listed,
             };
             let (server, link) =
                 dj_server::serve(addr, options).with_context(|| format!("listening on {addr}"))?;

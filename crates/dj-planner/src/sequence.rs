@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
+use dj_core::analysis::MixCapability;
 use dj_core::config::{Config, PlannerConfig};
 use dj_core::ids::TrackId;
 use dj_core::transition::TransitionSpec;
@@ -156,6 +157,12 @@ impl Planner {
     /// Whether the planner has this track.
     pub fn contains(&self, id: TrackId) -> bool {
         self.index.contains_key(&id)
+    }
+
+    /// What a track may be used for in transitions, as the planner judges it from its
+    /// analysis and the confidence thresholds. `None` for a track the planner does not have.
+    pub fn capability(&self, id: TrackId) -> Option<MixCapability> {
+        Some(self.prepared(id)?.capability)
     }
 
     /// Seconds per beat of a track at its global tempo, if it has a grid.

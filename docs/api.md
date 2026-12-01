@@ -105,11 +105,36 @@ What silence means:
 - Messages arriving with `now_s` standing still: the server is reachable but the engine is not
   advancing (for example, the output device was lost and is being reopened).
 
+## Library
+
+`GET /v1/library` lists every playable track, ordered by name. It is built once at start-up
+(the library is read at start-up only, ADR 0016) and answered from memory, without asking the
+control loop. It is not paginated.
+
+```json
+{
+  "session_id": "19ad7c3e2f1-1a2b",
+  "tracks": [
+    {"id": "5f81…", "name": "house_124_am", "title": "Morning", "artist": null,
+     "duration_s": 372.0, "bpm": 124.0, "key": "Am", "camelot": "8A", "energy": 0.62,
+     "capability": "full"}
+  ]
+}
+```
+
+- `id` and `name` are what commands accept as `track`.
+- `bpm` is `null` when the track has no beat grid: a beatless track, or one whose analysis
+  failed. `key` and `camelot` are `null` for atonal or percussive tracks too. `energy` is
+  `null` only when analysis failed.
+- `capability` is what the planner may do with the track: `full` (any technique, including
+  beat-synced blends), `unsynced_only` (the grid or meter is not trusted), or
+  `plain_crossfade_only` (analysis failed).
+
 ## Schema
 
 `schemas/api.schema.json` describes every type above, one definition each under `$defs`:
-`ApiCommand` as the server reads it, and `Ack` and `StatusView` (with the types they contain)
-as the server writes them. In a response every field is present; a missing value is `null`.
+`ApiCommand` as the server reads it, and `Ack`, `StatusView` and `LibraryView` (with the types
+they contain) as the server writes them. In a response every field is present; a missing value is `null`.
 It is generated from `dj-server` and checked by its tests; the UI's TypeScript types are
 generated from it (ADR 0018). Regenerate with `DJ_UPDATE_GOLDEN=1 cargo test -p dj-server`.
 

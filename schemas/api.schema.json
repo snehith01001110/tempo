@@ -132,6 +132,108 @@
       ],
       "type": "object"
     },
+    "LibraryTrack": {
+      "additionalProperties": false,
+      "description": "A playable track, with what its analysis says about it.",
+      "properties": {
+        "artist": {
+          "description": "Artist tag, if the file has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bpm": {
+          "description": "Global tempo. `null` when the track has no beat grid (beatless, or analysis failed).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "camelot": {
+          "description": "The key's Camelot code such as `8A`, when the key is known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "capability": {
+          "$ref": "#/$defs/MixCapability",
+          "description": "What the planner may do with the track."
+        },
+        "duration_s": {
+          "description": "Length of the audio, in seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy": {
+          "description": "Overall energy, 0 to 1. `null` when analysis failed.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Content hash, hex. Commands accept it as the track.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Musical key such as `Am`. `null` for atonal or percussive tracks, or when analysis\nfailed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "File name without extension. Commands accept it (or an unambiguous start of it).",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title tag, if the file has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "title",
+        "artist",
+        "duration_s",
+        "bpm",
+        "key",
+        "camelot",
+        "energy",
+        "capability"
+      ],
+      "type": "object"
+    },
+    "LibraryView": {
+      "additionalProperties": false,
+      "description": "`GET /v1/library`: every playable track, by name. Not paginated.",
+      "properties": {
+        "session_id": {
+          "description": "The server process (as in the status).",
+          "type": "string"
+        },
+        "tracks": {
+          "description": "Every playable track, ordered by name.",
+          "items": {
+            "$ref": "#/$defs/LibraryTrack"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "session_id",
+        "tracks"
+      ],
+      "type": "object"
+    },
     "MetricsView": {
       "additionalProperties": false,
       "description": "Engine and session health.",
@@ -209,6 +311,26 @@
         "dropped_timelines"
       ],
       "type": "object"
+    },
+    "MixCapability": {
+      "description": "What a track may be used for in transitions. Derived by the planner from the analysis and the\nplanner's confidence thresholds; not stored.",
+      "oneOf": [
+        {
+          "const": "full",
+          "description": "Any template, including beat-synced ones.",
+          "type": "string"
+        },
+        {
+          "const": "unsynced_only",
+          "description": "Only unsynced templates (echo-out, filter fade, cut, plain crossfade): the beat grid or\nmeter is not trusted.",
+          "type": "string"
+        },
+        {
+          "const": "plain_crossfade_only",
+          "description": "Only `PlainCrossfade`: analysis failed, so nothing about the track's structure is known.",
+          "type": "string"
+        }
+      ]
     },
     "PlayingView": {
       "additionalProperties": false,

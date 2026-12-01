@@ -7,10 +7,12 @@
 //! - `POST /v1/commands`: a [`ApiCommand`] in, the [`Ack`] out.
 //! - `GET /v1/status`: the latest [`StatusView`].
 //! - `GET /v1/metrics`: Prometheus text format.
+//! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
 //! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change, and at least
 //!   once every [`HEARTBEAT`] while nothing changes.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -25,6 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::library::{LibraryTrack, LibraryView};
 use crate::session::Ack;
 
 /// How long a command waits for the control loop before the API answers 503.
@@ -201,6 +204,8 @@ pub struct StatusView {
 pub struct ApiOptions {
     /// Identifies this process in every status ([`StatusView::session_id`]).
     pub session_id: String,
+    /// The playable tracks, for `GET /v1/library`.
+    pub library: Vec<LibraryTrack>,
 }
 
 /// The control loop's side of the API.
@@ -260,6 +265,7 @@ impl Drop for ApiServer {
 struct AppState {
     requests: mpsc::Sender<ApiRequest>,
     status: watch::Receiver<StatusView>,
+    library: Arc<LibraryView>,
 }
 
 /// Binds `listen` (errors surface here) and starts the API on its own thread.
@@ -277,6 +283,10 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let state = AppState {
         requests: req_tx,
         status: status_rx,
+        library: Arc::new(LibraryView {
+            session_id: options.session_id.clone(),
+            tracks: options.library,
+        }),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -293,6 +303,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/status", get(status))
                     .route("/v1/metrics", get(metrics))
                     .route("/v1/events", get(events))
+                    .route("/v1/library", get(library))
                     .with_state(state);
                 let _ = axum::serve(listener, app)
                     .with_graceful_shutdown(async {
@@ -345,6 +356,10 @@ async fn command(
         )
             .into_response(),
     }
+}
+
+async fn library(State(state): State<AppState>) -> Response {
+    axum::Json(state.library.as_ref().clone()).into_response()
 }
 
 async fn status(State(state): State<AppState>) -> Response {

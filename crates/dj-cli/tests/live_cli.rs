@@ -163,6 +163,18 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     let playing = &first["playing"];
     assert!(playing["position_s"].as_f64().is_some(), "{first}");
     assert!(playing["duration_s"].as_f64().unwrap() > 10.0, "{first}");
+    let (code, body) = http(&addr, "GET", "/v1/library", "");
+    assert_eq!(code, 200, "{body}");
+    let lib: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(lib["session_id"], session.as_str());
+    let names: Vec<&str> = lib["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert!(names.contains(&"house_124_am"), "{names:?}");
     let (code, body) = http(
         &addr,
         "POST",

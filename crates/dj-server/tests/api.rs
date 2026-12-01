@@ -5,8 +5,10 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use dj_core::analysis::MixCapability;
 use dj_server::{
-    Ack, ApiKind, ApiOptions, HEARTBEAT, MetricsView, PlayingView, StatusView, TrackView, serve,
+    Ack, ApiKind, ApiOptions, HEARTBEAT, LibraryTrack, LibraryView, MetricsView, PlayingView,
+    StatusView, TrackView, serve,
 };
 
 /// A bare HTTP/1.1 exchange; returns (status code, body).
@@ -35,6 +37,18 @@ fn http(
 fn options() -> ApiOptions {
     ApiOptions {
         session_id: "s-1".into(),
+        library: vec![LibraryTrack {
+            id: "ab".into(),
+            name: "house".into(),
+            title: None,
+            artist: None,
+            duration_s: 300.0,
+            bpm: Some(124.0),
+            key: Some("Am".into()),
+            camelot: Some("8A".into()),
+            energy: Some(0.5),
+            capability: MixCapability::Full,
+        }],
     }
 }
 
@@ -225,4 +239,16 @@ fn a_frozen_status_is_repeated_as_a_heartbeat() {
     });
     drop(link);
     drop(server);
+}
+
+#[test]
+fn the_library_is_listed_from_memory() {
+    // No control loop runs: the library must not need one.
+    let (server, _link) = serve("127.0.0.1:0".parse().unwrap(), options()).unwrap();
+    let (code, body) = http(server.addr(), "GET", "/v1/library", &[], "");
+    assert_eq!(code, 200, "{body}");
+    let v: LibraryView = serde_json::from_str(&body).unwrap();
+    assert_eq!(v.session_id, "s-1");
+    assert_eq!(v.tracks, options().library);
+    assert!(body.contains("\"capability\":\"full\""), "{body}");
 }
