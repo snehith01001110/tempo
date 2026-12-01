@@ -19,7 +19,7 @@ use dj_engine::{AudioOutput, CpalOutput, FrameSource, LiveStatus, MockOutput, li
 use dj_planner::Planner;
 use dj_server::{
     ApiKind, ApiOptions, Command, CommandKind, MetricsView, PlayingView, RequestView, Session,
-    Snapshot, StatusView, TrackView, TransitionView, status_sample,
+    Snapshot, StatusView, TrackView, TransitionView, UiFiles, status_sample,
 };
 
 use crate::analyze::{Common, load_config};
@@ -63,6 +63,9 @@ pub(crate) struct ServeArgs {
     /// Also read commands from stdin.
     #[arg(long)]
     pub(crate) console: bool,
+    /// Serve a built UI from this directory (`ui/dist`) at the API's address.
+    #[arg(long)]
+    pub(crate) ui: Option<PathBuf>,
 }
 
 /// How often the control loop runs.
@@ -70,12 +73,31 @@ const TICK: Duration = Duration::from_millis(20);
 const SNAPSHOT_FILE: &str = "session.json";
 const COMMAND_LOG_FILE: &str = "commands.jsonl";
 
+/// Where and what the API serves.
+struct Api {
+    listen: SocketAddr,
+    ui: Option<UiFiles>,
+}
+
 pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
     run_live(&args, None, true)
 }
 
 pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
-    run_live(&args.play, Some(args.listen), args.console)
+    // Before analysis, which can take minutes: a wrong directory fails at once.
+    let ui = match &args.ui {
+        Some(dir) => {
+            let files = UiFiles::load(dir)
+                .with_context(|| format!("loading the UI from {}", dir.display()))?;
+            Some(files)
+        }
+        None => None,
+    };
+    let api = Api {
+        listen: args.listen,
+        ui,
+    };
+    run_live(&args.play, Some(api), args.console)
 }
 
 /// Drives a mock device's callbacks at the real-time rate on its own thread.
@@ -108,11 +130,7 @@ fn write_atomic(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()
 }
 
 #[allow(clippy::print_stdout)] // the operator's console
-fn run_live(
-    args: &PlayArgs,
-    listen: Option<SocketAddr>,
-    console: bool,
-) -> anyhow::Result<ExitCode> {
+fn run_live(args: &PlayArgs, api: Option<Api>, console: bool) -> anyhow::Result<ExitCode> {
     let config = load_config(args.common.config.as_deref())?;
     let library = tracks(&args.dir, &args.common, args.workers, &config)?;
     let state_dir = args.state_dir.clone().unwrap_or_else(crate::paths::dj_home);
@@ -172,15 +190,20 @@ fn run_live(
             .map_err(|e| anyhow::anyhow!("opening the output device: {e}"))?;
         device = Some(out);
     }
-    let mut api = match listen {
-        Some(addr) => {
+    let mut api = match api {
+        Some(Api { listen: addr, ui }) => {
+            let with_ui = ui.is_some();
             let options = ApiOptions {
                 session_id: session_id(),
                 library: listed,
+                ui,
             };
             let (server, link) =
                 dj_server::serve(addr, options).with_context(|| format!("listening on {addr}"))?;
             println!("API on http://{}/v1/", server.addr());
+            if with_ui {
+                println!("UI on http://{}/", server.addr());
+            }
             Some((server, link))
         }
         None => None,

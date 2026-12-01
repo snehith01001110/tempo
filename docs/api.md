@@ -156,6 +156,20 @@ generated from it (ADR 0018). Regenerate with `DJ_UPDATE_GOLDEN=1 cargo test -p 
 | `dj_dropped_timelines_total` | Timelines dropped by the renderer. |
 | `dj_position_seconds`, `dj_timeline_revision` | Where the set is. |
 
+## Serving the UI
+
+`dj serve <dir> --ui ui/dist` also serves a built UI at the API's address, so the page and the
+API share one origin (ADR 0018). Every file under the directory is read into memory at
+start-up, before analysis; a directory without `index.html` fails at once.
+
+- `GET /` and any path outside `/v1` that is not a file return `index.html` (the UI routes on
+  the client). An unknown path under `/v1` is `404`.
+- Files under `assets/` carry a content hash in their names and are cached for a year
+  (`immutable`); everything else, `index.html` included, is `no-cache`.
+- Requests never read the file system, so no path can reach a file outside the directory.
+
+Without `--ui`, nothing is served outside `/v1`.
+
 ## Persistence
 
 In `--state-dir` (default `$DJ_HOME`):

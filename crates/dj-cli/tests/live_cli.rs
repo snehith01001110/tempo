@@ -234,3 +234,34 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     assert!(!id.is_empty() && id != session, "{resumed}");
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn serve_refuses_a_ui_without_index_before_analysing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let empty = tmp.path().join("not-built");
+    std::fs::create_dir_all(&empty).unwrap();
+    let db = tmp.path().join("lib.sqlite");
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_dj"))
+        .arg("serve")
+        .arg(&music)
+        .arg("--db")
+        .arg(&db)
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .arg("--state-dir")
+        .arg(tmp.path().join("state"))
+        .arg("--mock")
+        .arg("--ui")
+        .arg(&empty)
+        .args(["--listen", "127.0.0.1:0"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(stderr.contains("index.html"), "{stderr}");
+    assert!(!db.exists(), "analysis started before the UI was checked");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}

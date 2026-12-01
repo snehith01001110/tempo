@@ -8,6 +8,7 @@ mod golden;
 pub mod library;
 pub mod schema;
 pub mod session;
+pub mod ui;
 
 pub use api::{
     ApiCommand, ApiKind, ApiOptions, ApiRequest, ApiServer, ControlLink, HEARTBEAT, MetricsView,
@@ -17,3 +18,4 @@ pub use api::{
 pub use library::{LibraryTrack, LibraryView, library_tracks};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};
+pub use ui::UiFiles;

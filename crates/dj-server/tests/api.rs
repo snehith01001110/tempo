@@ -49,6 +49,7 @@ fn options() -> ApiOptions {
             energy: Some(0.5),
             capability: MixCapability::Full,
         }],
+        ui: None,
     }
 }
 
@@ -251,4 +252,7 @@ fn the_library_is_listed_from_memory() {
     assert_eq!(v.session_id, "s-1");
     assert_eq!(v.tracks, options().library);
     assert!(body.contains("\"capability\":\"full\""), "{body}");
+    // Without a UI, nothing is served outside the API.
+    let (code, _) = http(server.addr(), "GET", "/", &[], "");
+    assert_eq!(code, 404);
 }

@@ -8,6 +8,8 @@
 //! - `GET /v1/status`: the latest [`StatusView`].
 //! - `GET /v1/metrics`: Prometheus text format.
 //! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
+//! - Anything else: the built UI when one was given ([`UiFiles`]), else `404`. An unknown path
+//!   under `/v1` is always `404`.
 //! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change, and at least
 //!   once every [`HEARTBEAT`] while nothing changes.
 
@@ -19,7 +21,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use dj_core::transition::TemplateKind;
@@ -29,6 +31,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::library::{LibraryTrack, LibraryView};
 use crate::session::Ack;
+use crate::ui::UiFiles;
 
 /// How long a command waits for the control loop before the API answers 503.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -206,6 +209,8 @@ pub struct ApiOptions {
     pub session_id: String,
     /// The playable tracks, for `GET /v1/library`.
     pub library: Vec<LibraryTrack>,
+    /// A built UI to serve outside `/v1`.
+    pub ui: Option<UiFiles>,
 }
 
 /// The control loop's side of the API.
@@ -266,6 +271,7 @@ struct AppState {
     requests: mpsc::Sender<ApiRequest>,
     status: watch::Receiver<StatusView>,
     library: Arc<LibraryView>,
+    ui: Option<Arc<UiFiles>>,
 }
 
 /// Binds `listen` (errors surface here) and starts the API on its own thread.
@@ -287,6 +293,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
             session_id: options.session_id.clone(),
             tracks: options.library,
         }),
+        ui: options.ui.map(Arc::new),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -304,6 +311,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/metrics", get(metrics))
                     .route("/v1/events", get(events))
                     .route("/v1/library", get(library))
+                    .fallback(fallback)
                     .with_state(state);
                 let _ = axum::serve(listener, app)
                     .with_graceful_shutdown(async {
@@ -355,6 +363,17 @@ async fn command(
             "control loop did not answer",
         )
             .into_response(),
+    }
+}
+
+async fn fallback(State(state): State<AppState>, method: Method, uri: Uri) -> Response {
+    let path = uri.path();
+    if path == "/v1" || path.starts_with("/v1/") {
+        return (StatusCode::NOT_FOUND, "no such API endpoint").into_response();
+    }
+    match &state.ui {
+        Some(ui) => ui.respond(&method, &uri),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
