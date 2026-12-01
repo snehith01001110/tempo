@@ -50,6 +50,7 @@ fn options() -> ApiOptions {
             capability: MixCapability::Full,
         }],
         ui: None,
+        ..ApiOptions::default()
     }
 }
 

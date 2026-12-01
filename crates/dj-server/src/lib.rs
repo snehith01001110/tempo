@@ -5,6 +5,7 @@
 pub mod api;
 #[cfg(test)]
 mod golden;
+mod guard;
 pub mod library;
 pub mod schema;
 pub mod session;

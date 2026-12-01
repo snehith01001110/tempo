@@ -29,6 +29,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::guard::{self, Guard};
 use crate::library::{LibraryTrack, LibraryView};
 use crate::session::Ack;
 use crate::ui::UiFiles;
@@ -211,6 +212,12 @@ pub struct ApiOptions {
     pub library: Vec<LibraryTrack>,
     /// A built UI to serve outside `/v1`.
     pub ui: Option<UiFiles>,
+    /// More names the API may be reached by (`Host`), besides its bound address,
+    /// `localhost` and `127.0.0.1`. A name without a port means the API's port.
+    pub allow_hosts: Vec<String>,
+    /// More origins whose pages may call the API, besides the API's own (for example the
+    /// Vite dev server, `http://localhost:5173`).
+    pub allow_origins: Vec<String>,
 }
 
 /// The control loop's side of the API.
@@ -279,6 +286,8 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let std_listener = std::net::TcpListener::bind(listen)?;
     std_listener.set_nonblocking(true)?;
     let addr = std_listener.local_addr()?;
+    // Checked against the address the listener got (port 0 binds a real port).
+    let guard = Guard::new(addr, &options.allow_hosts, &options.allow_origins);
     let (req_tx, req_rx) = mpsc::channel(QUEUE);
     // Until the control loop first publishes, clients already see this process's id.
     let (status_tx, status_rx) = watch::channel(StatusView {
@@ -312,7 +321,8 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/events", get(events))
                     .route("/v1/library", get(library))
                     .fallback(fallback)
-                    .with_state(state);
+                    .with_state(state)
+                    .layer(axum::middleware::from_fn_with_state(guard, guard::check));
                 let _ = axum::serve(listener, app)
                     .with_graceful_shutdown(async {
                         let _ = shutdown_rx.await;

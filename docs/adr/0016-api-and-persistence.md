@@ -50,7 +50,8 @@ memory for the life of the process.
   command twice. The command log has what is needed to fix that (backlog).
 - At most one second of set position is lost on a crash. The resumed track starts within that
   second of where it was, faded in.
-- The API has no authentication; it binds to localhost by default. Guest access (later) needs
+- The API has no authentication; it binds to localhost by default. (ADR 0019 adds Host and
+  Origin checks so a web page cannot use it.) Guest access (later) needs
   auth and rate limits in front of it.
 - The library is read at start-up only: tracks dropped in mid-event are not picked up yet
   (backlog).

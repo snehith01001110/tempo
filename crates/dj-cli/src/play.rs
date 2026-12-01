@@ -66,6 +66,14 @@ pub(crate) struct ServeArgs {
     /// Serve a built UI from this directory (`ui/dist`) at the API's address.
     #[arg(long)]
     pub(crate) ui: Option<PathBuf>,
+    /// Another name clients may reach the API by (`Host`), besides its address, `localhost`
+    /// and `127.0.0.1`. Repeatable.
+    #[arg(long = "allow-host", value_name = "NAME[:PORT]")]
+    pub(crate) allow_hosts: Vec<String>,
+    /// Another origin whose pages may call the API, such as the UI dev server
+    /// `http://localhost:5173`. Repeatable.
+    #[arg(long = "allow-origin", value_name = "ORIGIN")]
+    pub(crate) allow_origins: Vec<String>,
 }
 
 /// How often the control loop runs.
@@ -77,6 +85,8 @@ const COMMAND_LOG_FILE: &str = "commands.jsonl";
 struct Api {
     listen: SocketAddr,
     ui: Option<UiFiles>,
+    allow_hosts: Vec<String>,
+    allow_origins: Vec<String>,
 }
 
 pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
@@ -96,6 +106,8 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     let api = Api {
         listen: args.listen,
         ui,
+        allow_hosts: args.allow_hosts,
+        allow_origins: args.allow_origins,
     };
     run_live(&args.play, Some(api), args.console)
 }
@@ -191,12 +203,19 @@ fn run_live(args: &PlayArgs, api: Option<Api>, console: bool) -> anyhow::Result<
         device = Some(out);
     }
     let mut api = match api {
-        Some(Api { listen: addr, ui }) => {
+        Some(Api {
+            listen: addr,
+            ui,
+            allow_hosts,
+            allow_origins,
+        }) => {
             let with_ui = ui.is_some();
             let options = ApiOptions {
                 session_id: session_id(),
                 library: listed,
                 ui,
+                allow_hosts,
+                allow_origins,
             };
             let (server, link) =
                 dj_server::serve(addr, options).with_context(|| format!("listening on {addr}"))?;

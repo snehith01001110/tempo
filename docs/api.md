@@ -4,6 +4,19 @@
 API runs on its own thread and never touches the audio path (ADR 0016). There is no
 authentication yet: bind it to localhost or a trusted network.
 
+## Who may call it
+
+Two checks keep a web page in the operator's browser from steering the set (ADR 0019).
+Both answer `403` with a reason.
+
+- **Host.** A request must name the server as its bound address, `localhost:<port>` or
+  `127.0.0.1:<port>`. `--allow-host <name>` (repeatable) adds a name; without a port it
+  means the API's port. This stops DNS rebinding.
+- **Origin.** A request that carries an `Origin` header must come from the API's own origin
+  (a UI served with `--ui`) or one added with `--allow-origin <origin>` (repeatable), such as
+  the UI dev server `http://localhost:5173`. This covers WebSocket upgrades, which CORS does
+  not. Requests without `Origin` (curl, scripts) pass.
+
 ## Commands
 
 `POST /v1/commands` with a JSON body:
