@@ -22,8 +22,8 @@ pub use engine::{Engine, PreparedTimeline, prepare};
 pub use live::{Controller, LiveStatus, Renderer, RingSource, live};
 pub use media::{MediaLibrary, StemBuffers, TrackBuffer};
 pub use offline::{
-    FrameSink, Rendered, Swap, TrackLoader, WavSink, render, render_windowed, timeline_length,
-    write_wav,
+    FrameSink, RenderRange, Rendered, Swap, TrackLoader, WavSink, render, render_range,
+    render_windowed, timeline_length, write_wav,
 };
 pub use output::{AudioOutput, FrameSource, MockOutput, OutputError, OutputInfo, OutputStatus};
 

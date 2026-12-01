@@ -97,6 +97,8 @@ pub struct Engine {
     bus_l: Vec<f32>,
     bus_r: Vec<f32>,
     position: u64,
+    /// The master limiter runs (always, live; an audit renders single tracks without it).
+    limiter_on: bool,
 }
 
 impl Engine {
@@ -121,7 +123,23 @@ impl Engine {
             bus_l: vec![0.0; block],
             bus_r: vec![0.0; block],
             position: 0,
+            limiter_on: true,
         }
+    }
+
+    /// Starts rendering at output sample `position` instead of 0. Only before the first
+    /// timeline is installed; later calls are ignored. Offline use: rendering one clip of a
+    /// long set without rendering the silence before it.
+    pub fn seek(&mut self, position: u64) {
+        if self.current.is_none() {
+            self.position = position;
+        }
+    }
+
+    /// Turns the master limiter off (or on again). Offline use only: an audit measures single
+    /// tracks before the limiter. With the limiter off, [`Engine::latency`] is 0.
+    pub fn set_limiter(&mut self, on: bool) {
+        self.limiter_on = on;
     }
 
     /// Frames per block.
@@ -136,7 +154,11 @@ impl Engine {
 
     /// Output delay added by the limiter's look-ahead, in samples.
     pub fn latency(&self) -> usize {
-        self.limiter.latency()
+        if self.limiter_on {
+            self.limiter.latency()
+        } else {
+            0
+        }
     }
 
     /// The installed timeline.
@@ -209,8 +231,10 @@ impl Engine {
             self.bus_l[i] *= self.master_buf[i];
             self.bus_r[i] *= self.master_buf[i];
         }
-        self.limiter
-            .process(&mut self.bus_l[..n], &mut self.bus_r[..n]);
+        if self.limiter_on {
+            self.limiter
+                .process(&mut self.bus_l[..n], &mut self.bus_r[..n]);
+        }
         out_l[..n].copy_from_slice(&self.bus_l[..n]);
         out_r[..n].copy_from_slice(&self.bus_r[..n]);
         self.position += n as u64;

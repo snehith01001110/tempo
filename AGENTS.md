@@ -28,6 +28,7 @@ M6 stem interfaces, M7 UI groundwork.
 | M1 acceptance | `cargo test -p dj-analysis --test acceptance_m1 -- --nocapture` (add models for the model path) |
 | Per-fixture analysis metrics | `PROBE_MODE=small cargo test --release -p dj-analysis --test probe_all -- --ignored --nocapture` |
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
+| Audit transitions (scorecard, report, clips) | `cargo run --release -p dj-cli -- audit <dir> --out target/eval/<name>` (`--seed N` for another set; open `report.html`) |
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
 | Play live (silent virtual device) | `cargo run --release -p dj-cli -- play <dir> --mock` (drop `--mock` for the sound card) |
 | Serve the API (silent device) | `cargo run --release -p dj-cli -- serve <dir> --mock` then `curl localhost:7878/v1/status` |
@@ -112,6 +113,7 @@ crates/dj-library   SQLite library, content hashing, analysis cache, job table
 crates/dj-planner   selection, transitions, requests, compilation to Timeline
 crates/dj-engine    decks, mixer, timeline executor, offline and live output
 crates/dj-server    session state, command log, persistence, API (M5), API schema, UI serving (M7)
+crates/dj-audit     transition audit: meters, scorecard, report (ADR 0022)
 crates/dj-cli       the `dj` binary
 crates/dj-fixtures  synthetic fixtures with ground truth (test support only)
 config/             generated default configuration

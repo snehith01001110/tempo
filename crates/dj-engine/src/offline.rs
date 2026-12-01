@@ -95,11 +95,65 @@ pub fn render_windowed(
     load: &mut TrackLoader<'_>,
     sink: &mut FrameSink<'_>,
 ) -> Result<(), EngineError> {
+    render_range(cfg, timeline, &RenderRange::whole(frames), load, sink)
+}
+
+/// What [`render_range`] renders.
+#[derive(Clone, Debug)]
+pub struct RenderRange {
+    /// First output sample.
+    pub from: u64,
+    /// Number of frames.
+    pub frames: usize,
+    /// Run the master limiter (as live). Off, the output is the bare mix bus.
+    pub limiter: bool,
+    /// Only these clips (indices into the timeline's clips); `None` for all.
+    pub clips: Option<Vec<usize>>,
+}
+
+impl RenderRange {
+    /// The whole timeline from sample 0, as live.
+    pub fn whole(frames: usize) -> Self {
+        Self {
+            from: 0,
+            frames,
+            limiter: true,
+            clips: None,
+        }
+    }
+}
+
+/// Like [`render_windowed`], over `range`: from any output sample, optionally only some
+/// clips and without the limiter (an audit renders each track of a set alone this way).
+pub fn render_range(
+    cfg: &EngineConfig,
+    timeline: &Timeline,
+    range: &RenderRange,
+    load: &mut TrackLoader<'_>,
+    sink: &mut FrameSink<'_>,
+) -> Result<(), EngineError> {
     let sr = f64::from(cfg.sample_rate_hz);
     let ahead = (WINDOW_AHEAD_S * sr) as u64;
     let behind = (WINDOW_BEHIND_S * sr) as u64;
     let step = (WINDOW_STEP_S * sr) as u64;
+    let frames = range.frames;
+    let selected: Vec<_> = match &range.clips {
+        Some(keep) => timeline
+            .clips
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| keep.contains(i))
+            .map(|(_, c)| c.clone())
+            .collect(),
+        None => timeline.clips.clone(),
+    };
+    let timeline = &Timeline {
+        clips: selected,
+        ..timeline.clone()
+    };
     let mut engine = Engine::new(cfg);
+    engine.set_limiter(range.limiter);
+    engine.seek(range.from);
     let block = engine.block_frames();
     let mut skip = engine.latency();
     let mut remaining = frames;

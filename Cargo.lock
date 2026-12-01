@@ -803,12 +803,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "dj-audit"
+version = "0.1.0"
+dependencies = [
+ "dj-core",
+ "dj-engine",
+ "dj-planner",
+ "ebur128",
+ "hound",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dj-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "dj-analysis",
+ "dj-audit",
  "dj-core",
  "dj-engine",
  "dj-fixtures",

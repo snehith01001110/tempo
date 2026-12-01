@@ -1,0 +1,451 @@
+//! Running an audit: render the set and each of its songs alone, measure, score.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use dj_core::analysis::TrackAnalysis;
+use dj_core::config::Config;
+use dj_core::ids::TrackId;
+use dj_core::music::KeyRelation;
+use dj_core::timeline::{Clip, Timeline, WarpMap};
+use dj_core::transition::TemplateKind;
+use dj_engine::{EngineError, RenderRange, TrackLoader, render_range, timeline_length};
+use dj_planner::Compiled;
+use serde::{Deserialize, Serialize};
+
+use crate::meter::{Curves, Meter};
+use crate::metrics::{self, Gates, Scorecard, TransitionMeasure};
+
+/// Seconds rendered after a clip's audio ends, so effect tails are measured.
+const TAIL_S: f64 = 12.0;
+/// Seconds of each transition's audio clip before its start and after its end.
+const CLIP_MARGIN_S: f64 = 8.0;
+/// Longest audio clip written per transition, seconds.
+const CLIP_MAX_S: f64 = 45.0;
+
+/// What can go wrong.
+#[derive(Debug, thiserror::Error)]
+pub enum AuditError {
+    /// Rendering failed.
+    #[error("rendering: {0}")]
+    Render(#[from] EngineError),
+    /// The set and its timeline disagree.
+    #[error("{0}")]
+    Inconsistent(String),
+    /// Writing the audio clips failed.
+    #[error("writing {path}: {message}")]
+    Write {
+        /// File.
+        path: PathBuf,
+        /// Cause.
+        message: String,
+    },
+    /// The meter could not be created.
+    #[error("{0}")]
+    Meter(String),
+}
+
+/// A song of the audited set.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuditTrack {
+    /// Display name.
+    pub name: String,
+    /// Track id, hex.
+    pub id: String,
+    /// Output time its audio starts, seconds.
+    pub start_s: f64,
+    /// Output time its audio ends, seconds.
+    pub end_s: f64,
+    /// Body level, LUFS (what it sounds like when it is going).
+    pub body_lufs: f32,
+    /// The song alone, with its automation.
+    pub curves: Curves,
+}
+
+/// A transition of the audited set.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuditTransition {
+    /// Position in the set (0 is the first transition).
+    pub index: usize,
+    /// Technique.
+    pub template: TemplateKind,
+    /// Index of the outgoing song in `tracks`.
+    pub from: usize,
+    /// Index of the incoming song in `tracks`.
+    pub to: usize,
+    /// Output time it starts, seconds.
+    pub start_s: f64,
+    /// Output time of the pivot, seconds.
+    pub pivot_s: f64,
+    /// Output time the outgoing song is out, seconds.
+    pub outgoing_end_s: f64,
+    /// Output time it is over, seconds.
+    pub end_s: f64,
+    /// The measurements.
+    pub scorecard: Scorecard,
+    /// Audio clip around it, relative to the audit folder, when clips were written.
+    pub clip: Option<String>,
+    /// Output time the clip starts, seconds.
+    pub clip_start_s: f64,
+}
+
+/// A whole audit.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Audit {
+    /// The gates the transitions were judged by.
+    pub gates: Gates,
+    /// The songs, in play order.
+    pub tracks: Vec<AuditTrack>,
+    /// The transitions, in play order.
+    pub transitions: Vec<AuditTransition>,
+    /// The rendered set.
+    pub mix: Curves,
+    /// Loudest sample of the mix, dBFS.
+    pub mix_peak_dbfs: f32,
+}
+
+/// One transition's audio clip being written while the mix renders.
+struct ClipWriter {
+    from: u64,
+    to: u64,
+    path: PathBuf,
+    writer: Option<hound::WavWriter<std::io::BufWriter<std::fs::File>>>,
+}
+
+/// Output time of a source position (seconds), through a monotone warp map.
+pub fn output_of(warp: &WarpMap, source_s: f64, sr: f64) -> Option<f64> {
+    let frame = source_s * sr;
+    warp.anchors.windows(2).find_map(|w| {
+        let (a, b) = (w[0], w[1]);
+        (a.source_frame <= frame && frame <= b.source_frame).then(|| {
+            let x = (frame - a.source_frame) / (b.source_frame - a.source_frame).max(1e-9);
+            (a.output_sample as f64 + x * (b.output_sample - a.output_sample) as f64) / sr
+        })
+    })
+}
+
+/// Source position (seconds) playing at output time `t`.
+fn source_at(warp: &WarpMap, t: f64, sr: f64) -> Option<f64> {
+    warp.source_at((t * sr).round().max(0.0) as u64)
+        .map(|f| f / sr)
+}
+
+/// Phrase starts of a song, in its own time: every section start and every `phrase_bars`
+/// bars inside a section.
+fn phrase_starts(a: &TrackAnalysis, phrase_bars: u32) -> Vec<f64> {
+    let Some(grid) = &a.grid else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for s in &a.sections {
+        let mut bar = s.start_bar;
+        while bar < s.start_bar + s.bars as i32 {
+            if let Some(t) = grid.bar_start_s(bar) {
+                out.push(t);
+            }
+            bar += phrase_bars.max(1) as i32;
+        }
+    }
+    out
+}
+
+fn near(times: &[f64], t: f64, tol: f64) -> bool {
+    times.iter().any(|x| (x - t).abs() <= tol)
+}
+
+/// The value of a lane at output time `t`, or `default` without the lane.
+fn lane_value(
+    lane: Option<&dj_core::timeline::AutomationLane>,
+    t: f64,
+    sr: f64,
+    default: f32,
+) -> f32 {
+    lane.and_then(|l| l.value_at((t * sr).round().max(0.0) as u64))
+        .unwrap_or(default)
+}
+
+fn is_synced(t: TemplateKind) -> bool {
+    matches!(
+        t,
+        TemplateKind::BlendBassSwap | TemplateKind::QuickBlend | TemplateKind::TempoRampBlend
+    )
+}
+
+/// Audits `compiled`: renders the mix and each song alone, measures every transition.
+/// `analyses` gives each song's analysis (for downbeats, phrases and keys); `names` their
+/// display names; `load` decodes a song. With `out`, a 16-bit WAV clip of the mix around each
+/// transition is written into `out/clips/`.
+///
+/// # Errors
+///
+/// When rendering fails, a clip cannot be written, or the set and its timeline disagree.
+pub fn audit(
+    config: &Config,
+    compiled: &Compiled,
+    analyses: &HashMap<TrackId, Arc<TrackAnalysis>>,
+    names: &HashMap<TrackId, String>,
+    load: &mut TrackLoader<'_>,
+    out: Option<&Path>,
+) -> Result<Audit, AuditError> {
+    let sr_u = config.engine.sample_rate_hz;
+    let sr = f64::from(sr_u);
+    let timeline: &Timeline = &compiled.timeline;
+    let gates = Gates::default();
+
+    // Which clip plays which song of the set.
+    let mut clip_of = Vec::with_capacity(compiled.tracks.len());
+    for placed in &compiled.tracks {
+        let start = (placed.start_s * sr) as i64;
+        let k = timeline
+            .clips
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.media.track_id == placed.track)
+            .min_by_key(|(_, c)| {
+                c.warp
+                    .span()
+                    .map_or(i64::MAX, |(s, _)| (s as i64 - start).abs())
+            })
+            .map(|(k, _)| k)
+            .ok_or_else(|| {
+                AuditError::Inconsistent(format!("no clip plays track {}", placed.track))
+            })?;
+        clip_of.push(k);
+    }
+
+    // 1. The mix, as heard, with an audio clip around each transition.
+    let frames = timeline_length(timeline, 2.0);
+    let mut mix_meter = Meter::new(sr_u, 0.0, false).map_err(AuditError::Meter)?;
+    let mut clips: Vec<ClipWriter> = Vec::new();
+    if let Some(dir) = out {
+        let dir = dir.join("clips");
+        std::fs::create_dir_all(&dir).map_err(|e| AuditError::Write {
+            path: dir.clone(),
+            message: e.to_string(),
+        })?;
+        for (i, t) in compiled.transitions.iter().enumerate() {
+            let from = (t.start_s - CLIP_MARGIN_S).max(0.0);
+            let to = (t.end_s + CLIP_MARGIN_S).min(from + CLIP_MAX_S);
+            clips.push(ClipWriter {
+                from: (from * sr) as u64,
+                to: (to * sr) as u64,
+                path: dir.join(format!("{:02}.wav", i + 1)),
+                writer: None,
+            });
+        }
+    }
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: sr_u,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut position = 0u64;
+    let mut peak = 0.0f32;
+    let mut write_error: Option<AuditError> = None;
+    {
+        let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
+            mix_meter.push(l, r);
+            for (i, (lv, rv)) in l.iter().zip(r).enumerate() {
+                peak = peak.max(lv.abs()).max(rv.abs());
+                let at = position + i as u64;
+                for c in &mut clips {
+                    if at < c.from || at >= c.to || write_error.is_some() {
+                        continue;
+                    }
+                    if c.writer.is_none() {
+                        match hound::WavWriter::create(&c.path, spec) {
+                            Ok(w) => c.writer = Some(w),
+                            Err(e) => {
+                                write_error = Some(AuditError::Write {
+                                    path: c.path.clone(),
+                                    message: e.to_string(),
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(w) = c.writer.as_mut() {
+                        let q = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;
+                        if let Err(e) = w.write_sample(q(*lv)).and_then(|()| w.write_sample(q(*rv)))
+                        {
+                            write_error = Some(AuditError::Write {
+                                path: c.path.clone(),
+                                message: e.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            position += l.len() as u64;
+            Ok(())
+        };
+        render_range(
+            &config.engine,
+            timeline,
+            &RenderRange::whole(frames),
+            load,
+            &mut sink,
+        )?;
+    }
+    if let Some(e) = write_error {
+        return Err(e);
+    }
+    for c in clips {
+        if let Some(w) = c.writer {
+            w.finalize().map_err(|e| AuditError::Write {
+                path: c.path.clone(),
+                message: e.to_string(),
+            })?;
+        }
+    }
+    let mix = mix_meter.finish();
+
+    // 2. Each song alone, with its automation and without the limiter.
+    let mut tracks = Vec::with_capacity(compiled.tracks.len());
+    for (k, placed) in compiled.tracks.iter().enumerate() {
+        let clip: &Clip = &timeline.clips[clip_of[k]];
+        let (span_start, span_end) = clip
+            .warp
+            .span()
+            .ok_or_else(|| AuditError::Inconsistent("a clip without anchors".into()))?;
+        let from = span_start.saturating_sub(sr_u as u64);
+        let to = span_end + (TAIL_S * sr) as u64;
+        let mut meter = Meter::new(sr_u, from as f64 / sr, true).map_err(AuditError::Meter)?;
+        let range = RenderRange {
+            from,
+            frames: (to - from) as usize,
+            limiter: false,
+            clips: Some(vec![clip_of[k]]),
+        };
+        let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
+            meter.push(l, r);
+            Ok(())
+        };
+        render_range(&config.engine, timeline, &range, load, &mut sink)?;
+        let curves = meter.finish();
+        tracks.push(AuditTrack {
+            name: names
+                .get(&placed.track)
+                .cloned()
+                .unwrap_or_else(|| placed.track.to_string()),
+            id: placed.track.to_string(),
+            start_s: placed.start_s,
+            end_s: placed.end_s,
+            body_lufs: metrics::body_level(&curves),
+            curves,
+        });
+    }
+
+    // 3. Each transition.
+    let phrase_bars = config.planner.transitions.phrase_bars;
+    let mut transitions = Vec::with_capacity(compiled.transitions.len());
+    for (i, t) in compiled.transitions.iter().enumerate() {
+        let (ai, bi) = (i, i + 1);
+        if bi >= tracks.len()
+            || compiled.tracks[ai].track != t.from
+            || compiled.tracks[bi].track != t.to
+        {
+            return Err(AuditError::Inconsistent(format!(
+                "transition {i} does not join songs {ai} and {bi}"
+            )));
+        }
+        let (ca, cb) = (&timeline.clips[clip_of[ai]], &timeline.clips[clip_of[bi]]);
+        let (aa, ab) = (analyses.get(&t.from), analyses.get(&t.to));
+        let downbeats = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Vec<f64> {
+            an.and_then(|a| a.grid.as_ref())
+                .map(|g| {
+                    g.downbeats()
+                        .filter_map(|b| output_of(&clip.warp, b.time_s, sr))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let ratio_at = |clip: &Clip, at: f64| {
+            clip.warp
+                .ratio_at((at * sr).round().max(0.0) as u64)
+                .unwrap_or(1.0)
+        };
+        let beat_s = aa.and_then(|a| a.grid.as_ref()).map_or(0.5, |g| {
+            60.0 / g.tempo.bpm / ratio_at(ca, t.pivot_s).max(1e-3)
+        });
+        let tol = (beat_s / 8.0).max(0.03);
+        let on_phrase = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Option<bool> {
+            let a = an?;
+            let src = source_at(&clip.warp, t.pivot_s, sr)?;
+            Some(near(&phrase_starts(a, phrase_bars), src, tol))
+        };
+        let pitch =
+            |clip: &Clip, at: f64| lane_value(clip.lanes.pitch_semitones.as_ref(), at, sr, 0.0);
+        let keys_clash = match (aa.and_then(|a| a.key.key), ab.and_then(|b| b.key.key)) {
+            (Some(ka), Some(kb)) => {
+                let ka = ka.transpose(pitch(ca, t.pivot_s).round() as i32);
+                let kb = kb.transpose(pitch(cb, t.pivot_s).round() as i32);
+                Some(ka.camelot().relation(kb.camelot()) == KeyRelation::Clash)
+            }
+            _ => None,
+        };
+        let mut max_stretch = 0.0f64;
+        let mut max_pitch = 0.0f64;
+        let mut s = t.start_s;
+        while s <= t.outgoing_end_s {
+            for clip in [ca, cb] {
+                if clip.warp.span().is_some_and(|(a, b)| {
+                    let x = (s * sr) as u64;
+                    a <= x && x <= b
+                }) {
+                    max_stretch = max_stretch.max((ratio_at(clip, s) - 1.0).abs());
+                    max_pitch = max_pitch.max(f64::from(pitch(clip, s)).abs());
+                }
+            }
+            s += 0.25;
+        }
+        let measure = TransitionMeasure {
+            start_s: t.start_s,
+            pivot_s: t.pivot_s,
+            outgoing_end_s: t.outgoing_end_s.max(t.pivot_s),
+            end_s: t.end_s.max(t.outgoing_end_s),
+            synced: is_synced(t.template),
+            declares_drop: t.template == TemplateKind::CutOnOne,
+            declares_build: false,
+            beat_s,
+            a_downbeats_s: downbeats(aa, ca),
+            b_downbeats_s: downbeats(ab, cb),
+            exit_on_phrase: on_phrase(aa, ca),
+            entry_on_phrase: on_phrase(ab, cb),
+            keys_clash,
+            max_stretch,
+            max_pitch,
+        };
+        let scorecard = metrics::score(
+            &measure,
+            &mix,
+            &tracks[ai].curves,
+            &tracks[bi].curves,
+            &gates,
+        );
+        let clip_start_s = (t.start_s - CLIP_MARGIN_S).max(0.0);
+        transitions.push(AuditTransition {
+            index: i,
+            template: t.template,
+            from: ai,
+            to: bi,
+            start_s: t.start_s,
+            pivot_s: t.pivot_s,
+            outgoing_end_s: t.outgoing_end_s,
+            end_s: t.end_s,
+            scorecard,
+            clip: out.map(|_| format!("clips/{:02}.wav", i + 1)),
+            clip_start_s,
+        });
+    }
+
+    Ok(Audit {
+        gates,
+        tracks,
+        transitions,
+        mix,
+        mix_peak_dbfs: 20.0 * peak.max(1e-9).log10(),
+    })
+}

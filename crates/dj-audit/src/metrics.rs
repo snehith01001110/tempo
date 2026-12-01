@@ -1,0 +1,620 @@
+//! The scorecard (plan section 4, ADR 0022): what makes a transition good, in numbers.
+//!
+//! Every metric is a pure function of measured curves and of what the timeline says (where
+//! downbeats land, which keys play). The planner's predictions (TR-09) are judged against
+//! these definitions.
+
+use serde::{Deserialize, Serialize};
+
+use crate::meter::{Curves, FLOOR_DB, ONSET_STEP_S, STEP_S, power_mean, quantile};
+
+/// Thresholds a transition must meet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gates {
+    /// S1: deepest dip below the quieter song's body level, LU.
+    pub hole_lu: f32,
+    /// S2: largest rise over half a second, dB.
+    pub jump_db: f32,
+    /// S2 where the technique declares a drop (a cut or a drop on the one), dB.
+    pub drop_jump_db: f32,
+    /// S3: how far below its body level the outgoing song may be when it is left, LU.
+    pub exit_lu: f32,
+    /// S4: how far below its body level the incoming song may be when it has arrived, LU.
+    pub entry_lu: f32,
+    /// S5: time both basslines are at full level, beats.
+    pub bass_clash_beats: f32,
+    /// S6: time both vocals sing, bars.
+    pub vocal_clash_bars: f32,
+    /// S7: median offset between the two drum parts in a synced technique, ms.
+    pub beat_median_ms: f32,
+    /// S7: worst bar's offset, ms.
+    pub beat_worst_ms: f32,
+    /// S9: time clashing keys are both audible, seconds.
+    pub key_clash_s: f32,
+    /// S12: tempo change applied to audible material.
+    pub max_stretch: f64,
+    /// S12: pitch shift, semitones.
+    pub max_pitch: f64,
+}
+
+impl Default for Gates {
+    fn default() -> Self {
+        Self {
+            hole_lu: 3.0,
+            jump_db: 4.0,
+            drop_jump_db: 8.0,
+            exit_lu: 4.0,
+            entry_lu: 4.0,
+            bass_clash_beats: 1.0,
+            vocal_clash_bars: 0.5,
+            beat_median_ms: 12.0,
+            beat_worst_ms: 25.0,
+            key_clash_s: 2.0,
+            max_stretch: 0.08,
+            max_pitch: 2.0,
+        }
+    }
+}
+
+/// What the timeline and analysis say about a transition, beside its audio.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TransitionMeasure {
+    /// Output time the transition starts changing anything audible, seconds.
+    pub start_s: f64,
+    /// Output time of the pivot, seconds.
+    pub pivot_s: f64,
+    /// Output time the outgoing song is fully out, seconds.
+    pub outgoing_end_s: f64,
+    /// Output time the transition is over (including an echo tail), seconds.
+    pub end_s: f64,
+    /// A beat-synced technique (both songs' beats meant to coincide).
+    pub synced: bool,
+    /// The technique is meant to land with a jump (a cut, a drop on the one).
+    pub declares_drop: bool,
+    /// The technique is meant to arrive quiet and build.
+    pub declares_build: bool,
+    /// Beat period around the transition, seconds of output.
+    pub beat_s: f64,
+    /// The outgoing song's downbeats, in output time.
+    pub a_downbeats_s: Vec<f64>,
+    /// The incoming song's downbeats, in output time.
+    pub b_downbeats_s: Vec<f64>,
+    /// The outgoing song is left on one of its phrase boundaries.
+    pub exit_on_phrase: Option<bool>,
+    /// The incoming song enters on one of its phrase boundaries.
+    pub entry_on_phrase: Option<bool>,
+    /// Whether the two keys clash on the Camelot wheel (after any pitch shift); `None` when
+    /// either key is unknown.
+    pub keys_clash: Option<bool>,
+    /// Largest tempo change applied to either song while audible in the transition (0.03 is
+    /// 3 % faster or slower).
+    pub max_stretch: f64,
+    /// Largest pitch shift applied, semitones.
+    pub max_pitch: f64,
+}
+
+/// A transition's measurements, and what failed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Scorecard {
+    /// S1: dip below the quieter song's body level, LU (positive is a hole).
+    pub hole_lu: f32,
+    /// S2: largest rise in momentary loudness over half a second, dB.
+    pub jump_db: f32,
+    /// S3: outgoing song's body level minus its level over the 8 s before the transition, LU.
+    pub exit_lu: f32,
+    /// S4: incoming song's body level minus its level over the 8 s after, LU.
+    pub entry_lu: f32,
+    /// S5: time both bass bands are within 6 dB of their body level, beats.
+    pub bass_clash_beats: f32,
+    /// S6: time both vocals sing, bars (needs stems; `None` without).
+    pub vocal_clash_bars: Option<f32>,
+    /// S7: median offset between the drum parts in a synced technique, ms.
+    pub beat_median_ms: Option<f32>,
+    /// S7: worst bar, ms.
+    pub beat_worst_ms: Option<f32>,
+    /// S8: the incoming song's downbeats land on the outgoing song's (synced techniques).
+    pub downbeats_match: Option<bool>,
+    /// S9: time clashing keys are both audible, seconds (`None` when a key is unknown).
+    pub key_clash_s: Option<f32>,
+    /// S10: exit and entry on phrase boundaries.
+    pub on_phrase: Option<bool>,
+    /// S11: the outgoing vocal is not cut mid-line (needs stems; `None` without).
+    pub vocal_cut: Option<bool>,
+    /// S12: largest tempo change applied to audible material.
+    pub max_stretch: f64,
+    /// S12: largest pitch shift, semitones.
+    pub max_pitch: f64,
+    /// Gates not met, in words.
+    pub failures: Vec<String>,
+    /// 0 to 100 for ranking: 100 meets every gate with room to spare.
+    pub score: f32,
+}
+
+/// A song's body level: what it sounds like when it is going (70th percentile of its
+/// short-term loudness, silence ignored).
+pub fn body_level(c: &Curves) -> f32 {
+    quantile(&c.short_term, 0.7)
+}
+
+/// A song's body bass level (70th percentile of its bass band).
+pub fn body_bass(c: &Curves) -> f32 {
+    quantile(&c.bass, 0.7)
+}
+
+/// Momentary values of `c` over output times `from..=to`.
+fn span(values: &[f32], c: &Curves, from: f64, to: f64) -> Vec<f32> {
+    let r = c.range(from, to);
+    values.get(r).map(<[f32]>::to_vec).unwrap_or_default()
+}
+
+/// Value of a curve at output time `t`, or the floor outside it.
+fn at(values: &[f32], c: &Curves, t: f64) -> f32 {
+    if t < c.start_s - STEP_S / 2.0 {
+        return FLOOR_DB;
+    }
+    let i = ((t - c.start_s) / STEP_S).round() as usize;
+    values.get(i).copied().unwrap_or(FLOOR_DB)
+}
+
+/// S1: how far the mix dips below the quieter song's body level, over 1.5 s windows.
+pub fn hole(mix: &Curves, body_a: f32, body_b: f32, from: f64, to: f64) -> f32 {
+    let window = (1.5 / STEP_S).round() as usize;
+    let m = span(&mix.momentary, mix, from, to);
+    if m.is_empty() {
+        return 0.0;
+    }
+    let lowest = if m.len() <= window {
+        power_mean(&m)
+    } else {
+        m.windows(window)
+            .map(power_mean)
+            .fold(f32::INFINITY, f32::min)
+    };
+    body_a.min(body_b) - lowest
+}
+
+/// S2: the largest rise in momentary loudness over half a second.
+pub fn jump(mix: &Curves, from: f64, to: f64) -> f32 {
+    let lag = (0.5 / STEP_S).round() as usize;
+    let m = span(&mix.momentary, mix, from, to);
+    if m.len() <= lag {
+        return 0.0;
+    }
+    (0..m.len() - lag)
+        .map(|i| m[i + lag] - m[i])
+        .fold(0.0f32, f32::max)
+}
+
+/// S3 and S4: body level minus the level over a span.
+pub fn below_body(c: &Curves, body: f32, from: f64, to: f64) -> f32 {
+    body - power_mean(&span(&c.momentary, c, from, to))
+}
+
+/// S5: time (seconds) both bass bands are within 6 dB of their own body level.
+pub fn bass_clash_s(a: &Curves, b: &Curves, bass_a: f32, bass_b: f32, from: f64, to: f64) -> f32 {
+    let mut t = from;
+    let mut n = 0usize;
+    while t <= to {
+        if at(&a.bass, a, t) >= bass_a - 6.0 && at(&b.bass, b, t) >= bass_b - 6.0 {
+            n += 1;
+        }
+        t += STEP_S;
+    }
+    n as f32 * STEP_S as f32
+}
+
+/// Seconds over `from..=to` both songs are within `margin` LU of their body level.
+pub fn both_audible_s(
+    a: &Curves,
+    b: &Curves,
+    body_a: f32,
+    body_b: f32,
+    margin: f32,
+    from: f64,
+    to: f64,
+) -> f32 {
+    let mut t = from;
+    let mut n = 0usize;
+    while t <= to {
+        if at(&a.momentary, a, t) >= body_a - margin && at(&b.momentary, b, t) >= body_b - margin {
+            n += 1;
+        }
+        t += STEP_S;
+    }
+    n as f32 * STEP_S as f32
+}
+
+/// Onset values of `c` over output times `from..to`.
+fn onset_span(c: &Curves, from: f64, to: f64) -> &[f32] {
+    let i = ((from - c.start_s) / ONSET_STEP_S).round();
+    let j = ((to - c.start_s) / ONSET_STEP_S).round();
+    if i < 0.0 || j <= i {
+        return &[];
+    }
+    let (i, j) = (i as usize, (j as usize).min(c.onset.len()));
+    c.onset.get(i..j).unwrap_or(&[])
+}
+
+/// S7: offset between the two drum parts, bar by bar, where both songs are clearly audible.
+/// Returns (median, worst) in ms, or `None` when fewer than two bars have clear onsets in
+/// both.
+#[allow(clippy::too_many_arguments)]
+pub fn beat_offset_ms(
+    a: &Curves,
+    b: &Curves,
+    body_a: f32,
+    body_b: f32,
+    bar_s: f64,
+    from: f64,
+    to: f64,
+) -> Option<(f32, f32)> {
+    const MAX_LAG_MS: i64 = 40;
+    let mut offsets = Vec::new();
+    let mut t = from;
+    while t + bar_s <= to {
+        let audible = at(&a.momentary, a, t + bar_s / 2.0) >= body_a - 15.0
+            && at(&b.momentary, b, t + bar_s / 2.0) >= body_b - 15.0;
+        let x = onset_span(a, t, t + bar_s);
+        let y = onset_span(b, t, t + bar_s);
+        if audible && x.len() == y.len() && x.len() > 2 * MAX_LAG_MS as usize {
+            let energy = |v: &[f32]| v.iter().map(|s| f64::from(*s) * f64::from(*s)).sum::<f64>();
+            let norm = (energy(x) * energy(y)).sqrt();
+            if norm > 1e-9 {
+                let mut best = (0i64, f64::NEG_INFINITY);
+                for lag in -MAX_LAG_MS..=MAX_LAG_MS {
+                    let mut sum = 0.0;
+                    for (i, xv) in x.iter().enumerate() {
+                        let j = i as i64 + lag;
+                        if j >= 0 && (j as usize) < y.len() {
+                            sum += f64::from(*xv) * f64::from(y[j as usize]);
+                        }
+                    }
+                    if sum > best.1 {
+                        best = (lag, sum);
+                    }
+                }
+                // Only bars where the onsets clearly line up at some lag count.
+                if best.1 / norm > 0.3 {
+                    offsets.push(best.0.unsigned_abs() as f32);
+                }
+            }
+        }
+        t += bar_s;
+    }
+    if offsets.len() < 2 {
+        return None;
+    }
+    offsets.sort_by(f32::total_cmp);
+    let median = offsets[offsets.len() / 2];
+    let worst = offsets[offsets.len() - 1];
+    Some((median, worst))
+}
+
+/// S8: every incoming downbeat inside `from..=to` lands within an eighth of a beat of an
+/// outgoing downbeat. `None` when there are none to compare.
+pub fn downbeats_match(a: &[f64], b: &[f64], beat_s: f64, from: f64, to: f64) -> Option<bool> {
+    let inside: Vec<f64> = b
+        .iter()
+        .copied()
+        .filter(|t| (from..=to).contains(t))
+        .collect();
+    if inside.is_empty() || a.is_empty() {
+        return None;
+    }
+    Some(inside.iter().all(|tb| {
+        a.iter()
+            .map(|ta| (ta - tb).abs())
+            .fold(f64::INFINITY, f64::min)
+            <= beat_s / 8.0
+    }))
+}
+
+/// Gates not met, and how far: the score's penalty.
+#[derive(Default)]
+struct Failures {
+    list: Vec<String>,
+    penalty: f32,
+}
+
+impl Failures {
+    fn fail(&mut self, what: String, penalty: f32) {
+        self.list.push(what);
+        self.penalty += penalty;
+    }
+
+    fn over(&mut self, name: &str, value: f32, gate: f32, unit: &str, weight: f32) {
+        if value > gate {
+            self.fail(
+                format!("{name} {value:.1} {unit} (gate {gate:.1})"),
+                weight * (value - gate),
+            );
+        }
+    }
+}
+
+/// Measures a transition from the mix, each song alone, and what the timeline says.
+pub fn score(
+    m: &TransitionMeasure,
+    mix: &Curves,
+    a: &Curves,
+    b: &Curves,
+    gates: &Gates,
+) -> Scorecard {
+    let body_a = body_level(a);
+    let body_b = body_level(b);
+    let (bass_a, bass_b) = (body_bass(a), body_bass(b));
+    let hole_lu = hole(mix, body_a, body_b, m.start_s, m.end_s);
+    let jump_db = jump(mix, m.start_s - 1.0, m.end_s + 2.0);
+    let exit_lu = below_body(a, body_a, m.start_s - 8.0, m.start_s);
+    let entry_lu = below_body(b, body_b, m.end_s, m.end_s + 8.0);
+    let beat = m.beat_s.max(1e-3);
+    let bass_clash_beats =
+        bass_clash_s(a, b, bass_a, bass_b, m.start_s, m.outgoing_end_s) / beat as f32;
+    let (beat_median_ms, beat_worst_ms) = if m.synced {
+        match beat_offset_ms(
+            a,
+            b,
+            body_a,
+            body_b,
+            4.0 * beat,
+            m.start_s,
+            m.outgoing_end_s,
+        ) {
+            Some((md, w)) => (Some(md), Some(w)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let downbeats_match = if m.synced {
+        downbeats_match(
+            &m.a_downbeats_s,
+            &m.b_downbeats_s,
+            beat,
+            m.pivot_s,
+            m.outgoing_end_s,
+        )
+    } else {
+        None
+    };
+    let key_clash_s = m.keys_clash.map(|clash| {
+        if clash {
+            both_audible_s(a, b, body_a, body_b, 15.0, m.start_s, m.end_s)
+        } else {
+            0.0
+        }
+    });
+    let on_phrase = match (m.exit_on_phrase, m.entry_on_phrase) {
+        (Some(x), Some(e)) => Some(x && e),
+        _ => None,
+    };
+
+    let mut f = Failures::default();
+    f.over("hole", hole_lu, gates.hole_lu, "LU", 6.0);
+    let jump_gate = if m.declares_drop {
+        gates.drop_jump_db
+    } else {
+        gates.jump_db
+    };
+    f.over("jump", jump_db, jump_gate, "dB", 5.0);
+    f.over("exit below body", exit_lu, gates.exit_lu, "LU", 4.0);
+    if !m.declares_build {
+        f.over("entry below body", entry_lu, gates.entry_lu, "LU", 4.0);
+    }
+    f.over(
+        "bass clash",
+        bass_clash_beats,
+        gates.bass_clash_beats,
+        "beats",
+        5.0,
+    );
+    if let (Some(md), Some(w)) = (beat_median_ms, beat_worst_ms) {
+        f.over("beat offset (median)", md, gates.beat_median_ms, "ms", 2.0);
+        f.over("beat offset (worst bar)", w, gates.beat_worst_ms, "ms", 1.0);
+    }
+    if downbeats_match == Some(false) {
+        f.fail("downbeats do not line up".into(), 20.0);
+    }
+    if let Some(k) = key_clash_s {
+        f.over("key clash", k, gates.key_clash_s, "s", 3.0);
+    }
+    if on_phrase == Some(false) {
+        f.fail("exit or entry off the phrase".into(), 10.0);
+    }
+    if m.max_stretch > gates.max_stretch {
+        f.fail(
+            format!(
+                "stretch {:.1} % (gate {:.1} %)",
+                m.max_stretch * 100.0,
+                gates.max_stretch * 100.0
+            ),
+            (100.0 * (m.max_stretch - gates.max_stretch)) as f32,
+        );
+    }
+    if m.max_pitch > gates.max_pitch {
+        f.fail(format!("pitch {:.1} semitones", m.max_pitch), 10.0);
+    }
+    let (failures, penalty) = (f.list, f.penalty);
+    Scorecard {
+        hole_lu,
+        jump_db,
+        exit_lu,
+        entry_lu,
+        bass_clash_beats,
+        vocal_clash_bars: None,
+        beat_median_ms,
+        beat_worst_ms,
+        downbeats_match,
+        key_clash_s,
+        on_phrase,
+        vocal_cut: None,
+        max_stretch: m.max_stretch,
+        max_pitch: m.max_pitch,
+        failures,
+        score: (100.0 - penalty).clamp(0.0, 100.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// A curve at constant `level` from `start` for `len` seconds, with optional segments.
+    fn flat(start: f64, len: f64, level: f32) -> Curves {
+        let n = (len / STEP_S).round() as usize;
+        Curves {
+            start_s: start,
+            momentary: vec![level; n],
+            short_term: vec![level; n],
+            bass: vec![level - 6.0; n],
+            onset: Vec::new(),
+        }
+    }
+
+    /// Sets the level over a span (the bass follows, 6 dB below; silence stays silent).
+    fn set(c: &mut Curves, from: f64, to: f64, level: f32) {
+        let r = c.range(from, to);
+        for i in r {
+            c.momentary[i] = level;
+            c.bass[i] = if level <= FLOOR_DB {
+                FLOOR_DB
+            } else {
+                level - 6.0
+            };
+        }
+    }
+
+    #[test]
+    fn a_12_db_hole_reads_as_12() {
+        let mut mix = flat(0.0, 60.0, -14.0);
+        set(&mut mix, 30.0, 33.0, -26.0);
+        let h = hole(&mix, -14.0, -14.0, 25.0, 40.0);
+        assert!((h - 12.0).abs() < 0.01, "{h}");
+        // A steady mix has no hole.
+        assert!(hole(&flat(0.0, 60.0, -14.0), -14.0, -14.0, 25.0, 40.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_hole_is_measured_against_the_quieter_song() {
+        let mix = flat(0.0, 60.0, -18.0);
+        assert!((hole(&mix, -14.0, -18.0, 10.0, 20.0)).abs() < 1e-3);
+        assert!((hole(&mix, -14.0, -14.0, 10.0, 20.0) - 4.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_slam_reads_as_its_size_and_a_slow_rise_does_not() {
+        let mut mix = flat(0.0, 60.0, -30.0);
+        set(&mut mix, 30.0, 60.0, -14.0);
+        assert!((jump(&mix, 20.0, 40.0) - 16.0).abs() < 0.01);
+        let mut ramp = flat(0.0, 60.0, -30.0);
+        for (k, i) in ramp.range(20.0, 36.0).enumerate() {
+            ramp.momentary[i] = -30.0 + k as f32 * 0.1;
+        }
+        assert!(
+            jump(&ramp, 20.0, 40.0) <= 0.51,
+            "{}",
+            jump(&ramp, 20.0, 40.0)
+        );
+    }
+
+    #[test]
+    fn leaving_from_a_fade_out_shows_as_exit_below_body() {
+        let mut a = flat(0.0, 100.0, -14.0);
+        set(&mut a, 82.0, 90.0, -26.0);
+        let body = body_level(&a);
+        assert!((body + 14.0).abs() < 1e-3);
+        assert!((below_body(&a, body, 82.0, 90.0) - 12.0).abs() < 0.01);
+        assert!(below_body(&a, body, 60.0, 68.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn two_full_basslines_together_count_as_a_clash() {
+        let a = flat(0.0, 60.0, -14.0);
+        let mut b = flat(0.0, 60.0, -14.0);
+        for v in &mut b.bass[..] {
+            *v = FLOOR_DB;
+        }
+        for i in b.range(30.0, 32.0) {
+            b.bass[i] = -20.0;
+        }
+        let s = bass_clash_s(&a, &b, -20.0, -20.0, 20.0, 40.0);
+        assert!((s - 2.1).abs() < 0.11, "{s}");
+    }
+
+    #[test]
+    fn beat_offsets_are_found_to_the_millisecond() {
+        // Clicks every 0.5 s in A; B the same, 15 ms late.
+        let len = 20.0;
+        let mut a = flat(0.0, len, -14.0);
+        let mut b = flat(0.0, len, -14.0);
+        let n = (len / ONSET_STEP_S) as usize;
+        a.onset = vec![0.0; n];
+        b.onset = vec![0.0; n];
+        for k in 0..40 {
+            let i = (k as f64 * 0.5 / ONSET_STEP_S) as usize + 100;
+            a.onset[i] = 1.0;
+            b.onset[i + 15] = 1.0;
+        }
+        let (median, worst) = beat_offset_ms(&a, &b, -14.0, -14.0, 2.0, 1.0, 18.0).unwrap();
+        assert_eq!((median, worst), (15.0, 15.0));
+        // Aligned: zero.
+        let (m0, _) = beat_offset_ms(&a, &a, -14.0, -14.0, 2.0, 1.0, 18.0).unwrap();
+        assert_eq!(m0, 0.0);
+    }
+
+    #[test]
+    fn downbeats_one_beat_apart_do_not_match() {
+        let a: Vec<f64> = (0..10).map(|k| f64::from(k) * 2.0).collect();
+        let ok: Vec<f64> = a.iter().map(|t| t + 0.01).collect();
+        let off: Vec<f64> = a.iter().map(|t| t + 0.5).collect();
+        assert_eq!(downbeats_match(&a, &ok, 0.5, 4.0, 12.0), Some(true));
+        assert_eq!(downbeats_match(&a, &off, 0.5, 4.0, 12.0), Some(false));
+        assert_eq!(downbeats_match(&a, &off, 0.5, 30.0, 40.0), None);
+    }
+
+    #[test]
+    fn a_clean_transition_scores_100_and_a_holey_one_fails() {
+        let a = flat(0.0, 120.0, -14.0);
+        let b = flat(0.0, 120.0, -14.0);
+        let mix = flat(0.0, 120.0, -14.0);
+        let m = TransitionMeasure {
+            start_s: 50.0,
+            pivot_s: 55.0,
+            outgoing_end_s: 60.0,
+            end_s: 60.0,
+            beat_s: 0.5,
+            ..TransitionMeasure::default()
+        };
+        let mut a_solo = a.clone();
+        set(&mut a_solo, 60.0, 120.0, FLOOR_DB);
+        let mut b_solo = b.clone();
+        set(&mut b_solo, 0.0, 50.0, FLOOR_DB);
+        // A clean blend swaps the bass at the pivot: never two basslines at once.
+        for i in a_solo.range(55.0, 60.0) {
+            a_solo.bass[i] = FLOOR_DB;
+        }
+        for i in b_solo.range(50.0, 54.9) {
+            b_solo.bass[i] = FLOOR_DB;
+        }
+        let clean = score(&m, &mix, &a_solo, &b_solo, &Gates::default());
+        assert!(clean.failures.is_empty(), "{:?}", clean.failures);
+        assert!(clean.score > 99.0);
+
+        let mut holey = mix.clone();
+        set(&mut holey, 52.0, 58.0, -30.0);
+        let bad = score(&m, &holey, &a_solo, &b_solo, &Gates::default());
+        assert!(
+            bad.failures.iter().any(|f| f.starts_with("hole")),
+            "{:?}",
+            bad.failures
+        );
+        assert!(
+            bad.failures.iter().any(|f| f.starts_with("jump")),
+            "{:?}",
+            bad.failures
+        );
+        assert!(bad.score < 50.0, "{}", bad.score);
+    }
+}

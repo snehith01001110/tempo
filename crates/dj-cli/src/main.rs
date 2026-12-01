@@ -1,6 +1,6 @@
 //! The `dj` binary.
 //!
-//! `analyze`, `render`, `play`, `serve`, `soak` and `config`; `analyze-worker` is the hidden
+//! `analyze`, `render`, `audit`, `play`, `serve`, `soak` and `config`; `analyze-worker` is the hidden
 //! child process `analyze` spawns.
 
 use std::process::ExitCode;
@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod analyze;
+mod audit;
 mod config_cmd;
 mod ffi;
 mod library;
@@ -34,6 +35,8 @@ enum Command {
     AnalyzeWorker(analyze::WorkerArgs),
     /// Render a timeline, or an automatic set through a folder, to a WAV file.
     Render(render::RenderArgs),
+    /// Plan a set through a folder, render it, and measure every transition.
+    Audit(audit::AuditArgs),
     /// Play a live set on the output device, steered with stdin commands.
     Play(play::PlayArgs),
     /// Play a live set steered through the HTTP and WebSocket API.
@@ -52,6 +55,7 @@ fn main() -> ExitCode {
         Command::Analyze(args) => analyze::run(args),
         Command::AnalyzeWorker(args) => analyze::run_worker(args),
         Command::Render(args) => render::run(args),
+        Command::Audit(args) => audit::run(args),
         Command::Soak(args) => soak::run(args),
         Command::Play(args) => play::run(args),
         Command::Serve(args) => play::serve(args),

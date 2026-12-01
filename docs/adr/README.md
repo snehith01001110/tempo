@@ -27,3 +27,4 @@ Superseded records stay, with their status updated.
 | [0019](0019-host-and-origin-checks.md) | Host and Origin checks in front of the API (amends 0016) | Accepted |
 | [0020](0020-npm-licensing.md) | Licensing policy for npm packages (extends 0002) | Accepted |
 | [0021](0021-music-at-run-time.md) | Music is chosen at run time, from the console (amends 0016) | Accepted |
+| [0022](0022-transition-audit.md) | The transition audit and its scorecard | Accepted |

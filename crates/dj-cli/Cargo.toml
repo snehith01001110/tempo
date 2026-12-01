@@ -15,6 +15,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 dj-analysis.workspace = true
+dj-audit.workspace = true
 dj-core.workspace = true
 dj-engine.workspace = true
 dj-library.workspace = true

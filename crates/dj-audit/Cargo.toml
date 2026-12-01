@@ -1,0 +1,24 @@
+[package]
+name = "dj-audit"
+description = "Measures transitions in rendered audio: the scorecard every planner change is judged by."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dj-core.workspace = true
+dj-engine.workspace = true
+dj-planner.workspace = true
+ebur128.workspace = true
+hound.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

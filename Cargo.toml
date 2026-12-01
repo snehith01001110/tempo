@@ -19,6 +19,7 @@ dj-planner = { path = "crates/dj-planner" }
 dj-engine = { path = "crates/dj-engine" }
 dj-server = { path = "crates/dj-server" }
 dj-fixtures = { path = "crates/dj-fixtures" }
+dj-audit = { path = "crates/dj-audit" }
 
 # External crates. Versions and licenses verified 2026-11-30 (see docs/adr/0001-stack.md).
 anyhow = "1.0.105"
