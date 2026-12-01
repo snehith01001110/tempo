@@ -27,6 +27,8 @@ M3 planner, M4 live playback (groundwork done at M4), M5 API, M6 stem interfaces
 | M1 acceptance | `cargo test -p dj-analysis --test acceptance_m1 -- --nocapture` (add models for the model path) |
 | Per-fixture analysis metrics | `PROBE_MODE=small cargo test --release -p dj-analysis --test probe_all -- --ignored --nocapture` |
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
+| Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
+| M3 acceptance | `cargo test -p dj-planner && cargo test -p dj-cli --test acceptance_m3 -- --nocapture` |
 | M2 acceptance | `cargo test -p dj-engine --test acceptance_m2 -- --nocapture` (speed bound: add `--release`) |
 
 ## Rules

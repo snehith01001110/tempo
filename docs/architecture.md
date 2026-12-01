@@ -116,4 +116,5 @@ analysis section keys the analysis cache. Defaults are documented in the type, i
 | M0 skeleton | done: workspace, CI, cargo-deny, config, domain types, Timeline schema, traits, model manifest, fixtures, docs |
 | M1 analysis | done: pipeline, library, `dj analyze` with background workers, report; acceptance in `docs/acceptance/m1.md` |
 | M2 offline engine | done: dj-dsp blocks, decks with lead-aligned stretching (ADR 0013), timeline executor with swaps, limiter, `dj render`; acceptance in `docs/acceptance/m2.md` |
-| M3–M4 | not started |
+| M3 planner | done: templates, beat clock with tempo ramps, beam search, play_next/play_soon, loudness-aware fades (ADR 0014), `dj render --auto`; acceptance in `docs/acceptance/m3.md` |
+| M4 | not started |

@@ -54,6 +54,11 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] Cross-genre transitions (echo-out, filter fade, cut on the one): musical, not jarring.
 - [ ] Track order: energy arc and key flow feel intentional over a 1-hour render.
 - [ ] Loudness: no transition stands out as a jump or dip.
+- [ ] Quiet intros: A held up until B's drop, then out over one beat (ADR 0014). Intended, or abrupt?
+- [ ] Bass swap moved late (B's intro too quiet to carry): one bassline throughout, no thin moment?
+- [ ] Tempo ramps that extend before the overlap: is A's speed change noticeable while it plays alone?
+- [ ] Half/double-time blends (85 ↔ 170): does the groove lock?
+- [ ] A track pitch-shifted by a semitone for its whole length: acceptable?
 
 ## Live (M4)
 

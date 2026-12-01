@@ -19,3 +19,4 @@ Superseded records stay, with their status updated.
 | [0011](0011-library-identity.md) | Track identity, cache key, tag hints, permanent failures | Accepted |
 | [0012](0012-analysis-evaluation.md) | How analysis is judged against fixtures (alternate octave, DSP abstention) | Accepted, needs review |
 | [0013](0013-stretch-path.md) | How a deck uses the time-stretcher: lead alignment, engage early, leave only while silent | Accepted |
+| [0014](0014-planner.md) | Planner: beat clock and tempo ramps, pair cost, beam search, play_soon routes, loudness-aware fades | Accepted |
