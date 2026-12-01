@@ -1,0 +1,1130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Config",
+  "description": "The complete configuration.",
+  "type": "object",
+  "properties": {
+    "analysis": {
+      "description": "Analysis parameters. Part of the analysis cache key.",
+      "$ref": "#/$defs/AnalysisConfig",
+      "default": {
+        "beat_tracker": "auto",
+        "cues": {
+          "max_candidates_each": 4,
+          "mix_in_region_fraction": 0.4000000059604645,
+          "mix_out_region_fraction": 0.4000000059604645
+        },
+        "descriptors": {
+          "has_bass_rel_db": -12.0,
+          "has_beat_min_periodicity": 0.30000001192092896,
+          "low_band_max_hz": 150.0
+        },
+        "grid": {
+          "min_onset_salience": 0.15000000596046448,
+          "onset_hop_ms": 1.5,
+          "outlier_ms": 12.0,
+          "segment_max_residual_ms": 3.0,
+          "segment_min_beats": 16,
+          "snap_window_ms": 35.0
+        },
+        "key": {
+          "chroma_max_hz": 2000.0,
+          "chroma_min_hz": 55.0,
+          "estimate_tuning": true,
+          "hpss_freq_kernel_bins": 17,
+          "hpss_time_kernel_frames": 17,
+          "min_harmonic_ratio": 0.15000000596046448,
+          "min_tonalness": 0.10000000149011612,
+          "profile": "krumhansl_kessler"
+        },
+        "meter": {
+          "beats_per_bar": 4,
+          "min_bar_confidence": 0.20000000298023224,
+          "min_vote_margin": 0.30000001192092896
+        },
+        "sample_rate_hz": 44100,
+        "silence": {
+          "threshold_dbfs": -60.0,
+          "window_ms": 10.0
+        },
+        "structure": {
+          "boundary_threshold": 0.30000001192092896,
+          "min_section_bars": 2,
+          "novelty_kernel_bars": 4,
+          "phrase_bars": 8,
+          "prior_multiple_of_4": 0.699999988079071,
+          "prior_multiple_of_8": 1.0,
+          "prior_other": 0.3499999940395355
+        },
+        "tempo": {
+          "alternate_tempo_min_ratio": 0.5,
+          "max_bpm": 215.0,
+          "min_bpm": 55.0,
+          "octave_prior_center_bpm": 120.0,
+          "octave_prior_width_octaves": 1.0
+        }
+      }
+    },
+    "config_version": {
+      "description": "Configuration format version. Must equal [`CONFIG_VERSION`].",
+      "type": "integer",
+      "format": "uint32",
+      "default": 1,
+      "minimum": 0
+    },
+    "engine": {
+      "description": "Audio engine parameters: rendering, gain staging, fail-safes.",
+      "$ref": "#/$defs/EngineConfig",
+      "default": {
+        "block_frames": 128,
+        "decks": 4,
+        "eq": {
+          "low_mid_hz": 250.0,
+          "mid_high_hz": 4000.0
+        },
+        "filter": {
+          "max_cutoff_hz": 20000.0,
+          "min_cutoff_hz": 20.0
+        },
+        "gain": {
+          "limiter_ceiling_dbtp": -1.0,
+          "limiter_lookahead_ms": 5.0,
+          "limiter_release_ms": 100.0,
+          "max_track_gain_db": 12.0,
+          "param_slew_ms": 5.0,
+          "target_loudness_lufs": -14.0
+        },
+        "lookahead_ms": 200.0,
+        "output": {
+          "dead_air_max_s": 2.0,
+          "dead_air_threshold_dbfs": -50.0,
+          "persist_interval_ms": 1000,
+          "reopen_retry_ms": 500,
+          "underrun_fade_ms": 3.0
+        },
+        "sample_rate_hz": 48000,
+        "stretch": {
+          "bypass_crossfade_ms": 20.0,
+          "max_drift_ms": 1.0
+        }
+      }
+    },
+    "planner": {
+      "description": "Set-planning parameters: selection, transitions, requests, skip.",
+      "$ref": "#/$defs/PlannerConfig",
+      "default": {
+        "confidence": {
+          "min_grid_stability_for_sync": 0.699999988079071,
+          "min_meter_confidence_for_sync": 0.6000000238418579
+        },
+        "energy": {
+          "max_drop_without_arc": 0.2
+        },
+        "key": {
+          "cost_adjacent": 0.15,
+          "cost_clash": 1.0,
+          "cost_relative": 0.2,
+          "cost_same": 0.0,
+          "max_pitch_shift_semitones": 1,
+          "pitch_shift_penalty": 0.3
+        },
+        "requests": {
+          "play_next_min_dwell_beats": 32,
+          "play_soon_bridge_margin": 0.15,
+          "play_soon_default_within": 3,
+          "skip_compress_max_beats": 8,
+          "skip_compress_min_beats": 4,
+          "skip_max_wait_beats": 16
+        },
+        "sequencing": {
+          "artist_separation_tracks": 3,
+          "beam_width": 8,
+          "lookahead_tracks": 3
+        },
+        "tempo": {
+          "consider_half_double": true,
+          "ramp_max_change_per_bar": 0.005,
+          "sync_freely_max": 0.05,
+          "sync_with_ramp_max": 0.1
+        },
+        "transitions": {
+          "bass_swap_beats": 1.0,
+          "blend_lengths_beats": [
+            16,
+            32,
+            64
+          ],
+          "cut_crossfade_max_ms": 10.0,
+          "cut_crossfade_min_ms": 5.0,
+          "quick_blend_max_beats": 16,
+          "quick_blend_min_beats": 8
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "AnalysisConfig": {
+      "description": "Parameters that change analysis results.\n\n[`AnalysisConfig::fingerprint`] hashes all of them into the analysis cache key, so changing\nany value here re-analyzes the library. Parameters that only affect planning or playback do\nnot belong here.",
+      "type": "object",
+      "properties": {
+        "beat_tracker": {
+          "description": "Which beat tracker produces the raw beats that the grid refinement starts from.",
+          "$ref": "#/$defs/BeatTrackerChoice",
+          "default": "auto"
+        },
+        "cues": {
+          "description": "Mix-in and mix-out cue candidates.",
+          "$ref": "#/$defs/CueConfig",
+          "default": {
+            "max_candidates_each": 4,
+            "mix_in_region_fraction": 0.4000000059604645,
+            "mix_out_region_fraction": 0.4000000059604645
+          }
+        },
+        "descriptors": {
+          "description": "Per-section descriptors (`has_beat`, `has_bass`, energy).",
+          "$ref": "#/$defs/DescriptorConfig",
+          "default": {
+            "has_bass_rel_db": -12.0,
+            "has_beat_min_periodicity": 0.30000001192092896,
+            "low_band_max_hz": 150.0
+          }
+        },
+        "grid": {
+          "description": "Beat-grid refinement: onset snapping and line fitting.",
+          "$ref": "#/$defs/GridConfig",
+          "default": {
+            "min_onset_salience": 0.15000000596046448,
+            "onset_hop_ms": 1.5,
+            "outlier_ms": 12.0,
+            "segment_max_residual_ms": 3.0,
+            "segment_min_beats": 16,
+            "snap_window_ms": 35.0
+          }
+        },
+        "key": {
+          "description": "Key detection.",
+          "$ref": "#/$defs/KeyConfig",
+          "default": {
+            "chroma_max_hz": 2000.0,
+            "chroma_min_hz": 55.0,
+            "estimate_tuning": true,
+            "hpss_freq_kernel_bins": 17,
+            "hpss_time_kernel_frames": 17,
+            "min_harmonic_ratio": 0.15000000596046448,
+            "min_tonalness": 0.10000000149011612,
+            "profile": "krumhansl_kessler"
+          }
+        },
+        "meter": {
+          "description": "Meter and downbeat phase.",
+          "$ref": "#/$defs/MeterConfig",
+          "default": {
+            "beats_per_bar": 4,
+            "min_bar_confidence": 0.20000000298023224,
+            "min_vote_margin": 0.30000001192092896
+          }
+        },
+        "sample_rate_hz": {
+          "description": "Sample rate every track is resampled to before analysis, so results do not depend on the\nfile's native rate.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 44100,
+          "minimum": 0
+        },
+        "silence": {
+          "description": "Leading and trailing silence detection.",
+          "$ref": "#/$defs/SilenceConfig",
+          "default": {
+            "threshold_dbfs": -60.0,
+            "window_ms": 10.0
+          }
+        },
+        "structure": {
+          "description": "Section and phrase boundaries.",
+          "$ref": "#/$defs/StructureConfig",
+          "default": {
+            "boundary_threshold": 0.30000001192092896,
+            "min_section_bars": 2,
+            "novelty_kernel_bars": 4,
+            "phrase_bars": 8,
+            "prior_multiple_of_4": 0.699999988079071,
+            "prior_multiple_of_8": 1.0,
+            "prior_other": 0.3499999940395355
+          }
+        },
+        "tempo": {
+          "description": "Tempo range and tempo-octave (half/double) resolution.",
+          "$ref": "#/$defs/TempoConfig",
+          "default": {
+            "alternate_tempo_min_ratio": 0.5,
+            "max_bpm": 215.0,
+            "min_bpm": 55.0,
+            "octave_prior_center_bpm": 120.0,
+            "octave_prior_width_octaves": 1.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "BeatTrackerChoice": {
+      "description": "Which beat tracker supplies raw beats and downbeats.",
+      "oneOf": [
+        {
+          "description": "The full Beat This! model if its file is present and verified, else the small model,\nelse the DSP tracker. The analysis record stores which one actually ran.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "The full Beat This! model (`final0`). Falls back to DSP if unavailable.",
+          "type": "string",
+          "const": "beat_this_full"
+        },
+        {
+          "description": "The small Beat This! model (`small1`). Used in CI. Falls back to DSP if unavailable.",
+          "type": "string",
+          "const": "beat_this_small"
+        },
+        {
+          "description": "The pure-DSP tracker (onset autocorrelation plus dynamic programming). Needs no files.",
+          "type": "string",
+          "const": "dsp"
+        }
+      ]
+    },
+    "ConfidenceConfig": {
+      "description": "When analysis is trusted enough for beat-synced transitions. Below either threshold a track\nis still playable but only with unsynced templates.",
+      "type": "object",
+      "properties": {
+        "min_grid_stability_for_sync": {
+          "description": "Minimum `grid_stability` for beat-synced templates.",
+          "type": "number",
+          "format": "float",
+          "default": 0.699999988079071
+        },
+        "min_meter_confidence_for_sync": {
+          "description": "Minimum `meter_confidence` for beat-synced templates.",
+          "type": "number",
+          "format": "float",
+          "default": 0.6000000238418579
+        }
+      },
+      "additionalProperties": false
+    },
+    "CueConfig": {
+      "description": "Cue candidates.",
+      "type": "object",
+      "properties": {
+        "max_candidates_each": {
+          "description": "At most this many mix-in and this many mix-out candidates are kept.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "mix_in_region_fraction": {
+          "description": "Mix-in candidates are phrase starts within this leading fraction of the track.",
+          "type": "number",
+          "format": "float",
+          "default": 0.4000000059604645
+        },
+        "mix_out_region_fraction": {
+          "description": "Mix-out candidates are phrase starts within this trailing fraction of the track.",
+          "type": "number",
+          "format": "float",
+          "default": 0.4000000059604645
+        }
+      },
+      "additionalProperties": false
+    },
+    "DescriptorConfig": {
+      "description": "Per-section descriptors.",
+      "type": "object",
+      "properties": {
+        "has_bass_rel_db": {
+          "description": "A section has bass when its low-band level is within this many dB of the track's\nloudest section's low-band level.",
+          "type": "number",
+          "format": "float",
+          "default": -12.0
+        },
+        "has_beat_min_periodicity": {
+          "description": "A section has a beat when its onset envelope's autocorrelation at the beat period\nreaches this value (0..1).",
+          "type": "number",
+          "format": "float",
+          "default": 0.30000001192092896
+        },
+        "low_band_max_hz": {
+          "description": "Upper edge of the band that counts as bass and kick, in Hz.",
+          "type": "number",
+          "format": "float",
+          "default": 150.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "EnergyConfig": {
+      "description": "Energy-arc rules.",
+      "type": "object",
+      "properties": {
+        "max_drop_without_arc": {
+          "description": "Largest energy drop (0..1 scale) between consecutive tracks that the arc does not ask for.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        }
+      },
+      "additionalProperties": false
+    },
+    "EngineConfig": {
+      "description": "Rendering, gain staging and fail-safe parameters.",
+      "type": "object",
+      "properties": {
+        "block_frames": {
+          "description": "Frames per render block.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 128,
+          "minimum": 0
+        },
+        "decks": {
+          "description": "Number of deck slots.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 4,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "eq": {
+          "description": "Isolator EQ crossovers.",
+          "$ref": "#/$defs/EqConfig",
+          "default": {
+            "low_mid_hz": 250.0,
+            "mid_high_hz": 4000.0
+          }
+        },
+        "filter": {
+          "description": "Filter range.",
+          "$ref": "#/$defs/FilterConfig",
+          "default": {
+            "max_cutoff_hz": 20000.0,
+            "min_cutoff_hz": 20.0
+          }
+        },
+        "gain": {
+          "description": "Loudness normalization and master limiter.",
+          "$ref": "#/$defs/GainConfig",
+          "default": {
+            "limiter_ceiling_dbtp": -1.0,
+            "limiter_lookahead_ms": 5.0,
+            "limiter_release_ms": 100.0,
+            "max_track_gain_db": 12.0,
+            "param_slew_ms": 5.0,
+            "target_loudness_lufs": -14.0
+          }
+        },
+        "lookahead_ms": {
+          "description": "How far ahead of the audio callback the render thread runs, in milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 200.0
+        },
+        "output": {
+          "description": "Output device and fail-safes.",
+          "$ref": "#/$defs/OutputConfig",
+          "default": {
+            "dead_air_max_s": 2.0,
+            "dead_air_threshold_dbfs": -50.0,
+            "persist_interval_ms": 1000,
+            "reopen_retry_ms": 500,
+            "underrun_fade_ms": 3.0
+          }
+        },
+        "sample_rate_hz": {
+          "description": "Output sample rate. Tracks are resampled to it when loaded.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 48000,
+          "minimum": 0
+        },
+        "stretch": {
+          "description": "Time-stretcher integration.",
+          "$ref": "#/$defs/StretchConfig",
+          "default": {
+            "bypass_crossfade_ms": 20.0,
+            "max_drift_ms": 1.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "EqConfig": {
+      "description": "Three-band isolator EQ built from Linkwitz-Riley 4th-order crossovers. Each band goes from\nfull kill to unity; at unity the bands sum flat.",
+      "type": "object",
+      "properties": {
+        "low_mid_hz": {
+          "description": "Crossover between the low and mid bands, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 250.0
+        },
+        "mid_high_hz": {
+          "description": "Crossover between the mid and high bands, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 4000.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "FilterConfig": {
+      "description": "State-variable HPF/LPF range. Automation lanes give cutoffs in Hz; these bound them.",
+      "type": "object",
+      "properties": {
+        "max_cutoff_hz": {
+          "description": "Highest cutoff; a low-pass at this cutoff counts as bypassed, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 20000.0
+        },
+        "min_cutoff_hz": {
+          "description": "Lowest cutoff; a high-pass at this cutoff counts as bypassed, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 20.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "GainConfig": {
+      "description": "Loudness normalization and the master limiter.",
+      "type": "object",
+      "properties": {
+        "limiter_ceiling_dbtp": {
+          "description": "Master true-peak ceiling, in dBTP.",
+          "type": "number",
+          "format": "double",
+          "default": -1.0
+        },
+        "limiter_lookahead_ms": {
+          "description": "Limiter look-ahead, in milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 5.0
+        },
+        "limiter_release_ms": {
+          "description": "Limiter release time, in milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 100.0
+        },
+        "max_track_gain_db": {
+          "description": "Largest boost applied to a quiet track, in dB.",
+          "type": "number",
+          "format": "double",
+          "default": 12.0
+        },
+        "param_slew_ms": {
+          "description": "Every automated parameter is slew-limited to reach a new value no faster than this, in\nmilliseconds, so no change can click.",
+          "type": "number",
+          "format": "double",
+          "default": 5.0
+        },
+        "target_loudness_lufs": {
+          "description": "Each track is gained to this integrated loudness, in LUFS.",
+          "type": "number",
+          "format": "double",
+          "default": -14.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "GridConfig": {
+      "description": "Beat-grid refinement.\n\nRaw beats (from a model at 50 frames per second, or from the DSP tracker) are snapped to a\nhigh-resolution onset envelope and then fitted with straight lines where the tempo is stable.\nThe grid is continuous: beats without an onset (breakdowns, beatless intros) are kept, get\nzero weight in the fit, and are interpolated.",
+      "type": "object",
+      "properties": {
+        "min_onset_salience": {
+          "description": "An onset weaker than this fraction of the track's strong onsets does not support a beat;\nthe beat gets zero weight in the fit.",
+          "type": "number",
+          "format": "float",
+          "default": 0.15000000596046448
+        },
+        "onset_hop_ms": {
+          "description": "Hop of the high-resolution onset envelope, in milliseconds.",
+          "type": "number",
+          "format": "float",
+          "default": 1.5
+        },
+        "outlier_ms": {
+          "description": "Beats further than this from the fitted line are excluded from the fit, in milliseconds.",
+          "type": "number",
+          "format": "float",
+          "default": 12.0
+        },
+        "segment_max_residual_ms": {
+          "description": "A straight-line fit whose RMS residual exceeds this is split into segments (drifting or\nchanging tempo), in milliseconds.",
+          "type": "number",
+          "format": "float",
+          "default": 3.0
+        },
+        "segment_min_beats": {
+          "description": "Shortest run of beats that may form its own fitted segment.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 16,
+          "minimum": 0
+        },
+        "snap_window_ms": {
+          "description": "A raw beat searches for an onset within ± this many milliseconds.",
+          "type": "number",
+          "format": "float",
+          "default": 35.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "KeyConfig": {
+      "description": "Key detection (pure DSP; see ADR 0004).",
+      "type": "object",
+      "properties": {
+        "chroma_max_hz": {
+          "description": "Highest frequency folded into the chroma, in Hz.",
+          "type": "number",
+          "format": "float",
+          "default": 2000.0
+        },
+        "chroma_min_hz": {
+          "description": "Lowest frequency folded into the chroma, in Hz.",
+          "type": "number",
+          "format": "float",
+          "default": 55.0
+        },
+        "estimate_tuning": {
+          "description": "Estimate the track's tuning offset from A440 before building chroma.",
+          "type": "boolean",
+          "default": true
+        },
+        "hpss_freq_kernel_bins": {
+          "description": "Harmonic-percussive separation: median filter length across frequency, in bins (odd).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 17,
+          "minimum": 0
+        },
+        "hpss_time_kernel_frames": {
+          "description": "Harmonic-percussive separation: median filter length across time, in frames (odd).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 17,
+          "minimum": 0
+        },
+        "min_harmonic_ratio": {
+          "description": "Harmonic energy share below which the track counts as percussive: no key is reported.",
+          "type": "number",
+          "format": "float",
+          "default": 0.15000000596046448
+        },
+        "min_tonalness": {
+          "description": "Chroma tonalness (contrast) below which the track counts as atonal: no key is reported.",
+          "type": "number",
+          "format": "float",
+          "default": 0.10000000149011612
+        },
+        "profile": {
+          "description": "Key templates.",
+          "$ref": "#/$defs/KeyProfile",
+          "default": "krumhansl_kessler"
+        }
+      },
+      "additionalProperties": false
+    },
+    "KeyMatchConfig": {
+      "description": "Harmonic-mixing costs, each in 0..1, scaled by key confidence and by how much tonal content\noverlaps in the chosen transition.",
+      "type": "object",
+      "properties": {
+        "cost_adjacent": {
+          "description": "±1 on the Camelot wheel, same letter.",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "cost_clash": {
+          "description": "Any other pair.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "cost_relative": {
+          "description": "Same number, other letter (relative major/minor).",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "cost_same": {
+          "description": "Same Camelot code.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "max_pitch_shift_semitones": {
+          "description": "Largest pitch shift used to fix a key clash, in semitones.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 1,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "pitch_shift_penalty": {
+          "description": "Extra cost of using a pitch shift at all (rare in real DJ practice).",
+          "type": "number",
+          "format": "double",
+          "default": 0.3
+        }
+      },
+      "additionalProperties": false
+    },
+    "KeyProfile": {
+      "description": "Key profile used to score chroma against the 24 keys.",
+      "oneOf": [
+        {
+          "description": "Krumhansl-Kessler probe-tone profiles.",
+          "type": "string",
+          "const": "krumhansl_kessler"
+        }
+      ]
+    },
+    "MeterConfig": {
+      "description": "Meter and downbeat phase.\n\nDownbeat phase is decided once per track by a confidence-weighted vote across all bars and\ncarried through sections where the tracker is unsure (kick-only intros and outros). A weak\nvote yields a low `meter_confidence`.",
+      "type": "object",
+      "properties": {
+        "beats_per_bar": {
+          "description": "Assumed beats per bar. Tracks that do not fit get low `meter_confidence`.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 4,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "min_bar_confidence": {
+          "description": "Bars whose downbeat evidence is below this do not vote on the phase.",
+          "type": "number",
+          "format": "float",
+          "default": 0.20000000298023224
+        },
+        "min_vote_margin": {
+          "description": "Winning phase's share of the vote minus the runner-up's share, below which the vote is\nweak and `meter_confidence` is low.",
+          "type": "number",
+          "format": "float",
+          "default": 0.30000001192092896
+        }
+      },
+      "additionalProperties": false
+    },
+    "OutputConfig": {
+      "description": "Output device handling and fail-safes.",
+      "type": "object",
+      "properties": {
+        "dead_air_max_s": {
+          "description": "Silence lasting this long during playback forces the next track, in seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        },
+        "dead_air_threshold_dbfs": {
+          "description": "Output below this level counts as silence for the dead-air guard, in dBFS.",
+          "type": "number",
+          "format": "double",
+          "default": -50.0
+        },
+        "persist_interval_ms": {
+          "description": "Session state is persisted this often, in milliseconds.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 1000,
+          "minimum": 0
+        },
+        "reopen_retry_ms": {
+          "description": "After device loss, reopening is retried this often, in milliseconds.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 500,
+          "minimum": 0
+        },
+        "underrun_fade_ms": {
+          "description": "On ring underrun the callback fades to silence over this many milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 3.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlannerConfig": {
+      "description": "Parameters for selection, transition planning, operator requests and skip.\n\nThe planner (M3) extends this section; the values here are the rules the brief states.",
+      "type": "object",
+      "properties": {
+        "confidence": {
+          "description": "When analysis is trusted enough for beat-synced transitions.",
+          "$ref": "#/$defs/ConfidenceConfig",
+          "default": {
+            "min_grid_stability_for_sync": 0.699999988079071,
+            "min_meter_confidence_for_sync": 0.6000000238418579
+          }
+        },
+        "energy": {
+          "description": "Energy-arc rules.",
+          "$ref": "#/$defs/EnergyConfig",
+          "default": {
+            "max_drop_without_arc": 0.2
+          }
+        },
+        "key": {
+          "description": "Harmonic-mixing costs.",
+          "$ref": "#/$defs/KeyMatchConfig",
+          "default": {
+            "cost_adjacent": 0.15,
+            "cost_clash": 1.0,
+            "cost_relative": 0.2,
+            "cost_same": 0.0,
+            "max_pitch_shift_semitones": 1,
+            "pitch_shift_penalty": 0.3
+          }
+        },
+        "requests": {
+          "description": "`play_next`, `play_soon` and `skip`.",
+          "$ref": "#/$defs/RequestConfig",
+          "default": {
+            "play_next_min_dwell_beats": 32,
+            "play_soon_bridge_margin": 0.15,
+            "play_soon_default_within": 3,
+            "skip_compress_max_beats": 8,
+            "skip_compress_min_beats": 4,
+            "skip_max_wait_beats": 16
+          }
+        },
+        "sequencing": {
+          "description": "Look-ahead sequencing.",
+          "$ref": "#/$defs/SequencingConfig",
+          "default": {
+            "artist_separation_tracks": 3,
+            "beam_width": 8,
+            "lookahead_tracks": 3
+          }
+        },
+        "tempo": {
+          "description": "Beatmatching limits.",
+          "$ref": "#/$defs/TempoMatchConfig",
+          "default": {
+            "consider_half_double": true,
+            "ramp_max_change_per_bar": 0.005,
+            "sync_freely_max": 0.05,
+            "sync_with_ramp_max": 0.1
+          }
+        },
+        "transitions": {
+          "description": "Transition lengths and timing.",
+          "$ref": "#/$defs/TransitionConfig",
+          "default": {
+            "bass_swap_beats": 1.0,
+            "blend_lengths_beats": [
+              16,
+              32,
+              64
+            ],
+            "cut_crossfade_max_ms": 10.0,
+            "cut_crossfade_min_ms": 5.0,
+            "quick_blend_max_beats": 16,
+            "quick_blend_min_beats": 8
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "RequestConfig": {
+      "description": "Operator requests.",
+      "type": "object",
+      "properties": {
+        "play_next_min_dwell_beats": {
+          "description": "When `play_next` arrives during a transition, the incoming track plays at least this many\nbeats before the requested track mixes in.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 32,
+          "minimum": 0
+        },
+        "play_soon_bridge_margin": {
+          "description": "A bridged route is used only if its cost beats the direct transition by this fraction.",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "play_soon_default_within": {
+          "description": "Default `within_tracks` for `play_soon`.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        },
+        "skip_compress_max_beats": {
+          "description": "A running transition compressed by `skip` finishes in at most this many beats.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "skip_compress_min_beats": {
+          "description": "A running transition compressed by `skip` finishes in at least this many beats.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "skip_max_wait_beats": {
+          "description": "`skip` waits for the next phrase boundary only if it is at most this many beats away.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 16,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "SequencingConfig": {
+      "description": "Look-ahead sequencing.",
+      "type": "object",
+      "properties": {
+        "artist_separation_tracks": {
+          "description": "Minimum number of other tracks between two tracks by the same artist.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        },
+        "beam_width": {
+          "description": "Beam width of the look-ahead search.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "lookahead_tracks": {
+          "description": "How many tracks ahead the search plans.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "SilenceConfig": {
+      "description": "Leading/trailing silence detection. Trimmed bounds are stored; the audio itself is not cut.",
+      "type": "object",
+      "properties": {
+        "threshold_dbfs": {
+          "description": "A window is silent when its RMS level is below this, in dBFS.",
+          "type": "number",
+          "format": "float",
+          "default": -60.0
+        },
+        "window_ms": {
+          "description": "RMS window length in milliseconds.",
+          "type": "number",
+          "format": "float",
+          "default": 10.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "StretchConfig": {
+      "description": "Time-stretcher integration.",
+      "type": "object",
+      "properties": {
+        "bypass_crossfade_ms": {
+          "description": "Crossfade between the stretched and bypass paths, in milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 20.0
+        },
+        "max_drift_ms": {
+          "description": "The warp-map follower corrects source position to stay within this, in milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "StructureConfig": {
+      "description": "Section and phrase boundaries.\n\nBoundaries always sit on downbeats. Section lengths that are multiples of 8 or 4 bars,\ncounted from the previous boundary, are preferred through a prior; they are not required\n(4-bar sections, 2-bar tags and pickups exist).",
+      "type": "object",
+      "properties": {
+        "boundary_threshold": {
+          "description": "Normalized novelty (after the prior) a downbeat needs to become a boundary.",
+          "type": "number",
+          "format": "float",
+          "default": 0.30000001192092896
+        },
+        "min_section_bars": {
+          "description": "Shortest section, in bars.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "novelty_kernel_bars": {
+          "description": "Half-width of the checkerboard novelty kernel, in bars.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "phrase_bars": {
+          "description": "Nominal phrase length in bars. Phrase starts inside a long section are counted in steps\nof this from the section start.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "prior_multiple_of_4": {
+          "description": "Prior weight for a boundary a multiple of 4 (but not 8) bars after the previous one.",
+          "type": "number",
+          "format": "float",
+          "default": 0.699999988079071
+        },
+        "prior_multiple_of_8": {
+          "description": "Prior weight for a boundary a multiple of 8 bars after the previous one.",
+          "type": "number",
+          "format": "float",
+          "default": 1.0
+        },
+        "prior_other": {
+          "description": "Prior weight for any other bar count.",
+          "type": "number",
+          "format": "float",
+          "default": 0.3499999940395355
+        }
+      },
+      "additionalProperties": false
+    },
+    "TempoConfig": {
+      "description": "Tempo range and tempo-octave resolution.",
+      "type": "object",
+      "properties": {
+        "alternate_tempo_min_ratio": {
+          "description": "The half- or double-time alternative is stored as `alt_bpm` when its evidence is at least\nthis fraction of the chosen tempo's evidence.",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "max_bpm": {
+          "description": "Fastest tempo reported, in BPM. At least twice `min_bpm`.",
+          "type": "number",
+          "format": "double",
+          "default": 215.0
+        },
+        "min_bpm": {
+          "description": "Slowest tempo reported, in BPM.",
+          "type": "number",
+          "format": "double",
+          "default": 55.0
+        },
+        "octave_prior_center_bpm": {
+          "description": "Centre of the log-normal prior that breaks ties between a tempo and its half or double\n(85 vs 170 BPM) when the audio evidence is balanced.",
+          "type": "number",
+          "format": "double",
+          "default": 120.0
+        },
+        "octave_prior_width_octaves": {
+          "description": "Width (one standard deviation) of that prior, in octaves.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "TempoMatchConfig": {
+      "description": "Beatmatching limits. Tempo gaps are relative (`|a − b| / a`) after choosing the best of 1×,\n2× and ½×.",
+      "type": "object",
+      "properties": {
+        "consider_half_double": {
+          "description": "Consider half-time and double-time equivalence (85 ↔ 170 BPM) before the gap test.",
+          "type": "boolean",
+          "default": true
+        },
+        "ramp_max_change_per_bar": {
+          "description": "Fastest tempo ramp, as a fraction of tempo per bar.",
+          "type": "number",
+          "format": "double",
+          "default": 0.005
+        },
+        "sync_freely_max": {
+          "description": "Gaps up to this are beat-synced freely (about 86% of real DJ adjustments are under 5%).",
+          "type": "number",
+          "format": "double",
+          "default": 0.05
+        },
+        "sync_with_ramp_max": {
+          "description": "Gaps up to this are beat-synced with a gradual tempo ramp; larger gaps are never\nbeatmatched and use an unsynced template.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        }
+      },
+      "additionalProperties": false
+    },
+    "TransitionConfig": {
+      "description": "Transition lengths and timing.",
+      "type": "object",
+      "properties": {
+        "bass_swap_beats": {
+          "description": "Duration of the low-band swap at a phrase boundary, in beats.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "blend_lengths_beats": {
+          "description": "Overlap lengths a `BlendBassSwap` may use, in beats (real mixes cluster at multiples of 32).",
+          "type": "array",
+          "default": [
+            16,
+            32,
+            64
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "cut_crossfade_max_ms": {
+          "description": "Longest crossfade used by `CutOnOne`, in milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 10.0
+        },
+        "cut_crossfade_min_ms": {
+          "description": "Shortest crossfade used by `CutOnOne`, in milliseconds.",
+          "type": "number",
+          "format": "double",
+          "default": 5.0
+        },
+        "quick_blend_max_beats": {
+          "description": "Longest `QuickBlend` overlap, in beats.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 16,
+          "minimum": 0
+        },
+        "quick_blend_min_beats": {
+          "description": "Shortest `QuickBlend` overlap, in beats.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

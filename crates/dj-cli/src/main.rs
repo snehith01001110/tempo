@@ -7,6 +7,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod config_cmd;
+
 /// Automatic DJ engine.
 #[derive(Debug, Parser)]
 #[command(name = "dj", version, about)]
@@ -30,6 +32,9 @@ enum Command {
     Serve,
     /// Drive randomized commands against the offline clock for hours (M4).
     Soak,
+    /// Inspect and check configuration.
+    #[command(subcommand)]
+    Config(config_cmd::ConfigCommand),
 }
 
 fn main() -> ExitCode {
@@ -40,6 +45,7 @@ fn main() -> ExitCode {
         Command::Render => not_yet("M2"),
         Command::Play | Command::Soak => not_yet("M4"),
         Command::Serve => not_yet("M5"),
+        Command::Config(cmd) => config_cmd::run(cmd),
     };
     match result {
         Ok(code) => code,

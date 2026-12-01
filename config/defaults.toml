@@ -1,0 +1,140 @@
+# Default configuration, generated from dj-core (`dj config defaults`).
+# Field documentation: schemas/config.schema.json and the dj-core docs.
+
+config_version = 1
+
+[analysis]
+sample_rate_hz = 44100
+beat_tracker = "auto"
+
+[analysis.silence]
+threshold_dbfs = -60.0
+window_ms = 10.0
+
+[analysis.tempo]
+min_bpm = 55.0
+max_bpm = 215.0
+octave_prior_center_bpm = 120.0
+octave_prior_width_octaves = 1.0
+alternate_tempo_min_ratio = 0.5
+
+[analysis.grid]
+onset_hop_ms = 1.5
+snap_window_ms = 35.0
+min_onset_salience = 0.15
+outlier_ms = 12.0
+segment_max_residual_ms = 3.0
+segment_min_beats = 16
+
+[analysis.meter]
+beats_per_bar = 4
+min_bar_confidence = 0.2
+min_vote_margin = 0.3
+
+[analysis.key]
+profile = "krumhansl_kessler"
+hpss_time_kernel_frames = 17
+hpss_freq_kernel_bins = 17
+chroma_min_hz = 55.0
+chroma_max_hz = 2000.0
+estimate_tuning = true
+min_harmonic_ratio = 0.15
+min_tonalness = 0.1
+
+[analysis.structure]
+phrase_bars = 8
+prior_multiple_of_8 = 1.0
+prior_multiple_of_4 = 0.7
+prior_other = 0.35
+novelty_kernel_bars = 4
+boundary_threshold = 0.3
+min_section_bars = 2
+
+[analysis.descriptors]
+low_band_max_hz = 150.0
+has_bass_rel_db = -12.0
+has_beat_min_periodicity = 0.3
+
+[analysis.cues]
+mix_in_region_fraction = 0.4
+mix_out_region_fraction = 0.4
+max_candidates_each = 4
+
+[planner.tempo]
+sync_freely_max = 0.05
+sync_with_ramp_max = 0.1
+ramp_max_change_per_bar = 0.005
+consider_half_double = true
+
+[planner.key]
+cost_same = 0.0
+cost_adjacent = 0.15
+cost_relative = 0.2
+cost_clash = 1.0
+max_pitch_shift_semitones = 1
+pitch_shift_penalty = 0.3
+
+[planner.energy]
+max_drop_without_arc = 0.2
+
+[planner.transitions]
+blend_lengths_beats = [
+    16,
+    32,
+    64,
+]
+quick_blend_min_beats = 8
+quick_blend_max_beats = 16
+bass_swap_beats = 1.0
+cut_crossfade_min_ms = 5.0
+cut_crossfade_max_ms = 10.0
+
+[planner.confidence]
+min_grid_stability_for_sync = 0.7
+min_meter_confidence_for_sync = 0.6
+
+[planner.sequencing]
+beam_width = 8
+lookahead_tracks = 3
+artist_separation_tracks = 3
+
+[planner.requests]
+play_next_min_dwell_beats = 32
+play_soon_default_within = 3
+play_soon_bridge_margin = 0.15
+skip_max_wait_beats = 16
+skip_compress_min_beats = 4
+skip_compress_max_beats = 8
+
+[engine]
+sample_rate_hz = 48000
+block_frames = 128
+lookahead_ms = 200.0
+decks = 4
+
+[engine.eq]
+low_mid_hz = 250.0
+mid_high_hz = 4000.0
+
+[engine.filter]
+min_cutoff_hz = 20.0
+max_cutoff_hz = 20000.0
+
+[engine.gain]
+target_loudness_lufs = -14.0
+max_track_gain_db = 12.0
+limiter_ceiling_dbtp = -1.0
+limiter_lookahead_ms = 5.0
+limiter_release_ms = 100.0
+param_slew_ms = 5.0
+
+[engine.stretch]
+bypass_crossfade_ms = 20.0
+max_drift_ms = 1.0
+
+[engine.output]
+underrun_fade_ms = 3.0
+dead_air_threshold_dbfs = -50.0
+dead_air_max_s = 2.0
+persist_interval_ms = 1000
+reopen_retry_ms = 500
