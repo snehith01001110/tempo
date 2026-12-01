@@ -26,7 +26,10 @@ approaches silence. No crossfade curve fixes this.
    cursor at the end of each block is `S(t_end + output_latency) + input_latency`, recomputed
    every block, so the stretcher's latency is compensated in advance. Error cannot accumulate,
    and the bypass path is never delayed. Measured: clicks land within 0.49 ms of the warp
-   target at constant and ramped ratios.
+   target at constant and ramped ratios. The brief proposed the opposite: delay the bypass path
+   by the stretcher's latency. That also aligns the paths, but it puts every deck's output
+   120 ms behind timeline time, and it needs a 5,760-frame delay line per deck. The timeline
+   gives the future warp, so leading costs neither.
 2. **Engage early, fade in once warm.** The deck looks 200 ms ahead in its timeline. It
    engages the stretcher (reset, then seek with pre-roll) when a ratio or pitch change is
    coming. It crossfades to it (20 ms, linear) only after `input + output latency + 20 ms`.
