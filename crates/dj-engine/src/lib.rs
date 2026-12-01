@@ -9,18 +9,23 @@
 //! true-peak limiter. Every parameter is slew-limited.
 
 mod deck;
+pub mod device;
 pub mod engine;
 mod lanes;
+pub mod live;
 pub mod media;
 pub mod offline;
 pub mod output;
 
-pub use engine::Engine;
+pub use device::CpalOutput;
+pub use engine::{Engine, PreparedTimeline, prepare};
+pub use live::{Controller, LiveStatus, Renderer, RingSource, live};
 pub use media::{MediaLibrary, TrackBuffer};
 pub use offline::{
     FrameSink, Rendered, Swap, TrackLoader, WavSink, render, render_windowed, timeline_length,
     write_wav,
 };
+pub use output::{AudioOutput, FrameSource, MockOutput, OutputError, OutputInfo, OutputStatus};
 
 use dj_core::ids::TrackId;
 use dj_core::timeline::TimelineError;

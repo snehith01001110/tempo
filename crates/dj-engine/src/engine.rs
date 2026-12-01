@@ -12,14 +12,84 @@ use crate::media::MediaLibrary;
 /// Safety margin under the configured true-peak ceiling, absorbing interpolation error.
 const LIMITER_MARGIN_DB: f64 = 0.1;
 
-/// Executes timelines block by block. [`Engine::render_block`] does not allocate, lock or
-/// drop heap data; everything it needs is prepared by [`Engine::install`].
+/// A timeline validated and resolved against loaded media: ready to be swapped into an
+/// [`Engine`] without allocating. Holds the tracks it plays (shared), so dropping it may free
+/// audio memory: do that off the real-time thread.
+pub struct PreparedTimeline {
+    timeline: Timeline,
+    schedule: Vec<Vec<ResolvedClip>>,
+}
+
+impl PreparedTimeline {
+    /// The timeline.
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    /// The timeline, consuming the prepared form.
+    pub fn into_timeline(self) -> Timeline {
+        self.timeline
+    }
+}
+
+impl std::fmt::Debug for PreparedTimeline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedTimeline")
+            .field("revision", &self.timeline.revision)
+            .field("start_sample", &self.timeline.start_sample)
+            .field("clips", &self.timeline.clips.len())
+            .finish()
+    }
+}
+
+/// Validates `timeline` for an engine configured by `cfg` and resolves its media. Allocates;
+/// call it off the real-time thread.
+pub fn prepare(
+    cfg: &EngineConfig,
+    timeline: Timeline,
+    media: &MediaLibrary,
+) -> Result<PreparedTimeline, EngineError> {
+    let limits = TimelineLimits {
+        decks: cfg.decks,
+        ..TimelineLimits::default()
+    };
+    timeline.validate(&limits).map_err(EngineError::Timeline)?;
+    if timeline.sample_rate_hz != cfg.sample_rate_hz {
+        return Err(EngineError::SampleRate {
+            timeline: timeline.sample_rate_hz,
+            engine: cfg.sample_rate_hz,
+        });
+    }
+    let mut schedule: Vec<Vec<ResolvedClip>> = vec![Vec::new(); usize::from(cfg.decks)];
+    for (index, clip) in timeline.clips.iter().enumerate() {
+        let track = media
+            .get(&clip.media.track_id)
+            .ok_or(EngineError::MissingMedia(clip.media.track_id))?;
+        let (from, _) = clip.warp.span().unwrap_or((0, 0));
+        schedule[usize::from(clip.deck)].push(ResolvedClip {
+            index,
+            track_id: clip.media.track_id,
+            track,
+            owned_from: from,
+            owned_to: u64::MAX,
+        });
+    }
+    for deck in &mut schedule {
+        deck.sort_by_key(|c| c.owned_from);
+        for i in 1..deck.len() {
+            deck[i - 1].owned_to = deck[i].owned_from;
+        }
+    }
+    Ok(PreparedTimeline { timeline, schedule })
+}
+
+/// Executes timelines block by block. [`Engine::render_block`] and [`Engine::swap`] do not
+/// allocate, lock or drop heap data; everything they need comes from [`prepare`].
 pub struct Engine {
     cfg: EngineConfig,
     block: usize,
     decks: Vec<Deck>,
-    timeline: Option<Timeline>,
-    schedule: Vec<Vec<ResolvedClip>>,
+    current: Option<Box<PreparedTimeline>>,
     limiter: Limiter,
     master: Smoother,
     master_buf: Vec<f32>,
@@ -37,8 +107,7 @@ impl Engine {
             cfg: cfg.clone(),
             block,
             decks: (0..cfg.decks).map(|_| Deck::new(cfg, block)).collect(),
-            timeline: None,
-            schedule: vec![Vec::new(); usize::from(cfg.decks)],
+            current: None,
             limiter: Limiter::new(
                 cfg.gain.limiter_ceiling_dbtp,
                 LIMITER_MARGIN_DB,
@@ -71,50 +140,25 @@ impl Engine {
 
     /// The installed timeline.
     pub fn timeline(&self) -> Option<&Timeline> {
-        self.timeline.as_ref()
+        self.current.as_ref().map(|p| &p.timeline)
     }
 
-    /// Validates `timeline`, resolves its media and makes it current at the next block. Returns
-    /// the previous timeline so the caller (not the render thread) drops it. Decks keep their
-    /// state when the new timeline continues the same track on the same deck.
+    /// Makes `next` current from the next block and returns the previous one, which the caller
+    /// must hand to a non-real-time thread to drop. Real-time safe. Decks keep their state
+    /// where the new timeline continues the same track on the same deck.
+    pub fn swap(&mut self, next: Box<PreparedTimeline>) -> Option<Box<PreparedTimeline>> {
+        self.current.replace(next)
+    }
+
+    /// [`prepare`] and [`Engine::swap`] in one call, for offline use. Returns the previous
+    /// timeline.
     pub fn install(
         &mut self,
         timeline: Timeline,
         media: &MediaLibrary,
     ) -> Result<Option<Timeline>, EngineError> {
-        let limits = TimelineLimits {
-            decks: self.cfg.decks,
-            ..TimelineLimits::default()
-        };
-        timeline.validate(&limits).map_err(EngineError::Timeline)?;
-        if timeline.sample_rate_hz != self.cfg.sample_rate_hz {
-            return Err(EngineError::SampleRate {
-                timeline: timeline.sample_rate_hz,
-                engine: self.cfg.sample_rate_hz,
-            });
-        }
-        let mut schedule: Vec<Vec<ResolvedClip>> = vec![Vec::new(); usize::from(self.cfg.decks)];
-        for (index, clip) in timeline.clips.iter().enumerate() {
-            let track = media
-                .get(&clip.media.track_id)
-                .ok_or(EngineError::MissingMedia(clip.media.track_id))?;
-            let (from, _) = clip.warp.span().unwrap_or((0, 0));
-            schedule[usize::from(clip.deck)].push(ResolvedClip {
-                index,
-                track_id: clip.media.track_id,
-                track,
-                owned_from: from,
-                owned_to: u64::MAX,
-            });
-        }
-        for deck in &mut schedule {
-            deck.sort_by_key(|c| c.owned_from);
-            for i in 1..deck.len() {
-                deck[i - 1].owned_to = deck[i].owned_from;
-            }
-        }
-        self.schedule = schedule;
-        Ok(self.timeline.replace(timeline))
+        let prepared = prepare(&self.cfg, timeline, media)?;
+        Ok(self.swap(Box::new(prepared)).map(|old| old.into_timeline()))
     }
 
     /// Renders the next block into `out_l`/`out_r` (each `block_frames` long).
@@ -123,8 +167,9 @@ impl Engine {
         let t0 = self.position;
         self.bus_l[..n].fill(0.0);
         self.bus_r[..n].fill(0.0);
-        if let Some(timeline) = &self.timeline {
-            for (deck, clips) in self.decks.iter_mut().zip(&self.schedule) {
+        if let Some(current) = &self.current {
+            let timeline = &current.timeline;
+            for (deck, clips) in self.decks.iter_mut().zip(&current.schedule) {
                 // Split the block where clip ownership changes, so clips start sample-accurately.
                 let mut start = 0usize;
                 while start < n {

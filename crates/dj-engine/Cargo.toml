@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 dj-core.workspace = true
 dj-dsp.workspace = true
+cpal.workspace = true
 hound.workspace = true
+rtrb.workspace = true
 rubato.workspace = true
 thiserror.workspace = true
 
