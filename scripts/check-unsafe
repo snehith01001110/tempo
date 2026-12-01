@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Fails if `unsafe_code` is allowed anywhere except dj-dsp and FFI wrapper modules.
+# Policy: AGENTS.md ("unsafe") and the workspace lints in Cargo.toml.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+allowed='^crates/dj-dsp/|/ffi(/|\.rs$)'
+violations=$(grep -rln --include='*.rs' -E '(allow|expect)\s*\(\s*unsafe_code' crates \
+  | grep -v -E "$allowed" || true)
+
+if [[ -n "$violations" ]]; then
+  echo "unsafe_code may only be allowed in crates/dj-dsp or in ffi modules; found in:" >&2
+  echo "$violations" >&2
+  exit 1
+fi
+echo "unsafe placement ok"

@@ -1,0 +1,56 @@
+# cargo-deny policy. Run with `cargo deny check`. Rationale: docs/adr/0002-licensing.md.
+#
+# cargo-deny only sees Rust crates. Model weights, bundled C/C++ sources and their
+# provenance are tracked by hand in models/MANIFEST.toml and ADR 0002.
+
+[graph]
+# The product ships on Apple Silicon only. Restricting the target keeps Windows- and
+# Linux-only transitive dependencies out of the audit.
+targets = ["aarch64-apple-darwin"]
+# Audit every optional feature of our own crates, so feature-gated dependencies
+# (for example the Beat This! backend) cannot slip past the policy.
+all-features = true
+
+[licenses]
+# Closed-source commercial distribution is allowed under these licenses only.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-1-Clause", # assert_no_alloc (dev-dependency, see ADR 0002)
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "MPL-2.0",
+]
+confidence-threshold = 0.93
+# cargo-deny skips dev-dependencies by default since PR#557. We check them anyway:
+# test tooling ends up in CI images and developer machines.
+include-dev = true
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Our own crates are unpublished and proprietary.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# beat-this pins rten 0.24 and rubato 3; duplicates are accepted (ADR 0003).
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # ADR 0003: inference runs on rten (pure Rust). ort needs a runtime dylib.
+    { crate = "ort", reason = "ADR 0003: use rten via beat-this" },
+    { crate = "ort-sys", reason = "ADR 0003: use rten via beat-this" },
+]
+
+[advisories]
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
