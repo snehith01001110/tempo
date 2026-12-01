@@ -410,6 +410,9 @@ fn unsynced(
         return;
     };
     let a_end = p.a.audible().1;
+    // Unsynced templates follow A's own warp, so during skip they may start while A still
+    // ramps; otherwise only once A's entry is over.
+    let free = p.window.map_or(p.a_free_from_s, |(lo, _)| lo);
     for exit in exits {
         let Some(exit_bar) = exit.bar else {
             continue;
@@ -436,7 +439,7 @@ fn unsynced(
             } else {
                 tr.echo_build_beats
             };
-            if exit.time - f64::from(build) * period >= p.a_free_from_s - EPS_S {
+            if exit.time - f64::from(build) * period >= free - EPS_S {
                 let t = TemplateKind::EchoOut;
                 out.offer(Choice {
                     spec: common(t, build, f64::from(build) * period),
@@ -453,10 +456,12 @@ fn unsynced(
             } else {
                 tr.cut_crossfade_max_ms
             } / 1e3;
-            if entry.bar.is_some()
+            // Never for skip: it must not hard-cut.
+            if !p.express
+                && entry.bar.is_some()
                 && meter_trusted(p.a, cfg)
                 && meter_trusted(p.b, cfg)
-                && exit.time - xf >= p.a_free_from_s - EPS_S
+                && exit.time - xf >= free - EPS_S
             {
                 let t = TemplateKind::CutOnOne;
                 out.offer(Choice {
@@ -580,7 +585,8 @@ fn plain_spec(
 fn fallback(p: &PairInput<'_>, cfg: &PlannerConfig, entries: &[Point]) -> Choice {
     let mut len = crossfade_s(p, cfg);
     let (start, end) = p.a.audible();
-    let mut at = (end - len).max(p.a_free_from_s).max(start);
+    let free = p.window.map_or(p.a_free_from_s, |(lo, _)| lo);
+    let mut at = (end - len).max(free).max(start);
     if let Some((lo, hi)) = p.window {
         at = at.clamp(lo, hi.max(lo));
     }

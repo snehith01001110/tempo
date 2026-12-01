@@ -58,6 +58,9 @@ pub struct PlacedTransition {
     pub start_s: f64,
     /// Output time of the pivot, in seconds.
     pub pivot_s: f64,
+    /// Output time the outgoing track is fully out, in seconds (the transition is running
+    /// until then).
+    pub outgoing_end_s: f64,
     /// Output time the transition is over (including an echo tail), in seconds.
     pub end_s: f64,
 }
@@ -89,6 +92,16 @@ impl LaneB {
             }
         }
         self.0.push(LanePoint { at, value, shape });
+    }
+
+    /// Value at `at`, dropping every point from `at` on (`None` if the lane is empty).
+    fn cut(&mut self, at: u64) -> Option<f32> {
+        let lane = AutomationLane {
+            points: self.0.clone(),
+        };
+        let value = lane.value_at(at)?;
+        self.0.retain(|p| p.at < at);
+        Some(value)
     }
 
     /// The lane, with points before `start` (where the clip takes its deck) moved to `start`;
@@ -151,6 +164,48 @@ impl ClipB {
     fn native_out(&self, src_s: f64) -> f64 {
         let last = self.last();
         last.output_sample as f64 + (src_s * self.sr - last.source_frame)
+    }
+
+    /// Output sample (fractional) at which this clip plays source time `src_s`: through its
+    /// anchors, natively beyond the last one.
+    fn out_at(&self, src_s: f64) -> f64 {
+        let s = src_s * self.sr;
+        let last = self.last();
+        if s >= last.source_frame {
+            return self.native_out(src_s);
+        }
+        let after = self
+            .anchors
+            .partition_point(|a| a.source_frame <= s)
+            .clamp(1, self.anchors.len() - 1);
+        let (a, b) = (self.anchors[after - 1], self.anchors[after]);
+        let x = (s - a.source_frame) / (b.source_frame - a.source_frame).max(1e-9);
+        a.output_sample as f64 + x * (b.output_sample - a.output_sample) as f64
+    }
+
+    /// Ends the clip at output sample `out`: continues natively up to it, or drops anchors
+    /// beyond it (ending on an interpolated one).
+    fn stop_at(&mut self, out: u64) {
+        let last = self.last();
+        if out >= last.output_sample {
+            self.native_to(out);
+            return;
+        }
+        let keep = self
+            .anchors
+            .partition_point(|a| a.output_sample <= out)
+            .max(1);
+        let next = self.anchors[keep.min(self.anchors.len() - 1)];
+        self.anchors.truncate(keep);
+        let prev = self.last();
+        if out > prev.output_sample && next.output_sample > prev.output_sample {
+            let x = (out - prev.output_sample) as f64
+                / (next.output_sample - prev.output_sample) as f64;
+            self.anchors.push(WarpAnchor {
+                output_sample: out,
+                source_frame: prev.source_frame + x * (next.source_frame - prev.source_frame),
+            });
+        }
     }
 
     /// Continues native playback up to output sample `out`.
@@ -234,6 +289,10 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
             }
             TempoPlan::Native => unsynced(a_clip, a, b, spec, deck, cfg, sr),
         };
+        let (mut b_clip, mut placed) = (b_clip, placed);
+        if let Some(cut) = step.cut_short {
+            cut_short(a_clip, &mut b_clip, &mut placed, cut, sr);
+        }
         placed_transitions.push(placed);
         clips.push(b_clip);
     }
@@ -422,6 +481,7 @@ fn synced(
         to: spec.incoming,
         start_s: tau(-before) / sr,
         pivot_s: tau(0.0) / sr,
+        outgoing_end_s: tau(len) / sr,
         end_s: tau(last_m) / sr,
     };
     Ok((b_clip, placed))
@@ -437,7 +497,7 @@ fn unsynced(
     sr: f64,
 ) -> (ClipB, PlacedTransition) {
     let tr = &cfg.transitions;
-    let pivot = a_clip.native_out(spec.outgoing_s);
+    let pivot = a_clip.out_at(spec.outgoing_s);
     let pivot_s = pivot / sr;
     let at = |s: f64| smp(s, sr);
     // B starts slightly before its entry point (never before its first frame).
@@ -539,13 +599,14 @@ fn unsynced(
             (pivot_s, end, end)
         }
     };
-    a_clip.native_to(at(a_stop_s));
+    a_clip.stop_at(at(a_stop_s));
     let placed = PlacedTransition {
         template: spec.template,
         from: spec.outgoing,
         to: spec.incoming,
         start_s,
         pivot_s,
+        outgoing_end_s: a_stop_s,
         end_s,
     };
     (b_clip, placed)
@@ -640,4 +701,50 @@ fn unsynced_fade_out(
         t += FADE_STEP_S;
     }
     a_clip.lanes.gain.at(smp(end_s, sr), 0.0, CurveShape::Hold);
+}
+
+/// Shortens a running transition (`skip` during a transition): from `cut.from_sample`, A fades
+/// from wherever it is to silence over `cut.over_s` and stops; B's fader, low band and filters
+/// return to neutral over the same time. Tempo is untouched, so beats stay aligned.
+fn cut_short(
+    a_clip: &mut ClipB,
+    b_clip: &mut ClipB,
+    placed: &mut PlacedTransition,
+    cut: crate::sequence::CutShort,
+    sr: f64,
+) {
+    let from = cut.from_sample;
+    let to = from + smp(cut.over_s, sr).max(1);
+    let a = &mut a_clip.lanes;
+    let ga = a.gain.cut(from).unwrap_or(1.0);
+    a.gain.at(from, ga, CurveShape::Linear);
+    a.gain.at(to, 0.0, CurveShape::Hold);
+    for lane in [
+        &mut a.eq_low,
+        &mut a.hpf,
+        &mut a.lpf,
+        &mut a.send,
+        &mut a.feedback,
+        &mut a.delay,
+    ] {
+        if let Some(v) = lane.cut(from) {
+            lane.at(from, v, CurveShape::Hold);
+        }
+    }
+    a_clip.stop_at(to);
+    let b = &mut b_clip.lanes;
+    for (lane, neutral, shape) in [
+        (&mut b.gain, 1.0, CurveShape::Linear),
+        (&mut b.eq_low, 1.0, CurveShape::Linear),
+        (&mut b.hpf, FILTER_OPEN_HZ, CurveShape::Exponential),
+        (&mut b.lpf, LPF_OPEN_HZ, CurveShape::Exponential),
+    ] {
+        if let Some(v) = lane.cut(from) {
+            lane.at(from, v, shape);
+            lane.at(to, neutral, CurveShape::Hold);
+        }
+    }
+    let to_s = to as f64 / sr;
+    placed.outgoing_end_s = placed.outgoing_end_s.min(to_s);
+    placed.end_s = placed.end_s.max(to_s);
 }

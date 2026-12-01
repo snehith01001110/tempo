@@ -24,6 +24,17 @@ pub struct Step {
     pub cost: f64,
     /// The incoming track's time from which it is free (its entry is over).
     pub free_from_s: f64,
+    /// Set when `skip` arrived while this transition was running: it finishes early.
+    pub cut_short: Option<CutShort>,
+}
+
+/// A running transition shortened by `skip`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CutShort {
+    /// Output sample from which the transition finishes early.
+    pub from_sample: u64,
+    /// How long the remainder takes, in seconds.
+    pub over_s: f64,
 }
 
 /// A whole set: the first track and every transition after it.
@@ -298,6 +309,7 @@ impl Planner {
             free_from_s: choice.b_free_from_s,
             transition: choice.spec,
             cost,
+            cut_short: None,
         })
     }
 
@@ -328,6 +340,40 @@ impl Planner {
             free_from_s: choice.b_free_from_s,
             transition: choice.spec,
             cost,
+            cut_short: None,
+        })
+    }
+
+    /// An express transition from the current track into `to` whose pivot falls within
+    /// `window` (seconds of the current track): what `skip` uses when no transition is running.
+    /// Never a cut.
+    pub fn skip_step(
+        &self,
+        state: &SetState,
+        to: TrackId,
+        window: (f64, f64),
+    ) -> Result<Step, PlanError> {
+        let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
+        let b = self.idx(to)?;
+        let choice = templates::best(
+            &PairInput {
+                a: &self.tracks[current],
+                a_pitch: state.current_pitch,
+                a_free_from_s: state.current_free_from_s,
+                b: &self.tracks[b],
+                express: true,
+                window: Some(window),
+            },
+            &self.cfg,
+        );
+        let cost = choice.cost
+            + self.context_cost(current, b, &choice, state.history.len(), state.set_length);
+        Ok(Step {
+            track: to,
+            free_from_s: choice.b_free_from_s,
+            transition: choice.spec,
+            cost,
+            cut_short: None,
         })
     }
 
