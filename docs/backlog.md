@@ -7,7 +7,7 @@ forgotten.
 |---|---|---|---|
 | macOS AudioToolbox `Decoder` for AAC, HE-AAC and ALAC with gapless trimming | Store-bought tracks are often `.m4a`; symphonia decodes AAC-LC only, without gapless | ADR 0009 | after M1 |
 | Upstream a `reserve` for Signalsmith Stretch's `peaks` vector | `process()` can grow it; today a warm-up and a heap-growth test cover it (ADR 0013) | ADR 0013 | unscheduled (soak clean with the warm-up) |
-| Generate a third-party notices file for release builds | MIT/Apache/BSD attribution; MPL-2.0 source availability (symphonia) | ADR 0002 | before first release |
+| Generate a third-party notices file for release builds, covering Rust crates and the UI's JavaScript bundle | MIT/Apache/BSD attribution; MPL-2.0 source availability (symphonia) | ADR 0002, ADR 0020 | before first release |
 | Legal review of Beat This! training-data note | Upstream leaves the assessment to users | ADR 0002, 0005 | before first release |
 | Key model follow-up 1: retrain S-KEY on audio we have rights to | Better key accuracy than templates | ADR 0004 | unscheduled |
 | Key model follow-up 2: evaluate permissively licensed key models (e.g. OpenKeyScan, MusicalKeyCNN); check weight license and training data first | Better key accuracy than templates | ADR 0004 | unscheduled |

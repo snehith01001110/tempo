@@ -65,8 +65,9 @@ Golden files (schemas, example timeline, default fingerprint) change only delibe
 the analyzer. `dj-fixtures` shares no code with what it tests and is never a dependency of the
 `dj` binary.
 
-**Licensing.** Run `cargo deny check` before adding a dependency. A model needs an entry in
-`models/MANIFEST.toml` that covers the license of its weights and the terms of its training
+**Licensing.** Run `cargo deny check` before adding a crate, and `npm run licenses` (in `ui/`)
+before adding an npm package; both use the allow list in `deny.toml` (ADR 0002, 0020). A model
+needs an entry in `models/MANIFEST.toml` that covers the license of its weights and the terms of its training
 data (ADR 0002, 0005). Banned: Essentia, libKeyFinder, aubio, Rubber Band, madmom models,
 allin1, S-KEY weights, HTDemucs weights, libfdk-aac, `ort`.
 

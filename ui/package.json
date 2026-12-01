@@ -14,7 +14,9 @@
     "preview": "vite preview",
     "check": "biome check . && tsc --noEmit",
     "format": "biome check --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "licenses": "node scripts/licenses.mjs",
+    "audit": "npm audit --omit=dev --audit-level=high"
   },
   "dependencies": {
     "react": "19.3.1",

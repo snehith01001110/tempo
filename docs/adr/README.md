@@ -25,3 +25,4 @@ Superseded records stay, with their status updated.
 | [0017](0017-stems.md) | Stem interfaces: storage, vocal activity, stem playback, vocal handover | Accepted |
 | [0018](0018-ui.md) | The operator UI lives in this repository: scope, stack, serving, contract | Accepted |
 | [0019](0019-host-and-origin-checks.md) | Host and Origin checks in front of the API (amends 0016) | Accepted |
+| [0020](0020-npm-licensing.md) | Licensing policy for npm packages (extends 0002) | Accepted |
