@@ -18,6 +18,11 @@ use dj_core::config::EngineConfig;
 use crate::engine::{Engine, PreparedTimeline};
 use crate::output::FrameSource;
 
+/// Render-time histogram buckets: bucket `i` counts blocks that took less than
+/// `RENDER_BUCKET_US << i` microseconds (the last bucket takes the rest).
+const RENDER_BUCKETS: usize = 16;
+const RENDER_BUCKET_US: u64 = 4;
+
 /// Prepared timelines that may wait in each queue.
 const QUEUE_SLOTS: usize = 8;
 /// How long the render thread sleeps when the ring is full.
@@ -44,10 +49,20 @@ struct Shared {
     resyncs: AtomicU64,
     /// Timelines dropped because the queue was full.
     dropped_timelines: AtomicU64,
+    /// Block render times, log2 buckets from 4 µs.
+    render_hist: [AtomicU64; RENDER_BUCKETS],
+    /// Longest block render time, in µs.
+    render_max_us: AtomicU64,
+    /// Fewest frames left in the ring at a device callback, over the last second, and the
+    /// running minimum for the current second.
+    ring_low: AtomicU64,
+    ring_low_now: AtomicU64,
+    /// Deepest limiter gain reduction over the last second, in dB (f32 bits).
+    limiter_db: AtomicU32,
 }
 
 /// A snapshot of the live engine.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LiveStatus {
     /// Next output sample the renderer will produce (timeline time).
     pub rendered: u64,
@@ -66,6 +81,18 @@ pub struct LiveStatus {
     /// Timelines discarded because the control thread sent them faster than the renderer took
     /// them.
     pub dropped_timelines: u64,
+    /// Fewest frames left in the ring when the device asked for more, over the last second.
+    pub ring_low_frames: u64,
+    /// Ring capacity, in frames.
+    pub ring_capacity_frames: u64,
+    /// 99th percentile of block render time since start (upper bucket edge), in µs.
+    pub render_p99_us: u64,
+    /// Longest block render time since start, in µs.
+    pub render_max_us: u64,
+    /// Real-time budget of one block, in µs.
+    pub block_budget_us: u64,
+    /// Deepest limiter gain reduction over the last second of output, in dB (0 = none).
+    pub limiter_reduction_db: f32,
 }
 
 /// Control-thread handle.
@@ -73,6 +100,8 @@ pub struct Controller {
     timelines: rtrb::Producer<Box<PreparedTimeline>>,
     retired: rtrb::Consumer<Box<PreparedTimeline>>,
     shared: Arc<Shared>,
+    ring_capacity_frames: u64,
+    block_budget_us: u64,
 }
 
 impl Controller {
@@ -108,6 +137,12 @@ impl Controller {
             revision_start: s.revision_start.load(Ordering::Acquire),
             resyncs: s.resyncs.load(Ordering::Acquire),
             dropped_timelines: s.dropped_timelines.load(Ordering::Acquire),
+            ring_low_frames: s.ring_low.load(Ordering::Acquire),
+            ring_capacity_frames: self.ring_capacity_frames,
+            render_p99_us: percentile_us(&s.render_hist, 0.99),
+            render_max_us: s.render_max_us.load(Ordering::Acquire),
+            block_budget_us: self.block_budget_us,
+            limiter_reduction_db: f32::from_bits(s.limiter_db.load(Ordering::Acquire)),
         }
     }
 }
@@ -124,6 +159,10 @@ pub struct Renderer {
     right: Vec<f32>,
     silence: f32,
     quiet_run: u64,
+    /// Output samples per metrics window (one second).
+    window: u64,
+    window_end: u64,
+    limiter_min: f32,
 }
 
 impl Renderer {
@@ -134,7 +173,26 @@ impl Renderer {
         let mut n = 0;
         while self.ring.slots() >= 2 * block {
             self.take_timelines();
+            let started = std::time::Instant::now();
             self.engine.render_block(&mut self.left, &mut self.right);
+            let us = started.elapsed().as_micros() as u64;
+            let bucket = (0..RENDER_BUCKETS)
+                .find(|&i| us < RENDER_BUCKET_US << i)
+                .unwrap_or(RENDER_BUCKETS - 1);
+            let s = &self.shared;
+            s.render_hist[bucket].fetch_add(1, Ordering::Relaxed);
+            s.render_max_us.fetch_max(us, Ordering::Relaxed);
+            self.limiter_min = self.limiter_min.min(self.engine.take_limiter_min_gain());
+            if self.engine.position() >= self.window_end {
+                let db = -20.0 * self.limiter_min.max(1e-6).log10();
+                s.limiter_db.store(db.max(0.0).to_bits(), Ordering::Release);
+                self.limiter_min = 1.0;
+                let low = s.ring_low_now.swap(u64::MAX, Ordering::AcqRel);
+                if low != u64::MAX {
+                    s.ring_low.store(low, Ordering::Release);
+                }
+                self.window_end = self.engine.position() + self.window;
+            }
             let mut peak = 0.0f32;
             if let Ok(mut chunk) = self.ring.write_chunk(2 * block) {
                 let (a, b) = chunk.as_mut_slices();
@@ -220,6 +278,9 @@ impl FrameSource for RingSource {
     fn fill(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
         let available = self.ring.slots() / 2;
+        self.shared
+            .ring_low_now
+            .fetch_min(available as u64, Ordering::AcqRel);
         let take = available.min(frames);
         let mut short = false;
         if let Ok(chunk) = self.ring.read_chunk(take * 2) {
@@ -257,13 +318,19 @@ pub fn live(cfg: &EngineConfig) -> (Controller, Renderer, RingSource) {
     let (ring_tx, ring_rx) = rtrb::RingBuffer::new(2 * ring_frames);
     let (tl_tx, tl_rx) = rtrb::RingBuffer::new(QUEUE_SLOTS);
     let (old_tx, old_rx) = rtrb::RingBuffer::new(QUEUE_SLOTS * 4);
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared {
+        ring_low_now: AtomicU64::new(u64::MAX),
+        limiter_db: AtomicU32::new(0f32.to_bits()),
+        ..Shared::default()
+    });
     let silence = 10f32.powf(cfg.output.dead_air_threshold_dbfs as f32 / 20.0);
     let fade = (cfg.output.underrun_fade_ms / 1e3 * sr).max(1.0) as f32;
     let controller = Controller {
         timelines: tl_tx,
         retired: old_rx,
         shared: Arc::clone(&shared),
+        ring_capacity_frames: ring_frames as u64,
+        block_budget_us: (block as f64 / sr * 1e6) as u64,
     };
     let renderer = Renderer {
         engine: Engine::new(cfg),
@@ -276,6 +343,9 @@ pub fn live(cfg: &EngineConfig) -> (Controller, Renderer, RingSource) {
         right: vec![0.0; block],
         silence,
         quiet_run: 0,
+        window: sr as u64,
+        window_end: sr as u64,
+        limiter_min: 1.0,
     };
     let source = RingSource {
         ring: ring_rx,
@@ -285,4 +355,22 @@ pub fn live(cfg: &EngineConfig) -> (Controller, Renderer, RingSource) {
         last: [0.0; 2],
     };
     (controller, renderer, source)
+}
+
+/// Upper edge of the bucket holding the `q` quantile, in µs.
+fn percentile_us(hist: &[AtomicU64; RENDER_BUCKETS], q: f64) -> u64 {
+    let counts: Vec<u64> = hist.iter().map(|c| c.load(Ordering::Acquire)).collect();
+    let total: u64 = counts.iter().sum();
+    if total == 0 {
+        return 0;
+    }
+    let target = (total as f64 * q).ceil() as u64;
+    let mut seen = 0;
+    for (i, c) in counts.iter().enumerate() {
+        seen += c;
+        if seen >= target {
+            return RENDER_BUCKET_US << i;
+        }
+    }
+    RENDER_BUCKET_US << (RENDER_BUCKETS - 1)
 }

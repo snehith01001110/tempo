@@ -35,7 +35,21 @@ fn live_output_equals_the_offline_render() {
         out.extend_from_slice(device.callback());
         renderer.pump();
     }
-    assert_eq!(ctl.status().xruns, 0);
+    let st = ctl.status();
+    assert_eq!(st.xruns, 0);
+    println!(
+        "metrics: render p99 {} µs (max {} µs, budget {} µs), ring low {} of {} frames, limiter {:.2} dB",
+        st.render_p99_us,
+        st.render_max_us,
+        st.block_budget_us,
+        st.ring_low_frames,
+        st.ring_capacity_frames,
+        st.limiter_reduction_db
+    );
+    assert!(
+        st.render_p99_us > 0 && st.render_p99_us <= st.render_max_us.next_power_of_two().max(4) * 2
+    );
+    assert!(st.ring_low_frames > 0 && st.ring_low_frames <= st.ring_capacity_frames);
     let offline = render(&cfg, &media, t, Vec::new(), frames).unwrap();
     let latency = dj_engine::Engine::new(&cfg).latency();
     let fade = (cfg.output.underrun_fade_ms / 1e3 * f64::from(cfg.sample_rate_hz)) as usize + 1;
