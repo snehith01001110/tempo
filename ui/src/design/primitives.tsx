@@ -51,7 +51,7 @@ export function Panel({
 }: {
   title?: string;
   children: ReactNode;
-  className?: string;
+  className?: string | undefined;
 }) {
   return (
     <section className={cx(s.panel, className)} aria-label={title}>

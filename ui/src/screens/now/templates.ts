@@ -1,0 +1,15 @@
+import type { TemplateKind } from "../../api/types.gen.ts";
+
+/**
+ * How each transition technique is named on screen. A `Record` over the generated union: a
+ * template added in the engine fails the type check here until it has a label.
+ */
+export const TEMPLATE_LABELS: Record<TemplateKind, string> = {
+  blend_bass_swap: "Long blend, bass swap",
+  quick_blend: "Quick blend",
+  tempo_ramp_blend: "Tempo-ramp blend",
+  echo_out: "Echo out",
+  filter_fade: "Filter fade",
+  cut_on_one: "Cut on the one",
+  plain_crossfade: "Crossfade",
+};
