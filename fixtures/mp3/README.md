@@ -14,12 +14,13 @@ encodes are byte-for-byte reproducible with the LAME version in `ENCODER.txt`.
 
 What the tests rely on (verified with ffprobe when the files were made):
 
-- With gapless trimming the two LAME-tagged files decode to exactly the source length, 23.4758 s
-  (1,035,282 frames at 44.1 kHz), aligned sample for sample with the source timing. The
-  encoder delay is 1105 samples (25.06 ms).
-- The untagged file cannot be trimmed: it decodes to about 23.510 s with the encoder delay
-  still at the start. Beat times measured on it are offset by that delay, which is harmless as
-  long as analysis and playback decode identically.
+- With gapless trimming the two LAME-tagged files decode to exactly the source length:
+  1,035,284 frames (23.4758 s at 44.1 kHz), aligned with the source timing. FFmpeg's decoder
+  produces exactly that count. The trimmed encoder delay is 1105 frames (25.06 ms).
+- The untagged file cannot be trimmed: it decodes to 1,036,800 frames (900 MP3 frames of 1152),
+  that is 1105 frames of encoder delay at the start and 411 frames of padding at the end. Beat
+  times measured on it are offset by the delay, which is harmless as long as analysis and
+  playback decode identically.
 - The wrong tags on the third file exist so the analysis report can show tag/analysis
   disagreement (tags are hints only).
 
