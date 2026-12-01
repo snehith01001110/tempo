@@ -192,7 +192,10 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     } else {
         mpsc::channel().1
     };
-    let started = Instant::now();
+    // `--seconds` counts from when the set starts (as it did when analysis ran before
+    // anything else), so a slow analysis does not eat the time. With no folder to load, it
+    // counts from now.
+    let mut started = sup.analysis.is_none().then(Instant::now);
     let mut seq = 0u64;
     'run: loop {
         while let Ok(line) = lines.try_recv() {
@@ -227,6 +230,9 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
             let _ = req.reply.send(ack);
         }
         sup.poll_analysis(&mut link)?;
+        if started.is_none() && sup.analysis.is_none() {
+            started = Some(Instant::now());
+        }
         let mut view = match sup.set.as_mut() {
             Some(set) => {
                 let status = set.tick()?;
@@ -236,9 +242,8 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         };
         view.library = sup.library.clone();
         link.publish(view);
-        if play
-            .seconds
-            .is_some_and(|s| started.elapsed().as_secs_f64() >= s)
+        if let (Some(limit), Some(started)) = (play.seconds, started)
+            && started.elapsed().as_secs_f64() >= limit
         {
             break;
         }

@@ -325,7 +325,7 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
         (child, addr)
     };
     let status = |addr: &str| status(addr);
-    let (mut child, addr) = start(&["--seconds", "20", "--first", "house_124"]);
+    let (mut child, addr) = start(&["--seconds", "8", "--first", "house_124"]);
     let first = status(&addr);
     let session = first["session_id"].as_str().unwrap().to_owned();
     assert!(!session.is_empty(), "{first}");
@@ -401,7 +401,7 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     assert!(stdout.contains("xruns 0"), "{stdout}");
 
     // A resumed server is a new session to API clients.
-    let (mut child, addr) = start(&["--resume", "--seconds", "10"]);
+    let (mut child, addr) = start(&["--resume", "--seconds", "3"]);
     let resumed = status(&addr);
     let id = resumed["session_id"].as_str().unwrap();
     assert!(!id.is_empty() && id != session, "{resumed}");
