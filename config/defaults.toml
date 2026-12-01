@@ -78,6 +78,22 @@ pitch_shift_penalty = 0.3
 [planner.energy]
 max_drop_without_arc = 0.2
 
+[[planner.energy.arc]]
+at = 0.0
+energy = 0.4
+
+[[planner.energy.arc]]
+at = 0.7
+energy = 0.85
+
+[[planner.energy.arc]]
+at = 0.9
+energy = 0.9
+
+[[planner.energy.arc]]
+at = 1.0
+energy = 0.7
+
 [planner.transitions]
 blend_lengths_beats = [
     16,
@@ -89,15 +105,67 @@ quick_blend_max_beats = 16
 bass_swap_beats = 1.0
 cut_crossfade_min_ms = 5.0
 cut_crossfade_max_ms = 10.0
+phrase_bars = 8
+cue_candidates = 3
+blend_incoming_level = 0.71
+echo_delay_beats = 0.75
+echo_feedback = 0.5
+echo_send = 0.5
+echo_build_beats = 4
+echo_tail_s = 4.0
+filter_fade_min_beats = 8
+filter_fade_max_beats = 32
+filter_closed_hz = 300.0
+quick_blend_hpf_hz = 1000.0
+plain_crossfade_s = 6.0
+express_blend_beats = 8
+express_echo_build_beats = 2
+express_crossfade_s = 3.0
+
+[planner.templates.blend_bass_swap]
+base = 0.0
+tonal_overlap = 1.0
+
+[planner.templates.quick_blend]
+base = 0.15
+tonal_overlap = 0.6
+
+[planner.templates.tempo_ramp_blend]
+base = 0.1
+tonal_overlap = 1.0
+
+[planner.templates.echo_out]
+base = 0.3
+tonal_overlap = 0.15
+
+[planner.templates.filter_fade]
+base = 0.25
+tonal_overlap = 0.5
+
+[planner.templates.cut_on_one]
+base = 0.35
+tonal_overlap = 0.05
+
+[planner.templates.plain_crossfade]
+base = 0.8
+tonal_overlap = 0.7
+
+[planner.selection]
+tempo_weight = 0.3
+key_weight = 0.6
+energy_weight = 0.4
+cue_weight = 0.2
+body_overlap_penalty = 0.4
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7
-min_meter_confidence_for_sync = 0.6
+min_meter_confidence_for_sync = 0.5
 
 [planner.sequencing]
 beam_width = 8
 lookahead_tracks = 3
 artist_separation_tracks = 3
+candidate_pool = 24
 
 [planner.requests]
 play_next_min_dwell_beats = 32

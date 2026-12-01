@@ -62,32 +62,39 @@ impl TemplateKind {
     }
 }
 
-/// How the incoming track's tempo is handled.
+/// How tempo is handled during a transition.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TempoPlan {
     /// Both tracks play at native speed; beats are not aligned.
     Native,
-    /// The incoming track plays at `ratio` × native speed so its beats land on the outgoing
-    /// track's grid (`ratio` already includes any half/double-time mapping).
+    /// Beats are aligned. B's beat `incoming_bar`'s downbeat + `beats_ratio × m` plays together
+    /// with A's beat at the pivot + `m`. Tempo moves from A's tempo to B's tempo over a ramp
+    /// that covers the overlap and extends `ramp_before_beats` before it (A alone) and
+    /// `ramp_after_beats` after it (B alone), so each track plays at native speed outside the
+    /// ramp.
     Synced {
-        /// Playback ratio of the incoming track during the overlap.
-        ratio: f64,
-    },
-    /// Tempo moves gradually so each track plays at native speed outside the overlap.
-    Ramp {
-        /// Incoming track's playback ratio when the overlap starts.
-        start_ratio: f64,
-        /// Incoming track's playback ratio when the ramp ends (1.0 = native).
-        end_ratio: f64,
-        /// Beats over which the ratio moves from `start_ratio` to `end_ratio`.
-        ramp_beats: u32,
+        /// B beats per A beat: 1, or 2 / ½ for double- and half-time matches.
+        beats_ratio: f64,
+        /// Master beats of ramp before the overlap.
+        ramp_before_beats: u32,
+        /// Master beats of ramp after the overlap.
+        ramp_after_beats: u32,
     },
 }
 
-/// A planned transition, in the musical domain (bars and beats).
+/// A planned transition, in the musical domain.
 ///
-/// Provisional: M3 extends this as the templates are implemented.
+/// Every transition has a pivot: a moment of A (`outgoing_s`) and a moment of B
+/// (`incoming_s`) that play at the same output instant. What happens around it depends on the
+/// template:
+///
+/// - synced blends and filter fades: the overlap starts at the pivot and lasts
+///   `length_beats` of A;
+/// - echo-out: A's echo builds over `length_beats` before the pivot, A's dry signal stops at the
+///   pivot and B lands on its one there;
+/// - cut: A stops and B starts at the pivot;
+/// - plain crossfade: the crossfade starts at the pivot and lasts `length_s`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TransitionSpec {
     /// Technique.
@@ -98,14 +105,20 @@ pub struct TransitionSpec {
     pub outgoing: TrackId,
     /// Track being mixed in (B).
     pub incoming: TrackId,
-    /// Bar of A where the transition starts.
-    pub outgoing_start_bar: i32,
-    /// Bar of B that starts together with `outgoing_start_bar`.
-    pub incoming_start_bar: i32,
-    /// Overlap length in beats of A's grid.
+    /// A's bar at the pivot (`None` when A has no usable grid).
+    pub outgoing_bar: Option<i32>,
+    /// A's time at the pivot, in seconds of A's audio.
+    pub outgoing_s: f64,
+    /// B's bar at the pivot (`None` when B has no usable grid).
+    pub incoming_bar: Option<i32>,
+    /// B's time at the pivot, in seconds of B's audio.
+    pub incoming_s: f64,
+    /// Length in A's beats (see the type's documentation for what it measures per template).
     pub length_beats: u32,
-    /// Tempo handling for B.
+    /// Length in seconds at A's native speed.
+    pub length_s: f64,
+    /// Tempo handling.
     pub tempo: TempoPlan,
-    /// Pitch shift applied to B, in semitones (normally −1, 0 or +1).
+    /// Pitch shift applied to B for as long as it plays, in semitones (normally −1, 0 or +1).
     pub pitch_shift_semitones: i8,
 }

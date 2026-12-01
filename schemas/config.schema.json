@@ -129,9 +129,27 @@
       "default": {
         "confidence": {
           "min_grid_stability_for_sync": 0.699999988079071,
-          "min_meter_confidence_for_sync": 0.6000000238418579
+          "min_meter_confidence_for_sync": 0.5
         },
         "energy": {
+          "arc": [
+            {
+              "at": 0.0,
+              "energy": 0.4
+            },
+            {
+              "at": 0.7,
+              "energy": 0.85
+            },
+            {
+              "at": 0.9,
+              "energy": 0.9
+            },
+            {
+              "at": 1.0,
+              "energy": 0.7
+            }
+          ],
           "max_drop_without_arc": 0.2
         },
         "key": {
@@ -150,10 +168,48 @@
           "skip_compress_min_beats": 4,
           "skip_max_wait_beats": 16
         },
+        "selection": {
+          "body_overlap_penalty": 0.4,
+          "cue_weight": 0.2,
+          "energy_weight": 0.4,
+          "key_weight": 0.6,
+          "tempo_weight": 0.3
+        },
         "sequencing": {
           "artist_separation_tracks": 3,
           "beam_width": 8,
+          "candidate_pool": 24,
           "lookahead_tracks": 3
+        },
+        "templates": {
+          "blend_bass_swap": {
+            "base": 0.0,
+            "tonal_overlap": 1.0
+          },
+          "cut_on_one": {
+            "base": 0.35,
+            "tonal_overlap": 0.05
+          },
+          "echo_out": {
+            "base": 0.3,
+            "tonal_overlap": 0.15
+          },
+          "filter_fade": {
+            "base": 0.25,
+            "tonal_overlap": 0.5
+          },
+          "plain_crossfade": {
+            "base": 0.8,
+            "tonal_overlap": 0.7
+          },
+          "quick_blend": {
+            "base": 0.15,
+            "tonal_overlap": 0.6
+          },
+          "tempo_ramp_blend": {
+            "base": 0.1,
+            "tonal_overlap": 1.0
+          }
         },
         "tempo": {
           "consider_half_double": true,
@@ -163,13 +219,29 @@
         },
         "transitions": {
           "bass_swap_beats": 1.0,
+          "blend_incoming_level": 0.7099999785423279,
           "blend_lengths_beats": [
             16,
             32,
             64
           ],
+          "cue_candidates": 3,
           "cut_crossfade_max_ms": 10.0,
           "cut_crossfade_min_ms": 5.0,
+          "echo_build_beats": 4,
+          "echo_delay_beats": 0.75,
+          "echo_feedback": 0.5,
+          "echo_send": 0.5,
+          "echo_tail_s": 4.0,
+          "express_blend_beats": 8,
+          "express_crossfade_s": 3.0,
+          "express_echo_build_beats": 2,
+          "filter_closed_hz": 300.0,
+          "filter_fade_max_beats": 32,
+          "filter_fade_min_beats": 8,
+          "phrase_bars": 8,
+          "plain_crossfade_s": 6.0,
+          "quick_blend_hpf_hz": 1000.0,
           "quick_blend_max_beats": 16,
           "quick_blend_min_beats": 8
         }
@@ -283,6 +355,27 @@
       },
       "additionalProperties": false
     },
+    "ArcPoint": {
+      "description": "A point of the energy arc.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Set position, 0..1.",
+          "type": "number",
+          "format": "double"
+        },
+        "energy": {
+          "description": "Target track energy there, 0..1.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "energy"
+      ]
+    },
     "BeatTrackerChoice": {
       "description": "Which beat tracker supplies raw beats and downbeats.",
       "oneOf": [
@@ -319,10 +412,10 @@
           "default": 0.699999988079071
         },
         "min_meter_confidence_for_sync": {
-          "description": "Minimum `meter_confidence` for beat-synced templates.",
+          "description": "Minimum `meter_confidence` for beat-synced templates. Analysis calibrates meter\nconfidence so 0.5 means a decisive downbeat vote (ADR 0007).",
           "type": "number",
           "format": "float",
-          "default": 0.6000000238418579
+          "default": 0.5
         }
       },
       "additionalProperties": false
@@ -407,6 +500,31 @@
       "description": "Energy-arc rules.",
       "type": "object",
       "properties": {
+        "arc": {
+          "description": "Target track energy over the set: piecewise linear in set position (0 = first track,\n1 = last). The default warms up, builds to a peak late in the set and eases off at the\nend.",
+          "type": "array",
+          "default": [
+            {
+              "at": 0.0,
+              "energy": 0.4
+            },
+            {
+              "at": 0.7,
+              "energy": 0.85
+            },
+            {
+              "at": 0.9,
+              "energy": 0.9
+            },
+            {
+              "at": 1.0,
+              "energy": 0.7
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/ArcPoint"
+          }
+        },
         "max_drop_without_arc": {
           "description": "Largest energy drop (0..1 scale) between consecutive tracks that the arc does not ask for.",
           "type": "number",
@@ -838,13 +956,31 @@
           "$ref": "#/$defs/ConfidenceConfig",
           "default": {
             "min_grid_stability_for_sync": 0.699999988079071,
-            "min_meter_confidence_for_sync": 0.6000000238418579
+            "min_meter_confidence_for_sync": 0.5
           }
         },
         "energy": {
           "description": "Energy-arc rules.",
           "$ref": "#/$defs/EnergyConfig",
           "default": {
+            "arc": [
+              {
+                "at": 0.0,
+                "energy": 0.4
+              },
+              {
+                "at": 0.7,
+                "energy": 0.85
+              },
+              {
+                "at": 0.9,
+                "energy": 0.9
+              },
+              {
+                "at": 1.0,
+                "energy": 0.7
+              }
+            ],
             "max_drop_without_arc": 0.2
           }
         },
@@ -872,13 +1008,59 @@
             "skip_max_wait_beats": 16
           }
         },
+        "selection": {
+          "description": "Weights of the pair cost.",
+          "$ref": "#/$defs/SelectionConfig",
+          "default": {
+            "body_overlap_penalty": 0.4,
+            "cue_weight": 0.2,
+            "energy_weight": 0.4,
+            "key_weight": 0.6,
+            "tempo_weight": 0.3
+          }
+        },
         "sequencing": {
           "description": "Look-ahead sequencing.",
           "$ref": "#/$defs/SequencingConfig",
           "default": {
             "artist_separation_tracks": 3,
             "beam_width": 8,
+            "candidate_pool": 24,
             "lookahead_tracks": 3
+          }
+        },
+        "templates": {
+          "description": "Base cost and tonal overlap of each template.",
+          "$ref": "#/$defs/TemplateCosts",
+          "default": {
+            "blend_bass_swap": {
+              "base": 0.0,
+              "tonal_overlap": 1.0
+            },
+            "cut_on_one": {
+              "base": 0.35,
+              "tonal_overlap": 0.05
+            },
+            "echo_out": {
+              "base": 0.3,
+              "tonal_overlap": 0.15
+            },
+            "filter_fade": {
+              "base": 0.25,
+              "tonal_overlap": 0.5
+            },
+            "plain_crossfade": {
+              "base": 0.8,
+              "tonal_overlap": 0.7
+            },
+            "quick_blend": {
+              "base": 0.15,
+              "tonal_overlap": 0.6
+            },
+            "tempo_ramp_blend": {
+              "base": 0.1,
+              "tonal_overlap": 1.0
+            }
           }
         },
         "tempo": {
@@ -896,13 +1078,29 @@
           "$ref": "#/$defs/TransitionConfig",
           "default": {
             "bass_swap_beats": 1.0,
+            "blend_incoming_level": 0.7099999785423279,
             "blend_lengths_beats": [
               16,
               32,
               64
             ],
+            "cue_candidates": 3,
             "cut_crossfade_max_ms": 10.0,
             "cut_crossfade_min_ms": 5.0,
+            "echo_build_beats": 4,
+            "echo_delay_beats": 0.75,
+            "echo_feedback": 0.5,
+            "echo_send": 0.5,
+            "echo_tail_s": 4.0,
+            "express_blend_beats": 8,
+            "express_crossfade_s": 3.0,
+            "express_echo_build_beats": 2,
+            "filter_closed_hz": 300.0,
+            "filter_fade_max_beats": 32,
+            "filter_fade_min_beats": 8,
+            "phrase_bars": 8,
+            "plain_crossfade_s": 6.0,
+            "quick_blend_hpf_hz": 1000.0,
             "quick_blend_max_beats": 16,
             "quick_blend_min_beats": 8
           }
@@ -958,6 +1156,43 @@
       },
       "additionalProperties": false
     },
+    "SelectionConfig": {
+      "description": "Weights of the pair cost A→B: tempo distance, key clash (scaled by key confidence and the\ntemplate's tonal overlap), fit to the energy arc, cue quality, and overlapping two tracks'\nmain bodies (the vocal-clash risk while vocals are not detected).",
+      "type": "object",
+      "properties": {
+        "body_overlap_penalty": {
+          "description": "Cost of an overlap where both tracks play body sections (not intro or outro).",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        },
+        "cue_weight": {
+          "description": "Weight of poor cue scores.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "energy_weight": {
+          "description": "Weight of the energy-arc cost.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        },
+        "key_weight": {
+          "description": "Weight of the key-clash cost.",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        },
+        "tempo_weight": {
+          "description": "Weight of the relative tempo gap (after half/double matching).",
+          "type": "number",
+          "format": "double",
+          "default": 0.3
+        }
+      },
+      "additionalProperties": false
+    },
     "SequencingConfig": {
       "description": "Look-ahead sequencing.",
       "type": "object",
@@ -974,6 +1209,13 @@
           "type": "integer",
           "format": "uint32",
           "default": 8,
+          "minimum": 0
+        },
+        "candidate_pool": {
+          "description": "Candidates per step, chosen by a cheap pre-score (tempo, key, energy) before full\ntransition planning. Bounds planning time on large libraries.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 24,
           "minimum": 0
         },
         "lookahead_tracks": {
@@ -1082,6 +1324,90 @@
       },
       "additionalProperties": false
     },
+    "TemplateCost": {
+      "description": "Cost terms of one template.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "Fixed cost of choosing the template (lower is preferred).",
+          "type": "number",
+          "format": "double"
+        },
+        "tonal_overlap": {
+          "description": "How much tonal content of the two tracks overlaps, 0..1: scales the key-clash cost\n(a cut barely overlaps, a long blend fully).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "tonal_overlap"
+      ]
+    },
+    "TemplateCosts": {
+      "description": "Base cost and tonal overlap of each template. Lower base cost means preferred when\nfeasible: long synced blends first, the plain crossfade last.",
+      "type": "object",
+      "properties": {
+        "blend_bass_swap": {
+          "description": "`BlendBassSwap`.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.0,
+            "tonal_overlap": 1.0
+          }
+        },
+        "cut_on_one": {
+          "description": "`CutOnOne`.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.35,
+            "tonal_overlap": 0.05
+          }
+        },
+        "echo_out": {
+          "description": "`EchoOut`.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.3,
+            "tonal_overlap": 0.15
+          }
+        },
+        "filter_fade": {
+          "description": "`FilterFade`.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.25,
+            "tonal_overlap": 0.5
+          }
+        },
+        "plain_crossfade": {
+          "description": "`PlainCrossfade`.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.8,
+            "tonal_overlap": 0.7
+          }
+        },
+        "quick_blend": {
+          "description": "`QuickBlend`.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.15,
+            "tonal_overlap": 0.6
+          }
+        },
+        "tempo_ramp_blend": {
+          "description": "`TempoRampBlend`.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.1,
+            "tonal_overlap": 1.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "TempoConfig": {
       "description": "Tempo range and tempo-octave resolution.",
       "type": "object",
@@ -1159,6 +1485,12 @@
           "format": "double",
           "default": 1.0
         },
+        "blend_incoming_level": {
+          "description": "B's fader level during the first half of a blend, while A still plays at full level\n(keeps the sum within the loudness of one track plus about 2 dB).",
+          "type": "number",
+          "format": "float",
+          "default": 0.7099999785423279
+        },
         "blend_lengths_beats": {
           "description": "Overlap lengths a `BlendBassSwap` may use, in beats (real mixes cluster at multiples of 32).",
           "type": "array",
@@ -1173,6 +1505,13 @@
             "minimum": 0
           }
         },
+        "cue_candidates": {
+          "description": "How many of each track's best mix-in and mix-out cues are tried per pair.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        },
         "cut_crossfade_max_ms": {
           "description": "Longest crossfade used by `CutOnOne`, in milliseconds.",
           "type": "number",
@@ -1184,6 +1523,96 @@
           "type": "number",
           "format": "double",
           "default": 5.0
+        },
+        "echo_build_beats": {
+          "description": "Beats over which the echo send rises before A's dry signal stops.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "echo_delay_beats": {
+          "description": "Echo-out delay time, in beats of A (0.75 is the classic dotted-eighth feel).",
+          "type": "number",
+          "format": "double",
+          "default": 0.75
+        },
+        "echo_feedback": {
+          "description": "Echo-out feedback; repeats decay by this factor.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "echo_send": {
+          "description": "Echo-out send level at the moment A's dry signal stops.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "echo_tail_s": {
+          "description": "How long A's echo tail is allowed to ring after its dry signal stops, in seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
+        },
+        "express_blend_beats": {
+          "description": "Express (skip) variants: overlap of a synced blend, in beats.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "express_crossfade_s": {
+          "description": "Express plain crossfade, in seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 3.0
+        },
+        "express_echo_build_beats": {
+          "description": "Express echo-out: beats over which the send rises.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "filter_closed_hz": {
+          "description": "Cutoff a filter fade closes A's low-pass to, in Hz.",
+          "type": "number",
+          "format": "float",
+          "default": 300.0
+        },
+        "filter_fade_max_beats": {
+          "description": "Longest filter fade, in beats of A.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 32,
+          "minimum": 0
+        },
+        "filter_fade_min_beats": {
+          "description": "Shortest filter fade, in beats of A.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "phrase_bars": {
+          "description": "Phrase length in bars: phrase starts are section starts and every this many bars inside\na section.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "plain_crossfade_s": {
+          "description": "Length of a `PlainCrossfade`, in seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "quick_blend_hpf_hz": {
+          "description": "Cutoff a `QuickBlend` sweeps A's high-pass up to, in Hz.",
+          "type": "number",
+          "format": "float",
+          "default": 1000.0
         },
         "quick_blend_max_beats": {
           "description": "Longest `QuickBlend` overlap, in beats.",

@@ -20,6 +20,10 @@ pub struct PlannerConfig {
     pub energy: EnergyConfig,
     /// Transition lengths and timing.
     pub transitions: TransitionConfig,
+    /// Base cost and tonal overlap of each template.
+    pub templates: TemplateCosts,
+    /// Weights of the pair cost.
+    pub selection: SelectionConfig,
     /// When analysis is trusted enough for beat-synced transitions.
     pub confidence: ConfidenceConfig,
     /// Look-ahead sequencing.
@@ -70,6 +74,17 @@ impl PlannerConfig {
             1.0,
             "planner.energy.max_drop_without_arc",
         )?;
+        ensure(
+            !self.energy.arc.is_empty()
+                && self.energy.arc.windows(2).all(|w| w[0].at < w[1].at)
+                && self
+                    .energy
+                    .arc
+                    .iter()
+                    .all(|p| (0.0..=1.0).contains(&p.at) && (0.0..=1.0).contains(&p.energy)),
+            "planner.energy.arc",
+            "needs points with increasing `at` in 0..=1 and energy in 0..=1",
+        )?;
         let tr = &self.transitions;
         ensure(
             !tr.blend_lengths_beats.is_empty() && tr.blend_lengths_beats.iter().all(|&b| b > 0),
@@ -92,6 +107,97 @@ impl PlannerConfig {
             "planner.transitions.cut_crossfade_min_ms",
             "must be positive and at most cut_crossfade_max_ms",
         )?;
+        ensure(
+            tr.phrase_bars >= 1,
+            "planner.transitions.phrase_bars",
+            "must be at least 1",
+        )?;
+        ensure(
+            tr.cue_candidates >= 1,
+            "planner.transitions.cue_candidates",
+            "must be at least 1",
+        )?;
+        in_range(
+            f64::from(tr.blend_incoming_level),
+            0.0,
+            1.0,
+            "planner.transitions.blend_incoming_level",
+        )?;
+        in_range(
+            tr.echo_delay_beats,
+            0.125,
+            4.0,
+            "planner.transitions.echo_delay_beats",
+        )?;
+        in_range(
+            f64::from(tr.echo_feedback),
+            0.0,
+            0.9,
+            "planner.transitions.echo_feedback",
+        )?;
+        in_range(
+            f64::from(tr.echo_send),
+            0.0,
+            1.0,
+            "planner.transitions.echo_send",
+        )?;
+        ensure(
+            tr.echo_build_beats >= 1 && tr.express_echo_build_beats >= 1,
+            "planner.transitions.echo_build_beats",
+            "echo_build_beats and express_echo_build_beats must be at least 1",
+        )?;
+        in_range(tr.echo_tail_s, 0.5, 8.0, "planner.transitions.echo_tail_s")?;
+        ensure(
+            tr.filter_fade_min_beats >= 4 && tr.filter_fade_min_beats <= tr.filter_fade_max_beats,
+            "planner.transitions.filter_fade_min_beats",
+            "must be at least 4 and at most filter_fade_max_beats",
+        )?;
+        in_range(
+            f64::from(tr.filter_closed_hz),
+            50.0,
+            5_000.0,
+            "planner.transitions.filter_closed_hz",
+        )?;
+        in_range(
+            f64::from(tr.quick_blend_hpf_hz),
+            100.0,
+            5_000.0,
+            "planner.transitions.quick_blend_hpf_hz",
+        )?;
+        in_range(
+            tr.plain_crossfade_s,
+            1.0,
+            30.0,
+            "planner.transitions.plain_crossfade_s",
+        )?;
+        in_range(
+            tr.express_crossfade_s,
+            0.5,
+            tr.plain_crossfade_s,
+            "planner.transitions.express_crossfade_s",
+        )?;
+        ensure(
+            tr.express_blend_beats >= 4,
+            "planner.transitions.express_blend_beats",
+            "must be at least 4",
+        )?;
+        for (cost, field) in self.templates.iter() {
+            in_range(cost.base, 0.0, 10.0, field)?;
+            in_range(cost.tonal_overlap, 0.0, 1.0, field)?;
+        }
+        let sel = &self.selection;
+        for (value, field) in [
+            (sel.tempo_weight, "planner.selection.tempo_weight"),
+            (sel.key_weight, "planner.selection.key_weight"),
+            (sel.energy_weight, "planner.selection.energy_weight"),
+            (sel.cue_weight, "planner.selection.cue_weight"),
+            (
+                sel.body_overlap_penalty,
+                "planner.selection.body_overlap_penalty",
+            ),
+        ] {
+            in_range(value, 0.0, 10.0, field)?;
+        }
         in_range(
             f64::from(self.confidence.min_grid_stability_for_sync),
             0.0,
@@ -106,9 +212,9 @@ impl PlannerConfig {
         )?;
         let s = &self.sequencing;
         ensure(
-            s.beam_width >= 1 && s.lookahead_tracks >= 1,
+            s.beam_width >= 1 && s.lookahead_tracks >= 1 && s.candidate_pool >= 1,
             "planner.sequencing.beam_width",
-            "beam_width and lookahead_tracks must be at least 1",
+            "beam_width, lookahead_tracks and candidate_pool must be at least 1",
         )?;
         let r = &self.requests;
         ensure(
@@ -196,13 +302,65 @@ impl Default for KeyMatchConfig {
 pub struct EnergyConfig {
     /// Largest energy drop (0..1 scale) between consecutive tracks that the arc does not ask for.
     pub max_drop_without_arc: f64,
+    /// Target track energy over the set: piecewise linear in set position (0 = first track,
+    /// 1 = last). The default warms up, builds to a peak late in the set and eases off at the
+    /// end.
+    pub arc: Vec<ArcPoint>,
 }
 
 impl Default for EnergyConfig {
     fn default() -> Self {
         Self {
             max_drop_without_arc: 0.2,
+            arc: vec![
+                ArcPoint {
+                    at: 0.0,
+                    energy: 0.4,
+                },
+                ArcPoint {
+                    at: 0.7,
+                    energy: 0.85,
+                },
+                ArcPoint {
+                    at: 0.9,
+                    energy: 0.9,
+                },
+                ArcPoint {
+                    at: 1.0,
+                    energy: 0.7,
+                },
+            ],
         }
+    }
+}
+
+/// A point of the energy arc.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArcPoint {
+    /// Set position, 0..1.
+    pub at: f64,
+    /// Target track energy there, 0..1.
+    pub energy: f64,
+}
+
+impl EnergyConfig {
+    /// Target energy at set position `at` (0..1).
+    pub fn target(&self, at: f64) -> f64 {
+        let at = at.clamp(0.0, 1.0);
+        let Some(first) = self.arc.first() else {
+            return 0.5;
+        };
+        if at <= first.at {
+            return first.energy;
+        }
+        for w in self.arc.windows(2) {
+            if at <= w[1].at {
+                let x = (at - w[0].at) / (w[1].at - w[0].at).max(1e-9);
+                return w[0].energy + (w[1].energy - w[0].energy) * x;
+            }
+        }
+        self.arc.last().map_or(0.5, |p| p.energy)
     }
 }
 
@@ -222,6 +380,40 @@ pub struct TransitionConfig {
     pub cut_crossfade_min_ms: f64,
     /// Longest crossfade used by `CutOnOne`, in milliseconds.
     pub cut_crossfade_max_ms: f64,
+    /// Phrase length in bars: phrase starts are section starts and every this many bars inside
+    /// a section.
+    pub phrase_bars: u32,
+    /// How many of each track's best mix-in and mix-out cues are tried per pair.
+    pub cue_candidates: u32,
+    /// B's fader level during the first half of a blend, while A still plays at full level
+    /// (keeps the sum within the loudness of one track plus about 2 dB).
+    pub blend_incoming_level: f32,
+    /// Echo-out delay time, in beats of A (0.75 is the classic dotted-eighth feel).
+    pub echo_delay_beats: f64,
+    /// Echo-out feedback; repeats decay by this factor.
+    pub echo_feedback: f32,
+    /// Echo-out send level at the moment A's dry signal stops.
+    pub echo_send: f32,
+    /// Beats over which the echo send rises before A's dry signal stops.
+    pub echo_build_beats: u32,
+    /// How long A's echo tail is allowed to ring after its dry signal stops, in seconds.
+    pub echo_tail_s: f64,
+    /// Shortest filter fade, in beats of A.
+    pub filter_fade_min_beats: u32,
+    /// Longest filter fade, in beats of A.
+    pub filter_fade_max_beats: u32,
+    /// Cutoff a filter fade closes A's low-pass to, in Hz.
+    pub filter_closed_hz: f32,
+    /// Cutoff a `QuickBlend` sweeps A's high-pass up to, in Hz.
+    pub quick_blend_hpf_hz: f32,
+    /// Length of a `PlainCrossfade`, in seconds.
+    pub plain_crossfade_s: f64,
+    /// Express (skip) variants: overlap of a synced blend, in beats.
+    pub express_blend_beats: u32,
+    /// Express echo-out: beats over which the send rises.
+    pub express_echo_build_beats: u32,
+    /// Express plain crossfade, in seconds.
+    pub express_crossfade_s: f64,
 }
 
 impl Default for TransitionConfig {
@@ -233,6 +425,130 @@ impl Default for TransitionConfig {
             bass_swap_beats: 1.0,
             cut_crossfade_min_ms: 5.0,
             cut_crossfade_max_ms: 10.0,
+            phrase_bars: 8,
+            cue_candidates: 3,
+            blend_incoming_level: 0.71,
+            echo_delay_beats: 0.75,
+            echo_feedback: 0.5,
+            echo_send: 0.5,
+            echo_build_beats: 4,
+            echo_tail_s: 4.0,
+            filter_fade_min_beats: 8,
+            filter_fade_max_beats: 32,
+            filter_closed_hz: 300.0,
+            quick_blend_hpf_hz: 1_000.0,
+            plain_crossfade_s: 6.0,
+            express_blend_beats: 8,
+            express_echo_build_beats: 2,
+            express_crossfade_s: 3.0,
+        }
+    }
+}
+
+/// Cost terms of one template.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TemplateCost {
+    /// Fixed cost of choosing the template (lower is preferred).
+    pub base: f64,
+    /// How much tonal content of the two tracks overlaps, 0..1: scales the key-clash cost
+    /// (a cut barely overlaps, a long blend fully).
+    pub tonal_overlap: f64,
+}
+
+/// Base cost and tonal overlap of each template. Lower base cost means preferred when
+/// feasible: long synced blends first, the plain crossfade last.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct TemplateCosts {
+    /// `BlendBassSwap`.
+    pub blend_bass_swap: TemplateCost,
+    /// `QuickBlend`.
+    pub quick_blend: TemplateCost,
+    /// `TempoRampBlend`.
+    pub tempo_ramp_blend: TemplateCost,
+    /// `EchoOut`.
+    pub echo_out: TemplateCost,
+    /// `FilterFade`.
+    pub filter_fade: TemplateCost,
+    /// `CutOnOne`.
+    pub cut_on_one: TemplateCost,
+    /// `PlainCrossfade`.
+    pub plain_crossfade: TemplateCost,
+}
+
+impl Default for TemplateCosts {
+    fn default() -> Self {
+        let c = |base, tonal_overlap| TemplateCost {
+            base,
+            tonal_overlap,
+        };
+        Self {
+            blend_bass_swap: c(0.0, 1.0),
+            quick_blend: c(0.15, 0.6),
+            tempo_ramp_blend: c(0.1, 1.0),
+            echo_out: c(0.3, 0.15),
+            filter_fade: c(0.25, 0.5),
+            cut_on_one: c(0.35, 0.05),
+            plain_crossfade: c(0.8, 0.7),
+        }
+    }
+}
+
+impl TemplateCosts {
+    /// The cost terms of `template`.
+    pub fn get(&self, template: crate::transition::TemplateKind) -> TemplateCost {
+        use crate::transition::TemplateKind as T;
+        match template {
+            T::BlendBassSwap => self.blend_bass_swap,
+            T::QuickBlend => self.quick_blend,
+            T::TempoRampBlend => self.tempo_ramp_blend,
+            T::EchoOut => self.echo_out,
+            T::FilterFade => self.filter_fade,
+            T::CutOnOne => self.cut_on_one,
+            T::PlainCrossfade => self.plain_crossfade,
+        }
+    }
+
+    fn iter(&self) -> [(TemplateCost, &'static str); 7] {
+        [
+            (self.blend_bass_swap, "planner.templates.blend_bass_swap"),
+            (self.quick_blend, "planner.templates.quick_blend"),
+            (self.tempo_ramp_blend, "planner.templates.tempo_ramp_blend"),
+            (self.echo_out, "planner.templates.echo_out"),
+            (self.filter_fade, "planner.templates.filter_fade"),
+            (self.cut_on_one, "planner.templates.cut_on_one"),
+            (self.plain_crossfade, "planner.templates.plain_crossfade"),
+        ]
+    }
+}
+
+/// Weights of the pair cost A→B: tempo distance, key clash (scaled by key confidence and the
+/// template's tonal overlap), fit to the energy arc, cue quality, and overlapping two tracks'
+/// main bodies (the vocal-clash risk while vocals are not detected).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SelectionConfig {
+    /// Weight of the relative tempo gap (after half/double matching).
+    pub tempo_weight: f64,
+    /// Weight of the key-clash cost.
+    pub key_weight: f64,
+    /// Weight of the energy-arc cost.
+    pub energy_weight: f64,
+    /// Weight of poor cue scores.
+    pub cue_weight: f64,
+    /// Cost of an overlap where both tracks play body sections (not intro or outro).
+    pub body_overlap_penalty: f64,
+}
+
+impl Default for SelectionConfig {
+    fn default() -> Self {
+        Self {
+            tempo_weight: 0.3,
+            key_weight: 0.6,
+            energy_weight: 0.4,
+            cue_weight: 0.2,
+            body_overlap_penalty: 0.4,
         }
     }
 }
@@ -244,7 +560,8 @@ impl Default for TransitionConfig {
 pub struct ConfidenceConfig {
     /// Minimum `grid_stability` for beat-synced templates.
     pub min_grid_stability_for_sync: f32,
-    /// Minimum `meter_confidence` for beat-synced templates.
+    /// Minimum `meter_confidence` for beat-synced templates. Analysis calibrates meter
+    /// confidence so 0.5 means a decisive downbeat vote (ADR 0007).
     pub min_meter_confidence_for_sync: f32,
 }
 
@@ -252,7 +569,7 @@ impl Default for ConfidenceConfig {
     fn default() -> Self {
         Self {
             min_grid_stability_for_sync: 0.7,
-            min_meter_confidence_for_sync: 0.6,
+            min_meter_confidence_for_sync: 0.5,
         }
     }
 }
@@ -267,6 +584,9 @@ pub struct SequencingConfig {
     pub lookahead_tracks: u32,
     /// Minimum number of other tracks between two tracks by the same artist.
     pub artist_separation_tracks: u32,
+    /// Candidates per step, chosen by a cheap pre-score (tempo, key, energy) before full
+    /// transition planning. Bounds planning time on large libraries.
+    pub candidate_pool: u32,
 }
 
 impl Default for SequencingConfig {
@@ -275,6 +595,7 @@ impl Default for SequencingConfig {
             beam_width: 8,
             lookahead_tracks: 3,
             artist_separation_tracks: 3,
+            candidate_pool: 24,
         }
     }
 }
