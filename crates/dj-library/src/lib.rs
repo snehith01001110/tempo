@@ -238,11 +238,32 @@ impl Library {
     }
 
     /// Finds audio files under `root` (by extension, via `accept`) and records new or changed
-    /// ones. Unchanged files are not read.
+    /// ones. Unchanged files are not read. Files recorded under `root` that are no longer there
+    /// (moved or deleted) are forgotten; their tracks and analyses stay, keyed by content.
     pub fn scan(&mut self, root: &Path, accept: &dyn Fn(&Path) -> bool) -> Result<ScanReport> {
         let mut files = Vec::new();
         collect_files(root, accept, &mut files)?;
         files.sort();
+        let present: std::collections::BTreeSet<String> = files
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let recorded: Vec<String> = {
+            let mut stmt = self.conn.prepare("SELECT path FROM files")?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let stale: Vec<&String> = recorded
+            .iter()
+            .filter(|p| Path::new(p.as_str()).starts_with(root) && !present.contains(*p))
+            .collect();
+        if !stale.is_empty() {
+            let tx = self.conn.transaction()?;
+            for p in stale {
+                tx.execute("DELETE FROM files WHERE path = ?1", params![p])?;
+            }
+            tx.commit()?;
+        }
         let mut report = ScanReport {
             files: files.len(),
             ..ScanReport::default()
@@ -483,6 +504,34 @@ impl Library {
                 })
             })
             .collect()
+    }
+
+    /// Every track with a file under `root`, with that file (the first by path) and its stored
+    /// analysis, ordered by path. A track also found elsewhere (a copy, or its old place
+    /// before a move) is listed with its file under `root`.
+    pub fn tracks_under(&self, root: &Path) -> Result<Vec<TrackRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.track_id, f.path, a.outcome FROM files f
+             LEFT JOIN analyses a ON a.track_id = f.track_id
+             ORDER BY f.path",
+        )?;
+        let rows: Vec<(String, String, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for (id, path, outcome) in rows {
+            let path = PathBuf::from(path);
+            if !path.starts_with(root) || !seen.insert(id.clone()) {
+                continue;
+            }
+            out.push(TrackRow {
+                track_id: parse_id(&id)?,
+                path,
+                outcome: outcome.map(|o| serde_json::from_str(&o)).transpose()?,
+            });
+        }
+        Ok(out)
     }
 
     /// When each analysis was stored (unix seconds), keyed by track (for no-op checks).

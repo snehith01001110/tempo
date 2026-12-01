@@ -104,10 +104,7 @@ pub(crate) fn tracks(
     let sr = config.engine.sample_rate_hz;
     let mut plan = Vec::new();
     let mut paths = HashMap::new();
-    for row in library.tracks()? {
-        if !row.path.starts_with(dir) {
-            continue;
-        }
+    for row in library.tracks_under(dir)? {
         let (analysis, duration_s) = match row.outcome {
             Some(AnalysisOutcome::Complete(a)) => {
                 let d = a.duration_s;

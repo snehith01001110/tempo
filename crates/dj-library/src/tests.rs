@@ -150,3 +150,37 @@ fn library_persists_across_opens() {
     assert_eq!(lib.scan(dir.path(), &audio).unwrap().hashed, 0);
     assert_eq!(lib.tracks().unwrap().len(), 1);
 }
+
+#[test]
+fn a_moved_folder_keeps_its_analyses_and_is_found_at_its_new_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("a.mp3"), b"aaaa").unwrap();
+    std::fs::write(old.join("b.mp3"), b"bbbb").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(&old, &audio).unwrap();
+    assert_eq!(lib.tracks_under(&old).unwrap().len(), 2);
+
+    // The folder moves; its files are the same songs.
+    let new = dir.path().join("music").join("moved");
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let report = lib.scan(&new, &audio).unwrap();
+    assert_eq!(report.tracks, 2);
+    let rows = lib.tracks_under(&new).unwrap();
+    assert_eq!(rows.len(), 2, "found at the new place");
+    assert!(rows.iter().all(|r| r.path.starts_with(&new)), "{rows:?}");
+
+    // Scanning the old place forgets the files that are gone; the tracks stay.
+    std::fs::create_dir(&old).unwrap();
+    lib.scan(&old, &audio).unwrap();
+    assert!(lib.tracks_under(&old).unwrap().is_empty());
+    assert_eq!(lib.tracks().unwrap().len(), 2);
+    assert!(
+        lib.tracks()
+            .unwrap()
+            .iter()
+            .all(|r| r.path.starts_with(&new))
+    );
+}
