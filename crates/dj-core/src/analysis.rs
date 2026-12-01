@@ -1,0 +1,298 @@
+//! Per-track analysis results.
+//!
+//! Times are seconds from the first decoded frame of the track (after the decoder's gapless
+//! trimming, before any silence trimming). Analysis never moves the time origin.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{Digest, TrackId};
+use crate::music::{Key, KeyEstimate};
+
+/// The analysis outcome stored for a track.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum AnalysisOutcome {
+    /// Analysis finished. Individual fields may still carry low confidence.
+    Complete(Box<TrackAnalysis>),
+    /// Analysis failed for good (retries exhausted or the file cannot be decoded consistently).
+    /// The track stays playable but may only be mixed with a plain crossfade.
+    Failed(AnalysisFailure),
+}
+
+/// Why analysis failed for good.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AnalysisFailure {
+    /// Human-readable reason from the last attempt.
+    pub reason: String,
+    /// Number of attempts made.
+    pub attempts: u32,
+    /// Versions in effect for the last attempt.
+    pub provenance: AnalysisProvenance,
+}
+
+/// What a track may be used for in transitions. Derived by the planner from the analysis and the
+/// planner's confidence thresholds; not stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MixCapability {
+    /// Any template, including beat-synced ones.
+    Full,
+    /// Only unsynced templates (echo-out, filter fade, cut, plain crossfade): the beat grid or
+    /// meter is not trusted.
+    UnsyncedOnly,
+    /// Only `PlainCrossfade`: analysis failed, so nothing about the track's structure is known.
+    PlainCrossfadeOnly,
+}
+
+/// Exactly what produced an analysis. Two analyses with equal provenance and equal content hash
+/// are interchangeable; any difference makes the cached result stale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AnalysisProvenance {
+    /// Version of the analysis code (bumped when results change for the same inputs).
+    pub analyzer_version: u32,
+    /// Fingerprint of the analysis configuration.
+    pub config_fingerprint: Digest,
+    /// Decoder identity and version, e.g. `symphonia-0.6.1`.
+    pub decoder: String,
+    /// Beat tracker that actually ran, e.g. `beat_this_full:5f810deb` or `dsp:1`.
+    pub beat_tracker: String,
+    /// Key detector that actually ran, e.g. `chroma_kk:1`.
+    pub key_detector: String,
+}
+
+/// Everything known about one track.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TrackAnalysis {
+    /// Content hash of the file.
+    pub track_id: TrackId,
+    /// What produced this analysis.
+    pub provenance: AnalysisProvenance,
+    /// Native sample rate of the file.
+    pub source_sample_rate_hz: u32,
+    /// Native channel count of the file.
+    pub source_channels: u16,
+    /// Decoded length in seconds.
+    pub duration_s: f64,
+    /// Where the audible content starts and ends.
+    pub bounds: AudioBounds,
+    /// EBU R128 measurements.
+    pub loudness: Loudness,
+    /// Beat grid. `None` when the track has no beat anywhere (fully beatless).
+    pub grid: Option<BeatGrid>,
+    /// Key estimate.
+    pub key: KeyEstimate,
+    /// Sections in time order, contiguous, covering the audible part of the track.
+    pub sections: Vec<Section>,
+    /// Mix-in and mix-out cue candidates, best first within each kind.
+    pub cues: Vec<Cue>,
+    /// Overall track energy, 0..1, comparable across tracks.
+    pub energy: f32,
+    /// Metadata read from file tags. Hints only: they never override analysis.
+    pub tags: TrackTags,
+}
+
+/// Audible extent after leading and trailing silence.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AudioBounds {
+    /// First non-silent time, in seconds.
+    pub start_s: f64,
+    /// End of the last non-silent window, in seconds.
+    pub end_s: f64,
+}
+
+/// EBU R128 loudness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Loudness {
+    /// Integrated loudness, in LUFS.
+    pub integrated_lufs: f64,
+    /// True peak, in dBTP.
+    pub true_peak_dbtp: f64,
+    /// Short-term (3 s window) loudness every `short_term_hop_s`, in LUFS.
+    pub short_term_lufs: Vec<f32>,
+    /// Hop of `short_term_lufs`, in seconds.
+    pub short_term_hop_s: f64,
+}
+
+/// A tempo estimate.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Tempo {
+    /// Global tempo in BPM (median over stable segments).
+    pub bpm: f64,
+    /// The half- or double-time reading, stored when the evidence for it was close. The planner
+    /// considers it when matching tempos.
+    pub alt_bpm: Option<f64>,
+}
+
+/// One beat of the grid.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Beat {
+    /// Time in seconds.
+    pub time_s: f64,
+    /// Bar number. Bar 1 is the first full bar; pickup beats before it are in bar 0.
+    pub bar: i32,
+    /// Position in the bar, 1-based; 1 is the downbeat.
+    pub beat_in_bar: u8,
+    /// Weight this beat had in the grid fit, 0..1. Zero means no onset supported it (beatless
+    /// passage) and its time was interpolated.
+    pub weight: f32,
+}
+
+/// A stretch of the grid fitted with one straight line (constant tempo).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GridSegment {
+    /// Index of the first beat in [`BeatGrid::beats`].
+    pub first_beat: u32,
+    /// Index of the last beat (inclusive).
+    pub last_beat: u32,
+    /// Tempo of the fitted line, in BPM.
+    pub bpm: f64,
+    /// RMS distance of weighted beats from the line, in milliseconds.
+    pub rms_residual_ms: f32,
+}
+
+/// The beat grid: every beat of the track, continuous through beatless passages.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BeatGrid {
+    /// All beats in time order. The grid has no gaps: beatless passages are interpolated.
+    pub beats: Vec<Beat>,
+    /// Constant-tempo segments covering `beats`.
+    pub segments: Vec<GridSegment>,
+    /// Tempo, with the half/double alternative.
+    pub tempo: Tempo,
+    /// Beats per bar assumed for bar numbering.
+    pub beats_per_bar: u8,
+    /// How well the beats fit straight-line segments, 0..1. Low values forbid synced transitions.
+    pub grid_stability: f32,
+    /// Confidence that bars really have `beats_per_bar` beats and that the downbeat phase is
+    /// right, 0..1. Comes from the track-wide downbeat vote. Low values forbid synced
+    /// transitions.
+    pub meter_confidence: f32,
+}
+
+impl BeatGrid {
+    /// The downbeats (beat 1 of each bar), in time order.
+    pub fn downbeats(&self) -> impl Iterator<Item = &Beat> {
+        self.beats.iter().filter(|b| b.beat_in_bar == 1)
+    }
+
+    /// Time of the downbeat of `bar`, if the grid covers it.
+    pub fn bar_start_s(&self, bar: i32) -> Option<f64> {
+        self.downbeats().find(|b| b.bar == bar).map(|b| b.time_s)
+    }
+}
+
+/// The musical role of a section, for transition planning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionRole {
+    /// Opening material meant for mixing in: usually sparse, often drums only.
+    Intro,
+    /// Lower-energy body material (verse, breakdown).
+    Low,
+    /// Higher-energy body material (chorus, drop).
+    High,
+    /// Closing material meant for mixing out.
+    Outro,
+}
+
+/// A structural section between two boundaries. Boundaries sit on downbeats.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Section {
+    /// Bar the section starts on.
+    pub start_bar: i32,
+    /// Length in bars. Often a multiple of 4 or 8, but not necessarily.
+    pub bars: u32,
+    /// Start time, in seconds.
+    pub start_s: f64,
+    /// End time, in seconds.
+    pub end_s: f64,
+    /// Musical role.
+    pub role: SectionRole,
+    /// Energy relative to the track, 0..1.
+    pub energy: f32,
+    /// Whether the section has a steady beat.
+    pub has_beat: bool,
+    /// Whether the section has bass or kick in the low band.
+    pub has_bass: bool,
+    /// Vocal activity 0..1. `None` until stem separation exists (M6).
+    pub vocal_activity: Option<f32>,
+    /// Strength of the boundary at the section start, 0..1.
+    pub boundary_strength: f32,
+}
+
+/// Mix-in or mix-out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CueKind {
+    /// A point where the track can enter: a phrase start early in the track.
+    MixIn,
+    /// A point where the track can start leaving: a phrase start late in the track.
+    MixOut,
+}
+
+/// A cue candidate: a phrase start suitable for entering or leaving the track.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Cue {
+    /// Mix-in or mix-out.
+    pub kind: CueKind,
+    /// Bar the cue sits on (a downbeat).
+    pub bar: i32,
+    /// Time of that downbeat, in seconds.
+    pub time_s: f64,
+    /// Index into [`TrackAnalysis::sections`] of the section starting at or containing the cue.
+    pub section: u32,
+    /// Whether the material after (mix-in) or before (mix-out) the cue has a beat.
+    pub has_beat: bool,
+    /// Whether that material has bass.
+    pub has_bass: bool,
+    /// Energy of that material, 0..1.
+    pub energy: f32,
+    /// Suitability, 0..1; higher is better.
+    pub score: f32,
+}
+
+/// Where a tag value came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TagSource {
+    /// ID3v2 `TBPM`.
+    Id3Tbpm,
+    /// ID3v2 `TKEY`.
+    Id3Tkey,
+    /// MP4 `tmpo` atom.
+    Mp4Tmpo,
+    /// MP4 freeform `com.apple.iTunes:initialkey`.
+    Mp4InitialKey,
+    /// Vorbis comment `BPM`.
+    VorbisBpm,
+    /// Vorbis comment `INITIALKEY` or `KEY`.
+    VorbisKey,
+}
+
+/// A tag value: the raw text, what it parsed to (if anything), and where it came from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TagValue<T> {
+    /// The tag text as found.
+    pub raw: String,
+    /// The parsed value, if the text was understood.
+    pub parsed: Option<T>,
+    /// Which tag it came from.
+    pub source: TagSource,
+}
+
+/// Metadata from file tags. BPM and key are hints: recorded with their source and shown next to
+/// the analysis in reports, never used in place of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TrackTags {
+    /// Title.
+    pub title: Option<String>,
+    /// Artist (used for artist separation).
+    pub artist: Option<String>,
+    /// Album.
+    pub album: Option<String>,
+    /// BPM hint.
+    pub bpm: Option<TagValue<f64>>,
+    /// Key hint.
+    pub key: Option<TagValue<Key>>,
+}

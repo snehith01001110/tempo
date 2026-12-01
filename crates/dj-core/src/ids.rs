@@ -115,6 +115,22 @@ impl JsonSchema for Digest {
     }
 }
 
+/// Identity of a track: the BLAKE3 digest of the file's bytes.
+///
+/// Two copies of the same file are the same track. Re-encoding or editing tags makes a new
+/// track (and a new analysis).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct TrackId(pub Digest);
+
+impl fmt::Display for TrackId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
