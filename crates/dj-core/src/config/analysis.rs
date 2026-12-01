@@ -235,6 +235,13 @@ impl AnalysisConfig {
             1.0,
             "analysis.descriptors.has_beat_min_periodicity",
         )?;
+        ensure(
+            d.vocal_share_silent >= 0.0
+                && d.vocal_share_silent < d.vocal_share_full
+                && d.vocal_share_full <= 1.0,
+            "analysis.descriptors.vocal_share_silent",
+            "need 0 <= vocal_share_silent < vocal_share_full <= 1",
+        )?;
         let c = &self.cues;
         in_range(
             f64::from(c.mix_in_region_fraction),
@@ -487,6 +494,12 @@ pub struct DescriptorConfig {
     /// A section has a beat when its onset envelope's autocorrelation at the beat period
     /// reaches this value (0..1).
     pub has_beat_min_periodicity: f32,
+    /// With stems: a section whose vocal stem carries at most this share of the energy has no
+    /// vocal activity (0).
+    pub vocal_share_silent: f32,
+    /// With stems: a section whose vocal stem carries at least this share has full vocal
+    /// activity (1); linear in between.
+    pub vocal_share_full: f32,
 }
 
 impl Default for DescriptorConfig {
@@ -495,6 +508,8 @@ impl Default for DescriptorConfig {
             low_band_max_hz: 150.0,
             has_bass_rel_db: -12.0,
             has_beat_min_periodicity: 0.3,
+            vocal_share_silent: 0.02,
+            vocal_share_full: 0.2,
         }
     }
 }

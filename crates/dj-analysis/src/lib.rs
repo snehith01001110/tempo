@@ -21,3 +21,5 @@ pub mod traits;
 
 pub use pipeline::{ANALYZER_VERSION, Analyzer, Diagnostics, ResolvedTracker, hash_file};
 pub use traits::*;
+
+pub use describe::add_vocal_activity;

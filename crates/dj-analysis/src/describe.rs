@@ -264,3 +264,41 @@ pub(crate) fn track_energy(grid: Option<&BeatGrid>, sections: &[Section]) -> f32
         / grid.beats.len().max(1) as f32;
     (0.4 * tempo + 0.3 * beat_share + 0.3 * supported).clamp(0.0, 1.0)
 }
+
+/// Vocal activity per section from separated stems: the vocal stem's share of the energy of
+/// all stems over the section, mapped linearly from `vocal_share_silent` (0) to
+/// `vocal_share_full` (1). Sections stay `None` when there is no vocal stem.
+pub fn add_vocal_activity(
+    sections: &mut [Section],
+    stems: &dj_core::stems::StemAudio,
+    cfg: &dj_core::config::DescriptorConfig,
+) {
+    use dj_core::stems::Stem;
+    let Some(vocals) = stems.get(Stem::Vocals) else {
+        return;
+    };
+    let sr = f64::from(stems.sample_rate_hz);
+    let energy = |channels: &[Vec<f32>], a: usize, b: usize| -> f64 {
+        channels
+            .iter()
+            .map(|ch| {
+                ch.get(a..b.min(ch.len()))
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|&v| f64::from(v) * f64::from(v))
+                    .sum::<f64>()
+            })
+            .sum()
+    };
+    for s in sections.iter_mut() {
+        let (a, b) = ((s.start_s * sr) as usize, (s.end_s * sr) as usize);
+        let total: f64 = stems.stems.iter().map(|(_, c)| energy(c, a, b)).sum();
+        let share = if total > 0.0 {
+            (energy(vocals, a, b) / total) as f32
+        } else {
+            0.0
+        };
+        let x = (share - cfg.vocal_share_silent) / (cfg.vocal_share_full - cfg.vocal_share_silent);
+        s.vocal_activity = Some(x.clamp(0.0, 1.0));
+    }
+}

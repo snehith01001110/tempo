@@ -17,7 +17,9 @@
         "descriptors": {
           "has_bass_rel_db": -12.0,
           "has_beat_min_periodicity": 0.30000001192092896,
-          "low_band_max_hz": 150.0
+          "low_band_max_hz": 150.0,
+          "vocal_share_full": 0.20000000298023224,
+          "vocal_share_silent": 0.019999999552965164
         },
         "grid": {
           "min_onset_salience": 0.15000000596046448,
@@ -275,7 +277,9 @@
           "default": {
             "has_bass_rel_db": -12.0,
             "has_beat_min_periodicity": 0.30000001192092896,
-            "low_band_max_hz": 150.0
+            "low_band_max_hz": 150.0,
+            "vocal_share_full": 0.20000000298023224,
+            "vocal_share_silent": 0.019999999552965164
           }
         },
         "grid": {
@@ -468,6 +472,18 @@
           "type": "number",
           "format": "float",
           "default": 150.0
+        },
+        "vocal_share_full": {
+          "description": "With stems: a section whose vocal stem carries at least this share has full vocal\nactivity (1); linear in between.",
+          "type": "number",
+          "format": "float",
+          "default": 0.20000000298023224
+        },
+        "vocal_share_silent": {
+          "description": "With stems: a section whose vocal stem carries at most this share of the energy has no\nvocal activity (0).",
+          "type": "number",
+          "format": "float",
+          "default": 0.019999999552965164
         }
       },
       "additionalProperties": false
