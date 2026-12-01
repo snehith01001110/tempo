@@ -158,8 +158,10 @@ impl Deck {
             self.active = None;
             return;
         };
+        // A clip is its track and where it starts: a new timeline revision continuing the same
+        // clip keeps the deck's state, the same track played again later starts afresh.
         let identity = (resolved.track_id, resolved.owned_from);
-        if self.active.is_none_or(|(id, _)| id != resolved.track_id) {
+        if self.active != Some(identity) {
             self.start_clip(clip, cfg, t0);
         }
         self.active = Some(identity);
