@@ -7,7 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "gen-fixtures"
+path = "src/bin/gen-fixtures.rs"
+
 [dependencies]
+anyhow.workspace = true
+clap.workspace = true
+# Data types only (keys, section roles). Fixtures must not reuse any code under test.
+dj-core.workspace = true
+hound.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
