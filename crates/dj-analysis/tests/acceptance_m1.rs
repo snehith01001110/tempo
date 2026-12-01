@@ -1,0 +1,209 @@
+//! Milestone M1 acceptance (build brief section 5 and docs/acceptance/m1.md).
+//!
+//! On every synthetic fixture: BPM within 0.1%, beats within 5 ms, downbeat phase correct, key
+//! correct, section boundaries on the generated boundaries, low meter confidence where the
+//! meter cannot be determined. Run with the small Beat This! model (all fixtures must pass)
+//! and with the DSP fallback (all but the named limitations must pass).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
+
+mod support;
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use dj_analysis::{Analyzer, ResolvedTracker};
+use dj_core::config::{AnalysisConfig, BeatTrackerChoice};
+use dj_core::decode::Decoder;
+use dj_fixtures::FixtureSpec;
+use support::Evaluation;
+
+/// Fixtures the DSP fallback (no model files) does not yet analyze to the M1 bar. With a
+/// model they all pass. Each needs the model's judgement of where the beat is:
+/// - hiphop_85: tracked at double time (allowed); interpolated off-beats miss by up to 6 ms.
+/// - dnb_170: tracked at half time (allowed) but on the off-beat parity in places.
+/// - swing_96: swung sixteenths pull stretches of the grid half a beat off.
+const KNOWN_DSP_LIMITATIONS: &[&str] = &["dnb_170", "hiphop_85", "swing_96"];
+
+/// Analyzes every fixture on a few threads (one analyzer each) and evaluates it.
+fn evaluate_all(with_models: bool, choice: BeatTrackerChoice) -> Vec<Evaluation> {
+    let specs = dj_fixtures::catalog();
+    let threads = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, 6);
+    let chunks: Vec<Vec<FixtureSpec>> = specs
+        .chunks(specs.len().div_ceil(threads))
+        .map(<[FixtureSpec]>::to_vec)
+        .collect();
+    let mut out: Vec<Evaluation> = std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let mut analyzer = support::analyzer(with_models, choice);
+                    chunk
+                        .iter()
+                        .map(|spec| {
+                            let r = dj_fixtures::render(spec);
+                            let a = support::analyze(&mut analyzer, &r);
+                            support::evaluate(&a, &r.truth, !with_models)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    });
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+#[test]
+fn m1_fixtures_with_the_dsp_fallback() {
+    let results = evaluate_all(false, BeatTrackerChoice::Dsp);
+    for e in &results {
+        println!("{}", e.line());
+    }
+    let failing: BTreeSet<&str> = results
+        .iter()
+        .filter(|e| !e.passes())
+        .map(|e| e.name.as_str())
+        .collect();
+    let known: BTreeSet<&str> = KNOWN_DSP_LIMITATIONS.iter().copied().collect();
+    assert_eq!(
+        failing, known,
+        "the DSP fallback must pass every fixture except the documented limitations \
+         (update KNOWN_DSP_LIMITATIONS and docs/acceptance/m1.md if one now passes)"
+    );
+    assert_eq!(results.len(), dj_fixtures::catalog().len());
+}
+
+#[test]
+fn m1_fixtures_with_the_small_model() {
+    if support::models_dir().is_none() {
+        println!("skipped: no model files (run scripts/fetch-models --set small)");
+        return;
+    }
+    let results = evaluate_all(true, BeatTrackerChoice::BeatThisSmall);
+    for e in &results {
+        println!("{}", e.line());
+        assert!(
+            e.tracker.starts_with("beat_this_small"),
+            "{}: {}",
+            e.name,
+            e.tracker
+        );
+    }
+    let failing: Vec<&str> = results
+        .iter()
+        .filter(|e| !e.passes())
+        .map(|e| e.name.as_str())
+        .collect();
+    assert!(failing.is_empty(), "fixtures failing M1: {failing:?}");
+}
+
+/// Refined beats land at the same point of the attack whatever the drum sound: the sharp and
+/// soft kick twins share a grid, and their mean signed beat errors may differ by at most this.
+const ATTACK_INVARIANCE_MS: f64 = 2.0;
+
+#[test]
+fn refined_beats_are_attack_invariant() {
+    let modes: Vec<bool> = if support::models_dir().is_some() {
+        vec![false, true]
+    } else {
+        vec![false]
+    };
+    for with_models in modes {
+        let mut analyzer = support::analyzer(with_models, BeatTrackerChoice::BeatThisSmall);
+        let mut signed = Vec::new();
+        for name in ["kick_sharp_126", "kick_soft_126"] {
+            let r = dj_fixtures::render(&dj_fixtures::find(name).unwrap());
+            let e = support::evaluate(&support::analyze(&mut analyzer, &r), &r.truth, false);
+            assert!(e.passes(), "{}", e.line());
+            signed.push(e.beat_mean_signed_ms);
+        }
+        let diff = (signed[0] - signed[1]).abs();
+        println!(
+            "models={with_models}: sharp {:+.2} ms, soft {:+.2} ms, difference {diff:.2} ms",
+            signed[0], signed[1]
+        );
+        assert!(
+            diff <= ATTACK_INVARIANCE_MS,
+            "attack-dependent offset {diff:.2} ms"
+        );
+    }
+}
+
+fn mp3(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/mp3")
+        .join(name)
+}
+
+#[test]
+fn mp3_files_analyze_against_the_source_truth() {
+    let truth: dj_fixtures::GroundTruth =
+        serde_json::from_str(&std::fs::read_to_string(mp3("mp3_source_124.truth.json")).unwrap())
+            .unwrap();
+    let decoder = dj_analysis::decode::SymphoniaDecoder;
+    let mut analyzer = support::analyzer(false, BeatTrackerChoice::Dsp);
+    let id = dj_core::ids::TrackId(dj_core::ids::Digest::of_bytes(b"mp3"));
+    // Gapless encodes: beats match the source within 5 ms (lossy coding, same timing).
+    for name in ["mp3_source_124.cbr128.mp3", "mp3_source_124.vbr4.mp3"] {
+        let (a, _) = analyzer.analyze_file(&decoder, &mp3(name), id).unwrap();
+        let e = support::evaluate(&a, &truth, true);
+        println!("{name}: {}", e.line());
+        assert!(e.passes(), "{name}");
+        assert_eq!(a.tags.bpm.as_ref().and_then(|t| t.parsed), Some(124.0));
+    }
+    // Without a LAME tag the 1105-frame encoder delay stays in the audio: every beat is late by
+    // exactly that much, consistently (analysis and playback decode identically).
+    let (a, _) = analyzer
+        .analyze_file(&decoder, &mp3("mp3_source_124.cbr128.nolametag.mp3"), id)
+        .unwrap();
+    let delay_s = 1105.0 / 44_100.0;
+    let mut shifted = truth.clone();
+    for b in &mut shifted.beats {
+        b.time_s += delay_s;
+    }
+    let e = support::evaluate(&a, &shifted, true);
+    println!("no LAME tag (truth shifted by 25.06 ms): {}", e.line());
+    assert!(
+        e.beat_max_ms <= support::BEAT_TOLERANCE_S * 1e3,
+        "{}",
+        e.line()
+    );
+}
+
+#[test]
+fn corrupt_model_files_fall_back_to_dsp() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+        "mel_spectrogram.onnx",
+        "beat_this_small.onnx",
+        "beat_this.onnx",
+    ] {
+        std::fs::write(dir.path().join(file), b"not a model").unwrap();
+    }
+    let analyzer = Analyzer::new(
+        AnalysisConfig {
+            beat_tracker: BeatTrackerChoice::Auto,
+            ..AnalysisConfig::default()
+        },
+        Some(dir.path()),
+    );
+    assert_eq!(analyzer.resolved_tracker(), ResolvedTracker::Dsp);
+    assert_eq!(analyzer.beat_tracker_id(), "dsp:1");
+    // And it still analyzes.
+    let mut analyzer = analyzer;
+    let decoder = dj_analysis::decode::SymphoniaDecoder;
+    assert!(decoder.handles_extension("mp3"));
+    let id = dj_core::ids::TrackId(dj_core::ids::Digest::of_bytes(b"x"));
+    let (a, _) = analyzer
+        .analyze_file(&decoder, &mp3("mp3_source_124.vbr4.mp3"), id)
+        .unwrap();
+    assert_eq!(a.provenance.beat_tracker, "dsp:1");
+    assert!(a.grid.is_some());
+}

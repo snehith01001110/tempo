@@ -19,6 +19,21 @@ wrong place.
   (default 8) from the section start. The planner aligns transitions to section starts and
   these phrase starts.
 
+## Implementation (M1)
+
+Bar features describe instrumentation, not pitch: onset flux and energy share in four broad
+bands, loudness, low-band energy, onset density and attacks per band on the sixteenth-note grid.
+Chord changes inside a section must not look like structure:
+
+- Long sections: a two-sample contrast over 4-bar blocks (change of block means against
+  within-block variance), so a chord cycle inside a block is discounted.
+- Short sections (tags, 4-bar breaks): a 2-bar checkerboard on the self-similarity matrix,
+  counted only where it stands out from nearby same-parity bars and from the track's own
+  short-kernel noise.
+- Boundaries are chosen by dynamic programming with the 8/4/other-bar prior. The short scale
+  is normalized to its maximum but never past `structure.novelty_floor`, so a one-section track
+  is not stretched into sections.
+
 ## Consequences
 
 - Fixture `irregular_structure_124` (one-beat pickup, a 4-bar section, a 2-bar tag) must have

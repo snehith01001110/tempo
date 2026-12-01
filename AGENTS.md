@@ -23,6 +23,9 @@ M3 planner, M4 live playback (groundwork done at M4), M5 API, M6 stem interfaces
 | Regenerate golden files | `DJ_UPDATE_GOLDEN=1 cargo test -p dj-core`, then review the diff |
 | Regenerate MP3 fixtures | `scripts/make-mp3-fixtures` (needs `lame`) |
 | Print default config | `cargo run -p dj-cli -- config defaults` |
+| Analyze a folder (with report) | `cargo run --release -p dj-cli -- analyze <dir> --db /tmp/lib.sqlite --report /tmp/report` |
+| M1 acceptance | `cargo test -p dj-analysis --test acceptance_m1 -- --nocapture` (add models for the model path) |
+| Per-fixture analysis metrics | `PROBE_MODE=small cargo test --release -p dj-analysis --test probe_all -- --ignored --nocapture` |
 
 ## Rules
 

@@ -31,6 +31,11 @@ The detector:
    it reports **no key** with zero confidence instead of guessing. The planner then treats key
    as irrelevant for that track.
 
+When relative major and minor are the top two within 0.1 correlation, the one whose tonic the
+bass plays more in the first bar of each phrase (every fourth bar) wins: templates barely
+separate relative keys, and an I-vi-IV-V progression otherwise favours the relative minor
+(key detector version 2).
+
 Key and BPM from file tags are stored as hints with their source and shown next to the analysis
 in `dj analyze --report`. They never override analysis.
 

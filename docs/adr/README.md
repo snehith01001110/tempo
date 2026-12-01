@@ -17,3 +17,4 @@ Superseded records stay, with their status updated.
 | [0009](0009-decoder.md) | Decoder trait; identical decoding for analysis and playback | Accepted |
 | [0010](0010-timeline-format.md) | Timeline JSON format | Accepted |
 | [0011](0011-library-identity.md) | Track identity, cache key, tag hints, permanent failures | Accepted |
+| [0012](0012-analysis-evaluation.md) | How analysis is judged against fixtures (alternate octave, DSP abstention) | Accepted, needs review |

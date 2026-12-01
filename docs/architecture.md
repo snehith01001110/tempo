@@ -114,5 +114,5 @@ analysis section keys the analysis cache. Defaults are documented in the type, i
 | Milestone | State |
 |---|---|
 | M0 skeleton | done: workspace, CI, cargo-deny, config, domain types, Timeline schema, traits, model manifest, fixtures, docs |
-| M1 analysis | next |
+| M1 analysis | done: pipeline, library, `dj analyze` with background workers, report; acceptance in `docs/acceptance/m1.md` |
 | M2–M4 | not started |

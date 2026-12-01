@@ -33,6 +33,30 @@ showed each of these problems on the fixtures.
 6. **Fixture policy.** Fixtures describe music as it exists. They are never changed to make an
    analyzer pass. The kick-only fixture stays.
 
+## Implementation (M1)
+
+- **Attack start.** Each beat snaps to the start of the most salient attack within 35 ms,
+  located in one of three bands (80-250 Hz kick, 250 Hz-4 kHz, 4-16 kHz) by *causal*
+  processing: forward-only filters and a trailing energy window. Zero-phase filtering and the
+  Hilbert envelope were tried first and rejected: they smear onsets backwards by 5 to 14 ms.
+  The rise above the pre-onset floor (90th percentile, so floor fluctuations do not count) is
+  fitted with a power law through its 10/30/60% crossings and extrapolated to its origin. Each
+  band's own latency is measured once on an ideal onset and subtracted. Per beat, sharp kicks
+  land at -0.03 ms and soft kicks at +1.2 ms (median).
+- **Fit.** Robust lines where the tempo is constant; a segment is rejected if it leaves four
+  consecutive strongly supported beats (weight >= 0.5) as outliers. Varying stretches use a
+  local quadratic (linear at the grid edges), unless the neighbouring line explains them or
+  they lack strong support, in which case the line is used.
+- **DSP phase.** For the DSP tracker only, a two-state Viterbi pass over per-beat evidence
+  (kick/snare-band attack level off-beat against on-beat) finds stretches that slipped half a
+  beat and moves them. Model trackers' phase is trusted.
+- **Tempo octave.** Evidence is onset autocorrelation at one to four periods times a
+  log-normal prior (120 BPM, 0.6 octaves). A model's octave changes only if the alternative
+  is three times stronger.
+- **Meter.** Each group of four beats votes for its strongest downbeat evidence, weighted by
+  how decisive it is; the margin maps to meter confidence (0.5 = the decisive threshold). The
+  same vote modulo three flags 3/4.
+
 ## Consequences
 
 - M1 acceptance compares against fixture ground truth with these rules: beats within 5 ms

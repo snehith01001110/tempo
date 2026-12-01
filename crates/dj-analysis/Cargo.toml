@@ -29,6 +29,7 @@ tracing.workspace = true
 [dev-dependencies]
 dj-fixtures.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
