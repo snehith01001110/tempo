@@ -13,12 +13,13 @@ forgotten.
 | Key model follow-up 2: evaluate permissively licensed key models (e.g. OpenKeyScan, MusicalKeyCNN); check weight license and training data first | Better key accuracy than templates | ADR 0004 | unscheduled |
 | A small annotated set of real tracks (user-supplied, never committed) for analysis reports | Fixtures say little about real music | ADR 0007 | before relying on analysis at an event |
 | DSP fallback on swung and breakbeat material (`dnb_170`, `hiphop_85`, `swing_96`) | Pass with a model, not without | ADR 0012 | unscheduled |
-| A lock so only one `dj analyze` runs per library | A second concurrent run would re-queue the first run's in-flight jobs | ADR 0011 | M5 (the live process runs workers at start-up) |
+| A lock so only one `dj analyze` runs per library | A second concurrent run would re-queue the first run's in-flight jobs | ADR 0011 | unscheduled (the live process runs workers at start-up) |
 | Section roles (intro/low/high/outro) are heuristic and untested against fixtures | The planner relies on them (cues, body-overlap cost) | ADR 0008 | before relying on real libraries |
 | Loudness after normalization in selection: a quiet master capped at +12 dB still drops about 10 LU against its neighbour | Measured on `quiet_122`; the transition passes its band but the set has a level step | ADR 0014 | unscheduled |
 | Model the effect of EQ kills and filter sweeps in fade prediction (per-band loudness in the analysis) | Fade margins are conservative because spectra are unknown | ADR 0014 | unscheduled |
-| A loader thread for `dj play` | Tracks are decoded on the control thread minutes ahead of need; only command latency suffers today | ADR 0015 | M5 |
-| Watch the library during `dj play`: a track dropped in mid-event becomes mixable when background analysis finishes | `dj play` analyzes at start-up only | brief, ADR 0011 | M5 |
-| Session persistence and resume by fading in at the saved position | Specified for M5 | ADR 0015 | M5 |
+| A loader thread for `dj play` | Tracks are decoded on the control thread minutes ahead of need; only command latency suffers today | ADR 0015 | unscheduled |
+| Watch the library during `dj play`: a track dropped in mid-event becomes mixable when background analysis finishes | `dj play` analyzes at start-up only | brief, ADR 0011 | unscheduled |
+| API authentication and rate limits before guests use it | The API binds to localhost and trusts its callers | ADR 0016 | before guest requests |
+| Idempotency across restarts (rebuild keys from `commands.jsonl`) | A client retrying across a crash could apply a command twice | ADR 0016 | unscheduled |
 | Exercise `CpalOutput` device loss on real hardware | Unit tests use the mock device; reopen logic is untested against CoreAudio | ADR 0015 | before an event |
 | Stem separation with weights cleared for commercial use | Vocal-aware transitions | ADR 0002 | M6 (interfaces only) |

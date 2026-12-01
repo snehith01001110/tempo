@@ -118,4 +118,5 @@ analysis section keys the analysis cache. Defaults are documented in the type, i
 | M2 offline engine | done: dj-dsp blocks, decks with lead-aligned stretching (ADR 0013), timeline executor with swaps, limiter, `dj render`; acceptance in `docs/acceptance/m2.md` |
 | M3 planner | done: templates, beat clock with tempo ramps, beam search, play_next/play_soon, loudness-aware fades (ADR 0014), `dj render --auto`; acceptance in `docs/acceptance/m3.md` |
 | M4 live | done: live render ring with a mock and a CoreAudio output, live session (commit point, replanning, play_next/play_soon/skip, dead-air guard; ADR 0015), `dj play`, `dj soak`; acceptance in `docs/acceptance/m4.md` |
-| M5–M6 | interfaces to specify next |
+| M5 API | done: HTTP and WebSocket API (`dj serve`), command log, metrics, session snapshots and `--resume` (ADR 0016, `docs/api.md`); acceptance in `docs/acceptance/m5.md` |
+| M6 | stem interfaces next |

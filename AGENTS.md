@@ -29,6 +29,7 @@ M3 planner, M4 live playback (groundwork done at M4), M5 API, M6 stem interfaces
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
 | Play live (silent virtual device) | `cargo run --release -p dj-cli -- play <dir> --mock` (drop `--mock` for the sound card) |
+| Serve the API (silent device) | `cargo run --release -p dj-cli -- serve <dir> --mock` then `curl localhost:7878/v1/status` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
 | M4 acceptance | `cargo test -p dj-server -p dj-engine && cargo test -p dj-cli --test live_cli` |
 | M3 acceptance | `cargo test -p dj-planner && cargo test -p dj-cli --test acceptance_m3 -- --nocapture` |

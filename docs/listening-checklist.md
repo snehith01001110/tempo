@@ -65,7 +65,7 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] `skip` at random moments: never a hard cut, never silence, lands musically.
 - [ ] `play_next` and `play_soon` during a running transition.
 - [ ] Unplug and replug the audio interface mid-set: recovery without a loud transient.
-- [ ] Kill and restart the process mid-set: resumes by fading in at the saved position (needs M5 persistence).
+- [ ] Kill and restart the process mid-set (`--resume`): the fade-in at the saved position sounds intended.
 - [ ] `skip` while a track is still ramping after its entry: the echo-out or crossfade sounds intended.
 - [ ] A shortened transition (`skip` during a blend): the 4–8 beat exit is not abrupt.
 - [ ] Multi-hour run on the real sound system: no glitches heard.
