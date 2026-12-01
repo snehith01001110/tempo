@@ -28,7 +28,7 @@ Every request passes two checks before it reaches a route. A refusal is `403` wi
   server's own origin when they carry one at all.
 
 The UI dev server proxies `/v1` to the engine with `changeOrigin`, so the engine sees its own
-`Host`, and `scripts/dev-ui` passes the dev server's origin with `--allow-origin`.
+`Host`, and `scripts/console --dev` passes the dev server's origin with `--allow-origin`.
 
 ## Consequences
 

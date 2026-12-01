@@ -10,7 +10,7 @@ export const ROUTES = [
 
 export type Route = (typeof ROUTES)[number]["id"];
 
-export function routeOf(hash: string): Route {
+function routeOf(hash: string): Route {
   const id = hash.replace(/^#\/?/, "");
   return ROUTES.find((r) => r.id === id)?.id ?? "now";
 }

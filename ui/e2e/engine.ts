@@ -8,9 +8,9 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const repo = resolve(import.meta.dirname, "..", "..");
-export const DJ = process.env.DJ_BIN ?? join(repo, "target", "release", "dj");
+const DJ = process.env.DJ_BIN ?? join(repo, "target", "release", "dj");
 const FIXTURES = process.env.DJ_FIXTURES ?? join(repo, "fixtures", "out");
-export const TRACKS = ["house_124_am", "house_48k_124", "drift_linear_122_126", "hiphop_85"];
+const TRACKS = ["house_124_am", "house_48k_124", "drift_linear_122_126", "hiphop_85"];
 
 /** A music folder and a state home, shared by the runs of one test (so --resume works). */
 export function workspace(): { music: string; home: string } {

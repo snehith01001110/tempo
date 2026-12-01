@@ -159,7 +159,7 @@ export interface ToastData {
   tone?: Tone;
 }
 
-export function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: string) => void }) {
+function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: string) => void }) {
   return (
     <div className={cx(s.toast, tone(toast.tone))}>
       <div className={s.toastBody}>

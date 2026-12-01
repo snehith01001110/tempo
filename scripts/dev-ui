@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# Kept for muscle memory: the same as `scripts/console --dev` (engine on the synthetic test
-# tracks, silent, with the UI in Vite and hot reload). See `scripts/console --help`.
-exec "$(dirname "$0")/console" --dev "$@"

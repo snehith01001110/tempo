@@ -118,7 +118,7 @@ config/             generated default configuration
 schemas/            generated JSON schemas (config, timeline, API) and example timeline
 models/             MANIFEST.toml (model files are fetched, not committed)
 fixtures/mp3/       small committed MP3 fixtures
-scripts/            fetch-models, make-mp3-fixtures, check-unsafe, dev-ui, record-ui-fixtures
+scripts/            fetch-models, make-mp3-fixtures, check-unsafe, console, record-ui-fixtures
 ui/                 the operator console: React + TypeScript on Vite (ADR 0018); not a crate
 docs/               architecture, ADRs, listening and visual checklists, backlog, API
 ```

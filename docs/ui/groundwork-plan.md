@@ -1,7 +1,8 @@
 # UI groundwork: plan and tickets (M7)
 
 Status: done, 2026-12-01. All 19 tickets are built; the record is `docs/acceptance/m7.md`,
-which also lists what differs from this plan.
+which also lists what differs from this plan. `scripts/dev-ui` (UI-16) has since become
+`scripts/console --dev`.
 Written against GitHub `main` at `b6ea0e0` (M0 to M6 done).
 Checked against the source twice: while writing, and by an independent review whose 17
 findings are folded in.

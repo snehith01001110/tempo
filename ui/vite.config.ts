@@ -2,7 +2,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// The engine's API. `scripts/dev-ui` sets DJ_API when it runs the engine on another port.
+// The engine's API. `scripts/console --dev` sets DJ_API to the engine it started.
 const api = process.env.DJ_API ?? "http://127.0.0.1:7878";
 
 export default defineConfig({
