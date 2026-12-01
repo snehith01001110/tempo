@@ -23,3 +23,4 @@ Superseded records stay, with their status updated.
 | [0015](0015-live-session.md) | Live session: commit point, request conflicts, skip, long sets, dead air, thread rules | Accepted |
 | [0016](0016-api-and-persistence.md) | API off the audio path, command log, allocation-free metrics, snapshots and resume | Accepted |
 | [0017](0017-stems.md) | Stem interfaces: storage, vocal activity, stem playback, vocal handover | Accepted |
+| [0018](0018-ui.md) | The operator UI lives in this repository: scope, stack, serving, contract | Accepted |
