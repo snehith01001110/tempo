@@ -275,6 +275,7 @@ mod tests {
         let sr = 48_000.0;
         let n = 48_000;
         let ones = vec![1.0f32; n];
+        let mut worst = 0.0f64;
         for hz in [
             30.0, 100.0, 200.0, 250.0, 300.0, 1_000.0, 3_000.0, 4_000.0, 5_000.0, 12_000.0,
             18_000.0,
@@ -286,7 +287,9 @@ mod tests {
             // Skip the start-up transient.
             let db = 20.0 * (rms(&l[n / 2..]) / rms(&x[n / 2..])).log10();
             assert!(db.abs() < 0.1, "{hz} Hz: {db:.3} dB");
+            worst = worst.max(db.abs());
         }
+        println!("isolator at unity: worst deviation {worst:.4} dB");
     }
 
     #[test]

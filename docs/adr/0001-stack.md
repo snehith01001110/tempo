@@ -48,7 +48,7 @@ The toolchain is pinned in `rust-toolchain.toml` (1.94.1, edition 2024).
   CoreAudio). M2 result: a `malloc_logger` hook counted nothing, not even a Rust `Vec`, so it
   cannot replace `assert_no_alloc`, which stays for Rust code (a canary check confirmed it
   counts allocations). For Signalsmith, which is C++, a dj-dsp test reads the malloc zone's
-  bytes in use around 2,000 `process()` calls: unchanged (1,022,512 bytes before and after). The
+  bytes in use around 2,000 `process()` calls: unchanged to the byte. The
   only allocation in `process()` is the growth of its `peaks` vector, which a noise warm-up at
   construction pre-sizes (ADR 0013).
 - Versions move. Re-verify license and API before bumping any crate in the table.
