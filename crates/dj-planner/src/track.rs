@@ -17,6 +17,9 @@ pub struct PlanTrack {
     pub analysis: Option<Arc<TrackAnalysis>>,
     /// Decoded length in seconds (known from loading even when analysis failed).
     pub duration_s: f64,
+    /// Separated stems are available for playback: blends hand vocals over through stem
+    /// lanes (ADR 0017).
+    pub has_stems: bool,
 }
 
 impl PlanTrack {
@@ -181,6 +184,16 @@ impl Prepared {
             .iter()
             .find(|s| t >= s.start_s - 1e-6 && t < s.end_s)
             .or_else(|| a.sections.last().filter(|s| t >= s.end_s))
+    }
+
+    /// Vocal activity of the section at `t`, when stems have provided it.
+    pub(crate) fn vocal_at(&self, t: f64) -> Option<f32> {
+        self.section_at(t)?.vocal_activity
+    }
+
+    /// Whether stems are available for playback.
+    pub(crate) fn has_stems(&self) -> bool {
+        self.track.has_stems
     }
 
     /// Whether the section at `t` is part of the track's body (not intro or outro).

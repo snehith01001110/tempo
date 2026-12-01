@@ -216,6 +216,7 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
 pub(crate) fn plan_track(s: &Synth) -> PlanTrack {
     let a = analysis(s);
     PlanTrack {
+        has_stems: false,
         id: a.track_id,
         duration_s: a.duration_s,
         analysis: Some(Arc::new(a)),

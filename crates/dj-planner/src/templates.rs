@@ -232,9 +232,24 @@ fn cue_cost(cfg: &PlannerConfig, exit: &Point, entry: &Point) -> f64 {
     cfg.selection.cue_weight * (1.0 - (exit.score + entry.score) / 2.0).clamp(0.0, 1.0)
 }
 
+/// The vocal-clash cost of an overlap: none when both tracks have stems (blends hand vocals
+/// over), the vocal-overlap penalty when both sing by their vocal activity, else the
+/// body-overlap proxy.
 fn body_cost(cfg: &PlannerConfig, p: &PairInput<'_>, exit: &Point, entry: &Point) -> f64 {
+    let sel = &cfg.selection;
+    if p.a.has_stems() && p.b.has_stems() {
+        return 0.0;
+    }
+    if let (Some(va), Some(vb)) = (p.a.vocal_at(exit.time), p.b.vocal_at(entry.time)) {
+        let singing = |v: f32| v >= sel.vocal_activity_threshold;
+        return if singing(va) && singing(vb) {
+            sel.vocal_overlap_penalty
+        } else {
+            0.0
+        };
+    }
     if p.a.is_body(exit.time) && p.b.is_body(entry.time) {
-        cfg.selection.body_overlap_penalty
+        sel.body_overlap_penalty
     } else {
         0.0
     }

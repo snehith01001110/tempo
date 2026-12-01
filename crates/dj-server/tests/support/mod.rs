@@ -160,6 +160,7 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
     };
     (
         PlanTrack {
+            has_stems: false,
             id: track_id,
             duration_s: analysis.duration_s,
             analysis: Some(Arc::new(analysis)),

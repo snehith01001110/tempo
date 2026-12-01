@@ -105,6 +105,7 @@ pub(crate) fn tracks(
         };
         paths.insert(row.track_id, row.path);
         plan.push(PlanTrack {
+            has_stems: false,
             id: row.track_id,
             analysis,
             duration_s,

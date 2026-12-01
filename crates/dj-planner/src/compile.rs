@@ -129,6 +129,7 @@ struct Lanes {
     feedback: LaneB,
     delay: LaneB,
     pitch: LaneB,
+    vocals: LaneB,
 }
 
 struct ClipB {
@@ -257,6 +258,13 @@ impl ClipB {
                 echo_feedback: l.feedback.build(start),
                 echo_delay_samples: l.delay.build(start),
                 pitch_semitones: l.pitch.build(start),
+                stems: l
+                    .vocals
+                    .build(start)
+                    .map(|vocals| dj_core::timeline::StemLanes {
+                        vocals: Some(vocals),
+                        ..Default::default()
+                    }),
                 ..DeckLanes::default()
             },
         }
@@ -403,6 +411,16 @@ fn synced(
         );
     }
     let tr = &cfg.transitions;
+    if a.has_stems() && b.has_stems() {
+        // Vocal handover: A's vocals are out by the midpoint, B's come in after it, so two
+        // vocals never overlap.
+        let mid = (len / 2.0).floor();
+        a_clip.lanes.vocals.at(at(0.0), 1.0, CurveShape::EqualPower);
+        a_clip.lanes.vocals.at(at(mid), 0.0, CurveShape::Hold);
+        b_clip.lanes.vocals.at(at(0.0), 0.0, CurveShape::Hold);
+        b_clip.lanes.vocals.at(at(mid), 0.0, CurveShape::EqualPower);
+        b_clip.lanes.vocals.at(at(len), 1.0, CurveShape::Hold);
+    }
     let a_src = |m: f64| a.beat_time(a0 as f64 + m);
     let b_src = |m: f64| b.beat_time(b0 as f64 + ratio * m);
     let levels = Levels {

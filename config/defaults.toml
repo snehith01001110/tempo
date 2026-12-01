@@ -159,6 +159,8 @@ key_weight = 0.6
 energy_weight = 0.4
 cue_weight = 0.2
 body_overlap_penalty = 0.4
+vocal_overlap_penalty = 1.0
+vocal_activity_threshold = 0.5
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7

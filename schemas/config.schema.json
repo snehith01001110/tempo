@@ -175,7 +175,9 @@
           "cue_weight": 0.2,
           "energy_weight": 0.4,
           "key_weight": 0.6,
-          "tempo_weight": 0.3
+          "tempo_weight": 0.3,
+          "vocal_activity_threshold": 0.5,
+          "vocal_overlap_penalty": 1.0
         },
         "sequencing": {
           "artist_separation_tracks": 3,
@@ -1033,7 +1035,9 @@
             "cue_weight": 0.2,
             "energy_weight": 0.4,
             "key_weight": 0.6,
-            "tempo_weight": 0.3
+            "tempo_weight": 0.3,
+            "vocal_activity_threshold": 0.5,
+            "vocal_overlap_penalty": 1.0
           }
         },
         "sequencing": {
@@ -1179,7 +1183,7 @@
       "type": "object",
       "properties": {
         "body_overlap_penalty": {
-          "description": "Cost of an overlap where both tracks play body sections (not intro or outro).",
+          "description": "Cost of an overlap where both tracks play body sections (not intro or outro). The\nproxy for vocal clashes when vocal activity is unknown.",
           "type": "number",
           "format": "double",
           "default": 0.4
@@ -1207,6 +1211,18 @@
           "type": "number",
           "format": "double",
           "default": 0.3
+        },
+        "vocal_activity_threshold": {
+          "description": "Vocal activity (0..1) from which a section counts as singing.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "vocal_overlap_penalty": {
+          "description": "Cost of an overlap where both tracks sing, when vocal activity is known (stems) but\nthe stems are not loaded for playback.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
         }
       },
       "additionalProperties": false

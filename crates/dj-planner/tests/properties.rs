@@ -308,6 +308,7 @@ fn a_track_without_analysis_gets_a_plain_crossfade() {
     let cfg = config();
     let a = Synth::club("a", 124.0, 9, true, 0.5);
     let failed = dj_planner::PlanTrack {
+        has_stems: false,
         id: id("failed"),
         analysis: None,
         duration_s: 180.0,
@@ -322,4 +323,73 @@ fn a_track_without_analysis_gets_a_plain_crossfade() {
     // It plays whole.
     let played = compiled.tracks[1].end_s - compiled.tracks[1].start_s;
     assert!((played - 180.0).abs() < 1e-4, "{played}");
+}
+
+#[test]
+fn blends_between_tracks_with_stems_hand_vocals_over() {
+    let cfg = config();
+    let with_stems = |s: &Synth| dj_planner::PlanTrack {
+        has_stems: true,
+        ..plan_track(s)
+    };
+    let a = Synth::club("a", 124.0, 9, true, 0.5);
+    let b = Synth::club("b", 125.0, 9, true, 0.6);
+    let planner = Planner::new(vec![with_stems(&a), with_stems(&b)], &cfg);
+    let plan = planner.plan_set(Some(id("a")), &[]).unwrap();
+    let spec = &plan.steps[0].transition;
+    assert!(spec.template.is_synced(), "{spec:?}");
+    let compiled = compile(&planner, &plan, &cfg).unwrap();
+    let vocals = |i: usize| {
+        compiled.timeline.clips[i]
+            .lanes
+            .stems
+            .as_ref()
+            .and_then(|s| s.vocals.clone())
+            .expect("a vocal lane")
+    };
+    let (va, vb) = (vocals(0), vocals(1));
+    let t = &compiled.transitions[0];
+    let sr = f64::from(cfg.engine.sample_rate_hz);
+    let (from, to) = ((t.pivot_s * sr) as u64, (t.outgoing_end_s * sr) as u64);
+    let mut both = 0;
+    for at in (from..=to).step_by(480) {
+        let (x, y) = (va.value_at(at).unwrap(), vb.value_at(at).unwrap());
+        if x > 0.05 && y > 0.05 {
+            both += 1;
+        }
+    }
+    assert_eq!(both, 0, "vocals overlapped");
+    assert_eq!(va.value_at(from).unwrap(), 1.0);
+    assert_eq!(vb.value_at(to).unwrap(), 1.0);
+}
+
+#[test]
+fn known_vocal_activity_prices_singing_over_singing() {
+    let cfg = config();
+    let sung = |s: &Synth, v: f32| {
+        let mut a = analysis(s);
+        for sec in &mut a.sections {
+            sec.vocal_activity = Some(v);
+        }
+        dj_planner::PlanTrack {
+            id: a.track_id,
+            duration_s: a.duration_s,
+            analysis: Some(std::sync::Arc::new(a)),
+            has_stems: false,
+        }
+    };
+    let a = Synth::club("a", 124.0, 9, true, 0.5);
+    let b = Synth::club("b", 125.0, 9, true, 0.6);
+    let cost = |v: f32| {
+        let planner = Planner::new(vec![sung(&a, v), sung(&b, v)], &cfg);
+        let plan = planner.plan_set(Some(id("a")), &[]).unwrap();
+        (plan.steps[0].cost, plan.steps[0].transition.template)
+    };
+    let (quiet, t_quiet) = cost(0.0);
+    let (singing, t_singing) = cost(0.9);
+    println!(
+        "cost without vocals {quiet:.3} ({t_quiet:?}), with both singing {singing:.3} ({t_singing:?})"
+    );
+    assert!(singing > quiet, "singing over singing must cost more");
+    assert!(singing - quiet <= cfg.planner.selection.vocal_overlap_penalty + 1e-9);
 }

@@ -201,9 +201,19 @@ impl PlannerConfig {
                 sel.body_overlap_penalty,
                 "planner.selection.body_overlap_penalty",
             ),
+            (
+                sel.vocal_overlap_penalty,
+                "planner.selection.vocal_overlap_penalty",
+            ),
         ] {
             in_range(value, 0.0, 10.0, field)?;
         }
+        in_range(
+            f64::from(sel.vocal_activity_threshold),
+            0.0,
+            1.0,
+            "planner.selection.vocal_activity_threshold",
+        )?;
         in_range(
             f64::from(self.confidence.min_grid_stability_for_sync),
             0.0,
@@ -548,8 +558,14 @@ pub struct SelectionConfig {
     pub energy_weight: f64,
     /// Weight of poor cue scores.
     pub cue_weight: f64,
-    /// Cost of an overlap where both tracks play body sections (not intro or outro).
+    /// Cost of an overlap where both tracks play body sections (not intro or outro). The
+    /// proxy for vocal clashes when vocal activity is unknown.
     pub body_overlap_penalty: f64,
+    /// Cost of an overlap where both tracks sing, when vocal activity is known (stems) but
+    /// the stems are not loaded for playback.
+    pub vocal_overlap_penalty: f64,
+    /// Vocal activity (0..1) from which a section counts as singing.
+    pub vocal_activity_threshold: f32,
 }
 
 impl Default for SelectionConfig {
@@ -560,6 +576,8 @@ impl Default for SelectionConfig {
             energy_weight: 0.4,
             cue_weight: 0.2,
             body_overlap_penalty: 0.4,
+            vocal_overlap_penalty: 1.0,
+            vocal_activity_threshold: 0.5,
         }
     }
 }
