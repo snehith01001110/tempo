@@ -101,7 +101,7 @@ Semantics (ADR 0015):
   file has none.
 - `template` is one of the planner's techniques in snake case (`blend_bass_swap`,
   `quick_blend`, `tempo_ramp_blend`, `echo_out`, …); the schema lists them all.
-- `upcoming` holds the next two planned transitions. The set beyond them is replanned on every
+- `upcoming` holds the planned transitions that have not started, never the running one. The set beyond them is replanned on every
   event, so there is no fixed set list to show.
 - `requests` lists pending `play_next` and `play_soon` requests in the order they will play.
   `within` is how many more tracks a `play_soon` may take; `null` for `play_next`. Tracks the

@@ -440,9 +440,10 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
             outgoing_end_s: out,
         }
     });
+    let running = st.transition.map(|(_, from, to, _)| (from, to));
     let upcoming = transitions
         .iter()
-        .filter(|t| t.start_s > now_s)
+        .filter(|t| is_upcoming(t, now_s, running))
         .map(|t| TransitionView {
             template: t.template,
             from: track_view(t.from, library),
@@ -488,6 +489,16 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
             dropped_timelines: live.dropped_timelines,
         },
     }
+}
+
+/// Whether a transition is still to come at `now_s`. A transition is committed up to half a
+/// second before it starts; from then on it is the running one, never also listed as next.
+fn is_upcoming(
+    t: &dj_planner::PlacedTransition,
+    now_s: f64,
+    running: Option<(TrackId, TrackId)>,
+) -> bool {
+    t.start_s > now_s && running != Some((t.from, t.to))
 }
 
 /// A console line: `Ok(None)` means quit.
@@ -540,5 +551,37 @@ fn print_status(session: &Session, now: u64, library: &Tracks) {
     }
     for (template, track, at) in st.upcoming.iter().take(3) {
         println!("  {}  {template:?} -> {}", clock(*at), library.name(*track));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dj_core::ids::Digest;
+    use dj_core::transition::TemplateKind;
+
+    use super::*;
+
+    fn placed(from: &str, to: &str, start_s: f64) -> dj_planner::PlacedTransition {
+        dj_planner::PlacedTransition {
+            template: TemplateKind::EchoOut,
+            from: TrackId(Digest::of_bytes(from.as_bytes())),
+            to: TrackId(Digest::of_bytes(to.as_bytes())),
+            start_s,
+            pivot_s: start_s + 4.0,
+            outgoing_end_s: start_s + 8.0,
+            end_s: start_s + 12.0,
+        }
+    }
+
+    #[test]
+    fn the_running_transition_is_not_also_upcoming() {
+        let ab = placed("a", "b", 10.3);
+        let bc = placed("b", "c", 60.0);
+        let running = Some((ab.from, ab.to));
+        // Committed 0.5 s ahead: it starts after `now` but is already the running one.
+        assert!(!is_upcoming(&ab, 10.0, running));
+        assert!(is_upcoming(&ab, 10.0, None));
+        assert!(is_upcoming(&bc, 10.0, running));
+        assert!(!is_upcoming(&bc, 61.0, None));
     }
 }

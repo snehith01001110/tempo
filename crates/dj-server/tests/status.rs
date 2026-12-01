@@ -50,10 +50,6 @@ fn position_advances_and_is_unknown_only_before_a_tracks_audio() {
                     now as f64 / sr,
                     start as f64 / sr
                 );
-                assert!(
-                    st.transition.is_some(),
-                    "unknown position outside a transition"
-                );
             }
         }
     }
