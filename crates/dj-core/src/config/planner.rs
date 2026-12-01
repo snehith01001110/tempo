@@ -159,6 +159,12 @@ impl PlannerConfig {
             "planner.transitions.filter_closed_hz",
         )?;
         in_range(
+            tr.filter_fade_max_dip_lu,
+            0.0,
+            12.0,
+            "planner.transitions.filter_fade_max_dip_lu",
+        )?;
+        in_range(
             f64::from(tr.quick_blend_hpf_hz),
             100.0,
             5_000.0,
@@ -404,6 +410,10 @@ pub struct TransitionConfig {
     pub filter_fade_max_beats: u32,
     /// Cutoff a filter fade closes A's low-pass to, in Hz.
     pub filter_closed_hz: f32,
+    /// A filter fade into B's beatless intro needs that intro (near its end, where A has
+    /// filtered away) to be at most this much quieter than the quieter of A before and B
+    /// after, in LU. Quieter intros would open a hole in the mix; another technique is used.
+    pub filter_fade_max_dip_lu: f64,
     /// Cutoff a `QuickBlend` sweeps A's high-pass up to, in Hz.
     pub quick_blend_hpf_hz: f32,
     /// Length of a `PlainCrossfade`, in seconds.
@@ -436,6 +446,7 @@ impl Default for TransitionConfig {
             filter_fade_min_beats: 8,
             filter_fade_max_beats: 32,
             filter_closed_hz: 300.0,
+            filter_fade_max_dip_lu: 2.0,
             quick_blend_hpf_hz: 1_000.0,
             plain_crossfade_s: 6.0,
             express_blend_beats: 8,

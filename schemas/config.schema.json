@@ -238,6 +238,7 @@
           "express_echo_build_beats": 2,
           "filter_closed_hz": 300.0,
           "filter_fade_max_beats": 32,
+          "filter_fade_max_dip_lu": 2.0,
           "filter_fade_min_beats": 8,
           "phrase_bars": 8,
           "plain_crossfade_s": 6.0,
@@ -1097,6 +1098,7 @@
             "express_echo_build_beats": 2,
             "filter_closed_hz": 300.0,
             "filter_fade_max_beats": 32,
+            "filter_fade_max_dip_lu": 2.0,
             "filter_fade_min_beats": 8,
             "phrase_bars": 8,
             "plain_crossfade_s": 6.0,
@@ -1587,6 +1589,12 @@
           "format": "uint32",
           "default": 32,
           "minimum": 0
+        },
+        "filter_fade_max_dip_lu": {
+          "description": "A filter fade into B's beatless intro needs that intro (near its end, where A has\nfiltered away) to be at most this much quieter than the quieter of A before and B\nafter, in LU. Quieter intros would open a hole in the mix; another technique is used.",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
         },
         "filter_fade_min_beats": {
           "description": "Shortest filter fade, in beats of A.",

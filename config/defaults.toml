@@ -116,6 +116,7 @@ echo_tail_s = 4.0
 filter_fade_min_beats = 8
 filter_fade_max_beats = 32
 filter_closed_hz = 300.0
+filter_fade_max_dip_lu = 2.0
 quick_blend_hpf_hz = 1000.0
 plain_crossfade_s = 6.0
 express_blend_beats = 8
