@@ -105,9 +105,18 @@ if [ -z "$music" ] && [ "$test" = 0 ]; then
     music="$(cat "$last_file")"
     say "music: $music (last used; --pick to choose another, --test for test tracks)"
   else
-    say "choose your music folder in the window that just opened"
-    music="$(osascript -e 'POSIX path of (choose folder with prompt "Choose a folder of music for dj")' 2>/dev/null)" ||
-      die "no folder chosen. Run again and pick one, or use --test for the test tracks."
+    say "choose your music folder in the window that just opened (it may be behind other windows)"
+    # In front of other windows, and no AppleScript timeout while you look for the folder.
+    if ! music="$(osascript \
+      -e 'with timeout of 3600 seconds' \
+      -e 'tell me to activate' \
+      -e 'POSIX path of (choose folder with prompt "Choose a folder of music for dj" default location (path to music folder))' \
+      -e 'end timeout' 2>"$root/target/console-picker.err")"; then
+      if grep -q -- '-128' "$root/target/console-picker.err"; then
+        die "no folder chosen. Run again and pick one, give a folder (scripts/console ~/Music/set), or use --test."
+      fi
+      die "the folder picker failed: $(cat "$root/target/console-picker.err"). Give the folder instead: scripts/console ~/Music/set"
+    fi
     music="${music%/}"
   fi
 fi
