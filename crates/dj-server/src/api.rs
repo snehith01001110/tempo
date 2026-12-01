@@ -1,0 +1,369 @@
+//! The HTTP and WebSocket API (ADR 0016).
+//!
+//! Runs on its own thread with its own async runtime, never on the audio path. It talks to the
+//! control loop through two channels: requests with a one-shot reply ([`ControlLink::try_recv`],
+//! non-blocking) and a status snapshot the loop publishes ([`ControlLink::publish`]).
+//!
+//! - `POST /v1/commands`: a [`ApiCommand`] in, the [`Ack`] out.
+//! - `GET /v1/status`: the latest [`StatusView`].
+//! - `GET /v1/metrics`: Prometheus text format.
+//! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change.
+
+use std::net::SocketAddr;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::session::Ack;
+
+/// How long a command waits for the control loop before the API answers 503.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+/// Commands that may wait for the control loop.
+const QUEUE: usize = 64;
+
+/// What an API command asks for. Tracks are given by id (hex) or by file name (or its start);
+/// the control loop resolves them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ApiKind {
+    /// The track is the very next one mixed in.
+    PlayNext {
+        /// Track id or name.
+        track: String,
+    },
+    /// Reach the track within `within` tracks.
+    PlaySoon {
+        /// Track id or name.
+        track: String,
+        /// Deadline in tracks (default from config).
+        within: Option<u32>,
+    },
+    /// Leave the current track early, or finish a running transition early.
+    Skip,
+    /// Change nothing; acknowledge with the current revision.
+    Status,
+}
+
+/// A command as it arrives over HTTP.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiCommand {
+    /// Who sends it.
+    pub caller: String,
+    /// Caller-chosen id, echoed in the acknowledgement.
+    pub request_id: String,
+    /// Applied once per key; repeats get the first acknowledgement. The `Idempotency-Key`
+    /// header fills it when the body leaves it out.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+    /// What is asked.
+    #[serde(flatten)]
+    pub kind: ApiKind,
+}
+
+/// A command handed to the control loop, with where to send the acknowledgement.
+#[derive(Debug)]
+pub struct ApiRequest {
+    /// The command.
+    pub command: ApiCommand,
+    /// Reply channel; dropping it answers 503.
+    pub reply: oneshot::Sender<Ack>,
+}
+
+/// A track as the API shows it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrackView {
+    /// Content hash, hex.
+    pub id: String,
+    /// File name without extension.
+    pub name: String,
+}
+
+/// A transition as the API shows it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TransitionView {
+    /// Template name.
+    pub template: String,
+    /// Outgoing track.
+    pub from: TrackView,
+    /// Incoming track.
+    pub to: TrackView,
+    /// Output time it starts (or started), in seconds.
+    pub start_s: f64,
+    /// Output time the outgoing track is out, in seconds.
+    pub outgoing_end_s: f64,
+}
+
+/// Engine and session health.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MetricsView {
+    /// Device underruns since start.
+    pub xruns: u64,
+    /// Fewest frames left in the render ring at a device callback, over the last second.
+    pub ring_low_frames: u64,
+    /// Ring capacity, in frames.
+    pub ring_capacity_frames: u64,
+    /// 99th percentile of block render time, in µs.
+    pub render_p99_us: u64,
+    /// Longest block render time, in µs.
+    pub render_max_us: u64,
+    /// Real-time budget of one block, in µs.
+    pub block_budget_us: u64,
+    /// Deepest limiter gain reduction over the last second, in dB.
+    pub limiter_reduction_db: f32,
+    /// Stretcher re-seeks (planner bugs).
+    pub resyncs: u64,
+    /// Plans that failed to compile, and dead-air interventions.
+    pub plan_errors: u64,
+    /// Timelines dropped because the renderer's queue was full.
+    pub dropped_timelines: u64,
+}
+
+/// What the control loop publishes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatusView {
+    /// Output position, in seconds.
+    pub now_s: f64,
+    /// Timeline revision.
+    pub revision: u64,
+    /// The track playing.
+    pub playing: Option<TrackView>,
+    /// The transition in progress.
+    pub transition: Option<TransitionView>,
+    /// The next transitions.
+    pub upcoming: Vec<TransitionView>,
+    /// Health counters.
+    pub metrics: MetricsView,
+}
+
+/// The control loop's side of the API.
+pub struct ControlLink {
+    requests: mpsc::Receiver<ApiRequest>,
+    status: watch::Sender<StatusView>,
+}
+
+impl ControlLink {
+    /// The next waiting command, if any. Never blocks.
+    pub fn try_recv(&mut self) -> Option<ApiRequest> {
+        self.requests.try_recv().ok()
+    }
+
+    /// Publishes a new status (WebSocket clients see it if it changed).
+    pub fn publish(&self, view: StatusView) {
+        self.status.send_if_modified(|old| {
+            if *old == view {
+                false
+            } else {
+                *old = view;
+                true
+            }
+        });
+    }
+}
+
+/// The running API server. Dropping it shuts the server down.
+pub struct ApiServer {
+    addr: SocketAddr,
+    shutdown: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ApiServer {
+    /// The address it listens on.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+}
+
+impl Drop for ApiServer {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct AppState {
+    requests: mpsc::Sender<ApiRequest>,
+    status: watch::Receiver<StatusView>,
+}
+
+/// Binds `listen` (errors surface here) and starts the API on its own thread.
+pub fn serve(listen: SocketAddr) -> std::io::Result<(ApiServer, ControlLink)> {
+    let std_listener = std::net::TcpListener::bind(listen)?;
+    std_listener.set_nonblocking(true)?;
+    let addr = std_listener.local_addr()?;
+    let (req_tx, req_rx) = mpsc::channel(QUEUE);
+    let (status_tx, status_rx) = watch::channel(StatusView::default());
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let state = AppState {
+        requests: req_tx,
+        status: status_rx,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let thread = std::thread::Builder::new()
+        .name("dj-api".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+                    return;
+                };
+                let app = Router::new()
+                    .route("/v1/commands", post(command))
+                    .route("/v1/status", get(status))
+                    .route("/v1/metrics", get(metrics))
+                    .route("/v1/events", get(events))
+                    .with_state(state);
+                let _ = axum::serve(listener, app)
+                    .with_graceful_shutdown(async {
+                        let _ = shutdown_rx.await;
+                    })
+                    .await;
+            });
+        })?;
+    Ok((
+        ApiServer {
+            addr,
+            shutdown: Some(shutdown_tx),
+            thread: Some(thread),
+        },
+        ControlLink {
+            requests: req_rx,
+            status: status_tx,
+        },
+    ))
+}
+
+async fn command(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::Json(mut cmd): axum::Json<ApiCommand>,
+) -> Response {
+    if cmd.idempotency_key.is_none() {
+        cmd.idempotency_key = headers
+            .get("idempotency-key")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+    }
+    let (tx, rx) = oneshot::channel();
+    if state
+        .requests
+        .try_send(ApiRequest {
+            command: cmd,
+            reply: tx,
+        })
+        .is_err()
+    {
+        return (StatusCode::SERVICE_UNAVAILABLE, "control loop busy").into_response();
+    }
+    match tokio::time::timeout(REPLY_TIMEOUT, rx).await {
+        Ok(Ok(ack)) => axum::Json(ack).into_response(),
+        _ => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "control loop did not answer",
+        )
+            .into_response(),
+    }
+}
+
+async fn status(State(state): State<AppState>) -> Response {
+    axum::Json(state.status.borrow().clone()).into_response()
+}
+
+async fn metrics(State(state): State<AppState>) -> Response {
+    let v = state.status.borrow().clone();
+    let m = &v.metrics;
+    let lines = [
+        ("dj_position_seconds", "Output position.", v.now_s),
+        (
+            "dj_timeline_revision",
+            "Timeline revision playing.",
+            v.revision as f64,
+        ),
+        ("dj_xruns_total", "Device underruns.", m.xruns as f64),
+        (
+            "dj_ring_low_frames",
+            "Fewest frames left in the render ring over the last second.",
+            m.ring_low_frames as f64,
+        ),
+        (
+            "dj_ring_capacity_frames",
+            "Render ring capacity.",
+            m.ring_capacity_frames as f64,
+        ),
+        (
+            "dj_render_p99_microseconds",
+            "99th percentile block render time.",
+            m.render_p99_us as f64,
+        ),
+        (
+            "dj_render_max_microseconds",
+            "Longest block render time.",
+            m.render_max_us as f64,
+        ),
+        (
+            "dj_block_budget_microseconds",
+            "Real-time budget of one block.",
+            m.block_budget_us as f64,
+        ),
+        (
+            "dj_limiter_reduction_db",
+            "Deepest limiter gain reduction over the last second.",
+            f64::from(m.limiter_reduction_db),
+        ),
+        (
+            "dj_stretcher_resyncs_total",
+            "Stretcher re-seeks.",
+            m.resyncs as f64,
+        ),
+        (
+            "dj_plan_errors_total",
+            "Plans not applied and dead-air interventions.",
+            m.plan_errors as f64,
+        ),
+        (
+            "dj_dropped_timelines_total",
+            "Timelines dropped by the renderer.",
+            m.dropped_timelines as f64,
+        ),
+    ];
+    let mut body = String::new();
+    for (name, help, value) in lines {
+        body.push_str(&format!(
+            "# HELP {name} {help}\n# TYPE {name} gauge\n{name} {value}\n"
+        ));
+    }
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
+}
+
+async fn events(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |socket| stream_status(socket, state.status))
+}
+
+async fn stream_status(mut socket: WebSocket, mut status: watch::Receiver<StatusView>) {
+    loop {
+        let view = status.borrow_and_update().clone();
+        let Ok(text) = serde_json::to_string(&view) else {
+            return;
+        };
+        if socket.send(Message::Text(text.into())).await.is_err() {
+            return;
+        }
+        if status.changed().await.is_err() {
+            return;
+        }
+    }
+}
