@@ -207,6 +207,11 @@ pub(crate) struct Rig {
 
 impl Rig {
     pub(crate) fn new() -> Self {
+        Self::with(|planner, cfg| Session::new(planner, cfg, Some(id("a"))).unwrap())
+    }
+
+    /// A rig whose session is made by `make` from the standard library's planner.
+    pub(crate) fn with(make: impl FnOnce(Planner, &Config) -> Session) -> Self {
         let cfg = Config::default();
         let lib = library();
         let mut media = MediaLibrary::new();
@@ -216,7 +221,7 @@ impl Rig {
             tracks.push(t);
         }
         let planner = Planner::new(tracks, &cfg);
-        let session = Session::new(planner, &cfg, Some(id("a"))).unwrap();
+        let session = make(planner, &cfg);
         let (ctl, renderer, source) = live(&cfg.engine);
         let mut device = MockOutput::new(SR, 512);
         device.start(Box::new(source)).unwrap();

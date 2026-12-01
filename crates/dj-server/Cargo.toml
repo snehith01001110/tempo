@@ -10,8 +10,10 @@ publish.workspace = true
 [dependencies]
 dj-core.workspace = true
 dj-planner.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 dj-engine.workspace = true
 
 [lints]

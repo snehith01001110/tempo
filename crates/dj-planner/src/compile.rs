@@ -276,6 +276,13 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
     let get = |id: TrackId| planner.prepared(id).ok_or(PlanError::UnknownTrack(id));
     let first = get(plan.first)?;
     let mut clips = vec![ClipB::new(0, first, 0, plan.first_start_s, sr)];
+    if plan.fade_in_s > 0.0 {
+        let lanes = &mut clips[0].lanes;
+        lanes.gain.at(0, 0.0, CurveShape::EqualPower);
+        lanes
+            .gain
+            .at(smp(plan.fade_in_s, sr), 1.0, CurveShape::Hold);
+    }
     let mut placed_transitions = Vec::with_capacity(plan.steps.len());
     for (i, step) in plan.steps.iter().enumerate() {
         let spec = &step.transition;

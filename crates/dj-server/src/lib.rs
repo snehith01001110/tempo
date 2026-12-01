@@ -4,4 +4,4 @@
 
 pub mod session;
 
-pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus};
+pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};

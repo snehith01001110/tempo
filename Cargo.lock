@@ -792,6 +792,8 @@ dependencies = [
  "dj-core",
  "dj-engine",
  "dj-planner",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

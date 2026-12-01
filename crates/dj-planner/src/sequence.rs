@@ -44,6 +44,9 @@ pub struct SetPlan {
     pub first: TrackId,
     /// Where the opening track starts, in seconds of its audio.
     pub first_start_s: f64,
+    /// Fade-in of the opening track, in seconds (0 for a set that starts at a track's
+    /// beginning; a resumed set fades in at the saved position).
+    pub fade_in_s: f64,
     /// Transitions, in order.
     pub steps: Vec<Step>,
 }
@@ -172,6 +175,24 @@ impl Planner {
         Ok(SetPlan {
             first: self.tracks[first].id(),
             first_start_s: self.tracks[first].audible().0,
+            fade_in_s: 0.0,
+            steps: Vec::new(),
+        })
+    }
+
+    /// An empty set resuming `track` at `position_s` of its audio, fading in over `fade_in_s`.
+    pub fn begin_at(
+        &self,
+        track: TrackId,
+        position_s: f64,
+        fade_in_s: f64,
+    ) -> Result<SetPlan, PlanError> {
+        let t = &self.tracks[self.idx(track)?];
+        let (start, end) = t.audible();
+        Ok(SetPlan {
+            first: track,
+            first_start_s: position_s.clamp(start, (end - 1.0).max(start)),
+            fade_in_s: fade_in_s.max(0.0),
             steps: Vec::new(),
         })
     }
@@ -233,6 +254,7 @@ impl Planner {
         Ok(SetPlan {
             first: self.tracks[first].id(),
             first_start_s,
+            fade_in_s: 0.0,
             steps,
         })
     }

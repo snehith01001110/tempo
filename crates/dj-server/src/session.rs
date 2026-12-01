@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use serde::{Deserialize, Serialize};
+
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::Timeline;
@@ -21,9 +23,34 @@ const LEAD_S: f64 = 0.5;
 const PLAN_AHEAD: usize = 2;
 /// Clips stay in the engine's timeline this long after their audio ends (effect tails).
 const KEEP_BEHIND_S: f64 = 12.0;
+/// A resumed set fades in over this long.
+const RESUME_FADE_S: f64 = 2.0;
+/// Snapshot format version.
+const SNAPSHOT_VERSION: u32 = 1;
+
+/// What a restart needs to resume the set: the track that was sounding and where, what had
+/// played, and the operator's pending requests.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// Format version.
+    pub version: u32,
+    /// Output time of the snapshot in the old process, in seconds.
+    pub at_s: f64,
+    /// The track sounding (the incoming one once its audio has started).
+    pub current: TrackId,
+    /// Its position, in seconds of its audio.
+    pub position_s: f64,
+    /// Tracks played before it, oldest first.
+    pub history: Vec<TrackId>,
+    /// Tracks forced to come next, in order.
+    pub queue: Vec<TrackId>,
+    /// `play_soon` deadlines: the track must come within this many tracks after `current`.
+    pub deadlines: Vec<(TrackId, u32)>,
+}
 
 /// What an operator (or, later, a guest) asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CommandKind {
     /// This track is the very next one mixed in.
     PlayNext(TrackId),
@@ -41,7 +68,7 @@ pub enum CommandKind {
 }
 
 /// A command with its provenance (ADR 0015).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Command {
     /// Who sent it.
     pub caller: String,
@@ -54,7 +81,7 @@ pub struct Command {
 }
 
 /// The answer to a command.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ack {
     /// Echo of the request id.
     pub request_id: String,
@@ -67,7 +94,7 @@ pub struct Ack {
 }
 
 /// One entry of the command log.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LogEntry {
     /// Output position when the command arrived, in seconds.
     pub at_s: f64,
@@ -97,6 +124,8 @@ pub struct SessionStatus {
 /// The session.
 pub struct Session {
     planner: Planner,
+    /// Tracks played before the plan's first track (a resumed session).
+    prior: Vec<TrackId>,
     config: Config,
     sr: f64,
     lead: u64,
@@ -127,6 +156,7 @@ impl Session {
         let compiled = compile(&planner, &opening, config)?;
         let mut session = Self {
             planner,
+            prior: Vec::new(),
             config: config.clone(),
             sr,
             lead: (LEAD_S * sr) as u64,
@@ -230,7 +260,8 @@ impl Session {
     }
 
     fn state_from(&self, plan: &SetPlan) -> SetState {
-        let mut history = vec![plan.first];
+        let mut history = self.prior.clone();
+        history.push(plan.first);
         history.extend(plan.steps.iter().map(|s| s.track));
         let (pitch, free) = match plan.steps.last() {
             Some(step) => (step.transition.pitch_shift_semitones, step.free_from_s),
@@ -313,9 +344,81 @@ impl Session {
 
     fn committed_tracks(&self, now: u64) -> BTreeSet<TrackId> {
         let fixed = self.committed(now);
-        std::iter::once(self.plan.first)
+        self.prior
+            .iter()
+            .copied()
+            .chain(std::iter::once(self.plan.first))
             .chain(self.plan.steps[..fixed].iter().map(|s| s.track))
             .collect()
+    }
+
+    /// What a restart needs to resume from output position `now`.
+    pub fn snapshot(&self, now: u64) -> Snapshot {
+        let order = self.plan.order();
+        let clips = &self.compiled.timeline.clips;
+        // The latest clip whose audio is playing at `now` (clips are in play order).
+        let (k, position_s) = (0..clips.len().min(order.len()))
+            .rev()
+            .find_map(|k| clips[k].warp.source_at(now).map(|src| (k, src / self.sr)))
+            .unwrap_or((0, self.plan.first_start_s));
+        let mut history = self.prior.clone();
+        history.extend(order[..k].iter().copied());
+        let deadlines = self
+            .deadlines
+            .iter()
+            .filter(|(t, d)| *d > k && !order[..=k].contains(t))
+            .map(|(t, d)| (*t, (d - k) as u32))
+            .collect();
+        Snapshot {
+            version: SNAPSHOT_VERSION,
+            at_s: self.s(now),
+            current: order[k],
+            position_s,
+            history,
+            queue: self.queue.clone(),
+            deadlines,
+        }
+    }
+
+    /// Resumes a set from `snapshot` in a new process: the sounding track fades in at its saved
+    /// position, and history, queue and deadlines carry over.
+    pub fn resume(
+        planner: Planner,
+        config: &Config,
+        snapshot: &Snapshot,
+    ) -> Result<Self, PlanError> {
+        let sr = f64::from(config.engine.sample_rate_hz);
+        let opening = planner.begin_at(snapshot.current, snapshot.position_s, RESUME_FADE_S)?;
+        let compiled = compile(&planner, &opening, config)?;
+        let known: Vec<TrackId> = snapshot
+            .queue
+            .iter()
+            .copied()
+            .filter(|t| planner.contains(*t))
+            .collect();
+        let mut session = Self {
+            planner,
+            prior: snapshot.history.clone(),
+            config: config.clone(),
+            sr,
+            lead: (LEAD_S * sr) as u64,
+            plan: opening,
+            compiled,
+            revision: 0,
+            queue: known,
+            deadlines: snapshot
+                .deadlines
+                .iter()
+                .map(|(t, n)| (*t, *n as usize))
+                .collect(),
+            pinned: None,
+            log: Vec::new(),
+            idempotent: HashMap::new(),
+            errors: 0,
+            dirty: true,
+        };
+        session.replan(0);
+        Ok(session)
     }
 
     fn known(&self, t: TrackId) -> bool {
@@ -563,7 +666,12 @@ impl Session {
             .collect();
         Timeline {
             revision: self.revision,
-            start_sample: now + self.lead,
+            // The first timeline starts at once; later ones beyond what is already rendered.
+            start_sample: if self.revision <= 1 {
+                now
+            } else {
+                now + self.lead
+            },
             clips,
             ..self.compiled.timeline.clone()
         }
@@ -610,7 +718,13 @@ impl Session {
     /// Checks the session's own invariants (for tests and `dj soak`).
     pub fn check(&self) -> Result<(), String> {
         let order = self.plan.order();
-        for w in order.windows(2) {
+        let full: Vec<TrackId> = self
+            .prior
+            .iter()
+            .copied()
+            .chain(order.iter().copied())
+            .collect();
+        for w in full.windows(2) {
             if w[0] == w[1] {
                 return Err("a track follows itself".into());
             }
@@ -618,9 +732,9 @@ impl Session {
         let n = self.planner.len();
         if n > 1 {
             let span = (n / 2).max(1);
-            for (i, t) in order.iter().enumerate() {
+            for (i, t) in full.iter().enumerate().skip(self.prior.len()) {
                 let start = i.saturating_sub(span);
-                if order[start..i].contains(t) {
+                if full[start..i].contains(t) {
                     return Err(format!("track repeated within {span} tracks"));
                 }
             }
