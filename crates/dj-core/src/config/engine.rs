@@ -26,6 +26,8 @@ pub struct EngineConfig {
     pub gain: GainConfig,
     /// Time-stretcher integration.
     pub stretch: StretchConfig,
+    /// Echo (delay) effect.
+    pub echo: EchoConfig,
     /// Output device and fail-safes.
     pub output: OutputConfig,
 }
@@ -41,6 +43,7 @@ impl Default for EngineConfig {
             filter: FilterConfig::default(),
             gain: GainConfig::default(),
             stretch: StretchConfig::default(),
+            echo: EchoConfig::default(),
             output: OutputConfig::default(),
         }
     }
@@ -123,6 +126,14 @@ impl EngineConfig {
             0.01,
             10.0,
             "engine.stretch.max_drift_ms",
+        )?;
+        in_range(self.echo.max_delay_s, 0.1, 16.0, "engine.echo.max_delay_s")?;
+        ensure(
+            self.echo.tail_highpass_hz > 0.0
+                && self.echo.tail_highpass_hz < self.echo.tail_lowpass_hz
+                && self.echo.tail_lowpass_hz < nyquist,
+            "engine.echo.tail_highpass_hz",
+            "need 0 < tail_highpass_hz < tail_lowpass_hz < Nyquist",
         )?;
         in_range(
             self.output.underrun_fade_ms,
@@ -228,7 +239,9 @@ impl Default for GainConfig {
 pub struct StretchConfig {
     /// Crossfade between the stretched and bypass paths, in milliseconds.
     pub bypass_crossfade_ms: f64,
-    /// The warp-map follower corrects source position to stay within this, in milliseconds.
+    /// The warp-map follower corrects the stretcher's input position every block. A
+    /// correction larger than this (a source jump in the timeline) re-seeks the stretcher
+    /// instead, in milliseconds.
     pub max_drift_ms: f64,
 }
 
@@ -237,6 +250,30 @@ impl Default for StretchConfig {
         Self {
             bypass_crossfade_ms: 20.0,
             max_drift_ms: 1.0,
+        }
+    }
+}
+
+/// Tempo-synced echo. Delay times come from the timeline; the feedback path is band-limited
+/// so repeats get darker and thinner, the way a DJ echo-out tails away instead of building
+/// up mud or harshness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct EchoConfig {
+    /// Longest delay the buffer holds; longer lane values are clamped, in seconds.
+    pub max_delay_s: f64,
+    /// High-pass in the feedback path, in Hz.
+    pub tail_highpass_hz: f64,
+    /// Low-pass in the feedback path, in Hz.
+    pub tail_lowpass_hz: f64,
+}
+
+impl Default for EchoConfig {
+    fn default() -> Self {
+        Self {
+            max_delay_s: 8.0,
+            tail_highpass_hz: 300.0,
+            tail_lowpass_hz: 6_000.0,
         }
     }
 }

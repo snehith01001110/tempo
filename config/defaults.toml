@@ -133,6 +133,11 @@ param_slew_ms = 5.0
 bypass_crossfade_ms = 20.0
 max_drift_ms = 1.0
 
+[engine.echo]
+max_delay_s = 8.0
+tail_highpass_hz = 300.0
+tail_lowpass_hz = 6000.0
+
 [engine.output]
 underrun_fade_ms = 3.0
 dead_air_threshold_dbfs = -50.0

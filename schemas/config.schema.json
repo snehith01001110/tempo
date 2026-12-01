@@ -79,6 +79,11 @@
       "default": {
         "block_frames": 128,
         "decks": 4,
+        "echo": {
+          "max_delay_s": 8.0,
+          "tail_highpass_hz": 300.0,
+          "tail_lowpass_hz": 6000.0
+        },
         "eq": {
           "low_mid_hz": 250.0,
           "mid_high_hz": 4000.0
@@ -373,6 +378,31 @@
       },
       "additionalProperties": false
     },
+    "EchoConfig": {
+      "description": "Tempo-synced echo. Delay times come from the timeline; the feedback path is band-limited\nso repeats get darker and thinner, the way a DJ echo-out tails away instead of building\nup mud or harshness.",
+      "type": "object",
+      "properties": {
+        "max_delay_s": {
+          "description": "Longest delay the buffer holds; longer lane values are clamped, in seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
+        "tail_highpass_hz": {
+          "description": "High-pass in the feedback path, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 300.0
+        },
+        "tail_lowpass_hz": {
+          "description": "Low-pass in the feedback path, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 6000.0
+        }
+      },
+      "additionalProperties": false
+    },
     "EnergyConfig": {
       "description": "Energy-arc rules.",
       "type": "object",
@@ -404,6 +434,15 @@
           "default": 4,
           "maximum": 255,
           "minimum": 0
+        },
+        "echo": {
+          "description": "Echo (delay) effect.",
+          "$ref": "#/$defs/EchoConfig",
+          "default": {
+            "max_delay_s": 8.0,
+            "tail_highpass_hz": 300.0,
+            "tail_lowpass_hz": 6000.0
+          }
         },
         "eq": {
           "description": "Isolator EQ crossovers.",
@@ -977,7 +1016,7 @@
           "default": 20.0
         },
         "max_drift_ms": {
-          "description": "The warp-map follower corrects source position to stay within this, in milliseconds.",
+          "description": "The warp-map follower corrects the stretcher's input position every block. A\ncorrection larger than this (a source jump in the timeline) re-seeks the stretcher\ninstead, in milliseconds.",
           "type": "number",
           "format": "double",
           "default": 1.0
