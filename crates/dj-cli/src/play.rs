@@ -18,8 +18,8 @@ use dj_core::ids::{Digest, TrackId};
 use dj_engine::{AudioOutput, CpalOutput, FrameSource, LiveStatus, MockOutput, live, prepare};
 use dj_planner::Planner;
 use dj_server::{
-    ApiKind, Command, CommandKind, MetricsView, Session, Snapshot, StatusView, TrackView,
-    TransitionView,
+    ApiKind, ApiOptions, Command, CommandKind, MetricsView, PlayingView, RequestView, Session,
+    Snapshot, StatusView, TrackView, TransitionView, status_sample,
 };
 
 use crate::analyze::{Common, load_config};
@@ -172,8 +172,11 @@ fn run_live(
     }
     let mut api = match listen {
         Some(addr) => {
+            let options = ApiOptions {
+                session_id: session_id(),
+            };
             let (server, link) =
-                dj_server::serve(addr).with_context(|| format!("listening on {addr}"))?;
+                dj_server::serve(addr, options).with_context(|| format!("listening on {addr}"))?;
             println!("API on http://{}/v1/", server.addr());
             Some((server, link))
         }
@@ -348,18 +351,37 @@ fn resolve(kind: &ApiKind, library: &Tracks) -> Result<CommandKind, String> {
     })
 }
 
+/// Identifies this process to API clients: start time and process id.
+fn session_id() -> String {
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    format!("{started:x}-{:x}", std::process::id())
+}
+
 fn track_view(id: TrackId, library: &Tracks) -> TrackView {
+    let meta = library.meta.get(&id);
     TrackView {
         id: id.to_string(),
         name: library.name(id),
+        title: meta.and_then(|m| m.title.clone()),
+        artist: meta.and_then(|m| m.artist.clone()),
     }
 }
 
-/// The API's view of the session and engine.
+/// Rounds to `digits` decimal places.
+fn round(x: f64, digits: i32) -> f64 {
+    let k = 10f64.powi(digits);
+    (x * k).round() / k
+}
+
+/// The API's view of the session and engine. Everything is computed at the rendered position
+/// rounded to the status grid, so the set clock and the track position change together.
 fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> StatusView {
-    let st = session.status(live.rendered);
+    let now = status_sample(live.rendered, sr);
+    let st = session.status(now);
     let transitions = &session.compiled().transitions;
-    let now_s = live.rendered as f64 / f64::from(sr);
+    let now_s = now as f64 / f64::from(sr);
     let transition = st.transition.map(|(template, from, to, out)| {
         let start = transitions
             .iter()
@@ -384,12 +406,30 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
             outgoing_end_s: t.outgoing_end_s,
         })
         .collect();
+    let requests = st
+        .requests
+        .iter()
+        .map(|(t, within)| RequestView {
+            track: track_view(*t, library),
+            within: *within,
+        })
+        .collect();
     StatusView {
-        now_s: (now_s * 10.0).round() / 10.0,
+        // Set by the API from its options.
+        session_id: String::new(),
+        now_s: round(now_s, 1),
         revision: st.revision,
-        playing: Some(track_view(st.current, library)),
+        playing: Some(PlayingView {
+            track: track_view(st.current, library),
+            position_s: st.position_s.map(|p| round(p, 2)),
+            duration_s: library
+                .meta
+                .get(&st.current)
+                .map(|m| round(m.duration_s, 2)),
+        }),
         transition,
         upcoming,
+        requests,
         metrics: MetricsView {
             xruns: live.xruns,
             ring_low_frames: live.ring_low_frames,

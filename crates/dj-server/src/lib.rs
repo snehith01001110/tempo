@@ -9,8 +9,9 @@ pub mod schema;
 pub mod session;
 
 pub use api::{
-    ApiCommand, ApiKind, ApiRequest, ApiServer, ControlLink, MetricsView, StatusView, TrackView,
-    TransitionView, serve,
+    ApiCommand, ApiKind, ApiOptions, ApiRequest, ApiServer, ControlLink, HEARTBEAT, MetricsView,
+    PlayingView, RequestView, STATUS_STEP_S, StatusView, TrackView, TransitionView, serve,
+    status_sample,
 };
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};

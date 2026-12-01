@@ -130,6 +130,8 @@ mod tests {
             "TrackView",
             "TransitionView",
             "MetricsView",
+            "PlayingView",
+            "RequestView",
         ] {
             let def = &doc["$defs"][name];
             let props: Vec<&String> = def["properties"].as_object().unwrap().keys().collect();

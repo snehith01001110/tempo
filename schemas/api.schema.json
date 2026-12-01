@@ -210,6 +210,62 @@
       ],
       "type": "object"
     },
+    "PlayingView": {
+      "additionalProperties": false,
+      "description": "The track playing, and where it is.",
+      "properties": {
+        "duration_s": {
+          "description": "Length of the track's audio, in seconds, when known.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "position_s": {
+          "description": "Position in the track's audio, in seconds. `null` while a transition into the track\nhas begun but its audio has not (a tempo ramp or an echo build comes first).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "track": {
+          "$ref": "#/$defs/TrackView",
+          "description": "The track."
+        }
+      },
+      "required": [
+        "track",
+        "position_s",
+        "duration_s"
+      ],
+      "type": "object"
+    },
+    "RequestView": {
+      "additionalProperties": false,
+      "description": "A pending operator request.",
+      "properties": {
+        "track": {
+          "$ref": "#/$defs/TrackView",
+          "description": "The requested track."
+        },
+        "within": {
+          "description": "For `play_soon`: how many more tracks it may take to arrive. `null` for `play_next`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "within"
+      ],
+      "type": "object"
+    },
     "StatusView": {
       "additionalProperties": false,
       "description": "What the control loop publishes.",
@@ -219,26 +275,37 @@
           "description": "Health counters."
         },
         "now_s": {
-          "description": "Output position, in seconds.",
+          "description": "Output position, in seconds since the set (or the resumed set) started.",
           "format": "double",
           "type": "number"
         },
         "playing": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TrackView"
+              "$ref": "#/$defs/PlayingView"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The track playing."
+          "description": "The track playing. `null` before the control loop first publishes."
+        },
+        "requests": {
+          "description": "Pending operator requests, in the order they will play.",
+          "items": {
+            "$ref": "#/$defs/RequestView"
+          },
+          "type": "array"
         },
         "revision": {
           "description": "Timeline revision.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "session_id": {
+          "description": "Identifies the server process. It changes when `dj serve` restarts (including\n`--resume`), when output time and `revision` start again from zero.",
+          "type": "string"
         },
         "transition": {
           "anyOf": [
@@ -260,11 +327,13 @@
         }
       },
       "required": [
+        "session_id",
         "now_s",
         "revision",
         "playing",
         "transition",
         "upcoming",
+        "requests",
         "metrics"
       ],
       "type": "object"
@@ -313,6 +382,13 @@
       "additionalProperties": false,
       "description": "A track as the API shows it.",
       "properties": {
+        "artist": {
+          "description": "Artist tag, if the file has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "Content hash, hex.",
           "type": "string"
@@ -320,11 +396,20 @@
         "name": {
           "description": "File name without extension.",
           "type": "string"
+        },
+        "title": {
+          "description": "Title tag, if the file has one.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "id",
-        "name"
+        "name",
+        "title",
+        "artist"
       ],
       "type": "object"
     },

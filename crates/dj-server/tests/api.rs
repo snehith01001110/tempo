@@ -5,7 +5,9 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use dj_server::{Ack, ApiKind, MetricsView, StatusView, TrackView, serve};
+use dj_server::{
+    Ack, ApiKind, ApiOptions, HEARTBEAT, MetricsView, PlayingView, StatusView, TrackView, serve,
+};
 
 /// A bare HTTP/1.1 exchange; returns (status code, body).
 fn http(
@@ -30,13 +32,24 @@ fn http(
     (code, body)
 }
 
+fn options() -> ApiOptions {
+    ApiOptions {
+        session_id: "s-1".into(),
+    }
+}
+
 fn view(revision: u64) -> StatusView {
     StatusView {
         now_s: revision as f64,
         revision,
-        playing: Some(TrackView {
-            id: "ab".into(),
-            name: "house".into(),
+        playing: Some(PlayingView {
+            track: TrackView {
+                id: "ab".into(),
+                name: "house".into(),
+                ..TrackView::default()
+            },
+            position_s: Some(12.0),
+            duration_s: Some(300.0),
         }),
         metrics: MetricsView {
             xruns: 3,
@@ -48,7 +61,7 @@ fn view(revision: u64) -> StatusView {
 
 #[test]
 fn commands_status_metrics_and_events() {
-    let (server, mut link) = serve("127.0.0.1:0".parse().unwrap()).unwrap();
+    let (server, mut link) = serve("127.0.0.1:0".parse().unwrap(), options()).unwrap();
     let addr = server.addr();
     link.publish(view(1));
 
@@ -92,7 +105,14 @@ fn commands_status_metrics_and_events() {
     let (code, body) = http(addr, "GET", "/v1/status", &[], "");
     assert_eq!(code, 200);
     let v: StatusView = serde_json::from_str(&body).unwrap();
-    assert_eq!(v, view(1));
+    assert_eq!(
+        v,
+        StatusView {
+            session_id: "s-1".into(),
+            ..view(1)
+        },
+        "published with this server's session id"
+    );
 
     let (code, body) = http(addr, "GET", "/v1/metrics", &[], "");
     assert_eq!(code, 200);
@@ -160,6 +180,49 @@ fn commands_status_metrics_and_events() {
     );
     assert_eq!(code, 503);
     assert!(started.elapsed() < Duration::from_secs(4));
+    drop(link);
+    drop(server);
+}
+
+#[test]
+fn the_first_status_already_carries_the_session_id() {
+    let (server, _link) = serve("127.0.0.1:0".parse().unwrap(), options()).unwrap();
+    let (code, body) = http(server.addr(), "GET", "/v1/status", &[], "");
+    assert_eq!(code, 200);
+    let v: StatusView = serde_json::from_str(&body).unwrap();
+    assert_eq!(v.session_id, "s-1");
+    assert_eq!(v.playing, None);
+}
+
+#[test]
+fn a_frozen_status_is_repeated_as_a_heartbeat() {
+    let (server, link) = serve("127.0.0.1:0".parse().unwrap(), options()).unwrap();
+    let addr = server.addr();
+    link.publish(view(7));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        use futures_util::StreamExt;
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/v1/events"))
+            .await
+            .unwrap();
+        let first = ws.next().await.unwrap().unwrap();
+        let started = Instant::now();
+        // Nothing is published; the same status must arrive again within the heartbeat.
+        let again = tokio::time::timeout(Duration::from_millis(1500), ws.next())
+            .await
+            .expect("a heartbeat within 1.5 s")
+            .unwrap()
+            .unwrap();
+        let waited = started.elapsed();
+        assert_eq!(again.to_text().unwrap(), first.to_text().unwrap());
+        assert!(
+            waited >= HEARTBEAT - Duration::from_millis(100),
+            "{waited:?}"
+        );
+    });
     drop(link);
     drop(server);
 }

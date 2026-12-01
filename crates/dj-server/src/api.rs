@@ -7,7 +7,8 @@
 //! - `POST /v1/commands`: a [`ApiCommand`] in, the [`Ack`] out.
 //! - `GET /v1/status`: the latest [`StatusView`].
 //! - `GET /v1/metrics`: Prometheus text format.
-//! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change.
+//! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change, and at least
+//!   once every [`HEARTBEAT`] while nothing changes.
 
 use std::net::SocketAddr;
 use std::thread::JoinHandle;
@@ -30,6 +31,20 @@ use crate::session::Ack;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 /// Commands that may wait for the control loop.
 const QUEUE: usize = 64;
+/// The longest a WebSocket client goes without a message. Silence longer than this means the
+/// connection is gone; a status that repeats means the engine is reachable but not advancing.
+pub const HEARTBEAT: Duration = Duration::from_secs(1);
+/// Status times are published on this grid, in seconds, so that a status changes at most
+/// this often while a set plays.
+pub const STATUS_STEP_S: f64 = 0.1;
+
+/// The output sample a status published at `rendered` describes: `rendered` rounded to the
+/// [`STATUS_STEP_S`] grid. Everything in one published status is computed at this sample, so
+/// that the set clock and the track position change on the same tick.
+pub fn status_sample(rendered: u64, sample_rate_hz: u32) -> u64 {
+    let step = STATUS_STEP_S * f64::from(sample_rate_hz);
+    ((rendered as f64 / step).round() * step) as u64
+}
 
 /// What an API command asks for. Tracks are given by id (hex) or by file name (or its start);
 /// the control loop resolves them.
@@ -87,6 +102,33 @@ pub struct TrackView {
     pub id: String,
     /// File name without extension.
     pub name: String,
+    /// Title tag, if the file has one.
+    pub title: Option<String>,
+    /// Artist tag, if the file has one.
+    pub artist: Option<String>,
+}
+
+/// The track playing, and where it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayingView {
+    /// The track.
+    pub track: TrackView,
+    /// Position in the track's audio, in seconds. `null` while a transition into the track
+    /// has begun but its audio has not (a tempo ramp or an echo build comes first).
+    pub position_s: Option<f64>,
+    /// Length of the track's audio, in seconds, when known.
+    pub duration_s: Option<f64>,
+}
+
+/// A pending operator request.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequestView {
+    /// The requested track.
+    pub track: TrackView,
+    /// For `play_soon`: how many more tracks it may take to arrive. `null` for `play_next`.
+    pub within: Option<u32>,
 }
 
 /// A transition as the API shows it.
@@ -135,24 +177,37 @@ pub struct MetricsView {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusView {
-    /// Output position, in seconds.
+    /// Identifies the server process. It changes when `dj serve` restarts (including
+    /// `--resume`), when output time and `revision` start again from zero.
+    pub session_id: String,
+    /// Output position, in seconds since the set (or the resumed set) started.
     pub now_s: f64,
     /// Timeline revision.
     pub revision: u64,
-    /// The track playing.
-    pub playing: Option<TrackView>,
+    /// The track playing. `null` before the control loop first publishes.
+    pub playing: Option<PlayingView>,
     /// The transition in progress.
     pub transition: Option<TransitionView>,
     /// The next transitions.
     pub upcoming: Vec<TransitionView>,
+    /// Pending operator requests, in the order they will play.
+    pub requests: Vec<RequestView>,
     /// Health counters.
     pub metrics: MetricsView,
+}
+
+/// What the API is started with.
+#[derive(Clone, Debug, Default)]
+pub struct ApiOptions {
+    /// Identifies this process in every status ([`StatusView::session_id`]).
+    pub session_id: String,
 }
 
 /// The control loop's side of the API.
 pub struct ControlLink {
     requests: mpsc::Receiver<ApiRequest>,
     status: watch::Sender<StatusView>,
+    session_id: String,
 }
 
 impl ControlLink {
@@ -161,8 +216,10 @@ impl ControlLink {
         self.requests.try_recv().ok()
     }
 
-    /// Publishes a new status (WebSocket clients see it if it changed).
-    pub fn publish(&self, view: StatusView) {
+    /// Publishes a new status (WebSocket clients see it if it changed). Its `session_id` is
+    /// set to this server's.
+    pub fn publish(&self, mut view: StatusView) {
+        view.session_id.clone_from(&self.session_id);
         self.status.send_if_modified(|old| {
             if *old == view {
                 false
@@ -206,12 +263,16 @@ struct AppState {
 }
 
 /// Binds `listen` (errors surface here) and starts the API on its own thread.
-pub fn serve(listen: SocketAddr) -> std::io::Result<(ApiServer, ControlLink)> {
+pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiServer, ControlLink)> {
     let std_listener = std::net::TcpListener::bind(listen)?;
     std_listener.set_nonblocking(true)?;
     let addr = std_listener.local_addr()?;
     let (req_tx, req_rx) = mpsc::channel(QUEUE);
-    let (status_tx, status_rx) = watch::channel(StatusView::default());
+    // Until the control loop first publishes, clients already see this process's id.
+    let (status_tx, status_rx) = watch::channel(StatusView {
+        session_id: options.session_id.clone(),
+        ..StatusView::default()
+    });
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let state = AppState {
         requests: req_tx,
@@ -249,6 +310,7 @@ pub fn serve(listen: SocketAddr) -> std::io::Result<(ApiServer, ControlLink)> {
         ControlLink {
             requests: req_rx,
             status: status_tx,
+            session_id: options.session_id,
         },
     ))
 }
@@ -368,8 +430,27 @@ async fn stream_status(mut socket: WebSocket, mut status: watch::Receiver<Status
         if socket.send(Message::Text(text.into())).await.is_err() {
             return;
         }
-        if status.changed().await.is_err() {
+        // The next change, or the same status again after a heartbeat's silence.
+        if let Ok(Err(_)) = tokio::time::timeout(HEARTBEAT, status.changed()).await {
+            // The control loop has gone.
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_samples_fall_on_a_tenth_of_a_second() {
+        let sr = 48_000;
+        // Every 20 ms tick inside one 100 ms window describes the same sample.
+        let window: Vec<u64> = (0..5)
+            .map(|k| status_sample(96_000 - 2_399 + k * 960, sr))
+            .collect();
+        assert!(window.iter().all(|s| *s == 96_000), "{window:?}");
+        assert_eq!(status_sample(96_000 + 2_401, sr), 100_800);
+        assert_eq!(status_sample(0, sr), 0);
     }
 }

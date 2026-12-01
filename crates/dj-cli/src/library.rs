@@ -21,6 +21,19 @@ pub(crate) struct Tracks {
     pub(crate) plan: Vec<PlanTrack>,
     /// Where each track's file is.
     pub(crate) paths: HashMap<TrackId, PathBuf>,
+    /// Tags and length, for display.
+    pub(crate) meta: HashMap<TrackId, TrackMeta>,
+}
+
+/// What a track is shown with, besides its file name.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TrackMeta {
+    /// Title tag.
+    pub(crate) title: Option<String>,
+    /// Artist tag.
+    pub(crate) artist: Option<String>,
+    /// Length of the audio, in seconds.
+    pub(crate) duration_s: f64,
 }
 
 impl Tracks {
@@ -114,7 +127,19 @@ pub(crate) fn tracks(
     if plan.is_empty() {
         bail!("no playable tracks under {}", dir.display());
     }
-    Ok(Tracks { plan, paths })
+    let meta = plan
+        .iter()
+        .map(|t| {
+            let tags = t.analysis.as_ref().map(|a| &a.tags);
+            let meta = TrackMeta {
+                title: tags.and_then(|g| g.title.clone()),
+                artist: tags.and_then(|g| g.artist.clone()),
+                duration_s: t.duration_s,
+            };
+            (t.id, meta)
+        })
+        .collect();
+    Ok(Tracks { plan, paths, meta })
 }
 
 /// Decoded tracks kept in memory: exactly those the engine's timeline needs.

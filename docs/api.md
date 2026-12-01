@@ -57,23 +57,53 @@ Semantics (ADR 0015):
 
 ```json
 {
+  "session_id": "19ad7c3e2f1-1a2b",
   "now_s": 412.3,
   "revision": 57,
-  "playing": {"id": "5f81…", "name": "house_124_am"},
+  "playing": {
+    "track": {"id": "5f81…", "name": "house_124_am", "title": "Morning", "artist": null},
+    "position_s": 38.42,
+    "duration_s": 372.0
+  },
   "transition": {"template": "blend_bass_swap", "from": {…}, "to": {…}, "start_s": 398.1, "outgoing_end_s": 413.6},
   "upcoming": [{"template": "echo_out", "from": {…}, "to": {…}, "start_s": 560.2, "outgoing_end_s": 562.4}],
+  "requests": [{"track": {…}, "within": null}, {"track": {…}, "within": 2}],
   "metrics": {"xruns": 0, "ring_low_frames": 9216, "ring_capacity_frames": 9600, "render_p99_us": 256,
               "render_max_us": 610, "block_budget_us": 2666, "limiter_reduction_db": 0.4,
               "resyncs": 0, "plan_errors": 0, "dropped_timelines": 0}
 }
 ```
 
-`template` is one of the planner's techniques in snake case (`blend_bass_swap`,
-`quick_blend`, `tempo_ramp_blend`, `echo_out`, …); the schema lists them all.
+- `session_id` identifies the server process. It changes when `dj serve` restarts, including
+  with `--resume`; `now_s` and `revision` then start again from zero. A client that sees a new
+  id should drop what it derived from the old one.
+- `now_s` is output time since the set (or the resumed set) started, on a 0.1 s grid.
+  Everything in a status is computed at that time, so a status changes at most ten times a
+  second while a set plays.
+- `playing` is `null` only before the control loop first publishes. `position_s` is the
+  position in the track's audio, and is `null` while a transition into the track has begun but
+  its audio has not (a tempo ramp or an echo build comes first). `duration_s` is the length of
+  the track's audio.
+- A track shows its file name as `name`, and its `title` and `artist` tags, `null` when the
+  file has none.
+- `template` is one of the planner's techniques in snake case (`blend_bass_swap`,
+  `quick_blend`, `tempo_ramp_blend`, `echo_out`, …); the schema lists them all.
+- `upcoming` holds the next two planned transitions. The set beyond them is replanned on every
+  event, so there is no fixed set list to show.
+- `requests` lists pending `play_next` and `play_soon` requests in the order they will play.
+  `within` is how many more tracks a `play_soon` may take; `null` for `play_next`. Tracks the
+  planner adds to reach a `play_soon` are not listed. A request leaves the list once its
+  transition is committed.
 
-`GET /v1/events` is a WebSocket. It sends the status as a JSON text message on connect and
-again whenever it changes. The control loop publishes every 20 ms; unchanged states are not
-re-sent.
+`GET /v1/events` is a WebSocket. It sends the status as a JSON text message on connect, again
+whenever it changes, and again after one second without a change (a heartbeat). The control
+loop publishes every 20 ms; unchanged states are not re-sent within the second.
+
+What silence means:
+
+- No message for well over a second: the connection is gone.
+- Messages arriving with `now_s` standing still: the server is reachable but the engine is not
+  advancing (for example, the output device was lost and is being reopened).
 
 ## Schema
 
@@ -106,8 +136,9 @@ generated from it (ADR 0018). Regenerate with `DJ_UPDATE_GOLDEN=1 cargo test -p 
 In `--state-dir` (default `$DJ_HOME`):
 
 - `session.json` is written atomically every `engine.output.persist_interval_ms` and on exit.
-  It holds the sounding track and its position, the tracks played before it, the forced queue
-  and the `play_soon` deadlines.
+  It holds the sounding track and its position, the tracks played before it, the forced queue,
+  the `play_soon` deadlines, and which queued tracks were requested (rather than added by the
+  planner as bridges).
 - `commands.jsonl` gets one line per command: arrival time, the command with its caller,
   request id and idempotency key, and the acknowledgement.
 

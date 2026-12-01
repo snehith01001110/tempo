@@ -47,6 +47,10 @@ pub struct Snapshot {
     pub queue: Vec<TrackId>,
     /// `play_soon` deadlines: the track must come within this many tracks after `current`.
     pub deadlines: Vec<(TrackId, u32)>,
+    /// Tracks in `queue` that someone asked for (the rest are bridges the planner chose).
+    /// Absent in snapshots written before it existed.
+    #[serde(default)]
+    pub requested: Vec<TrackId>,
 }
 
 /// What an operator (or, later, a guest) asks for.
@@ -121,6 +125,12 @@ pub struct SessionStatus {
     pub revision: u64,
     /// Plans that failed to compile and were not applied (planner bugs).
     pub errors: u64,
+    /// Where the current track is, in seconds of its audio; `None` while its audio has not
+    /// started yet (a transition into it has begun with a tempo ramp or an echo build).
+    pub position_s: Option<f64>,
+    /// Pending requests in the order they will play: the track, and for `play_soon` how many
+    /// tracks it may still take (`None` for `play_next`). Bridge tracks are not listed.
+    pub requests: Vec<(TrackId, Option<u32>)>,
 }
 
 /// The session.
@@ -140,6 +150,9 @@ pub struct Session {
     deadlines: Vec<(TrackId, usize)>,
     /// A skip transition waiting to start (with its window); kept through replans.
     pinned: Option<(Step, (f64, f64))>,
+    /// Tracks someone asked for that have not been committed yet. `queue` also holds bridge
+    /// tracks the planner routed in; those are not here.
+    requested: Vec<TrackId>,
     log: Vec<LogEntry>,
     idempotent: HashMap<String, Ack>,
     errors: u64,
@@ -168,6 +181,7 @@ impl Session {
             queue: Vec::new(),
             deadlines: Vec::new(),
             pinned: None,
+            requested: Vec::new(),
             log: Vec::new(),
             idempotent: HashMap::new(),
             errors: 0,
@@ -217,6 +231,7 @@ impl Session {
             .collect();
         self.queue.retain(|t| !done.contains(t));
         self.deadlines.retain(|(t, _)| !done.contains(t));
+        self.requested.retain(|t| !done.contains(t));
         let mut queue = self.queue.clone();
         // A pinned skip that has started is history; one that no longer starts from the
         // current track is stale.
@@ -379,6 +394,7 @@ impl Session {
             history,
             queue: self.queue.clone(),
             deadlines,
+            requested: self.requested.clone(),
         }
     }
 
@@ -407,13 +423,19 @@ impl Session {
             plan: opening,
             compiled,
             revision: 0,
-            queue: known,
+            queue: known.clone(),
             deadlines: snapshot
                 .deadlines
                 .iter()
                 .map(|(t, n)| (*t, *n as usize))
                 .collect(),
             pinned: None,
+            requested: snapshot
+                .requested
+                .iter()
+                .copied()
+                .filter(|t| known.contains(t))
+                .collect(),
             log: Vec::new(),
             idempotent: HashMap::new(),
             errors: 0,
@@ -425,6 +447,13 @@ impl Session {
 
     fn known(&self, t: TrackId) -> bool {
         self.planner.contains(t)
+    }
+
+    /// Records that someone asked for `t`.
+    fn request(&mut self, t: TrackId) {
+        if !self.requested.contains(&t) {
+            self.requested.push(t);
+        }
     }
 
     fn play_next(&mut self, t: TrackId, now: u64, id: &str) -> Ack {
@@ -458,6 +487,7 @@ impl Session {
                 self.queue.insert(0, t);
             }
         }
+        self.request(t);
         self.replan_with_dwell(now);
         let message = if at == 0 {
             "queued next".to_owned()
@@ -481,6 +511,7 @@ impl Session {
             && base + j <= deadline
         {
             self.deadlines.push((t, deadline));
+            self.request(t);
             return self.accept(id, Some(t), "already on its way");
         }
         self.queue.retain(|q| *q != t);
@@ -515,6 +546,7 @@ impl Session {
             self.queue.insert(k, t);
         }
         self.deadlines.push((t, deadline));
+        self.request(t);
         self.replan(now);
         self.accept(id, Some(t), &format!("within {within} tracks"))
     }
@@ -707,6 +739,15 @@ impl Session {
             .iter()
             .map(|t| (t.template, t.to, t.start_s))
             .collect();
+        // Clips are in play order: the current track's clip is the `fixed`-th.
+        let position_s = self
+            .compiled
+            .timeline
+            .clips
+            .get(fixed)
+            .filter(|c| c.media.track_id == current)
+            .and_then(|c| c.warp.source_at(now))
+            .map(|src| src / self.sr);
         SessionStatus {
             now_s: self.s(now),
             current,
@@ -714,7 +755,28 @@ impl Session {
             upcoming,
             revision: self.revision,
             errors: self.errors,
+            position_s,
+            requests: self.requests(fixed),
         }
+    }
+
+    /// Pending requests in play order, with the tracks a `play_soon` may still take.
+    fn requests(&self, fixed: usize) -> Vec<(TrackId, Option<u32>)> {
+        let pinned = self.pinned.as_ref().map(|(p, _)| p.track);
+        pinned
+            .into_iter()
+            .chain(self.queue.iter().copied())
+            .filter(|t| self.requested.contains(t))
+            .map(|t| {
+                let within = self
+                    .deadlines
+                    .iter()
+                    .filter(|(d_t, _)| *d_t == t)
+                    .map(|(_, d)| d.saturating_sub(fixed) as u32)
+                    .min();
+                (t, within)
+            })
+            .collect()
     }
 
     /// Checks the session's own invariants (for tests and `dj soak`).

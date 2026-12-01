@@ -126,31 +126,43 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
             .arg(&state)
             .arg("--mock");
     };
-    let mut serve = Command::new(env!("CARGO_BIN_EXE_dj"));
-    serve.arg("serve");
-    common(&mut serve);
-    let mut child = serve
-        .args([
-            "--seconds",
-            "8",
-            "--first",
-            "house_124",
-            "--listen",
-            "127.0.0.1:0",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let mut lines = std::io::BufReader::new(stdout).lines();
-    let addr = loop {
-        let line = lines.next().expect("serve exited early").unwrap();
-        if let Some(rest) = line.strip_prefix("API on http://") {
-            break rest.trim_end_matches("/v1/").to_owned();
-        }
+    // Starts `dj serve` with `args`; returns the child and its API address.
+    let start = |args: &[&str]| {
+        let mut serve = Command::new(env!("CARGO_BIN_EXE_dj"));
+        serve.arg("serve");
+        common(&mut serve);
+        let mut child = serve
+            .args(args)
+            .args(["--listen", "127.0.0.1:0"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut lines = std::io::BufReader::new(stdout).lines();
+        let addr = loop {
+            let line = lines.next().expect("serve exited early").unwrap();
+            if let Some(rest) = line.strip_prefix("API on http://") {
+                break rest.trim_end_matches("/v1/").to_owned();
+            }
+        };
+        // Keep draining stdout so the child never blocks on a full pipe.
+        std::thread::spawn(move || lines.for_each(drop));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        (child, addr)
     };
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    let status = |addr: &str| {
+        let (code, body) = http(addr, "GET", "/v1/status", "");
+        assert_eq!(code, 200, "{body}");
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()
+    };
+    let (mut child, addr) = start(&["--seconds", "8", "--first", "house_124"]);
+    let first = status(&addr);
+    let session = first["session_id"].as_str().unwrap().to_owned();
+    assert!(!session.is_empty(), "{first}");
+    let playing = &first["playing"];
+    assert!(playing["position_s"].as_f64().is_some(), "{first}");
+    assert!(playing["duration_s"].as_f64().unwrap() > 10.0, "{first}");
     let (code, body) = http(
         &addr,
         "POST",
@@ -176,9 +188,9 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     assert_eq!(code, 200);
     assert!(body.contains("skipping"), "{body}");
     std::thread::sleep(std::time::Duration::from_millis(300));
-    let (code, body) = http(&addr, "GET", "/v1/status", "");
-    assert_eq!(code, 200);
-    assert!(body.contains("house_124_am"), "{body}");
+    let after = status(&addr);
+    assert_eq!(after["playing"]["track"]["name"], "house_124_am", "{after}");
+    assert_eq!(after["session_id"], session.as_str());
     let (code, body) = http(&addr, "GET", "/v1/metrics", "");
     assert_eq!(code, 200);
     assert!(body.contains("dj_xruns_total 0"), "{body}");
@@ -202,4 +214,11 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     assert!(out.status.success());
     assert!(stdout.contains("resuming "), "{stdout}");
     assert!(stdout.contains("xruns 0"), "{stdout}");
+
+    // A resumed server is a new session to API clients.
+    let (mut child, addr) = start(&["--resume", "--seconds", "2"]);
+    let resumed = status(&addr);
+    let id = resumed["session_id"].as_str().unwrap();
+    assert!(!id.is_empty() && id != session, "{resumed}");
+    assert!(child.wait().unwrap().success());
 }
