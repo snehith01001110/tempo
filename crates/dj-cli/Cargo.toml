@@ -19,6 +19,7 @@ dj-core.workspace = true
 dj-engine.workspace = true
 dj-library.workspace = true
 dj-planner.workspace = true
+dj-server.workspace = true
 hound.workspace = true
 libc.workspace = true
 serde.workspace = true

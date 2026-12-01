@@ -10,9 +10,12 @@ use clap::{Parser, Subcommand};
 mod analyze;
 mod config_cmd;
 mod ffi;
+mod library;
 mod paths;
+mod play;
 mod render;
 mod report;
+mod soak;
 
 /// Automatic DJ engine.
 #[derive(Debug, Parser)]
@@ -31,12 +34,12 @@ enum Command {
     AnalyzeWorker(analyze::WorkerArgs),
     /// Render a timeline, or an automatic set through a folder, to a WAV file.
     Render(render::RenderArgs),
-    /// Play a live set with stdin commands (M4).
-    Play,
+    /// Play a live set on the output device, steered with stdin commands.
+    Play(play::PlayArgs),
     /// Serve the HTTP/WebSocket API (M5).
     Serve,
-    /// Drive randomized commands against the offline clock for hours (M4).
-    Soak,
+    /// Drive randomized commands against the live session on a virtual clock for hours.
+    Soak(soak::SoakArgs),
     /// Inspect and check configuration.
     #[command(subcommand)]
     Config(config_cmd::ConfigCommand),
@@ -49,7 +52,8 @@ fn main() -> ExitCode {
         Command::Analyze(args) => analyze::run(args),
         Command::AnalyzeWorker(args) => analyze::run_worker(args),
         Command::Render(args) => render::run(args),
-        Command::Play | Command::Soak => not_yet("M4"),
+        Command::Soak(args) => soak::run(args),
+        Command::Play(args) => play::run(args),
         Command::Serve => not_yet("M5"),
         Command::Config(cmd) => config_cmd::run(cmd),
     };

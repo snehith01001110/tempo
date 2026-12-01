@@ -703,6 +703,7 @@ dependencies = [
  "dj-fixtures",
  "dj-library",
  "dj-planner",
+ "dj-server",
  "ebur128",
  "hound",
  "libc",

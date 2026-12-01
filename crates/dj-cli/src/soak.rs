@@ -1,0 +1,166 @@
+//! `dj soak`: hours of randomized commands against the live session on a virtual clock.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+use anyhow::Context;
+use clap::Args;
+use dj_engine::{AudioOutput, MockOutput, live, prepare};
+use dj_planner::Planner;
+use dj_server::{Command, CommandKind, Session};
+
+use crate::analyze::{Common, load_config};
+use crate::library::{MediaCache, tracks};
+
+/// `dj soak`.
+#[derive(Debug, Args)]
+pub(crate) struct SoakArgs {
+    /// Folder of audio files.
+    pub(crate) dir: PathBuf,
+    #[command(flatten)]
+    pub(crate) common: Common,
+    /// Hours of set time to simulate.
+    #[arg(long, default_value_t = 12.0)]
+    pub(crate) hours: f64,
+    /// Seed of the command generator.
+    #[arg(long, default_value_t = 1)]
+    pub(crate) seed: u64,
+    /// Longest gap between commands, in seconds of set time.
+    #[arg(long, default_value_t = 60.0)]
+    pub(crate) max_gap: f64,
+    /// Analysis worker processes (default: from config).
+    #[arg(long)]
+    pub(crate) workers: Option<usize>,
+}
+
+/// Device callback size of the simulated output.
+const CALLBACK_FRAMES: u32 = 512;
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+}
+
+#[allow(clippy::print_stdout)] // progress and the verdict are the command's output
+pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
+    let config = load_config(args.common.config.as_deref())?;
+    let library = tracks(&args.dir, &args.common, args.workers, &config)?;
+    let ids: Vec<_> = {
+        let mut v: Vec<_> = library.paths.keys().copied().collect();
+        v.sort();
+        v
+    };
+    let sr = config.engine.sample_rate_hz;
+    let planner = Planner::new(library.plan.clone(), &config);
+    let mut session = Session::new(planner, &config, None).context("starting the session")?;
+    let mut cache = MediaCache::new(library.paths.clone(), sr);
+    let (mut ctl, mut renderer, source) = live(&config.engine);
+    let mut device = MockOutput::new(sr, CALLBACK_FRAMES);
+    device
+        .start(Box::new(source))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let total = (args.hours * 3600.0 * f64::from(sr)) as u64;
+    let mut rng = Lcg(args.seed);
+    let mut next_command = u64::from(sr) * 10;
+    let mut commands = 0u64;
+    let mut rejected = 0u64;
+    let mut max_quiet = 0u64;
+    let mut violations: Vec<String> = Vec::new();
+    let mut next_report = 0u64;
+    let started = Instant::now();
+    let mut seq = 0u64;
+    while device.status().frames_played < total {
+        let status = ctl.status();
+        let now = status.rendered;
+        if now >= next_command {
+            seq += 1;
+            let track = ids[(rng.next() as usize) % ids.len()];
+            let kind = match rng.next() % 6 {
+                0 => CommandKind::PlayNext(track),
+                1 => CommandKind::PlaySoon {
+                    track,
+                    within: Some(1 + (rng.next() % 3) as u32),
+                },
+                2 | 3 => CommandKind::Skip,
+                _ => CommandKind::Status,
+            };
+            let ack = session.command(
+                Command {
+                    caller: "soak".into(),
+                    request_id: format!("soak-{seq}"),
+                    idempotency_key: Some(format!("soak-{seq}")),
+                    kind,
+                },
+                now,
+            );
+            commands += 1;
+            rejected += u64::from(!ack.accepted);
+            if let Err(e) = session.check() {
+                violations.push(format!("{:.1} s: {e}", now as f64 / f64::from(sr)));
+            }
+            let gap = 2.0 + (rng.next() % 1_000) as f64 / 1_000.0 * (args.max_gap - 2.0).max(0.0);
+            next_command = now + (gap * f64::from(sr)) as u64;
+        }
+        if let Some(t) = session.update(now, status.quiet_samples) {
+            cache.ensure(&session.wanted(now))?;
+            let prepared = prepare(&config.engine, t, cache.media())?;
+            if ctl.send(prepared).is_err() {
+                violations.push("timeline queue full".into());
+            }
+        }
+        ctl.collect();
+        renderer.pump();
+        device.callback();
+        if device.status().frames_played > u64::from(sr) {
+            max_quiet = max_quiet.max(ctl.status().quiet_samples);
+        }
+        if now >= next_report {
+            println!(
+                "{:>5.2} h  {} commands  {} xruns  {} resyncs  revision {}",
+                now as f64 / f64::from(sr) / 3600.0,
+                commands,
+                status.xruns,
+                status.resyncs,
+                status.revision
+            );
+            next_report = now + u64::from(sr) * 1800;
+        }
+    }
+    let status = ctl.status();
+    let errors = session.status(status.rendered).errors;
+    let dead_air = (config.engine.output.dead_air_max_s * f64::from(sr)) as u64;
+    println!(
+        "soak: {:.2} h of set time in {:.0} s; {} commands ({} rejected), {} tracks, xruns {}, resyncs {}, plan errors {}, longest quiet {:.2} s",
+        args.hours,
+        started.elapsed().as_secs_f64(),
+        commands,
+        rejected,
+        session.plan().order().len(),
+        status.xruns,
+        status.resyncs,
+        errors,
+        max_quiet as f64 / f64::from(sr)
+    );
+    let ok = violations.is_empty()
+        && status.xruns == 0
+        && status.resyncs == 0
+        && errors == 0
+        && max_quiet < dead_air;
+    for v in violations.iter().take(10) {
+        println!("  violation: {v}");
+    }
+    println!("{}", if ok { "PASS" } else { "FAIL" });
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}

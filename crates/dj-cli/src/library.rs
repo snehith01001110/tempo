@@ -1,0 +1,156 @@
+//! The playable library of a folder, and a cache of decoded tracks.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, bail};
+use dj_analysis::decode::SymphoniaDecoder;
+use dj_core::analysis::AnalysisOutcome;
+use dj_core::config::Config;
+use dj_core::ids::TrackId;
+use dj_engine::{MediaLibrary, TrackBuffer};
+use dj_library::Library;
+use dj_planner::PlanTrack;
+
+use crate::analyze::{AnalyzeArgs, Common};
+
+/// Every playable track under a folder.
+pub(crate) struct Tracks {
+    /// For the planner.
+    pub(crate) plan: Vec<PlanTrack>,
+    /// Where each track's file is.
+    pub(crate) paths: HashMap<TrackId, PathBuf>,
+}
+
+impl Tracks {
+    /// Display name of a track (its file name).
+    pub(crate) fn name(&self, id: TrackId) -> String {
+        self.paths
+            .get(&id)
+            .and_then(|p| p.file_stem())
+            .map_or_else(|| id.to_string(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// The track whose file name starts with `query` (case-insensitive), if exactly one does.
+    pub(crate) fn find(&self, query: &str) -> Result<TrackId, String> {
+        let q = query.trim().to_lowercase();
+        let mut hits: Vec<(String, TrackId)> = self
+            .paths
+            .keys()
+            .map(|&id| (self.name(id).to_lowercase(), id))
+            .filter(|(n, _)| n.starts_with(&q))
+            .collect();
+        hits.sort();
+        if let Some((_, id)) = hits.iter().find(|(n, _)| *n == q) {
+            return Ok(*id);
+        }
+        match hits.as_slice() {
+            [(_, id)] => Ok(*id),
+            [] => Err(format!("no track matches {query:?}")),
+            _ => Err(format!(
+                "{query:?} matches {} tracks: {}",
+                hits.len(),
+                hits.iter()
+                    .take(5)
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+}
+
+/// Brings the library up to date for `dir` (background analysis workers) and collects its
+/// playable tracks. A track whose analysis failed for good is kept, without analysis (plain
+/// crossfades only), if it decodes.
+pub(crate) fn tracks(
+    dir: &Path,
+    common: &Common,
+    workers: Option<usize>,
+    config: &Config,
+) -> anyhow::Result<Tracks> {
+    crate::analyze::run(AnalyzeArgs {
+        dir: dir.to_owned(),
+        common: common.clone(),
+        workers,
+        report: None,
+    })?;
+    let db = common.db.clone().unwrap_or_else(crate::paths::default_db);
+    let library = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;
+    if library.job_counts()?.queued > 0 {
+        bail!("analysis did not finish; run `dj analyze` and look at its errors");
+    }
+    let decoder = SymphoniaDecoder;
+    let sr = config.engine.sample_rate_hz;
+    let mut plan = Vec::new();
+    let mut paths = HashMap::new();
+    for row in library.tracks()? {
+        if !row.path.starts_with(dir) {
+            continue;
+        }
+        let (analysis, duration_s) = match row.outcome {
+            Some(AnalysisOutcome::Complete(a)) => {
+                let d = a.duration_s;
+                (Some(Arc::new(*a)), d)
+            }
+            Some(AnalysisOutcome::Failed(_)) => match TrackBuffer::load(&decoder, &row.path, sr) {
+                Ok(t) => (None, t.frames() as f64 / f64::from(sr)),
+                Err(e) => {
+                    tracing::warn!("leaving out {}: {e}", row.path.display());
+                    continue;
+                }
+            },
+            None => continue,
+        };
+        paths.insert(row.track_id, row.path);
+        plan.push(PlanTrack {
+            id: row.track_id,
+            analysis,
+            duration_s,
+        });
+    }
+    if plan.is_empty() {
+        bail!("no playable tracks under {}", dir.display());
+    }
+    Ok(Tracks { plan, paths })
+}
+
+/// Decoded tracks kept in memory: exactly those the engine's timeline needs.
+pub(crate) struct MediaCache {
+    media: MediaLibrary,
+    paths: HashMap<TrackId, PathBuf>,
+    sample_rate_hz: u32,
+}
+
+impl MediaCache {
+    pub(crate) fn new(paths: HashMap<TrackId, PathBuf>, sample_rate_hz: u32) -> Self {
+        Self {
+            media: MediaLibrary::new(),
+            paths,
+            sample_rate_hz,
+        }
+    }
+
+    /// Loads what `wanted` lists and is missing; drops what it does not list.
+    pub(crate) fn ensure(&mut self, wanted: &[TrackId]) -> anyhow::Result<()> {
+        let want: BTreeSet<TrackId> = wanted.iter().copied().collect();
+        self.media.retain(|id| want.contains(id));
+        for id in want {
+            if self.media.contains(&id) {
+                continue;
+            }
+            let path = self
+                .paths
+                .get(&id)
+                .with_context(|| format!("no file for track {id}"))?;
+            let track = TrackBuffer::load(&SymphoniaDecoder, path, self.sample_rate_hz)?;
+            self.media.insert(id, track);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn media(&self) -> &MediaLibrary {
+        &self.media
+    }
+}

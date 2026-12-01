@@ -3,21 +3,19 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, bail};
 use clap::{ArgGroup, Args};
 use dj_analysis::decode::SymphoniaDecoder;
-use dj_core::analysis::AnalysisOutcome;
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::{Timeline, TimelineLimits};
 use dj_engine::{EngineError, TrackBuffer, WavSink, render_windowed, timeline_length};
 use dj_library::Library;
-use dj_planner::{Compiled, PlanTrack, Planner, compile};
+use dj_planner::{Compiled, Planner, compile};
 
-use crate::analyze::{AnalyzeArgs, Common, load_config};
+use crate::analyze::{Common, load_config};
 
 /// `dj render`.
 #[derive(Debug, Args)]
@@ -165,62 +163,11 @@ fn auto(
     args: &RenderArgs,
     config: &Config,
 ) -> anyhow::Result<(Compiled, HashMap<TrackId, PathBuf>)> {
-    crate::analyze::run(AnalyzeArgs {
-        dir: dir.to_owned(),
-        common: args.common.clone(),
-        workers: args.workers,
-        report: None,
-    })?;
-    let db = args
-        .common
-        .db
-        .clone()
-        .unwrap_or_else(crate::paths::default_db);
-    let library = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;
-    if library.job_counts()?.queued > 0 {
-        bail!("analysis did not finish; run `dj analyze` and look at its errors");
-    }
-    let decoder = SymphoniaDecoder;
-    let mut tracks = Vec::new();
-    let mut paths = HashMap::new();
-    for row in library.tracks()? {
-        if !row.path.starts_with(dir) {
-            continue;
-        }
-        let (analysis, duration_s) = match row.outcome {
-            Some(AnalysisOutcome::Complete(a)) => {
-                let d = a.duration_s;
-                (Some(Arc::new(*a)), d)
-            }
-            Some(AnalysisOutcome::Failed(_)) => {
-                // Playable with a plain crossfade; its length comes from decoding it.
-                match TrackBuffer::load(&decoder, &row.path, config.engine.sample_rate_hz) {
-                    Ok(t) => (
-                        None,
-                        t.frames() as f64 / f64::from(config.engine.sample_rate_hz),
-                    ),
-                    Err(e) => {
-                        tracing::warn!("leaving out {}: {e}", row.path.display());
-                        continue;
-                    }
-                }
-            }
-            None => continue,
-        };
-        paths.insert(row.track_id, row.path);
-        tracks.push(PlanTrack {
-            id: row.track_id,
-            analysis,
-            duration_s,
-        });
-    }
-    if tracks.is_empty() {
-        bail!("no playable tracks under {}", dir.display());
-    }
-    let planner = Planner::new(tracks, config);
+    let library = crate::library::tracks(dir, &args.common, args.workers, config)?;
+    let planner = Planner::new(library.plan, config);
     let plan = planner.plan_set(None, &[])?;
     let compiled = compile(&planner, &plan, config)?;
-    Ok((compiled, paths))
+    Ok((compiled, library.paths))
 }
 
 fn clock(seconds: f64) -> String {
