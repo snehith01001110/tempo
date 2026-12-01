@@ -679,6 +679,11 @@ dependencies = [
 [[package]]
 name = "dj-planner"
 version = "0.1.0"
+dependencies = [
+ "dj-core",
+ "proptest",
+ "thiserror",
+]
 
 [[package]]
 name = "dj-server"

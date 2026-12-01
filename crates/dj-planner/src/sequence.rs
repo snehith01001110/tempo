@@ -1,0 +1,581 @@
+//! Choosing what plays next: pair costs, beam search, operator requests.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+
+use dj_core::config::{Config, PlannerConfig};
+use dj_core::ids::TrackId;
+use dj_core::transition::TransitionSpec;
+
+use crate::PlanError;
+use crate::harmony::{key_cost, shifted};
+use crate::templates::{self, Choice, PairInput};
+use crate::tempo::match_tempo;
+use crate::track::{PlanTrack, Prepared};
+
+/// One planned step: a transition into a track.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The incoming track.
+    pub track: TrackId,
+    /// How it is mixed in.
+    pub transition: TransitionSpec,
+    /// Pair cost of the step (lower is better).
+    pub cost: f64,
+    /// The incoming track's time from which it is free (its entry is over).
+    pub free_from_s: f64,
+}
+
+/// A whole set: the first track and every transition after it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetPlan {
+    /// The opening track.
+    pub first: TrackId,
+    /// Where the opening track starts, in seconds of its audio.
+    pub first_start_s: f64,
+    /// Transitions, in order.
+    pub steps: Vec<Step>,
+}
+
+impl SetPlan {
+    /// Tracks in play order.
+    pub fn order(&self) -> Vec<TrackId> {
+        std::iter::once(self.first)
+            .chain(self.steps.iter().map(|s| s.track))
+            .collect()
+    }
+}
+
+/// An operator request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// This track is the very next one mixed in.
+    PlayNext(TrackId),
+    /// Reach this track within `within` tracks, through bridge tracks if the direct transition
+    /// is poor.
+    PlaySoon {
+        /// The requested track.
+        track: TrackId,
+        /// Deadline in tracks: the track is among the next `within` tracks.
+        within: u32,
+    },
+}
+
+/// Where a set stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetState {
+    /// Tracks played so far, in order; the last one is playing now.
+    pub history: Vec<TrackId>,
+    /// Pitch shift of the current track.
+    pub current_pitch: i8,
+    /// Time of the current track from which it is free.
+    pub current_free_from_s: f64,
+    /// Expected number of tracks in the whole set (for the energy arc).
+    pub set_length: usize,
+}
+
+/// Memo key of a transition: A, B, A's pitch, A's free-from time (bits).
+type PairKey = (usize, usize, i8, u64);
+
+/// The set planner. Pure: the same tracks, configuration and state give the same plan.
+#[derive(Debug)]
+pub struct Planner {
+    cfg: PlannerConfig,
+    tracks: Vec<Prepared>,
+    index: HashMap<TrackId, usize>,
+    cache: RefCell<HashMap<PairKey, Choice>>,
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    last: usize,
+    pitch: i8,
+    free_from: f64,
+    cost: f64,
+    path: Vec<(usize, Choice, f64)>,
+}
+
+impl Planner {
+    /// Prepares `tracks` (sorted by id internally, so input order does not matter).
+    pub fn new(mut tracks: Vec<PlanTrack>, config: &Config) -> Self {
+        tracks.sort_by_key(|t| t.id);
+        tracks.dedup_by_key(|t| t.id);
+        let prepared: Vec<Prepared> = tracks
+            .into_iter()
+            .map(|t| {
+                Prepared::new(
+                    t,
+                    &config.planner.confidence,
+                    &config.engine,
+                    config.planner.transitions.phrase_bars,
+                )
+            })
+            .collect();
+        let index = prepared
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id(), i))
+            .collect();
+        Self {
+            cfg: config.planner.clone(),
+            tracks: prepared,
+            index,
+            cache: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// Planner configuration.
+    pub fn config(&self) -> &PlannerConfig {
+        &self.cfg
+    }
+
+    /// Number of tracks.
+    pub fn len(&self) -> usize {
+        self.tracks.len()
+    }
+
+    /// Whether there are no tracks.
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
+    pub(crate) fn prepared(&self, id: TrackId) -> Option<&Prepared> {
+        self.index.get(&id).map(|&i| &self.tracks[i])
+    }
+
+    fn idx(&self, id: TrackId) -> Result<usize, PlanError> {
+        self.index
+            .get(&id)
+            .copied()
+            .ok_or(PlanError::UnknownTrack(id))
+    }
+
+    /// Plans a set through every track, opening with `first` (or the track closest to the
+    /// energy arc's start), honouring `requests` (each applied before the step with that index).
+    pub fn plan_set(
+        &self,
+        first: Option<TrackId>,
+        requests: &[(usize, Request)],
+    ) -> Result<SetPlan, PlanError> {
+        if self.tracks.is_empty() {
+            return Err(PlanError::NoTracks);
+        }
+        let first = match first {
+            Some(id) => self.idx(id)?,
+            None => self.opening(),
+        };
+        let first_start_s = self.tracks[first].audible().0;
+        let mut state = SetState {
+            history: vec![self.tracks[first].id()],
+            current_pitch: 0,
+            current_free_from_s: first_start_s,
+            set_length: self.tracks.len(),
+        };
+        let mut queue: Vec<TrackId> = Vec::new();
+        let mut steps = Vec::new();
+        while state.history.len() < self.tracks.len() {
+            let i = steps.len();
+            for (_, request) in requests.iter().filter(|(at, _)| *at == i) {
+                self.apply(&state, request, &mut queue)?;
+            }
+            let step = match queue.first().copied() {
+                Some(next) => {
+                    queue.remove(0);
+                    self.transition(&state, next, false)?
+                }
+                None => match self.next(&state) {
+                    Some(step) => step,
+                    None => break,
+                },
+            };
+            state.history.push(step.track);
+            state.current_pitch = step.transition.pitch_shift_semitones;
+            state.current_free_from_s = step.free_from_s;
+            steps.push(step);
+        }
+        Ok(SetPlan {
+            first: self.tracks[first].id(),
+            first_start_s,
+            steps,
+        })
+    }
+
+    /// Updates the forced queue for a request. Requests for tracks already played are ignored.
+    pub fn apply(
+        &self,
+        state: &SetState,
+        request: &Request,
+        queue: &mut Vec<TrackId>,
+    ) -> Result<(), PlanError> {
+        let played = |t: &TrackId| state.history.contains(t);
+        match request {
+            Request::PlayNext(t) => {
+                self.idx(*t)?;
+                if played(t) {
+                    return Ok(());
+                }
+                queue.retain(|q| q != t);
+                queue.insert(0, *t);
+            }
+            Request::PlaySoon { track, within } => {
+                self.idx(*track)?;
+                if played(track) || queue.iter().take(*within as usize).any(|q| q == track) {
+                    return Ok(());
+                }
+                // Keep any play_next at the front; the route starts after it.
+                let keep = usize::from(queue.first().is_some_and(|_| *within > 1));
+                queue.truncate(keep);
+                let budget = within.saturating_sub(keep as u32).max(1);
+                let mut from = state.clone();
+                for &q in queue.iter() {
+                    from.history.push(q);
+                }
+                let route = self.route(&from, *track, budget)?;
+                queue.extend(route);
+            }
+        }
+        Ok(())
+    }
+
+    /// The best next step by beam search, or `None` when every track has played.
+    pub fn next(&self, state: &SetState) -> Option<Step> {
+        let current = *self.index.get(state.history.last()?)?;
+        let used: BTreeSet<usize> = state
+            .history
+            .iter()
+            .filter_map(|id| self.index.get(id).copied())
+            .collect();
+        let root = Node {
+            last: current,
+            pitch: state.current_pitch,
+            free_from: state.current_free_from_s,
+            cost: 0.0,
+            path: Vec::new(),
+        };
+        let mut beams = vec![root];
+        let mut best_complete: Option<Node> = None;
+        for depth in 0..self.cfg.sequencing.lookahead_tracks as usize {
+            let mut next = Vec::new();
+            for node in &beams {
+                let position = state.history.len() + depth;
+                let path_ids: Vec<usize> = node.path.iter().map(|(i, _, _)| *i).collect();
+                for cand in self.candidates(state, &used, &path_ids, node) {
+                    let (choice, cost) = self.pair(
+                        node.last,
+                        node.pitch,
+                        node.free_from,
+                        cand,
+                        position,
+                        state.set_length,
+                    );
+                    let mut child = node.clone();
+                    child.last = cand;
+                    child.pitch = choice.spec.pitch_shift_semitones;
+                    child.free_from = choice.b_free_from_s;
+                    child.cost += cost;
+                    child.path.push((cand, choice, cost));
+                    next.push(child);
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            next.sort_by(|x, y| {
+                x.cost.total_cmp(&y.cost).then_with(|| {
+                    let xi = x.path.iter().map(|p| p.0);
+                    let yi = y.path.iter().map(|p| p.0);
+                    xi.cmp(yi)
+                })
+            });
+            next.truncate(self.cfg.sequencing.beam_width as usize);
+            best_complete = next.first().cloned();
+            beams = next;
+        }
+        let node = best_complete?;
+        let (idx, choice, cost) = node.path.into_iter().next()?;
+        Some(Step {
+            track: self.tracks[idx].id(),
+            free_from_s: choice.b_free_from_s,
+            transition: choice.spec,
+            cost,
+        })
+    }
+
+    /// The best transition from the current track straight into `to`.
+    pub fn transition(
+        &self,
+        state: &SetState,
+        to: TrackId,
+        express: bool,
+    ) -> Result<Step, PlanError> {
+        let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
+        let b = self.idx(to)?;
+        let choice = templates::best(
+            &PairInput {
+                a: &self.tracks[current],
+                a_pitch: state.current_pitch,
+                a_free_from_s: state.current_free_from_s,
+                b: &self.tracks[b],
+                express,
+                window: None,
+            },
+            &self.cfg,
+        );
+        let cost = choice.cost
+            + self.context_cost(current, b, &choice, state.history.len(), state.set_length);
+        Ok(Step {
+            track: to,
+            free_from_s: choice.b_free_from_s,
+            transition: choice.spec,
+            cost,
+        })
+    }
+
+    /// The tracks to play to reach `target` within `within` tracks: `[target]` alone, or bridge
+    /// tracks followed by it when the bridged route's worst transition beats the direct one by
+    /// the configured margin.
+    pub fn route(
+        &self,
+        state: &SetState,
+        target: TrackId,
+        within: u32,
+    ) -> Result<Vec<TrackId>, PlanError> {
+        let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
+        let t = self.idx(target)?;
+        let position = state.history.len();
+        let n = state.set_length;
+        let (_, direct_cost) = self.pair(
+            current,
+            state.current_pitch,
+            state.current_free_from_s,
+            t,
+            position,
+            n,
+        );
+        // A route is judged by its worst transition, then its total, then track order.
+        let mut best: Option<(f64, f64, Vec<usize>)> = None;
+        let used: BTreeSet<usize> = state
+            .history
+            .iter()
+            .filter_map(|id| self.index.get(id).copied())
+            .chain(std::iter::once(t))
+            .collect();
+        let max_bridges = within.saturating_sub(1) as usize;
+        // Depth-first over bridge sequences drawn from the candidate pool.
+        let mut stack: Vec<(usize, i8, f64, Vec<usize>, f64, f64)> = vec![(
+            current,
+            state.current_pitch,
+            state.current_free_from_s,
+            Vec::new(),
+            0.0,
+            0.0,
+        )];
+        while let Some((last, pitch, free, path, worst, sum)) = stack.pop() {
+            if !path.is_empty() {
+                let (_, to_target) = self.pair(last, pitch, free, t, position + path.len(), n);
+                let candidate = (worst.max(to_target), sum + to_target, path.clone());
+                if best
+                    .as_ref()
+                    .is_none_or(|b| route_order(&candidate, b).is_lt())
+                {
+                    best = Some(candidate);
+                }
+            }
+            if path.len() >= max_bridges {
+                continue;
+            }
+            let node = Node {
+                last,
+                pitch,
+                free_from: free,
+                cost: 0.0,
+                path: Vec::new(),
+            };
+            let mut hist_state = state.clone();
+            for &p in &path {
+                hist_state.history.push(self.tracks[p].id());
+            }
+            for cand in self.candidates(&hist_state, &used, &path, &node) {
+                let (choice, cost) = self.pair(last, pitch, free, cand, position + path.len(), n);
+                let mut next_path = path.clone();
+                next_path.push(cand);
+                stack.push((
+                    cand,
+                    choice.spec.pitch_shift_semitones,
+                    choice.b_free_from_s,
+                    next_path,
+                    worst.max(cost),
+                    sum + cost,
+                ));
+            }
+        }
+        let margin = self.cfg.requests.play_soon_bridge_margin;
+        let mut route = match best {
+            Some((worst, _, path)) if worst < direct_cost * (1.0 - margin) => {
+                path.into_iter().map(|i| self.tracks[i].id()).collect()
+            }
+            _ => Vec::new(),
+        };
+        route.push(target);
+        Ok(route)
+    }
+
+    /// Candidate next tracks after `node`: unplayed, respecting artist separation (relaxed if
+    /// nothing else is left), the best `candidate_pool` by a cheap pre-score.
+    fn candidates(
+        &self,
+        state: &SetState,
+        used: &BTreeSet<usize>,
+        path: &[usize],
+        node: &Node,
+    ) -> Vec<usize> {
+        let free: Vec<usize> = (0..self.tracks.len())
+            .filter(|i| !used.contains(i) && !path.contains(i))
+            .collect();
+        let sep = self.cfg.sequencing.artist_separation_tracks as usize;
+        let recent: Vec<&str> = state
+            .history
+            .iter()
+            .filter_map(|id| self.prepared(*id))
+            .chain(path.iter().map(|&i| &self.tracks[i]))
+            .rev()
+            .take(sep)
+            .filter_map(|p| p.track.artist())
+            .collect();
+        let separated: Vec<usize> = free
+            .iter()
+            .copied()
+            .filter(|&i| {
+                self.tracks[i]
+                    .track
+                    .artist()
+                    .is_none_or(|a| !recent.contains(&a))
+            })
+            .collect();
+        let pool = if separated.is_empty() {
+            free
+        } else {
+            separated
+        };
+        let position = state.history.len() + path.len();
+        let mut scored: Vec<(f64, usize)> = pool
+            .into_iter()
+            .map(|i| {
+                (
+                    self.prescore(node.last, node.pitch, i, position, state.set_length),
+                    i,
+                )
+            })
+            .collect();
+        scored.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        scored.truncate(self.cfg.sequencing.candidate_pool as usize);
+        scored.into_iter().map(|(_, i)| i).collect()
+    }
+
+    /// Cheap pre-score: tempo, key (full overlap) and energy, without transition planning.
+    fn prescore(&self, a: usize, a_pitch: i8, b: usize, position: usize, set_length: usize) -> f64 {
+        let (ta, tb) = (&self.tracks[a], &self.tracks[b]);
+        let sel = &self.cfg.selection;
+        let tempo = match (ta.bpm(), tb.bpm()) {
+            (Some(x), Some(y)) => self.tempo_cost(match_tempo(x, y, &self.cfg.tempo).gap),
+            _ => 0.5,
+        };
+        let key = key_cost(shifted(ta.key(), a_pitch), tb.key(), &self.cfg.key);
+        sel.tempo_weight * tempo
+            + sel.key_weight * key
+            + sel.energy_weight * self.energy_cost(a, b, position, set_length)
+    }
+
+    fn tempo_cost(&self, gap: f64) -> f64 {
+        (gap / (3.0 * self.cfg.tempo.sync_with_ramp_max.max(1e-6))).min(1.0)
+    }
+
+    /// Distance from the energy arc, plus any drop the arc does not ask for.
+    fn energy_cost(&self, a: usize, b: usize, position: usize, set_length: usize) -> f64 {
+        let span = set_length.saturating_sub(1).max(1) as f64;
+        let e = &self.cfg.energy;
+        let (pa, pb) = (
+            (position.saturating_sub(1)) as f64 / span,
+            position as f64 / span,
+        );
+        let (ea, eb) = (self.tracks[a].energy(), self.tracks[b].energy());
+        let mut cost = (eb - e.target(pb)).abs();
+        let arc_drop = e.target(pa) - e.target(pb);
+        let drop = ea - eb;
+        if drop > e.max_drop_without_arc && drop > arc_drop + e.max_drop_without_arc {
+            cost += drop - e.max_drop_without_arc;
+        }
+        cost
+    }
+
+    fn context_cost(
+        &self,
+        a: usize,
+        b: usize,
+        choice: &Choice,
+        position: usize,
+        set_length: usize,
+    ) -> f64 {
+        let sel = &self.cfg.selection;
+        let tempo = choice.tempo_gap.map_or(0.5, |g| self.tempo_cost(g));
+        sel.tempo_weight * tempo + sel.energy_weight * self.energy_cost(a, b, position, set_length)
+    }
+
+    /// Transition and total cost of `a → b` at set `position`.
+    fn pair(
+        &self,
+        a: usize,
+        a_pitch: i8,
+        a_free_from: f64,
+        b: usize,
+        position: usize,
+        set_length: usize,
+    ) -> (Choice, f64) {
+        let key = (a, b, a_pitch, a_free_from.to_bits());
+        let cached = self.cache.borrow().get(&key).cloned();
+        let choice = match cached {
+            Some(c) => c,
+            None => {
+                let c = templates::best(
+                    &PairInput {
+                        a: &self.tracks[a],
+                        a_pitch,
+                        a_free_from_s: a_free_from,
+                        b: &self.tracks[b],
+                        express: false,
+                        window: None,
+                    },
+                    &self.cfg,
+                );
+                self.cache.borrow_mut().insert(key, c.clone());
+                c
+            }
+        };
+        let cost = choice.cost + self.context_cost(a, b, &choice, position, set_length);
+        (choice, cost)
+    }
+
+    /// The opening track: closest to the arc's starting energy, preferring fully mixable
+    /// tracks; ties by id.
+    fn opening(&self) -> usize {
+        let target = self.cfg.energy.target(0.0);
+        let mut best = (f64::INFINITY, 0usize);
+        for (i, t) in self.tracks.iter().enumerate() {
+            let penalty = match t.capability {
+                dj_core::analysis::MixCapability::Full => 0.0,
+                _ => 1.0,
+            };
+            let score = (t.energy() - target).abs() + penalty;
+            if score < best.0 - 1e-12 {
+                best = (score, i);
+            }
+        }
+        best.1
+    }
+}
+
+fn route_order(x: &(f64, f64, Vec<usize>), y: &(f64, f64, Vec<usize>)) -> std::cmp::Ordering {
+    x.0.total_cmp(&y.0)
+        .then(x.1.total_cmp(&y.1))
+        .then_with(|| x.2.cmp(&y.2))
+}

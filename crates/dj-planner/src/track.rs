@@ -1,0 +1,241 @@
+//! The planner's view of a track: analysis plus what the planner derives from it.
+
+use std::sync::Arc;
+
+use dj_core::analysis::{BeatGrid, MixCapability, Section, SectionRole, TrackAnalysis};
+use dj_core::config::{ConfidenceConfig, EngineConfig, GainConfig};
+use dj_core::ids::TrackId;
+use dj_core::music::Key;
+
+/// A track the planner may use.
+#[derive(Clone, Debug)]
+pub struct PlanTrack {
+    /// Identity.
+    pub id: TrackId,
+    /// Analysis; `None` when analysis failed for good (the track is still playable with a plain
+    /// crossfade).
+    pub analysis: Option<Arc<TrackAnalysis>>,
+    /// Decoded length in seconds (known from loading even when analysis failed).
+    pub duration_s: f64,
+}
+
+impl PlanTrack {
+    /// The artist tag, used for artist separation.
+    pub fn artist(&self) -> Option<&str> {
+        self.analysis.as_ref()?.tags.artist.as_deref()
+    }
+}
+
+/// A track prepared for planning: lookups computed once.
+#[derive(Clone, Debug)]
+pub(crate) struct Prepared {
+    pub(crate) track: PlanTrack,
+    pub(crate) capability: MixCapability,
+    /// `(bar, beat index of its downbeat)`, in bar order.
+    downbeats: Vec<(i32, usize)>,
+    /// Phrase-start bars, ascending.
+    pub(crate) phrase_starts: Vec<i32>,
+    /// Loudness normalization gain, in dB.
+    pub(crate) trim_db: f32,
+}
+
+impl Prepared {
+    pub(crate) fn new(
+        track: PlanTrack,
+        confidence: &ConfidenceConfig,
+        engine: &EngineConfig,
+        phrase_bars: u32,
+    ) -> Self {
+        let capability = capability(track.analysis.as_deref(), confidence);
+        let (downbeats, phrase_starts) = match track.analysis.as_deref() {
+            Some(a) => match &a.grid {
+                Some(grid) => {
+                    let downbeats: Vec<(i32, usize)> = grid
+                        .beats
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, b)| b.beat_in_bar == 1)
+                        .map(|(i, b)| (b.bar, i))
+                        .collect();
+                    let starts = phrase_starts(&a.sections, &downbeats, phrase_bars);
+                    (downbeats, starts)
+                }
+                None => (Vec::new(), Vec::new()),
+            },
+            None => (Vec::new(), Vec::new()),
+        };
+        let trim_db = trim_db(track.analysis.as_deref(), &engine.gain);
+        Self {
+            track,
+            capability,
+            downbeats,
+            phrase_starts,
+            trim_db,
+        }
+    }
+
+    pub(crate) fn id(&self) -> TrackId {
+        self.track.id
+    }
+
+    pub(crate) fn analysis(&self) -> Option<&TrackAnalysis> {
+        self.track.analysis.as_deref()
+    }
+
+    pub(crate) fn grid(&self) -> Option<&BeatGrid> {
+        self.analysis()?.grid.as_ref()
+    }
+
+    /// Global tempo, if there is a grid.
+    pub(crate) fn bpm(&self) -> Option<f64> {
+        self.grid().map(|g| g.tempo.bpm)
+    }
+
+    /// Seconds per beat at the global tempo.
+    pub(crate) fn beat_period(&self) -> Option<f64> {
+        self.bpm().filter(|b| *b > 0.0).map(|b| 60.0 / b)
+    }
+
+    /// Audible extent in seconds.
+    pub(crate) fn audible(&self) -> (f64, f64) {
+        match self.analysis() {
+            Some(a) => (a.bounds.start_s, a.bounds.end_s.min(self.track.duration_s)),
+            None => (0.0, self.track.duration_s),
+        }
+    }
+
+    /// Track energy, 0..1 (0.5 when unknown).
+    pub(crate) fn energy(&self) -> f64 {
+        self.analysis().map_or(0.5, |a| f64::from(a.energy))
+    }
+
+    /// Key and confidence, when the track is tonal.
+    pub(crate) fn key(&self) -> Option<(Key, f32)> {
+        let a = self.analysis()?;
+        a.key.key.map(|k| (k, a.key.confidence))
+    }
+
+    /// Beat index of the downbeat of `bar`.
+    pub(crate) fn downbeat_index(&self, bar: i32) -> Option<usize> {
+        self.downbeats
+            .binary_search_by_key(&bar, |&(b, _)| b)
+            .ok()
+            .map(|i| self.downbeats[i].1)
+    }
+
+    /// Time of the downbeat of `bar`.
+    pub(crate) fn bar_time(&self, bar: i32) -> Option<f64> {
+        let i = self.downbeat_index(bar)?;
+        Some(self.grid()?.beats[i].time_s)
+    }
+
+    /// Time of (fractional) beat index `j`, extrapolated at the global tempo beyond the grid.
+    pub(crate) fn beat_time(&self, j: f64) -> Option<f64> {
+        let grid = self.grid()?;
+        let beats = &grid.beats;
+        let period = self.beat_period()?;
+        let last = beats.len().checked_sub(1)?;
+        if j <= 0.0 {
+            return Some(beats[0].time_s + j * period);
+        }
+        if j >= last as f64 {
+            return Some(beats[last].time_s + (j - last as f64) * period);
+        }
+        let i = j.floor() as usize;
+        let frac = j - i as f64;
+        Some(beats[i].time_s + (beats[i + 1].time_s - beats[i].time_s) * frac)
+    }
+
+    /// Number of beats in the grid.
+    pub(crate) fn beat_count(&self) -> usize {
+        self.grid().map_or(0, |g| g.beats.len())
+    }
+
+    /// Whether `bar` starts a phrase.
+    pub(crate) fn is_phrase_start(&self, bar: i32) -> bool {
+        self.phrase_starts.binary_search(&bar).is_ok()
+    }
+
+    /// The section playing at time `t`.
+    pub(crate) fn section_at(&self, t: f64) -> Option<&Section> {
+        let a = self.analysis()?;
+        a.sections
+            .iter()
+            .find(|s| t >= s.start_s - 1e-6 && t < s.end_s)
+            .or_else(|| a.sections.last().filter(|s| t >= s.end_s))
+    }
+
+    /// Whether the section at `t` is part of the track's body (not intro or outro).
+    pub(crate) fn is_body(&self, t: f64) -> bool {
+        self.section_at(t)
+            .is_some_and(|s| matches!(s.role, SectionRole::Low | SectionRole::High))
+    }
+
+    /// End of the beatless stretch starting at `t` (sections without a steady beat), if `t` is
+    /// in one.
+    pub(crate) fn beatless_until(&self, t: f64) -> Option<f64> {
+        let a = self.analysis()?;
+        let mut end = None;
+        for s in &a.sections {
+            if s.end_s <= t + 1e-6 {
+                continue;
+            }
+            if s.has_beat {
+                break;
+            }
+            if s.start_s > t + 1e-6 && end.is_none() {
+                break;
+            }
+            end = Some(s.end_s);
+        }
+        end
+    }
+}
+
+/// What a track may be used for, from its analysis and the confidence thresholds.
+pub(crate) fn capability(a: Option<&TrackAnalysis>, cfg: &ConfidenceConfig) -> MixCapability {
+    let Some(a) = a else {
+        return MixCapability::PlainCrossfadeOnly;
+    };
+    match &a.grid {
+        Some(g)
+            if g.grid_stability >= cfg.min_grid_stability_for_sync
+                && g.meter_confidence >= cfg.min_meter_confidence_for_sync =>
+        {
+            MixCapability::Full
+        }
+        _ => MixCapability::UnsyncedOnly,
+    }
+}
+
+/// Phrase starts: every section start, and every `phrase_bars` bars inside a section, where the
+/// grid has that downbeat.
+fn phrase_starts(sections: &[Section], downbeats: &[(i32, usize)], phrase_bars: u32) -> Vec<i32> {
+    let has = |bar: i32| downbeats.binary_search_by_key(&bar, |&(b, _)| b).is_ok();
+    let mut out = Vec::new();
+    for s in sections {
+        let mut offset = 0;
+        while offset < s.bars {
+            let bar = s.start_bar + offset as i32;
+            if has(bar) {
+                out.push(bar);
+            }
+            offset += phrase_bars.max(1);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Gain that brings the track to the target loudness, capped at the configured boost.
+fn trim_db(a: Option<&TrackAnalysis>, gain: &GainConfig) -> f32 {
+    let Some(a) = a else {
+        return 0.0;
+    };
+    let lufs = a.loudness.integrated_lufs;
+    if !lufs.is_finite() {
+        return 0.0;
+    }
+    (gain.target_loudness_lufs - lufs).clamp(-24.0, gain.max_track_gain_db) as f32
+}

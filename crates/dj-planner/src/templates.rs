@@ -1,0 +1,592 @@
+//! Transition templates: which techniques a pair allows, with what parameters, at what cost.
+//!
+//! Every template is tried at the best few exit points of A (mix-out cues, else late phrase
+//! starts) and entry points of B (mix-in cues, else early phrase starts). The cheapest
+//! feasible option wins; `PlainCrossfade` is always feasible, so a pair always has a plan.
+
+use dj_core::analysis::{CueKind, MixCapability};
+use dj_core::config::PlannerConfig;
+use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
+
+use crate::clock::SyncClock;
+use crate::harmony::{key_cost, shifted};
+use crate::tempo::{SyncClass, match_tempo};
+use crate::track::Prepared;
+
+/// Tolerance when comparing times, in seconds.
+const EPS_S: f64 = 1e-6;
+/// Cue score given to a phrase start that is not one of the track's cues.
+const PLAIN_PHRASE_SCORE: f64 = 0.3;
+/// Preferred synced blend length; others cost a little more per octave of difference.
+const PREFERRED_BLEND_BEATS: f64 = 32.0;
+const LENGTH_PREFERENCE_COST: f64 = 0.05;
+
+/// What the planner knows when choosing how to go from A to B.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PairInput<'a> {
+    /// Outgoing track.
+    pub(crate) a: &'a Prepared,
+    /// Pitch shift A is playing with.
+    pub(crate) a_pitch: i8,
+    /// A's time from which A is free: its own entry transition (and any ramp) is over.
+    pub(crate) a_free_from_s: f64,
+    /// Incoming track.
+    pub(crate) b: &'a Prepared,
+    /// Use the express (skip) variants.
+    pub(crate) express: bool,
+    /// Restrict A's pivot to this window of A's time (skip), instead of A's mix-out cues.
+    pub(crate) window: Option<(f64, f64)>,
+}
+
+/// A chosen transition.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Choice {
+    /// The transition.
+    pub(crate) spec: TransitionSpec,
+    /// Transition cost (template, key, cues, overlap).
+    pub(crate) cost: f64,
+    /// B's time from which B is free.
+    pub(crate) b_free_from_s: f64,
+    /// Relative tempo gap after half/double matching (`None` without both grids).
+    pub(crate) tempo_gap: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Point {
+    bar: Option<i32>,
+    time: f64,
+    score: f64,
+}
+
+/// The cheapest feasible transition from A to B.
+pub(crate) fn best(p: &PairInput<'_>, cfg: &PlannerConfig) -> Choice {
+    let mut out = Best::default();
+    let exits = exits(p, cfg);
+    let entries = entries(p.b, cfg);
+    let plain_only = p.a.capability == MixCapability::PlainCrossfadeOnly
+        || p.b.capability == MixCapability::PlainCrossfadeOnly;
+    let tempo = match (p.a.bpm(), p.b.bpm()) {
+        (Some(a), Some(b)) => Some(match_tempo(a, b, &cfg.tempo)),
+        _ => None,
+    };
+    if !plain_only {
+        if let Some(tm) = tempo
+            && p.a.capability == MixCapability::Full
+            && p.b.capability == MixCapability::Full
+        {
+            synced(p, cfg, &exits, &entries, tm.beats_ratio, tm.gap, &mut out);
+        }
+        unsynced(p, cfg, &exits, &entries, &mut out);
+    }
+    plain(p, cfg, &exits, &entries, &mut out);
+    let mut choice = out.choice.unwrap_or_else(|| fallback(p, cfg, &entries));
+    choice.tempo_gap = tempo.map(|t| t.gap);
+    choice
+}
+
+#[derive(Default)]
+struct Best {
+    choice: Option<Choice>,
+}
+
+impl Best {
+    fn offer(&mut self, choice: Choice) {
+        if self
+            .choice
+            .as_ref()
+            .is_none_or(|c| choice.cost < c.cost - 1e-12)
+        {
+            self.choice = Some(choice);
+        }
+    }
+}
+
+/// Candidate pivot points on A.
+fn exits(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Point> {
+    let a = p.a;
+    let n = cfg.transitions.cue_candidates as usize;
+    let (start, end) = a.audible();
+    let Some(analysis) = a.analysis() else {
+        return Vec::new();
+    };
+    if a.grid().is_none() {
+        return Vec::new();
+    }
+    let (lo, hi) = p.window.unwrap_or((p.a_free_from_s.max(start), end));
+    if p.window.is_some() {
+        // Skip: earliest phrase starts in the window, then plain downbeats.
+        let mut pts: Vec<Point> = a
+            .phrase_starts
+            .iter()
+            .filter_map(|&bar| a.bar_time(bar).map(|t| (bar, t)))
+            .filter(|&(_, t)| t >= lo - EPS_S && t <= hi + EPS_S)
+            .take(n)
+            .map(|(bar, time)| Point {
+                bar: Some(bar),
+                time,
+                score: PLAIN_PHRASE_SCORE,
+            })
+            .collect();
+        if pts.is_empty() {
+            pts.extend(
+                downbeats_in(a, lo, hi)
+                    .into_iter()
+                    .take(n)
+                    .map(|(bar, time)| Point {
+                        bar: Some(bar),
+                        time,
+                        score: 0.0,
+                    }),
+            );
+        }
+        return pts;
+    }
+    let mut cues: Vec<Point> = analysis
+        .cues
+        .iter()
+        .filter(|c| c.kind == CueKind::MixOut && c.time_s >= lo - EPS_S && c.time_s <= hi)
+        .map(|c| Point {
+            bar: Some(c.bar),
+            time: c.time_s,
+            score: f64::from(c.score),
+        })
+        .collect();
+    cues.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
+    cues.truncate(n);
+    if cues.is_empty() {
+        // No cue left after A's own entry: the latest phrase starts that leave a bar of music.
+        let bar_s = a.beat_period().unwrap_or(0.5) * 4.0;
+        let mut late: Vec<Point> = a
+            .phrase_starts
+            .iter()
+            .filter_map(|&bar| a.bar_time(bar).map(|t| (bar, t)))
+            .filter(|&(_, t)| t >= lo - EPS_S && t + bar_s <= hi)
+            .map(|(bar, time)| Point {
+                bar: Some(bar),
+                time,
+                score: PLAIN_PHRASE_SCORE,
+            })
+            .collect();
+        late.reverse();
+        late.truncate(n);
+        cues = late;
+    }
+    cues
+}
+
+/// Downbeats of `a` within `[lo, hi]`, in time order.
+fn downbeats_in(a: &Prepared, lo: f64, hi: f64) -> Vec<(i32, f64)> {
+    a.grid().map_or_else(Vec::new, |g| {
+        g.downbeats()
+            .filter(|b| b.time_s >= lo - EPS_S && b.time_s <= hi + EPS_S)
+            .map(|b| (b.bar, b.time_s))
+            .collect()
+    })
+}
+
+/// Candidate entry points of B.
+fn entries(b: &Prepared, cfg: &PlannerConfig) -> Vec<Point> {
+    let n = cfg.transitions.cue_candidates as usize;
+    let (start, _) = b.audible();
+    let fallback = Point {
+        bar: None,
+        time: start,
+        score: PLAIN_PHRASE_SCORE,
+    };
+    let (Some(analysis), Some(_)) = (b.analysis(), b.grid()) else {
+        return vec![fallback];
+    };
+    let mut cues: Vec<Point> = analysis
+        .cues
+        .iter()
+        .filter(|c| c.kind == CueKind::MixIn)
+        .map(|c| Point {
+            bar: Some(c.bar),
+            time: c.time_s,
+            score: f64::from(c.score),
+        })
+        .collect();
+    cues.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
+    cues.truncate(n);
+    if cues.is_empty() {
+        cues = b
+            .phrase_starts
+            .iter()
+            .filter_map(|&bar| b.bar_time(bar).map(|t| (bar, t)))
+            .filter(|&(_, t)| t >= start - EPS_S)
+            .take(n)
+            .map(|(bar, time)| Point {
+                bar: Some(bar),
+                time,
+                score: PLAIN_PHRASE_SCORE,
+            })
+            .collect();
+    }
+    if cues.is_empty() {
+        return vec![fallback];
+    }
+    cues
+}
+
+fn cue_cost(cfg: &PlannerConfig, exit: &Point, entry: &Point) -> f64 {
+    cfg.selection.cue_weight * (1.0 - (exit.score + entry.score) / 2.0).clamp(0.0, 1.0)
+}
+
+fn body_cost(cfg: &PlannerConfig, p: &PairInput<'_>, exit: &Point, entry: &Point) -> f64 {
+    if p.a.is_body(exit.time) && p.b.is_body(entry.time) {
+        cfg.selection.body_overlap_penalty
+    } else {
+        0.0
+    }
+}
+
+fn harmony(cfg: &PlannerConfig, p: &PairInput<'_>, template: TemplateKind, pitch: i8) -> f64 {
+    let a_key = shifted(p.a.key(), p.a_pitch);
+    let b_key = shifted(p.b.key(), pitch);
+    let mut cost = cfg.selection.key_weight
+        * key_cost(a_key, b_key, &cfg.key)
+        * cfg.templates.get(template).tonal_overlap;
+    if pitch != 0 {
+        cost += cfg.key.pitch_shift_penalty;
+    }
+    cost
+}
+
+#[allow(clippy::too_many_arguments)]
+fn synced(
+    p: &PairInput<'_>,
+    cfg: &PlannerConfig,
+    exits: &[Point],
+    entries: &[Point],
+    ratio: f64,
+    gap: f64,
+    out: &mut Best,
+) {
+    let tr = &cfg.transitions;
+    let class = crate::tempo::class(gap, &cfg.tempo);
+    let mut options: Vec<(TemplateKind, u32)> = Vec::new();
+    match (class, p.express) {
+        (SyncClass::Free, false) => {
+            options.extend(
+                tr.blend_lengths_beats
+                    .iter()
+                    .map(|&l| (TemplateKind::BlendBassSwap, l)),
+            );
+            options.push((TemplateKind::QuickBlend, tr.quick_blend_max_beats));
+            options.push((TemplateKind::QuickBlend, tr.quick_blend_min_beats));
+        }
+        (SyncClass::Free, true) => {
+            options.push((TemplateKind::BlendBassSwap, tr.express_blend_beats));
+            options.push((TemplateKind::QuickBlend, tr.quick_blend_min_beats));
+        }
+        (SyncClass::Ramp, false) => {
+            options.extend(
+                tr.blend_lengths_beats
+                    .iter()
+                    .filter(|&&l| l <= 32)
+                    .map(|&l| (TemplateKind::TempoRampBlend, l)),
+            );
+        }
+        _ => {}
+    }
+    let max_pitch = i8::try_from(cfg.key.max_pitch_shift_semitones).unwrap_or(0);
+    for exit in exits {
+        let Some(exit_bar) = exit.bar.filter(|&b| p.a.is_phrase_start(b)) else {
+            continue;
+        };
+        let Some(a0) = p.a.downbeat_index(exit_bar) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(entry_bar) = entry.bar.filter(|&b| p.b.is_phrase_start(b)) else {
+                continue;
+            };
+            let Some(b0) = p.b.downbeat_index(entry_bar) else {
+                continue;
+            };
+            for &(template, length) in &options {
+                let Some(clock) = SyncClock::new(
+                    p.a,
+                    a0,
+                    p.b,
+                    b0,
+                    ratio,
+                    length,
+                    cfg.tempo.ramp_max_change_per_bar,
+                ) else {
+                    continue;
+                };
+                if clock.max_deviation > cfg.tempo.sync_with_ramp_max {
+                    continue;
+                }
+                let (Some(a_start), Some(a_end), Some(b_free)) = (
+                    clock.a_ramp_start(p.a),
+                    p.a.beat_time(a0 as f64 + f64::from(length)),
+                    clock.b_native_from(p.b),
+                ) else {
+                    continue;
+                };
+                if a_start < p.a_free_from_s - EPS_S
+                    || a_end > p.a.audible().1 + EPS_S
+                    || b_free > p.b.audible().1
+                {
+                    continue;
+                }
+                if let Some((lo, hi)) = p.window
+                    && (exit.time < lo - EPS_S || exit.time > hi + EPS_S)
+                {
+                    continue;
+                }
+                let base = cfg.templates.get(template).base
+                    + cue_cost(cfg, exit, entry)
+                    + body_cost(cfg, p, exit, entry)
+                    + if template == TemplateKind::QuickBlend {
+                        0.0
+                    } else {
+                        LENGTH_PREFERENCE_COST
+                            * (f64::from(length) / PREFERRED_BLEND_BEATS).log2().abs()
+                    };
+                for pitch in pitch_options(p, max_pitch) {
+                    let cost = base + harmony(cfg, p, template, pitch);
+                    let period = p.a.beat_period().unwrap_or(0.5);
+                    out.offer(Choice {
+                        spec: TransitionSpec {
+                            template,
+                            express: p.express,
+                            outgoing: p.a.id(),
+                            incoming: p.b.id(),
+                            outgoing_bar: Some(exit_bar),
+                            outgoing_s: exit.time,
+                            incoming_bar: Some(entry_bar),
+                            incoming_s: entry.time,
+                            length_beats: length,
+                            length_s: f64::from(length) * period,
+                            tempo: TempoPlan::Synced {
+                                beats_ratio: ratio,
+                                ramp_before_beats: clock.before,
+                                ramp_after_beats: clock.after,
+                            },
+                            pitch_shift_semitones: pitch,
+                        },
+                        cost,
+                        b_free_from_s: b_free,
+                        tempo_gap: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Pitch shifts worth trying for B: none, and ±1.. semitones when the keys clash.
+fn pitch_options(p: &PairInput<'_>, max_pitch: i8) -> Vec<i8> {
+    let mut out = vec![0];
+    let a_key = shifted(p.a.key(), p.a_pitch);
+    let clash = matches!((a_key, p.b.key()), (Some((ka, _)), Some((kb, _)))
+        if ka.camelot().relation(kb.camelot()) == dj_core::music::KeyRelation::Clash);
+    if clash {
+        for s in 1..=max_pitch {
+            out.push(-s);
+            out.push(s);
+        }
+    }
+    out
+}
+
+fn meter_trusted(t: &Prepared, cfg: &PlannerConfig) -> bool {
+    t.grid()
+        .is_some_and(|g| g.meter_confidence >= cfg.confidence.min_meter_confidence_for_sync)
+}
+
+fn unsynced(
+    p: &PairInput<'_>,
+    cfg: &PlannerConfig,
+    exits: &[Point],
+    entries: &[Point],
+    out: &mut Best,
+) {
+    let tr = &cfg.transitions;
+    let Some(period) = p.a.beat_period() else {
+        return;
+    };
+    let a_end = p.a.audible().1;
+    for exit in exits {
+        let Some(exit_bar) = exit.bar else {
+            continue;
+        };
+        for entry in entries {
+            let common =
+                |template: TemplateKind, length_beats: u32, length_s: f64| TransitionSpec {
+                    template,
+                    express: p.express,
+                    outgoing: p.a.id(),
+                    incoming: p.b.id(),
+                    outgoing_bar: Some(exit_bar),
+                    outgoing_s: exit.time,
+                    incoming_bar: entry.bar,
+                    incoming_s: entry.time,
+                    length_beats,
+                    length_s,
+                    tempo: TempoPlan::Native,
+                    pitch_shift_semitones: 0,
+                };
+            // Echo-out: A's echo builds before the pivot; B lands on its one there.
+            let build = if p.express {
+                tr.express_echo_build_beats
+            } else {
+                tr.echo_build_beats
+            };
+            if exit.time - f64::from(build) * period >= p.a_free_from_s - EPS_S {
+                let t = TemplateKind::EchoOut;
+                out.offer(Choice {
+                    spec: common(t, build, f64::from(build) * period),
+                    cost: cfg.templates.get(t).base
+                        + cue_cost(cfg, exit, entry)
+                        + harmony(cfg, p, t, 0),
+                    b_free_from_s: entry.time,
+                    tempo_gap: None,
+                });
+            }
+            // Cut on the one: both downbeats must be trusted.
+            let xf = if p.express {
+                tr.cut_crossfade_min_ms
+            } else {
+                tr.cut_crossfade_max_ms
+            } / 1e3;
+            if entry.bar.is_some()
+                && meter_trusted(p.a, cfg)
+                && meter_trusted(p.b, cfg)
+                && exit.time - xf >= p.a_free_from_s - EPS_S
+            {
+                let t = TemplateKind::CutOnOne;
+                out.offer(Choice {
+                    spec: common(t, 0, xf),
+                    cost: cfg.templates.get(t).base
+                        + cue_cost(cfg, exit, entry)
+                        + harmony(cfg, p, t, 0),
+                    b_free_from_s: entry.time,
+                    tempo_gap: None,
+                });
+            }
+            // Filter fade across a beatless stretch of B (from its entry) or of A (from the
+            // pivot), so mismatched beats never play together.
+            let beatless =
+                p.b.beatless_until(entry.time)
+                    .map(|end| end - entry.time)
+                    .or_else(|| p.a.beatless_until(exit.time).map(|end| end - exit.time));
+            if let Some(available) = beatless {
+                let max = if p.express {
+                    tr.filter_fade_min_beats
+                } else {
+                    tr.filter_fade_max_beats
+                };
+                let fit = ((available / period) as u32 / 4 * 4).min(max);
+                let a_room = ((a_end - exit.time) / period) as u32;
+                let length = fit.min(a_room / 4 * 4);
+                if length >= tr.filter_fade_min_beats
+                    && entry.time + f64::from(length) * period <= p.b.audible().1
+                {
+                    let t = TemplateKind::FilterFade;
+                    out.offer(Choice {
+                        spec: common(t, length, f64::from(length) * period),
+                        cost: cfg.templates.get(t).base
+                            + cue_cost(cfg, exit, entry)
+                            + body_cost(cfg, p, exit, entry)
+                            + harmony(cfg, p, t, 0),
+                        b_free_from_s: entry.time + f64::from(length) * period,
+                        tempo_gap: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Plain crossfades at A's exit points.
+fn plain(
+    p: &PairInput<'_>,
+    cfg: &PlannerConfig,
+    exits: &[Point],
+    entries: &[Point],
+    out: &mut Best,
+) {
+    let len = crossfade_s(p, cfg);
+    let a_end = p.a.audible().1;
+    let t = TemplateKind::PlainCrossfade;
+    for exit in exits {
+        if exit.time + len > a_end {
+            continue;
+        }
+        for entry in entries {
+            out.offer(Choice {
+                spec: plain_spec(p, exit.bar, exit.time, entry, len),
+                cost: cfg.templates.get(t).base
+                    + cue_cost(cfg, exit, entry)
+                    + body_cost(cfg, p, exit, entry)
+                    + harmony(cfg, p, t, 0),
+                b_free_from_s: entry.time + len,
+                tempo_gap: None,
+            });
+        }
+    }
+}
+
+fn crossfade_s(p: &PairInput<'_>, cfg: &PlannerConfig) -> f64 {
+    if p.express {
+        cfg.transitions.express_crossfade_s
+    } else {
+        cfg.transitions.plain_crossfade_s
+    }
+}
+
+fn plain_spec(
+    p: &PairInput<'_>,
+    bar: Option<i32>,
+    at: f64,
+    entry: &Point,
+    len: f64,
+) -> TransitionSpec {
+    TransitionSpec {
+        template: TemplateKind::PlainCrossfade,
+        express: p.express,
+        outgoing: p.a.id(),
+        incoming: p.b.id(),
+        outgoing_bar: bar,
+        outgoing_s: at,
+        incoming_bar: entry.bar,
+        incoming_s: entry.time,
+        length_beats: p
+            .a
+            .beat_period()
+            .map_or(0, |period| (len / period).round() as u32),
+        length_s: len,
+        tempo: TempoPlan::Native,
+        pitch_shift_semitones: 0,
+    }
+}
+
+/// The fail-safe: an equal-power crossfade ending with A's audio (or as soon as A is free, if
+/// A is shorter than that), into B's best entry.
+fn fallback(p: &PairInput<'_>, cfg: &PlannerConfig, entries: &[Point]) -> Choice {
+    let mut len = crossfade_s(p, cfg);
+    let (start, end) = p.a.audible();
+    let mut at = (end - len).max(p.a_free_from_s).max(start);
+    if let Some((lo, hi)) = p.window {
+        at = at.clamp(lo, hi.max(lo));
+    }
+    if at + len > end {
+        len = (end - at).max(cfg.transitions.express_crossfade_s.min(len));
+    }
+    let entry = entries.first().copied().unwrap_or(Point {
+        bar: None,
+        time: p.b.audible().0,
+        score: 0.0,
+    });
+    let t = TemplateKind::PlainCrossfade;
+    Choice {
+        spec: plain_spec(p, None, at, &entry, len),
+        cost: cfg.templates.get(t).base + cfg.selection.cue_weight + harmony(cfg, p, t, 0),
+        b_free_from_s: entry.time + len,
+        tempo_gap: None,
+    }
+}
