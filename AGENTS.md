@@ -5,9 +5,10 @@ Guidance for anyone, human or coding agent, changing this codebase. Read
 
 ## What this is
 
-The backend of an automatic DJ: it analyzes a folder of music, sequences a set, and mixes it
-live on one Apple Silicon Mac. Milestones: M0 skeleton, M1 analysis, M2 offline engine,
-M3 planner, M4 live playback (groundwork done at M4), M5 API, M6 stem interfaces.
+An automatic DJ: it analyzes a folder of music, sequences a set, and mixes it live on one
+Apple Silicon Mac, steered from a browser console in `ui/`. Milestones: M0 skeleton,
+M1 analysis, M2 offline engine, M3 planner, M4 live playback (groundwork done at M4), M5 API,
+M6 stem interfaces, M7 UI groundwork.
 
 ## Commands
 
@@ -30,9 +31,16 @@ M3 planner, M4 live playback (groundwork done at M4), M5 API, M6 stem interfaces
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
 | Play live (silent virtual device) | `cargo run --release -p dj-cli -- play <dir> --mock` (drop `--mock` for the sound card) |
 | Serve the API (silent device) | `cargo run --release -p dj-cli -- serve <dir> --mock` then `curl localhost:7878/v1/status` |
+| UI: install, lint and types, unit tests, build (in `ui/`, Node from `ui/.nvmrc`) | `npm ci && npm run check && npm test && npm run build` |
+| UI: licences and advisories (in `ui/`) | `npm run licenses && npm run audit` |
+| UI: regenerate API types after changing an API type (in `ui/`) | `npm run gen:api` (CI runs `npm run gen:api:check`) |
+| UI: end-to-end tests (in `ui/`; needs `target/release/dj`, `fixtures/out`, `npm run build:kit`) | `npx playwright install chromium && npm run e2e` (`AUDIO_CHECK_S=10` for a quicker audio check) |
+| UI: re-record status fixtures after changing the status or library types | `scripts/record-ui-fixtures` |
+| UI: mock mode (recorded set, no engine) | `cd ui && VITE_MOCK=1 npm run dev` |
 | Develop the UI (engine on fixtures, silent device, Vite) | `scripts/dev-ui`, then open `http://localhost:5173/` (state stays in `target/ui-dev`) |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open `http://127.0.0.1:7878/` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
+| M7 acceptance | `cargo test -p dj-server && cargo test -p dj-cli --test live_cli`, then in `ui/`: `npm test && npm run e2e` |
 | M4 acceptance | `cargo test -p dj-server -p dj-engine && cargo test -p dj-cli --test live_cli` |
 | M3 acceptance | `cargo test -p dj-planner && cargo test -p dj-cli --test acceptance_m3 -- --nocapture` |
 | M2 acceptance | `cargo test -p dj-engine --test acceptance_m2 -- --nocapture` (speed bound: add `--release`) |
@@ -72,11 +80,24 @@ needs an entry in `models/MANIFEST.toml` that covers the license of its weights 
 data (ADR 0002, 0005). Banned: Essentia, libKeyFinder, aubio, Rubber Band, madmom models,
 allin1, S-KEY weights, HTDemucs weights, libfdk-aac, `ort`.
 
-**No Python at runtime.** Developer scripts are bash. Python tooling, if ever needed, stays
-outside the build.
+**No Python at runtime.** Developer scripts in `scripts/` are bash. The UI's own tooling
+under `ui/scripts/` is Node (ADR 0018). Python tooling, if ever needed, stays outside the build.
+
+**Generated files change only through their generator.** `schemas/*.json`,
+`config/defaults.toml`, `ui/src/api/types.gen.ts` and `ui/src/test/fixtures/` are written by
+the commands above; never edit them by hand.
 
 **You cannot hear the output.** Never claim something sounds good. Report measured metrics,
 and add anything that needs ears to `docs/listening-checklist.md`.
+
+**You cannot see the UI either.** Never claim it looks good. Attach screenshots (the
+end-to-end tests write them to `ui/test-results/screens/`), and add anything that needs eyes
+to `docs/ui/visual-checklist.md`.
+
+**Running `dj` during development** (scripts, tests, manual checks): set `DJ_HOME` to a
+directory under `target/` and pass `--models` an empty directory. Defaults write the library,
+`session.json` and `commands.jsonl` into `~/Library/Application Support/dj`, the operator's
+real data.
 
 **Commits** are small with one concern each. Keep `main` green: fmt, clippy, tests and
 cargo-deny pass before every commit.
@@ -90,13 +111,14 @@ crates/dj-analysis  analysis pipeline, analyzer traits, model manifest
 crates/dj-library   SQLite library, content hashing, analysis cache, job table
 crates/dj-planner   selection, transitions, requests, compilation to Timeline
 crates/dj-engine    decks, mixer, timeline executor, offline and live output
-crates/dj-server    session state, command log, persistence, API (M5)
+crates/dj-server    session state, command log, persistence, API (M5), API schema, UI serving (M7)
 crates/dj-cli       the `dj` binary
 crates/dj-fixtures  synthetic fixtures with ground truth (test support only)
 config/             generated default configuration
-schemas/            generated JSON schemas and example timeline
+schemas/            generated JSON schemas (config, timeline, API) and example timeline
 models/             MANIFEST.toml (model files are fetched, not committed)
 fixtures/mp3/       small committed MP3 fixtures
-scripts/            fetch-models, make-mp3-fixtures, check-unsafe
-docs/               architecture, ADRs, listening checklist, backlog
+scripts/            fetch-models, make-mp3-fixtures, check-unsafe, dev-ui, record-ui-fixtures
+ui/                 the operator console: React + TypeScript on Vite (ADR 0018); not a crate
+docs/               architecture, ADRs, listening and visual checklists, backlog, API
 ```

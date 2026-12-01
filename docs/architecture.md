@@ -1,7 +1,8 @@
 # Architecture
 
 An automatic DJ engine: it analyzes a library of audio files, sequences a set, and mixes it live
-on one Apple Silicon Mac wired to a sound system. No UI. Decisions are recorded in `docs/adr/`.
+on one Apple Silicon Mac wired to a sound system. An operator console in the browser (`ui/`,
+ADR 0018) steers it over the API. Decisions are recorded in `docs/adr/`.
 
 ## Four separate problems
 
@@ -35,8 +36,9 @@ than real time, to WAV) and live. That makes mix quality testable in CI.
 library ─▶ dj-analysis ─▶ TrackAnalysis ─┐
                                           ▼
  operator commands ─▶ dj-server ─▶ dj-planner ─▶ TransitionSpec ─▶ compile ─▶ Timeline
-                         ▲                                                      │
-                         └─────── engine snapshot (positions, ratios) ◀── dj-engine ─▶ audio
+        ▲                ▲                                                      │
+        │                └─────── engine snapshot (positions, ratios) ◀── dj-engine ─▶ audio
+   browser UI ◀── /v1/events (status), /v1/library ── dj-server (API thread)
 ```
 
 ## Crates
@@ -52,10 +54,21 @@ dj-planner    pair scoring, beam-search sequencing, templates, play_next / play_
               compilation to Timeline. Pure and deterministic.
 dj-engine     decks, mixer, timeline executor, offline renderer, live output (AudioOutput).
 dj-server     session state machine, command log (caller id, request id, idempotency key),
-              persistence; HTTP/WebSocket API in M5.
+              persistence; HTTP/WebSocket API (M5), its JSON Schema, Host/Origin checks and
+              the built UI served from memory (M7).
 dj-cli        the `dj` binary: analyze, analyze-worker, render, play, serve, soak, config.
 dj-fixtures   synthetic audio with exact ground truth. Test support; never in the binary.
 ```
+
+## The UI (M7)
+
+`ui/` is a React and TypeScript app built with Vite (ADR 0018). It is not a crate and needs
+no Rust: Node builds it, and `dj serve --ui ui/dist` serves the result from memory on the
+API's origin. The contract between the two is `schemas/api.schema.json`, generated from the
+Rust wire types; `ui/src/api/types.gen.ts` is generated from that, and CI fails when either is
+stale. The page reads `/v1/events` (status on change and a heartbeat every second) and
+`/v1/library`, and sends commands to `/v1/commands`. It shares the Mac with the real-time
+engine, so it ticks at most ten times a second and only while visible.
 
 ## Threads and processes
 
@@ -120,3 +133,4 @@ analysis section keys the analysis cache. Defaults are documented in the type, i
 | M4 live | done: live render ring with a mock and a CoreAudio output, live session (commit point, replanning, play_next/play_soon/skip, dead-air guard; ADR 0015), `dj play`, `dj soak`; acceptance in `docs/acceptance/m4.md` |
 | M5 API | done: HTTP and WebSocket API (`dj serve`), command log, metrics, session snapshots and `--resume` (ADR 0016, `docs/api.md`); acceptance in `docs/acceptance/m5.md` |
 | M6 stems | interfaces done and exercised with synthetic stems: `StemStore`, vocal activity, stem playback, vocal handover and pricing (ADR 0017); no separator ships; acceptance in `docs/acceptance/m6.md` |
+| M7 UI groundwork | done: API schema and generated types, status for screens, `/v1/library`, `dj serve --ui`, Host/Origin checks (ADR 0018–0020), the `ui/` app (client, live store, design kit, shell, Now Playing), end-to-end tests with an audio smoke check; acceptance in `docs/acceptance/m7.md` |

@@ -1,12 +1,13 @@
 # dj
 
-The backend of an automatic DJ. It analyzes a folder of music files, sequences them into a set,
-and mixes them live the way a DJ would, on one Apple Silicon Mac. No UI.
+An automatic DJ. It analyzes a folder of music files, sequences them into a set, and mixes
+them live the way a DJ would, on one Apple Silicon Mac, with an operator console in the browser
+(`ui/`).
 
 Status: groundwork done. M0 (skeleton), M1 (analysis), M2 (offline engine), M3 (planner) and
 M4 (live playback) pass their acceptance tests; M5 (API, persistence, metrics) and M6 (stem
-interfaces, exercised with synthetic stems; no separator ships) are done.
-See `docs/architecture.md`.
+interfaces, exercised with synthetic stems; no separator ships) are done. M7 (UI groundwork:
+the operator console with its Now Playing screen) is done. See `docs/architecture.md`.
 
 ```sh
 cargo test --workspace                         # works with no model files
@@ -19,9 +20,14 @@ cargo run --release -p dj-cli -- render --auto <dir> mix.wav          # plan and
 cargo run --release -p dj-cli -- play <dir>                           # play live (stdin commands)
 cargo run --release -p dj-cli -- serve <dir>                          # play live, steered over HTTP (docs/api.md)
 cargo run --release -p dj-cli -- soak <dir> --hours 12                # 12 h of random commands
+
+scripts/dev-ui                                 # develop the UI: engine on fixtures + Vite
+(cd ui && npm ci && npm run build)             # build the UI (Node 26, see ui/.nvmrc)
+cargo run --release -p dj-cli -- serve <dir> --ui ui/dist             # play live with the console
 ```
 
 - `AGENTS.md`: commands and working rules.
 - `docs/architecture.md`: how it fits together.
 - `docs/adr/`: decisions and their reasons.
 - `docs/listening-checklist.md`: what a person must check by ear.
+- `docs/ui/visual-checklist.md`: what a person must check by eye.
