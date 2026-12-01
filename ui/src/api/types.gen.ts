@@ -105,6 +105,11 @@ export type LibraryStatus = {
   pending: number | null;
   /** Where it stands. */
   state: LibraryState;
+  /**
+   * Tracks of the playing set analysed without the beat model (with the signal-processing
+   * fallback): they are rarely fit for beat-matched blends. Zero when the model was used.
+   */
+  without_beat_model: number;
 };
 
 /** A playable track, with what its analysis says about it. */

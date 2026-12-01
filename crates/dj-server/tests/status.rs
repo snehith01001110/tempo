@@ -161,3 +161,25 @@ fn requests_survive_a_snapshot_and_old_snapshots_still_load() {
     let parsed: Snapshot = serde_json::from_value(old).unwrap();
     assert!(parsed.requested.is_empty());
 }
+
+#[test]
+fn an_unavailable_track_is_never_planned_again() {
+    let mut rig = Rig::new();
+    rig.capture = false;
+    rig.run(10.0);
+    let order = rig.session.plan().order();
+    let next = order[1];
+    let errors = rig.session.status(rig.now()).errors;
+    assert!(rig.session.mark_unavailable(next, rig.now()));
+    rig.sync();
+    assert!(
+        !rig.session.plan().order().contains(&next),
+        "replanned without it"
+    );
+    assert_eq!(rig.session.status(rig.now()).errors, errors + 1);
+    let ack = rig.command(CommandKind::PlayNext(next));
+    assert!(!ack.accepted, "{ack:?}");
+    rig.run(120.0);
+    assert!(!rig.session.plan().order().contains(&next));
+    rig.session.check().unwrap();
+}

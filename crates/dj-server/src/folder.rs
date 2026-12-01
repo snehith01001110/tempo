@@ -105,6 +105,9 @@ pub struct LibraryStatus {
     pub pending: Option<u32>,
     /// Why it failed, or other detail.
     pub message: Option<String>,
+    /// Tracks of the playing set analysed without the beat model (with the signal-processing
+    /// fallback): they are rarely fit for beat-matched blends. Zero when the model was used.
+    pub without_beat_model: u32,
 }
 
 /// Opens a native folder picker on this machine and waits for the person to choose.

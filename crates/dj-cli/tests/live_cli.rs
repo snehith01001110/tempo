@@ -438,3 +438,78 @@ fn serve_refuses_a_ui_without_index_before_analysing() {
     assert!(!db.exists(), "analysis started before the UI was checked");
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
+
+#[test]
+fn a_track_whose_file_disappears_is_left_out_and_the_set_goes_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let args: Vec<std::ffi::OsString> = vec![
+        music.clone().into(),
+        "--db".into(),
+        tmp.path().join("lib.sqlite").into(),
+        "--models".into(),
+        tmp.path().join("no-models").into(),
+        "--state-dir".into(),
+        tmp.path().join("state").into(),
+        "--mock".into(),
+        "--first".into(),
+        "house_124".into(),
+        "--seconds".into(),
+        "30".into(),
+    ];
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(|s| s.as_os_str()).collect();
+    let (mut child, addr) = spawn_serve(&args, &[]);
+    let st = wait_ready(&addr);
+
+    // A track neither playing nor planned yet, so not in memory: its file goes away.
+    let planned: Vec<String> = std::iter::once(st["playing"]["track"]["name"].clone())
+        .chain(
+            st["upcoming"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|u| u["to"]["name"].clone()),
+        )
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    let gone = [
+        "house_124_am",
+        "house_48k_124",
+        "drift_linear_122_126",
+        "hiphop_85",
+    ]
+    .into_iter()
+    .find(|n| !planned.iter().any(|p| p == n))
+    .expect("one of four tracks is not planned yet");
+    std::fs::remove_file(music.join(format!("{gone}.wav"))).unwrap();
+
+    // Asking for it makes the set need it now.
+    let body = format!(r#"{{"caller":"t","request_id":"1","kind":"play_next","track":"{gone}"}}"#);
+    let (code, ack) = http(&addr, "POST", "/v1/commands", &body);
+    assert_eq!(code, 200, "{ack}");
+
+    // The engine keeps playing, without that track, and counts the fault.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let before = status(&addr)["now_s"].as_f64().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let after = status(&addr);
+    assert!(
+        after["now_s"].as_f64().unwrap() > before + 1.0,
+        "the set stopped: {after}"
+    );
+    assert!(
+        after["metrics"]["plan_errors"].as_u64().unwrap() >= 1,
+        "{after}"
+    );
+    let names: Vec<&str> = after["upcoming"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["to"]["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&gone), "{names:?}");
+    assert!(after["requests"].as_array().unwrap().is_empty(), "{after}");
+    child.kill().unwrap();
+    let _ = child.wait();
+}

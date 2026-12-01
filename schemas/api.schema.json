@@ -237,13 +237,20 @@
         "state": {
           "$ref": "#/$defs/LibraryState",
           "description": "Where it stands."
+        },
+        "without_beat_model": {
+          "description": "Tracks of the playing set analysed without the beat model (with the signal-processing\nfallback): they are rarely fit for beat-matched blends. Zero when the model was used.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
         "folder",
         "state",
         "pending",
-        "message"
+        "message",
+        "without_beat_model"
       ],
       "type": "object"
     },

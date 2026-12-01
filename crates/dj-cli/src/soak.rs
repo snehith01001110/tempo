@@ -110,7 +110,10 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
             next_command = now + (gap * f64::from(sr)) as u64;
         }
         if let Some(t) = session.update(now, status.quiet_samples) {
-            cache.ensure(&session.wanted(now))?;
+            // The soak's library never changes: any unreadable track is a fault.
+            if let Some((_, why)) = cache.ensure(&session.wanted(now)).into_iter().next() {
+                anyhow::bail!("loading a track: {why}");
+            }
             let prepared = prepare(&config.engine, t, cache.media())?;
             if ctl.send(prepared).is_err() {
                 violations.push("timeline queue full".into());

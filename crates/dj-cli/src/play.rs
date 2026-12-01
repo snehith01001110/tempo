@@ -372,6 +372,8 @@ impl Supervisor<'_> {
             state: LibraryState::Analysing,
             pending: None,
             message: None,
+            // Still describes the playing set until the new one replaces it.
+            without_beat_model: self.library.without_beat_model,
         };
         self.analysis = Some(Analysis {
             folder: folder.clone(),
@@ -430,6 +432,8 @@ impl Supervisor<'_> {
                     state: LibraryState::Failed,
                     pending: None,
                     message: Some(format!("{e:#}")),
+                    // The set already playing, if any, keeps playing.
+                    without_beat_model: self.library.without_beat_model,
                 };
                 return Ok(());
             }
@@ -454,6 +458,8 @@ impl Supervisor<'_> {
                     state: LibraryState::Failed,
                     pending: None,
                     message: Some(format!("{e:#}")),
+                    // The set already playing, if any, keeps playing.
+                    without_beat_model: self.library.without_beat_model,
                 };
                 return Ok(());
             }
@@ -463,11 +469,19 @@ impl Supervisor<'_> {
         if let Err(e) = std::fs::write(self.state_dir.join(FOLDER_FILE), &folder) {
             tracing::warn!("remembering the folder: {e}");
         }
+        let without_beat_model = set.without_beat_model();
+        if without_beat_model > 0 {
+            println!(
+                "{without_beat_model} tracks were analysed without the beat model; fetch it \
+                 (scripts/fetch-models) and they are analysed again at the next start"
+            );
+        }
         self.library = LibraryStatus {
             folder: Some(folder),
             state: LibraryState::Ready,
             pending: None,
             message: None,
+            without_beat_model,
         };
         self.set = Some(set);
         Ok(())
@@ -536,7 +550,7 @@ impl LiveSet {
         let mut cache = MediaCache::new(library.paths.clone(), sr);
         let (mut ctl, mut renderer, source) = live(&config.engine);
         if let Some(t) = session.update(0, 0) {
-            cache.ensure(&session.wanted(0))?;
+            let t = load_window(&mut session, &mut cache, t, 0, 0);
             ctl.send(prepare(&config.engine, t, cache.media())?)
                 .map_err(|_| anyhow::anyhow!("timeline queue full"))?;
         }
@@ -588,13 +602,21 @@ impl LiveSet {
     fn tick(&mut self) -> anyhow::Result<LiveStatus> {
         let status = self.ctl.status();
         if let Some(t) = self.session.update(status.rendered, status.quiet_samples) {
-            self.cache.ensure(&self.session.wanted(status.rendered))?;
-            if self
-                .ctl
-                .send(prepare(&self.config.engine, t, self.cache.media())?)
-                .is_err()
-            {
-                tracing::warn!("timeline queue full; will retry");
+            let t = load_window(
+                &mut self.session,
+                &mut self.cache,
+                t,
+                status.rendered,
+                status.quiet_samples,
+            );
+            match prepare(&self.config.engine, t, self.cache.media()) {
+                Ok(prepared) => {
+                    if self.ctl.send(prepared).is_err() {
+                        tracing::warn!("timeline queue full; will retry");
+                    }
+                }
+                // Audio first: keep playing the timeline the engine has.
+                Err(e) => tracing::warn!("timeline not applied: {e}"),
             }
         }
         self.ctl.collect();
@@ -630,6 +652,16 @@ impl LiveSet {
             );
         }
         Ok(status)
+    }
+
+    /// Tracks whose beats come from the signal-processing fallback rather than the model.
+    fn without_beat_model(&self) -> u32 {
+        self.library
+            .plan
+            .iter()
+            .filter_map(|t| t.analysis.as_ref())
+            .filter(|a| a.provenance.beat_tracker.starts_with("dsp"))
+            .count() as u32
     }
 
     fn view(&self, status: &LiveStatus) -> StatusView {
@@ -720,6 +752,33 @@ impl LiveSet {
         );
         Ok(())
     }
+}
+
+/// Loads the tracks `timeline` needs. A track whose file cannot be read is taken out of the
+/// set and the plan is redone without it, so one missing file never ends a set.
+#[allow(clippy::print_stdout)]
+fn load_window(
+    session: &mut Session,
+    cache: &mut MediaCache,
+    mut timeline: dj_core::timeline::Timeline,
+    now: u64,
+    quiet: u64,
+) -> dj_core::timeline::Timeline {
+    // Each round removes at least one track from the plan; a few rounds cover any burst.
+    for _ in 0..8 {
+        let failed = cache.ensure(&session.wanted(now));
+        if failed.is_empty() {
+            break;
+        }
+        for (id, why) in failed {
+            println!("leaving out a track that cannot be read: {why}");
+            session.mark_unavailable(id, now);
+        }
+        if let Some(t) = session.update(now, quiet) {
+            timeline = t;
+        }
+    }
+    timeline
 }
 
 /// Drives a mock device's callbacks at the real-time rate on its own thread.

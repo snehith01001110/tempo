@@ -446,7 +446,28 @@ impl Session {
     }
 
     fn known(&self, t: TrackId) -> bool {
-        self.planner.contains(t)
+        self.planner.contains(t) && !self.planner.is_excluded(t)
+    }
+
+    /// `t` can no longer be played (its file went away while the set ran): it is never
+    /// chosen again, requests for it are dropped, and everything not yet committed is
+    /// replanned. Counted as a plan error. Returns false when `t` is the track now playing or
+    /// already committed, which this cannot help (those are in memory already).
+    pub fn mark_unavailable(&mut self, t: TrackId, now: u64) -> bool {
+        if !self.planner.exclude(t) {
+            return false;
+        }
+        self.errors += 1;
+        self.queue.retain(|q| *q != t);
+        self.requested.retain(|q| *q != t);
+        self.deadlines.retain(|(q, _)| *q != t);
+        if self.pinned.as_ref().is_some_and(|(p, _)| p.track == t) {
+            self.pinned = None;
+        }
+        // A replan rebuilds every uncommitted step, so the track drops out of the plan.
+        let committed = self.committed_tracks(now).contains(&t);
+        self.replan(now);
+        !committed
     }
 
     /// Records that someone asked for `t`.

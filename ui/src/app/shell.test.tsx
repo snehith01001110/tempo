@@ -187,11 +187,37 @@ test("with nothing playing the health strip shows idle, not alarming zeros", () 
     socket().send(
       status({
         playing: null,
-        library: { folder: null, state: "empty", pending: null, message: null },
+        library: {
+          folder: null,
+          state: "empty",
+          pending: null,
+          message: null,
+          without_beat_model: 0,
+        },
       }),
     ),
   );
   const strip = screen.getByRole("region", { name: "Engine health" });
   expect(within(strip).getByText("idle")).toBeInTheDocument();
   expect(within(strip).queryByText("0%")).toBeNull();
+});
+
+test("a library analysed without the beat model is flagged", () => {
+  const { socket } = renderApp();
+  act(() =>
+    socket().send(
+      status({
+        library: {
+          folder: "/m",
+          state: "ready",
+          pending: null,
+          message: null,
+          without_beat_model: 12,
+        },
+      }),
+    ),
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "12 tracks were analysed without the beat model",
+  );
 });

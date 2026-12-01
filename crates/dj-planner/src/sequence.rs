@@ -99,6 +99,8 @@ pub struct Planner {
     tracks: Vec<Prepared>,
     index: HashMap<TrackId, usize>,
     cache: RefCell<HashMap<PairKey, Choice>>,
+    /// Tracks that can no longer be played (their file went away): never chosen again.
+    excluded: BTreeSet<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -136,6 +138,7 @@ impl Planner {
             tracks: prepared,
             index,
             cache: RefCell::new(HashMap::new()),
+            excluded: BTreeSet::new(),
         }
     }
 
@@ -157,6 +160,25 @@ impl Planner {
     /// Whether the planner has this track.
     pub fn contains(&self, id: TrackId) -> bool {
         self.index.contains_key(&id)
+    }
+
+    /// Never chooses `id` again (its file can no longer be read). Returns false for a track
+    /// the planner does not have.
+    pub fn exclude(&mut self, id: TrackId) -> bool {
+        match self.index.get(&id) {
+            Some(&i) => {
+                self.excluded.insert(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether `id` was excluded.
+    pub fn is_excluded(&self, id: TrackId) -> bool {
+        self.index
+            .get(&id)
+            .is_some_and(|i| self.excluded.contains(i))
     }
 
     /// What a track may be used for in transitions, as the planner judges it from its
@@ -531,7 +553,7 @@ impl Planner {
         node: &Node,
     ) -> Vec<usize> {
         let free: Vec<usize> = (0..self.tracks.len())
-            .filter(|i| !used.contains(i) && !path.contains(i))
+            .filter(|i| !used.contains(i) && !path.contains(i) && !self.excluded.contains(i))
             .collect();
         let sep = self.cfg.sequencing.artist_separation_tracks as usize;
         let recent: Vec<&str> = state

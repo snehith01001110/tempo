@@ -17,7 +17,13 @@ export function folderName(path: string | null | undefined): string {
   return parts.at(-1) || path;
 }
 
-const EMPTY: LibraryStatus = { folder: null, state: "empty", pending: null, message: null };
+const EMPTY: LibraryStatus = {
+  folder: null,
+  state: "empty",
+  pending: null,
+  message: null,
+  without_beat_model: 0,
+};
 
 export function useLibraryStatus(): LibraryStatus {
   return useStatus((st) => st.status?.library ?? EMPTY, shallowEqual);
@@ -127,6 +133,15 @@ export function LibraryBanner() {
       <Banner>
         Analysing {folderName(lib.folder)}…{left} The first time takes a while; after that it is
         quick.{keep}
+      </Banner>
+    );
+  }
+  if (lib.state === "ready" && lib.without_beat_model > 0) {
+    return (
+      <Banner tone="warn">
+        {lib.without_beat_model} {lib.without_beat_model === 1 ? "track was" : "tracks were"}{" "}
+        analysed without the beat model, so few transitions can be beat-matched. Run
+        scripts/fetch-models; the next start analyses them again.
       </Banner>
     );
   }

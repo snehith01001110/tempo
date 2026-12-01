@@ -140,11 +140,16 @@ if [ "$resume" = 1 ] && [ ! -f "$home/session.json" ]; then
   die "nothing to resume in $home (no session.json yet)"
 fi
 
-# Models: the repo's fetched models if there are any (better beats), else the DSP fallback.
+# The beat model: transitions depend on it (without it few tracks can be beat-matched).
+# Fetched once, verified against models/MANIFEST.toml.
 models="$root/models"
 if ! compgen -G "$models/*.onnx" >/dev/null; then
-  models="$home/no-models"
-  mkdir -p "$models"
+  say "fetching the beat model once (about 95 MB, verified by hash)"
+  if ! "$root/scripts/fetch-models"; then
+    say "warning: could not fetch the beat model; analysing with the fallback (few beat-matched blends)"
+    models="$home/no-models"
+    mkdir -p "$models"
+  fi
 fi
 
 # --- Is the port free? --------------------------------------------------------------------

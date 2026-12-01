@@ -164,22 +164,27 @@ impl MediaCache {
         }
     }
 
-    /// Loads what `wanted` lists and is missing; drops what it does not list.
-    pub(crate) fn ensure(&mut self, wanted: &[TrackId]) -> anyhow::Result<()> {
+    /// Loads what `wanted` lists and is missing; drops what it does not list. Returns the
+    /// tracks that could not be loaded (file gone or unreadable), with why; the caller stops
+    /// planning them. Never fails as a whole: one bad file must not end a set.
+    pub(crate) fn ensure(&mut self, wanted: &[TrackId]) -> Vec<(TrackId, String)> {
         let want: BTreeSet<TrackId> = wanted.iter().copied().collect();
         self.media.retain(|id| want.contains(id));
+        let mut failed = Vec::new();
         for id in want {
             if self.media.contains(&id) {
                 continue;
             }
-            let path = self
-                .paths
-                .get(&id)
-                .with_context(|| format!("no file for track {id}"))?;
-            let track = TrackBuffer::load(&SymphoniaDecoder, path, self.sample_rate_hz)?;
-            self.media.insert(id, track);
+            let Some(path) = self.paths.get(&id) else {
+                failed.push((id, "no file for this track".to_owned()));
+                continue;
+            };
+            match TrackBuffer::load(&SymphoniaDecoder, path, self.sample_rate_hz) {
+                Ok(track) => self.media.insert(id, track),
+                Err(e) => failed.push((id, format!("{}: {e}", path.display()))),
+            }
         }
-        Ok(())
+        failed
     }
 
     pub(crate) fn media(&self) -> &MediaLibrary {

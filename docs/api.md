@@ -109,6 +109,11 @@ Semantics (ADR 0015):
 - `library` says where the music stands: `state` is `empty` (no folder yet), `analysing`
   (with `pending`, the tracks left, once known), `ready`, `failed` (with `message`) or
   `stopped`; `folder` is the folder chosen last. `playing` is `null` whenever no set plays.
+  `without_beat_model` counts the playing set's tracks analysed with the signal-processing
+  fallback instead of the beat model; few of them can be beat-matched. Fetching the model
+  (`scripts/fetch-models`) makes the next start analyse them again.
+- A track whose file can no longer be read (moved or deleted while the set plays) is left out
+  of the set: never planned again, requests for it dropped, counted in `plan_errors`.
 - `requests` lists pending `play_next` and `play_soon` requests in the order they will play.
   `within` is how many more tracks a `play_soon` may take; `null` for `play_next`. Tracks the
   planner adds to reach a `play_soon` are not listed. A request leaves the list once its

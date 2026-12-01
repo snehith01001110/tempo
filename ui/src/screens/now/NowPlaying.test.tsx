@@ -130,7 +130,14 @@ const noSet = (library: Partial<ReturnType<typeof status>["library"]>) =>
   status({
     playing: null,
     now_s: 0,
-    library: { folder: null, state: "empty", pending: null, message: null, ...library },
+    library: {
+      folder: null,
+      state: "empty",
+      pending: null,
+      message: null,
+      without_beat_model: 0,
+      ...library,
+    },
   });
 
 test("with no music: a button to choose a folder, which opens the picker", async () => {
@@ -165,7 +172,13 @@ test("while a new folder is analysed the current set keeps playing", () => {
   act(() =>
     socket().send(
       status({
-        library: { folder: "/m/techno", state: "analysing", pending: null, message: null },
+        library: {
+          folder: "/m/techno",
+          state: "analysing",
+          pending: null,
+          message: null,
+          without_beat_model: 0,
+        },
       }),
     ),
   );
