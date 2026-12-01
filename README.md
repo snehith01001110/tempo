@@ -21,9 +21,9 @@ cargo run --release -p dj-cli -- play <dir>                           # play liv
 cargo run --release -p dj-cli -- serve <dir>                          # play live, steered over HTTP (docs/api.md)
 cargo run --release -p dj-cli -- soak <dir> --hours 12                # 12 h of random commands
 
-scripts/dev-ui                                 # develop the UI: engine on fixtures + Vite
-(cd ui && npm ci && npm run build)             # build the UI (Node 26, see ui/.nvmrc)
-cargo run --release -p dj-cli -- serve <dir> --ui ui/dist             # play live with the console
+scripts/console                                # engine + console in the browser, on test tracks
+scripts/console ~/Music/set                    # the same on your music, through the sound card
+scripts/console --dev                          # edit the UI live (hot reload); --help for more
 ```
 
 - `AGENTS.md`: commands and working rules.

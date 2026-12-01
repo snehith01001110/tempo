@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# One command to run the engine with the operator console and open it in the browser.
+# Rebuilds only what changed, so it is fast to run again after every edit.
+#
+#   scripts/console [options] [MUSIC_DIR] [-- extra dj serve arguments]
+#
+# MUSIC_DIR defaults to the synthetic test tracks (fixtures/out, rendered on first use),
+# played silently. With a folder of your own it plays through the sound card.
+#
+# Options:
+#   --dev          Edit the UI live: Vite with hot reload on :5173 (opened instead of :7878).
+#                  Save a .tsx or .css file and the page updates without restarting anything.
+#   --mock         Silent virtual device instead of the sound card.
+#   --audio        The sound card even for the test tracks.
+#   --resume       Continue the last set (same track, position, requests) instead of a new one.
+#   --reanalyze    Forget cached analysis for this state and analyse the folder again.
+#   --reset        Delete this state (library cache, saved session, command log) first.
+#   --real         Use your real data in ~/Library/Application Support/dj, as at an event.
+#                  Without it everything goes to target/console, and your real library and
+#                  saved session are never touched.
+#   --first NAME   Open the set with this track (file name or its start).
+#   --port N       Engine port (default 7878). With --dev, Vite stays on 5173.
+#   --no-open      Do not open the browser.
+#   --no-build     Skip the rebuild checks (fastest restart when nothing changed).
+#   -h, --help     This help.
+#
+# Ctrl-C stops everything. The set is saved every second; run again with --resume to pick up
+# where it stopped. The engine's log is also written to <state>/serve.log.
+#
+# Examples:
+#   scripts/console                          test tracks, silent, opens the console
+#   scripts/console --dev                    same, with live UI editing
+#   scripts/console ~/Music/set              your music through the sound card
+#   scripts/console ~/Music/set --resume     continue that set after stopping it
+#   scripts/console ~/Music/set -- --listen 127.0.0.1:9000
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+ui="$root/ui"
+
+dev=0 mock="" resume=0 reanalyze=0 reset=0 real=0 open_browser=1 build=1
+first="" port=7878 ui_port=5173 music=""
+extra=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dev) dev=1 ;;
+    --mock) mock=1 ;;
+    --audio) mock=0 ;;
+    --resume) resume=1 ;;
+    --reanalyze) reanalyze=1 ;;
+    --reset) reset=1 ;;
+    --real) real=1 ;;
+    --first)
+      first="${2:?--first needs a track name}"
+      shift
+      ;;
+    --port)
+      port="${2:?--port needs a number}"
+      shift
+      ;;
+    --no-open) open_browser=0 ;;
+    --no-build) build=0 ;;
+    -h | --help)
+      sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    --)
+      shift
+      extra=("$@")
+      break
+      ;;
+    -*)
+      echo "console: unknown option $1 (see --help)" >&2
+      exit 2
+      ;;
+    *)
+      if [ -n "$music" ]; then
+        echo "console: one music folder only (got '$music' and '$1')" >&2
+        exit 2
+      fi
+      music="$1"
+      ;;
+  esac
+  shift
+done
+
+say() { printf '\033[1mconsole:\033[0m %s\n' "$*"; }
+die() {
+  printf '\033[1;31mconsole:\033[0m %s\n' "$*" >&2
+  exit 1
+}
+
+# --- What to play -------------------------------------------------------------------------
+if [ -z "$music" ]; then
+  music="$root/fixtures/out"
+  if ! compgen -G "$music/*.wav" >/dev/null; then
+    say "rendering the synthetic test tracks into fixtures/out (once)"
+    cargo run --quiet --release -p dj-fixtures -- "$music" >/dev/null
+  fi
+  [ -z "$mock" ] && mock=1
+  [ -z "$first" ] && first="house_124_am"
+fi
+[ -d "$music" ] || die "no such folder: $music"
+music="$(cd "$music" && pwd)"
+[ -z "$mock" ] && mock=0
+
+# --- Where state goes ---------------------------------------------------------------------
+if [ "$real" = 1 ]; then
+  home="${DJ_HOME:-$HOME/Library/Application Support/dj}"
+  say "using your real data in $home"
+else
+  home="$root/target/console"
+fi
+if [ "$reset" = 1 ]; then
+  [ "$real" = 1 ] && die "--reset with --real would delete your real library and session; do that by hand"
+  say "deleting $home"
+  rm -rf "$home"
+fi
+mkdir -p "$home"
+if [ "$reanalyze" = 1 ]; then
+  say "forgetting cached analysis"
+  rm -f "$home/library.sqlite" "$home/library.sqlite-wal" "$home/library.sqlite-shm"
+fi
+if [ "$resume" = 1 ] && [ ! -f "$home/session.json" ]; then
+  die "nothing to resume in $home (no session.json yet)"
+fi
+
+# Models: the repo's fetched models if there are any (better beats), else the DSP fallback.
+models="$root/models"
+if ! compgen -G "$models/*.onnx" >/dev/null; then
+  models="$home/no-models"
+  mkdir -p "$models"
+fi
+
+# --- Is the port free? --------------------------------------------------------------------
+busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1; }
+if pid="$(busy "$port")" && [ -n "$pid" ]; then
+  die "port $port is taken by $(ps -o comm= -p "$pid" 2>/dev/null || echo "pid $pid") (pid $pid). Another console still running? Stop it, or use --port."
+fi
+if [ "$dev" = 1 ] && pid="$(busy "$ui_port")" && [ -n "$pid" ]; then
+  die "port $ui_port (Vite) is taken by pid $pid. Another --dev console still running?"
+fi
+
+# --- Build what changed -------------------------------------------------------------------
+need_node() {
+  command -v node >/dev/null || die "Node is not installed. brew install node@26 (see ui/.nvmrc)"
+  local major
+  major="$(node -p 'process.versions.node.split(".")[0]')"
+  if [ "$major" != 24 ] && [ "$major" -lt 26 ]; then
+    say "warning: Node $(node --version) is not an LTS release; the UI is tested on 26 (brew install node@26)"
+  fi
+}
+if [ "$build" = 1 ]; then
+  start=$(date +%s)
+  cargo build --quiet --release -p dj-cli || die "the engine did not build (see above)"
+  need_node
+  if [ ! -d "$ui/node_modules" ] || [ "$ui/package-lock.json" -nt "$ui/node_modules/.package-lock.json" ]; then
+    say "installing UI dependencies"
+    (cd "$ui" && npm ci --no-audit --no-fund --loglevel=error) || die "npm ci failed"
+  fi
+  if [ "$dev" = 0 ]; then
+    stale=""
+    if [ ! -f "$ui/dist/index.html" ]; then
+      stale=1
+    else
+      stale="$(find "$ui/src" "$ui/index.html" "$ui/package.json" "$ui/vite.config.ts" \
+        -newer "$ui/dist/index.html" -print -quit 2>/dev/null)"
+    fi
+    if [ -n "$stale" ]; then
+      say "rebuilding the UI"
+      (cd "$ui" && npx vite build --logLevel error) || die "the UI did not build (see above)"
+    fi
+  fi
+  say "builds up to date ($(($(date +%s) - start)) s)"
+else
+  [ -x "$root/target/release/dj" ] || die "no engine built yet; run without --no-build once"
+  [ "$dev" = 1 ] || [ -f "$ui/dist/index.html" ] || die "no UI built yet; run without --no-build once"
+fi
+
+# --- Run ----------------------------------------------------------------------------------
+args=(serve "$music" --models "$models" --listen "127.0.0.1:$port")
+[ "$mock" = 1 ] && args+=(--mock)
+if [ "$resume" = 1 ]; then
+  args+=(--resume)
+elif [ -n "$first" ]; then
+  args+=(--first "$first")
+fi
+if [ "$dev" = 1 ]; then
+  args+=(--allow-origin "http://localhost:$ui_port" --allow-origin "http://127.0.0.1:$ui_port")
+else
+  args+=(--ui "$ui/dist")
+fi
+args+=(${extra[@]+"${extra[@]}"})
+
+log="$home/serve.log"
+: >"$log"
+pids=()
+cleanup() {
+  trap - EXIT INT TERM
+  # TERM, not INT: bash starts background jobs with SIGINT ignored, so the engine would never
+  # see a forwarded Ctrl-C. Its session is saved every second, so TERM loses nothing.
+  for p in ${pids[@]+"${pids[@]}"}; do kill -TERM "$p" 2>/dev/null || true; done
+  for p in ${pids[@]+"${pids[@]}"}; do wait "$p" 2>/dev/null || true; done
+  echo
+  say "stopped. The set was saved; run again with --resume to continue it."
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+tracks=$(find "$music" -maxdepth 4 -type f \( -iname '*.wav' -o -iname '*.mp3' -o -iname '*.flac' \
+  -o -iname '*.m4a' -o -iname '*.aif' -o -iname '*.aiff' -o -iname '*.ogg' \) | wc -l | tr -d ' ')
+say "starting the engine on $tracks files in $music ($([ "$mock" = 1 ] && echo silent || echo "sound card"))"
+say "new files are analysed first and cached; later starts are quick"
+DJ_HOME="$home" "$root/target/release/dj" "${args[@]}" > >(tee -a "$log") 2>&1 &
+pids+=($!)
+engine=$!
+
+until grep -q '^API on http://' "$log" 2>/dev/null; do
+  kill -0 "$engine" 2>/dev/null || die "the engine stopped before it was ready; see $log"
+  sleep 0.3
+done
+url="http://127.0.0.1:$port/"
+
+if [ "$dev" = 1 ]; then
+  (cd "$ui" && DJ_API="http://127.0.0.1:$port" exec npx vite --port "$ui_port" --strictPort --logLevel warn) &
+  pids+=($!)
+  url="http://localhost:$ui_port/"
+  until curl -fsS -o /dev/null "$url" 2>/dev/null; do
+    kill -0 "${pids[1]}" 2>/dev/null || die "Vite stopped before it was ready"
+    sleep 0.3
+  done
+fi
+
+say "ready: $url   (Ctrl-C to stop)"
+[ "$dev" = 1 ] && say "editing ui/src reloads the page; editing Rust needs a restart of this command"
+[ "$open_browser" = 1 ] && open "$url"
+wait "$engine"

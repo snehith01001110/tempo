@@ -4,6 +4,7 @@ What a person must check by eye, because an agent cannot see the UI (the listeni
 does the same for ears). The end-to-end tests write screenshots of each state to
 `ui/test-results/screens/`; CI keeps them as the `ui-e2e` artifact. Look at those first, then
 check the items below on the real setup: the DJ Mac with its sound card, in the booth.
+`scripts/console <music folder> --real` runs it the way it will run at an event.
 
 Record each check with the date, the build (commit) and who checked.
 
