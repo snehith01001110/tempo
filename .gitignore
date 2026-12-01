@@ -7,3 +7,9 @@
 
 # Generated fixtures (see crates/dj-fixtures). Committed MP3 fixtures live in fixtures/mp3.
 /fixtures/out/
+
+# UI (ui/): dependencies and build output.
+/ui/node_modules/
+/ui/dist/
+/ui/test-results/
+/ui/playwright-report/
