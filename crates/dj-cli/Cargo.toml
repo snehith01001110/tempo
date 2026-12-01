@@ -18,6 +18,7 @@ dj-analysis.workspace = true
 dj-core.workspace = true
 dj-engine.workspace = true
 dj-library.workspace = true
+dj-planner.workspace = true
 hound.workspace = true
 libc.workspace = true
 serde.workspace = true
@@ -26,6 +27,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+ebur128.workspace = true
 dj-fixtures.workspace = true
 tempfile.workspace = true
 

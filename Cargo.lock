@@ -607,6 +607,8 @@ dependencies = [
  "dj-engine",
  "dj-fixtures",
  "dj-library",
+ "dj-planner",
+ "ebur128",
  "hound",
  "libc",
  "serde",

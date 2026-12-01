@@ -29,7 +29,7 @@ enum Command {
     /// Background analysis worker process; spawned by `dj analyze`.
     #[command(hide = true)]
     AnalyzeWorker(analyze::WorkerArgs),
-    /// Render a timeline to a WAV file (an automatic mix arrives with M3).
+    /// Render a timeline, or an automatic set through a folder, to a WAV file.
     Render(render::RenderArgs),
     /// Play a live set with stdin commands (M4).
     Play,
