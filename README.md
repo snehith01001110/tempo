@@ -21,8 +21,8 @@ cargo run --release -p dj-cli -- play <dir>                           # play liv
 cargo run --release -p dj-cli -- serve <dir>                          # play live, steered over HTTP (docs/api.md)
 cargo run --release -p dj-cli -- soak <dir> --hours 12                # 12 h of random commands
 
-scripts/console                                # engine + console in the browser, on test tracks
-scripts/console ~/Music/set                    # the same on your music, through the sound card
+scripts/console                                # engine + console in the browser; asks for a music folder once
+scripts/console --pick                         # choose another folder (--test: synthetic test tracks)
 scripts/console --dev                          # edit the UI live (hot reload); --help for more
 ```
 

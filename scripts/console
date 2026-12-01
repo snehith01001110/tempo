@@ -4,13 +4,17 @@
 #
 #   scripts/console [options] [MUSIC_DIR] [-- extra dj serve arguments]
 #
-# Plays through the sound card, like the real application. MUSIC_DIR defaults to the
-# synthetic test tracks (fixtures/out, rendered on first use); give it a folder of your own
-# music to hear a real set.
+# Plays through the sound card, like the real application. Which music:
+#   - MUSIC_DIR, if you give one;
+#   - otherwise the folder you used last time;
+#   - the first time (or with --pick), a macOS folder picker asks for one.
+# --test plays the synthetic test tracks instead (kicks and tones, rendered on first use).
 #
 # Options:
 #   --dev          Edit the UI live: Vite with hot reload on :5173 (opened instead of :7878).
 #                  Save a .tsx or .css file and the page updates without restarting anything.
+#   --pick         Choose the music folder again (macOS folder picker).
+#   --test         The synthetic test tracks instead of your music.
 #   --mock         Silent virtual device instead of the sound card.
 #   --resume       Continue the last set (same track, position, requests) instead of a new one.
 #   --reanalyze    Forget cached analysis for this state and analyse the folder again.
@@ -28,7 +32,9 @@
 # where it stopped. The engine's log is also written to <state>/serve.log.
 #
 # Examples:
-#   scripts/console                          test tracks, opens the console
+#   scripts/console                          your music (asks for a folder the first time)
+#   scripts/console --pick                   choose a different folder
+#   scripts/console --test                   the synthetic test tracks
 #   scripts/console --dev                    same, with live UI editing
 #   scripts/console ~/Music/set              your music through the sound card
 #   scripts/console ~/Music/set --resume     continue that set after stopping it
@@ -38,13 +44,15 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ui="$root/ui"
 
-dev=0 mock="" resume=0 reanalyze=0 reset=0 real=0 open_browser=1 build=1
+dev=0 mock="" pick=0 test=0 resume=0 reanalyze=0 reset=0 real=0 open_browser=1 build=1
 first="" port=7878 ui_port=5173 music=""
 extra=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --dev) dev=1 ;;
     --mock) mock=1 ;;
+    --pick) pick=1 ;;
+    --test) test=1 ;;
     --resume) resume=1 ;;
     --reanalyze) reanalyze=1 ;;
     --reset) reset=1 ;;
@@ -90,6 +98,19 @@ die() {
 }
 
 # --- What to play -------------------------------------------------------------------------
+# Outside the state directory, so --reset keeps it.
+last_file="$root/target/console-last-music-folder"
+if [ -z "$music" ] && [ "$test" = 0 ]; then
+  if [ "$pick" = 0 ] && [ -f "$last_file" ] && [ -d "$(cat "$last_file")" ]; then
+    music="$(cat "$last_file")"
+    say "music: $music (last used; --pick to choose another, --test for test tracks)"
+  else
+    say "choose your music folder in the window that just opened"
+    music="$(osascript -e 'POSIX path of (choose folder with prompt "Choose a folder of music for dj")' 2>/dev/null)" ||
+      die "no folder chosen. Run again and pick one, or use --test for the test tracks."
+    music="${music%/}"
+  fi
+fi
 if [ -z "$music" ]; then
   music="$root/fixtures/out"
   if ! compgen -G "$music/*.wav" >/dev/null; then
@@ -100,6 +121,13 @@ if [ -z "$music" ]; then
 fi
 [ -d "$music" ] || die "no such folder: $music"
 music="$(cd "$music" && pwd)"
+tracks=$(find "$music" -maxdepth 4 -type f \( -iname '*.wav' -o -iname '*.mp3' -o -iname '*.flac' \
+  -o -iname '*.m4a' -o -iname '*.aif' -o -iname '*.aiff' -o -iname '*.ogg' \) | wc -l | tr -d ' ')
+[ "$tracks" -gt 0 ] || die "no audio files (wav, mp3, flac, m4a, aiff, ogg) in $music. Run with --pick to choose another folder."
+if [ "$test" = 0 ]; then
+  mkdir -p "$(dirname "$last_file")"
+  printf '%s\n' "$music" >"$last_file"
+fi
 [ -z "$mock" ] && mock=0
 
 # --- Where state goes ---------------------------------------------------------------------
@@ -205,8 +233,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-tracks=$(find "$music" -maxdepth 4 -type f \( -iname '*.wav' -o -iname '*.mp3' -o -iname '*.flac' \
-  -o -iname '*.m4a' -o -iname '*.aif' -o -iname '*.aiff' -o -iname '*.ogg' \) | wc -l | tr -d ' ')
 say "starting the engine on $tracks files in $music ($([ "$mock" = 1 ] && echo silent || echo "sound card"))"
 say "new files are analysed first and cached; later starts are quick"
 DJ_HOME="$home" "$root/target/release/dj" "${args[@]}" > >(tee -a "$log") 2>&1 &
