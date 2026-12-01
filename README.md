@@ -3,8 +3,9 @@
 The backend of an automatic DJ. It analyzes a folder of music files, sequences them into a set,
 and mixes them live the way a DJ would, on one Apple Silicon Mac. No UI.
 
-Status: M0 (skeleton), M1 (analysis), M2 (offline engine) and M3 (planner) are done; live
-playback (M4) is next. See `docs/architecture.md`.
+Status: groundwork done. M0 (skeleton), M1 (analysis), M2 (offline engine), M3 (planner) and
+M4 (live playback) pass their acceptance tests; M5 (API) and M6 (stems) interfaces are next.
+See `docs/architecture.md`.
 
 ```sh
 cargo test --workspace                         # works with no model files
@@ -14,6 +15,8 @@ cargo run -p dj-cli -- config defaults         # every threshold, with its defau
 cargo run --release -p dj-cli -- analyze <dir> --report /tmp/report   # analyze a folder
 cargo run --release -p dj-cli -- render --timeline t.json out.wav     # render a timeline
 cargo run --release -p dj-cli -- render --auto <dir> mix.wav          # plan and mix a folder
+cargo run --release -p dj-cli -- play <dir>                           # play live (stdin commands)
+cargo run --release -p dj-cli -- soak <dir> --hours 12                # 12 h of random commands
 ```
 
 - `AGENTS.md`: commands and working rules.

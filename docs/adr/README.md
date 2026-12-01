@@ -20,3 +20,4 @@ Superseded records stay, with their status updated.
 | [0012](0012-analysis-evaluation.md) | How analysis is judged against fixtures (alternate octave, DSP abstention) | Accepted, needs review |
 | [0013](0013-stretch-path.md) | How a deck uses the time-stretcher: lead alignment, engage early, leave only while silent | Accepted |
 | [0014](0014-planner.md) | Planner: beat clock and tempo ramps, pair cost, beam search, play_soon routes, loudness-aware fades | Accepted |
+| [0015](0015-live-session.md) | Live session: commit point, request conflicts, skip, long sets, dead air, thread rules | Accepted |

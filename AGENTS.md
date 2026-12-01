@@ -28,6 +28,9 @@ M3 planner, M4 live playback (groundwork done at M4), M5 API, M6 stem interfaces
 | Per-fixture analysis metrics | `PROBE_MODE=small cargo test --release -p dj-analysis --test probe_all -- --ignored --nocapture` |
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
+| Play live (silent virtual device) | `cargo run --release -p dj-cli -- play <dir> --mock` (drop `--mock` for the sound card) |
+| Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
+| M4 acceptance | `cargo test -p dj-server -p dj-engine && cargo test -p dj-cli --test live_cli` |
 | M3 acceptance | `cargo test -p dj-planner && cargo test -p dj-cli --test acceptance_m3 -- --nocapture` |
 | M2 acceptance | `cargo test -p dj-engine --test acceptance_m2 -- --nocapture` (speed bound: add `--release`) |
 
