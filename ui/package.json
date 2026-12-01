@@ -16,7 +16,9 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "licenses": "node scripts/licenses.mjs",
-    "audit": "npm audit --omit=dev --audit-level=high"
+    "audit": "npm audit --omit=dev --audit-level=high",
+    "gen:api": "node scripts/gen-api.mjs",
+    "gen:api:check": "node scripts/gen-api.mjs --check"
   },
   "dependencies": {
     "react": "19.3.1",

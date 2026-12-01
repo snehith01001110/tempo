@@ -148,8 +148,10 @@ control loop. It is not paginated.
 `schemas/api.schema.json` describes every type above, one definition each under `$defs`:
 `ApiCommand` as the server reads it, and `Ack`, `StatusView` and `LibraryView` (with the types
 they contain) as the server writes them. In a response every field is present; a missing value is `null`.
-It is generated from `dj-server` and checked by its tests; the UI's TypeScript types are
-generated from it (ADR 0018). Regenerate with `DJ_UPDATE_GOLDEN=1 cargo test -p dj-server`.
+It is generated from `dj-server` and checked by its tests; the UI's TypeScript types
+(`ui/src/api/types.gen.ts`) are generated from it (ADR 0018). After changing an API type:
+`DJ_UPDATE_GOLDEN=1 cargo test -p dj-server`, then `npm run gen:api` in `ui/`. CI fails when
+either file is stale.
 
 ## Metrics
 
