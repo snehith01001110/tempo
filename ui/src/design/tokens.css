@@ -1,0 +1,132 @@
+/*
+ * Design tokens (ADR 0018). Dark first: the console is read in a dark booth, at arm's length.
+ * Components use only these variables. Text colours meet WCAG AA (4.5:1) on every surface;
+ * src/design/tokens.test.ts checks it.
+ */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #0b0e13;
+  --color-surface: #141921;
+  --color-surface-raised: #1c2330;
+  --color-border: #2c3645;
+  --color-text: #eef2f7;
+  --color-text-muted: #a3afbe;
+  --color-accent: #5cc8ff;
+  --color-on-accent: #06121c;
+  --color-ok: #5ee08c;
+  --color-warn: #f5c04e;
+  --color-danger: #ff7a7a;
+  --color-on-danger: #1b0505;
+  --color-focus: #ffd84d;
+  --color-track: #2a3342;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #f4f6f9;
+  --color-surface: #ffffff;
+  --color-surface-raised: #eef1f5;
+  --color-border: #c9d1dc;
+  --color-text: #101722;
+  --color-text-muted: #4a5566;
+  --color-accent: #0a5fae;
+  --color-on-accent: #ffffff;
+  --color-ok: #146c35;
+  --color-warn: #7a4f00;
+  --color-danger: #b0241b;
+  --color-on-danger: #ffffff;
+  --color-focus: #7a4f00;
+  --color-track: #d9dfe7;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --color-bg: #f4f6f9;
+    --color-surface: #ffffff;
+    --color-surface-raised: #eef1f5;
+    --color-border: #c9d1dc;
+    --color-text: #101722;
+    --color-text-muted: #4a5566;
+    --color-accent: #0a5fae;
+    --color-on-accent: #ffffff;
+    --color-ok: #146c35;
+    --color-warn: #7a4f00;
+    --color-danger: #b0241b;
+    --color-on-danger: #ffffff;
+    --color-focus: #7a4f00;
+    --color-track: #d9dfe7;
+  }
+}
+
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  /* Large by default: read from a step away. */
+  --text-sm: 15px;
+  --text-md: 18px;
+  --text-lg: 24px;
+  --text-xl: 34px;
+  --text-xxl: 52px;
+  --weight-regular: 400;
+  --weight-medium: 550;
+  --weight-bold: 700;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+
+  /* At least 44 px, the touch target size for a tablet in the booth. */
+  --target-min: 48px;
+
+  --motion-fast: 120ms;
+  --motion-slow: 240ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-slow: 0ms;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
