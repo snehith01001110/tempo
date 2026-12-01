@@ -32,10 +32,16 @@ pub(crate) fn sections(
             spans.push((lo, hi, boundary.strength));
         }
     }
-    let period = 60.0 / grid.tempo.bpm.max(1.0);
+    let global = 60.0 / grid.tempo.bpm.max(1.0);
     let raw: Vec<RawSection> = spans
         .iter()
-        .map(|&(lo, hi, strength)| measure(bars[lo].start, bars[hi].end, onset, period, strength))
+        .map(|&(lo, hi, strength)| {
+            let (start, end) = (bars[lo].start, bars[hi].end);
+            // Periodicity is measured at the section's own beat period: a track whose tempo
+            // changes would otherwise look beatless where it departs from its global tempo.
+            let period = local_period(grid, start, end).unwrap_or(global);
+            measure(start, end, onset, period, strength)
+        })
         .collect();
     // Energy relative to the track: min-max over sections of a loudness+density score.
     let scores: Vec<f32> = raw.iter().map(|r| r.energy_score).collect();
@@ -70,6 +76,22 @@ pub(crate) fn sections(
     assign_roles(&mut out);
     debug_assert_eq!(out.len(), n);
     out
+}
+
+/// Median beat interval of the grid within `[start, end)`.
+fn local_period(grid: &BeatGrid, start: f64, end: f64) -> Option<f64> {
+    let times: Vec<f64> = grid
+        .beats
+        .iter()
+        .map(|b| b.time_s)
+        .filter(|&t| t >= start && t < end)
+        .collect();
+    let mut gaps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+    if gaps.is_empty() {
+        return None;
+    }
+    gaps.sort_by(f64::total_cmp);
+    Some(gaps[gaps.len() / 2])
 }
 
 struct RawSection {
