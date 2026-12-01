@@ -60,6 +60,11 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] Half/double-time blends (85 ↔ 170): does the groove lock?
 - [ ] A track pitch-shifted by a semitone for its whole length: acceptable?
 
+## Stems (M6, once a separator exists)
+
+- [ ] Vocal handover in blends: A's vocal leaves before B's enters; does the gap feel natural?
+- [ ] Muting a stem leaves no artifacts of the separator audible.
+
 ## Live (M4)
 
 - [ ] `skip` at random moments: never a hard cut, never silence, lands musically.

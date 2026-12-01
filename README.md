@@ -4,8 +4,8 @@ The backend of an automatic DJ. It analyzes a folder of music files, sequences t
 and mixes them live the way a DJ would, on one Apple Silicon Mac. No UI.
 
 Status: groundwork done. M0 (skeleton), M1 (analysis), M2 (offline engine), M3 (planner) and
-M4 (live playback) pass their acceptance tests, and M5 (API, persistence, metrics) is done; M6
-(stem interfaces) is next.
+M4 (live playback) pass their acceptance tests; M5 (API, persistence, metrics) and M6 (stem
+interfaces, exercised with synthetic stems; no separator ships) are done.
 See `docs/architecture.md`.
 
 ```sh

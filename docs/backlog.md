@@ -22,4 +22,5 @@ forgotten.
 | API authentication and rate limits before guests use it | The API binds to localhost and trusts its callers | ADR 0016 | before guest requests |
 | Idempotency across restarts (rebuild keys from `commands.jsonl`) | A client retrying across a crash could apply a command twice | ADR 0016 | unscheduled |
 | Exercise `CpalOutput` device loss on real hardware | Unit tests use the mock device; reopen logic is untested against CoreAudio | ADR 0015 | before an event |
-| Stem separation with weights cleared for commercial use | Vocal-aware transitions | ADR 0002 | M6 (interfaces only) |
+| Stem separation with weights cleared for commercial use | Vocal-aware transitions; every interface is in place (ADR 0017) | ADR 0002, ADR 0017 | when such weights exist |
+| Wire a separator into `dj analyze` (store with `FsStemStore`, fill vocal activity) and load stems in `dj play` | Waits for the separator | ADR 0017 | with the separator |
