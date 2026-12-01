@@ -1,9 +1,9 @@
 import "./design/tokens.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App.tsx";
-
-const root = document.getElementById("root");
+import { createClient } from "./api/client.ts";
+import { eventsUrl, StatusStore } from "./api/status.ts";
+import { App } from "./app/App.tsx";
 
 async function start(el: HTMLElement) {
   // The component kit: development builds, or production builds made with VITE_KIT=1. The
@@ -20,11 +20,28 @@ async function start(el: HTMLElement) {
     );
     return;
   }
+
+  let store: StatusStore;
+  let client: ReturnType<typeof createClient>;
+  if (import.meta.env.VITE_MOCK === "1") {
+    // Mock mode: a recorded set, no engine (UI-14).
+    const [{ replayClient, replaySocket }, { recordedLibrary, recordedSet }] = await Promise.all([
+      import("./api/mock.ts"),
+      import("./test/recording.ts"),
+    ]);
+    store = new StatusStore({ url: "mock", createSocket: replaySocket(recordedSet) });
+    client = replayClient(recordedSet, recordedLibrary);
+  } else {
+    store = new StatusStore({ url: eventsUrl() });
+    client = createClient({ sessionId: () => store.getSnapshot().status?.session_id ?? null });
+  }
+
   createRoot(el).render(
     <StrictMode>
-      <App />
+      <App store={store} client={client} />
     </StrictMode>,
   );
 }
 
+const root = document.getElementById("root");
 if (root) void start(root);

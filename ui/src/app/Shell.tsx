@@ -1,0 +1,81 @@
+// The frame every view sits in: header with the set clock and connection state, connection
+// banner, the view, and the engine's health.
+
+import { type ReactNode, useId } from "react";
+import { useClock, useStatus } from "../api/hooks.tsx";
+import type { Connection } from "../api/status.ts";
+import { clock } from "../design/format.ts";
+import { Badge, type Tone } from "../design/primitives.tsx";
+import { ConnectionBanner } from "./ConnectionBanner.tsx";
+import { HealthStrip } from "./HealthStrip.tsx";
+import { ROUTES, type Route } from "./route.ts";
+import s from "./shell.module.css";
+
+const CONNECTION: Record<Connection, { label: string; tone: Tone }> = {
+  connecting: { label: "connecting", tone: "neutral" },
+  live: { label: "live", tone: "ok" },
+  stalled: { label: "stalled", tone: "warn" },
+  stale: { label: "reconnecting", tone: "danger" },
+  offline: { label: "offline", tone: "danger" },
+};
+
+function SetClock() {
+  const { now_s } = useClock();
+  return (
+    <span role="timer" aria-label="Set time" title="Time since the set started">
+      {clock(now_s)}
+    </span>
+  );
+}
+
+export function Shell({ route, children }: { route: Route; children: ReactNode }) {
+  const connection = useStatus((st) => st.connection);
+  const main = useId();
+  const c = CONNECTION[connection];
+  return (
+    <div className={s.shell}>
+      <a
+        className={s.skip}
+        href={`#${main}`}
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById(main)?.focus();
+        }}
+      >
+        Skip to content
+      </a>
+      <header className={s.header}>
+        <h1 className={s.brand}>dj</h1>
+        <nav className={s.nav} aria-label="Views">
+          {ROUTES.map((r) => (
+            <a
+              key={r.id}
+              className={s.navLink}
+              href={`#/${r.id}`}
+              aria-current={r.id === route ? "page" : undefined}
+            >
+              {r.label}
+            </a>
+          ))}
+        </nav>
+        <div className={s.clock}>
+          <SetClock />
+          <Badge tone={c.tone}>
+            <span className="visually-hidden">Engine connection: </span>
+            {c.label}
+          </Badge>
+        </div>
+      </header>
+      <ConnectionBanner />
+      <main
+        id={main}
+        className={s.main}
+        tabIndex={-1}
+        data-dimmed={connection !== "live" && connection !== "connecting"}
+      >
+        {children}
+      </main>
+      <HealthStrip />
+    </div>
+  );
+}
