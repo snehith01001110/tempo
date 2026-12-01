@@ -1,6 +1,8 @@
 # HTTP and WebSocket API
 
-`dj serve <dir>` plays a live set and answers on `--listen` (default `127.0.0.1:7878`). The
+`dj serve [dir]` plays a live set and answers on `--listen` (default `127.0.0.1:7878`). The
+API answers at once: the folder is analysed in the background, and without a folder (and none
+remembered from last time) nothing plays until a client chooses one (ADR 0021). The
 API runs on its own thread and never touches the audio path (ADR 0016). There is no
 authentication yet: bind it to localhost or a trusted network.
 
@@ -87,8 +89,9 @@ Semantics (ADR 0015):
 }
 ```
 
-- `session_id` identifies the server process. It changes when `dj serve` restarts, including
-  with `--resume`; `now_s` and `revision` then start again from zero. A client that sees a new
+- `session_id` identifies the set. It changes when a new set starts: `dj serve` restarting
+  (including with `--resume`), another folder, or play after stop; `now_s` and `revision`
+  then start again from zero. A client that sees a new
   id should drop what it derived from the old one.
 - `now_s` is output time since the set (or the resumed set) started, on a 0.1 s grid.
   Everything in a status is computed at that time, so a status changes at most ten times a
@@ -103,6 +106,9 @@ Semantics (ADR 0015):
   `quick_blend`, `tempo_ramp_blend`, `echo_out`, …); the schema lists them all.
 - `upcoming` holds the planned transitions that have not started, never the running one. The set beyond them is replanned on every
   event, so there is no fixed set list to show.
+- `library` says where the music stands: `state` is `empty` (no folder yet), `analysing`
+  (with `pending`, the tracks left, once known), `ready`, `failed` (with `message`) or
+  `stopped`; `folder` is the folder chosen last. `playing` is `null` whenever no set plays.
 - `requests` lists pending `play_next` and `play_soon` requests in the order they will play.
   `within` is how many more tracks a `play_soon` may take; `null` for `play_next`. Tracks the
   planner adds to reach a `play_soon` are not listed. A request leaves the list once its
@@ -118,6 +124,29 @@ What silence means:
 - Messages arriving with `now_s` standing still: the server is reachable but the engine is not
   advancing (for example, the output device was lost and is being reopened).
 
+## Music: folder, stop, play
+
+| Request | Does |
+|---|---|
+| `POST /v1/library/folder` `{"folder": "/Users/me/Music/set"}` | Analyse that folder on the engine's machine, then play it. A set already playing keeps playing until the new one is ready, then is replaced. |
+| `POST /v1/library/pick` | Open the native folder picker on the engine's Mac (it may stay open for minutes), then the same as above. |
+| `POST /v1/stop` | Stop the music, saving the session. The engine and the API keep running. |
+| `POST /v1/play` `{"resume": true}` | Play the current folder again: resumed where it stopped, or from the start without `resume` (the body may be empty). |
+
+Each answers with:
+
+```json
+{"accepted": true, "folder": "/Users/me/Music/set", "cancelled": false, "message": "analysing; the set starts when it is done"}
+```
+
+`cancelled` is true when the picker was closed without choosing. A refusal (`accepted:
+false`) says why: no such folder, already analysing another, nothing playing, already playing.
+The folder played last is remembered in the state directory (`folder.txt`) and played again
+at the next start when no folder is given.
+
+`DJ_FOLDER_PICKER`, when set in the engine's environment, is a shell command run instead of
+the macOS picker; its output is the folder (tests use it).
+
 ## Library
 
 `GET /v1/library` lists every playable track, ordered by name. It is built once at start-up
@@ -127,6 +156,7 @@ control loop. It is not paginated.
 ```json
 {
   "session_id": "19ad7c3e2f1-1a2b",
+  "folder": "/Users/me/Music/set",
   "tracks": [
     {"id": "5f81…", "name": "house_124_am", "title": "Morning", "artist": null,
      "duration_s": 372.0, "bpm": 124.0, "key": "Am", "camelot": "8A", "energy": 0.62,

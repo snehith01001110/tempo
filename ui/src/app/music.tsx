@@ -1,0 +1,141 @@
+// Choosing the music: the folder button in the header, the analysis banner, and the call to
+// action when nothing is loaded yet (ADR 0021).
+
+import { useCallback, useState } from "react";
+import { ApiError } from "../api/client.ts";
+import { shallowEqual, useStatus } from "../api/hooks.tsx";
+import type { LibraryStatus } from "../api/types.gen.ts";
+import { Banner, Button } from "../design/primitives.tsx";
+import { useClient } from "./deps.tsx";
+import s from "./shell.module.css";
+import { useToasts } from "./toasts.tsx";
+
+/** The last part of a folder path, for display. */
+export function folderName(path: string | null | undefined): string {
+  if (!path) return "";
+  const parts = path.replace(/\/+$/, "").split("/");
+  return parts.at(-1) || path;
+}
+
+const EMPTY: LibraryStatus = { folder: null, state: "empty", pending: null, message: null };
+
+export function useLibraryStatus(): LibraryStatus {
+  return useStatus((st) => st.status?.library ?? EMPTY, shallowEqual);
+}
+
+/** Opens the folder picker on the engine's Mac and reports what happened. */
+export function usePickFolder() {
+  const client = useClient();
+  const toast = useToasts();
+  const [pending, setPending] = useState(false);
+  const pick = useCallback(async () => {
+    setPending(true);
+    try {
+      const ack = await client.pickFolder();
+      if (ack.cancelled) return;
+      if (ack.accepted) {
+        toast({ title: `Loading ${folderName(ack.folder)}`, detail: ack.message, tone: "ok" });
+      } else {
+        toast({ title: "Folder not used", detail: ack.message, tone: "warn" }, 10_000);
+      }
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : "The folder picker did not open.";
+      toast({ title: "Choose folder", detail: message, tone: "danger" }, 10_000);
+    } finally {
+      setPending(false);
+    }
+  }, [client, toast]);
+  return { pick, pending };
+}
+
+/** Stop, resume or start over: a pending flag and a toast with the result. */
+export function useMusicAction() {
+  const client = useClient();
+  const toast = useToasts();
+  const [pending, setPending] = useState<"stop" | "resume" | "play" | null>(null);
+  const run = useCallback(
+    async (action: "stop" | "resume" | "play") => {
+      setPending(action);
+      try {
+        const ack =
+          action === "stop" ? await client.stop() : await client.play(action === "resume");
+        if (!ack.accepted) toast({ title: "Not done", detail: ack.message, tone: "warn" }, 8000);
+      } catch (err) {
+        const message = err instanceof ApiError ? err.message : "The engine did not answer.";
+        toast({ title: "Not done", detail: message, tone: "danger" }, 10_000);
+      } finally {
+        setPending(null);
+      }
+    },
+    [client, toast],
+  );
+  return { run, pending };
+}
+
+/** In the header while a set plays: stops the music (the engine keeps running). */
+export function StopButton() {
+  const playing = useStatus((st) => st.status?.playing != null);
+  const live = useStatus((st) => st.connection === "live");
+  const { run, pending } = useMusicAction();
+  if (!playing) return null;
+  return (
+    <Button
+      onClick={() => void run("stop")}
+      pending={pending === "stop"}
+      disabled={!live}
+      title="Stop the music. Closing this page does not stop it; this does."
+    >
+      Stop
+    </Button>
+  );
+}
+
+/** In the header: which folder is playing, and the button to choose another. */
+export function FolderButton() {
+  const lib = useLibraryStatus();
+  const connection = useStatus((st) => st.connection);
+  const { pick, pending } = usePickFolder();
+  const name = folderName(lib.folder);
+  return (
+    <div className={s.folder}>
+      {name && (
+        <span className={s.folderName} title={lib.folder ?? ""}>
+          {name}
+        </span>
+      )}
+      <Button
+        onClick={() => void pick()}
+        pending={pending}
+        disabled={connection === "offline" || connection === "stale" || lib.state === "analysing"}
+        title="Opens a folder picker on the Mac running the engine"
+      >
+        {pending ? "Choose in the picker…" : name ? "Change music" : "Choose music"}
+      </Button>
+    </div>
+  );
+}
+
+/** While a folder is analysed, or when it could not be used. */
+export function LibraryBanner() {
+  const lib = useLibraryStatus();
+  const playing = useStatus((st) => st.status?.playing != null);
+  if (lib.state === "analysing") {
+    const left =
+      lib.pending === null ? "" : ` ${lib.pending} ${lib.pending === 1 ? "track" : "tracks"} left.`;
+    const keep = playing ? " The current set keeps playing until it is ready." : "";
+    return (
+      <Banner>
+        Analysing {folderName(lib.folder)}…{left} The first time takes a while; after that it is
+        quick.{keep}
+      </Banner>
+    );
+  }
+  if (lib.state === "failed") {
+    return (
+      <Banner tone="danger">
+        Could not play {folderName(lib.folder)}: {lib.message ?? "unknown error"}
+      </Banner>
+    );
+  }
+  return null;
+}

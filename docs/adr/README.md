@@ -26,3 +26,4 @@ Superseded records stay, with their status updated.
 | [0018](0018-ui.md) | The operator UI lives in this repository: scope, stack, serving, contract | Accepted |
 | [0019](0019-host-and-origin-checks.md) | Host and Origin checks in front of the API (amends 0016) | Accepted |
 | [0020](0020-npm-licensing.md) | Licensing policy for npm packages (extends 0002) | Accepted |
+| [0021](0021-music-at-run-time.md) | Music is chosen at run time, from the console (amends 0016) | Accepted |

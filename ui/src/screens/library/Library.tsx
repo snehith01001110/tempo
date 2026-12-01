@@ -8,8 +8,12 @@ export function Library() {
     <Panel title="Library">
       {lib.kind === "loading" && <p>Loading the library…</p>}
       {lib.kind === "error" && <p role="alert">Could not load the library: {lib.message}</p>}
-      {lib.kind === "ready" && (
-        <p>{lib.library.tracks.length} playable tracks. Browsing and requests come next.</p>
+      {lib.kind === "ready" && lib.library.folder === null && <p>No music yet: choose a folder.</p>}
+      {lib.kind === "ready" && lib.library.folder !== null && (
+        <p>
+          {lib.library.tracks.length} playable tracks in {lib.library.folder}. Browsing and requests
+          come next.
+        </p>
       )}
     </Panel>
   );

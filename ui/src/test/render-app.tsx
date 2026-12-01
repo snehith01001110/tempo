@@ -15,7 +15,38 @@ export const fakeClient = (over: Partial<Client> = {}): Client & { sent: unknown
       return { request_id: "r", accepted: true, effective_at_s: null, message: "ok" } satisfies Ack;
     },
     async getLibrary() {
-      return { session_id: "s-1", tracks: [] } satisfies LibraryView;
+      return { session_id: "s-1", folder: null, tracks: [] } satisfies LibraryView;
+    },
+    async pickFolder() {
+      sent.push("pick");
+      return {
+        accepted: true,
+        cancelled: false,
+        folder: "/Users/dj/Music/set",
+        message: "analysing; the set starts when it is done",
+      };
+    },
+    async stop() {
+      sent.push("stop");
+      return {
+        accepted: true,
+        cancelled: false,
+        folder: "/Users/dj/Music/set",
+        message: "stopped; resume continues where it stopped",
+      };
+    },
+    async play(resume) {
+      sent.push(resume ? "resume" : "play");
+      return {
+        accepted: true,
+        cancelled: false,
+        folder: "/Users/dj/Music/set",
+        message: "analysing; the set starts when it is done",
+      };
+    },
+    async chooseFolder(folder) {
+      sent.push({ folder });
+      return { accepted: true, cancelled: false, folder, message: "analysing" };
     },
     ...over,
   };

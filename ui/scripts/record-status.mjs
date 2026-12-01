@@ -65,6 +65,14 @@ async function main() {
       if (m) resolve(m[1]);
     });
   });
+  // The API answers before the folder is analysed; the scenario starts once the set plays.
+  for (let i = 0; ; i++) {
+    const st = await (await fetch(`${base}/v1/status`)).json();
+    if (st.library.state === "ready" && st.playing) break;
+    if (st.library.state === "failed") throw new Error(`the folder failed: ${st.library.message}`);
+    if (i > 600) throw new Error("the set did not start in 2 minutes");
+    await sleep(200);
+  }
   const records = [];
   const started = performance.now();
   const t = () => Math.round(performance.now() - started);

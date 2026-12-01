@@ -132,6 +132,121 @@
       ],
       "type": "object"
     },
+    "FolderAck": {
+      "additionalProperties": false,
+      "description": "The answer to choosing a folder.",
+      "properties": {
+        "accepted": {
+          "description": "Whether the folder will be analysed and played.",
+          "type": "boolean"
+        },
+        "cancelled": {
+          "description": "The picker was closed without choosing (not an error).",
+          "type": "boolean"
+        },
+        "folder": {
+          "description": "The folder, when one was chosen.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Human-readable detail.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "accepted",
+        "folder",
+        "cancelled",
+        "message"
+      ],
+      "type": "object"
+    },
+    "FolderCommand": {
+      "description": "`POST /v1/library/folder`: play the music in this folder.",
+      "properties": {
+        "folder": {
+          "description": "Absolute path of a folder on the engine's machine.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder"
+      ],
+      "type": "object"
+    },
+    "LibraryState": {
+      "description": "Where the music stands.",
+      "oneOf": [
+        {
+          "const": "empty",
+          "description": "No folder chosen yet: nothing plays.",
+          "type": "string"
+        },
+        {
+          "const": "analysing",
+          "description": "The folder is being analysed. A set already playing keeps playing until it is done.",
+          "type": "string"
+        },
+        {
+          "const": "ready",
+          "description": "The folder's set is playing.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The folder could not be used; `message` says why. A set already playing keeps playing.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Stopped by a client. `POST /v1/play` plays it again or resumes it.",
+          "type": "string"
+        }
+      ]
+    },
+    "LibraryStatus": {
+      "additionalProperties": false,
+      "description": "The music folder in the status.",
+      "properties": {
+        "folder": {
+          "description": "The folder chosen last (being analysed, playing, or failed).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Why it failed, or other detail.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pending": {
+          "description": "While analysing: tracks still to analyse, once known.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/LibraryState",
+          "description": "Where it stands."
+        }
+      },
+      "required": [
+        "folder",
+        "state",
+        "pending",
+        "message"
+      ],
+      "type": "object"
+    },
     "LibraryTrack": {
       "additionalProperties": false,
       "description": "A playable track, with what its analysis says about it.",
@@ -216,8 +331,15 @@
       "additionalProperties": false,
       "description": "`GET /v1/library`: every playable track, by name. Not paginated.",
       "properties": {
+        "folder": {
+          "description": "The folder they come from; `null` before a folder is chosen.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session_id": {
-          "description": "The server process (as in the status).",
+          "description": "The set these tracks belong to (as in the status).",
           "type": "string"
         },
         "tracks": {
@@ -230,6 +352,7 @@
       },
       "required": [
         "session_id",
+        "folder",
         "tracks"
       ],
       "type": "object"
@@ -332,6 +455,17 @@
         }
       ]
     },
+    "PlayCommand": {
+      "description": "`POST /v1/play`: play the current folder again.",
+      "properties": {
+        "resume": {
+          "default": false,
+          "description": "Continue the stopped set where it stopped (track, position, history, requests) rather\nthan start a new one.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "PlayingView": {
       "additionalProperties": false,
       "description": "The track playing, and where it is.",
@@ -392,6 +526,10 @@
       "additionalProperties": false,
       "description": "What the control loop publishes.",
       "properties": {
+        "library": {
+          "$ref": "#/$defs/LibraryStatus",
+          "description": "The music folder: none yet, being analysed, playing, or failed."
+        },
         "metrics": {
           "$ref": "#/$defs/MetricsView",
           "description": "Health counters."
@@ -456,6 +594,7 @@
         "transition",
         "upcoming",
         "requests",
+        "library",
         "metrics"
       ],
       "type": "object"

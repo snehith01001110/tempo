@@ -44,6 +44,7 @@ export const status = (over: Partial<StatusView> = {}): StatusView => ({
   transition: null,
   upcoming: [],
   requests: [],
+  library: { folder: "/Users/dj/Music/set", state: "ready", pending: null, message: null },
   metrics: metrics(),
   ...over,
 });

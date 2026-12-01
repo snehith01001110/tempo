@@ -180,3 +180,18 @@ test("the shell runs on the recorded set in mock mode", () => {
   act(() => vi.advanceTimersByTime(8000));
   expect(screen.getByText("house_48k_124")).toBeInTheDocument();
 });
+
+test("with nothing playing the health strip shows idle, not alarming zeros", () => {
+  const { socket } = renderApp();
+  act(() =>
+    socket().send(
+      status({
+        playing: null,
+        library: { folder: null, state: "empty", pending: null, message: null },
+      }),
+    ),
+  );
+  const strip = screen.getByRole("region", { name: "Engine health" });
+  expect(within(strip).getByText("idle")).toBeInTheDocument();
+  expect(within(strip).queryByText("0%")).toBeNull();
+});

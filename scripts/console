@@ -4,16 +4,16 @@
 #
 #   scripts/console [options] [MUSIC_DIR] [-- extra dj serve arguments]
 #
-# Plays through the sound card, like the real application. Which music:
-#   - MUSIC_DIR, if you give one;
-#   - otherwise the folder you used last time;
-#   - the first time (or with --pick), a macOS folder picker asks for one.
-# --test plays the synthetic test tracks instead (kicks and tones, rendered on first use).
+# Plays through the sound card, like the real application. Without MUSIC_DIR the console opens
+# straight away and plays the folder you chose last time; the first time, use "Choose music" in
+# the console to pick one. --test plays the synthetic test tracks (kicks and tones).
+#
+# The music comes from the engine, not the browser: closing the tab does not stop it. Use Stop
+# in the console, or Ctrl-C here to quit.
 #
 # Options:
 #   --dev          Edit the UI live: Vite with hot reload on :5173 (opened instead of :7878).
 #                  Save a .tsx or .css file and the page updates without restarting anything.
-#   --pick         Choose the music folder again (macOS folder picker).
 #   --test         The synthetic test tracks instead of your music.
 #   --mock         Silent virtual device instead of the sound card.
 #   --resume       Continue the last set (same track, position, requests) instead of a new one.
@@ -32,8 +32,7 @@
 # where it stopped. The engine's log is also written to <state>/serve.log.
 #
 # Examples:
-#   scripts/console                          your music (asks for a folder the first time)
-#   scripts/console --pick                   choose a different folder
+#   scripts/console                          opens the console; choose music there
 #   scripts/console --test                   the synthetic test tracks
 #   scripts/console --dev                    same, with live UI editing
 #   scripts/console ~/Music/set              your music through the sound card
@@ -44,14 +43,13 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ui="$root/ui"
 
-dev=0 mock="" pick=0 test=0 resume=0 reanalyze=0 reset=0 real=0 open_browser=1 build=1
+dev=0 mock="" test=0 resume=0 reanalyze=0 reset=0 real=0 open_browser=1 build=1
 first="" port=7878 ui_port=5173 music=""
 extra=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --dev) dev=1 ;;
     --mock) mock=1 ;;
-    --pick) pick=1 ;;
     --test) test=1 ;;
     --resume) resume=1 ;;
     --reanalyze) reanalyze=1 ;;
@@ -98,29 +96,9 @@ die() {
 }
 
 # --- What to play -------------------------------------------------------------------------
-# Outside the state directory, so --reset keeps it.
-last_file="$root/target/console-last-music-folder"
-if [ -z "$music" ] && [ "$test" = 0 ]; then
-  if [ "$pick" = 0 ] && [ -f "$last_file" ] && [ -d "$(cat "$last_file")" ]; then
-    music="$(cat "$last_file")"
-    say "music: $music (last used; --pick to choose another, --test for test tracks)"
-  else
-    say "choose your music folder in the window that just opened (it may be behind other windows)"
-    # In front of other windows, and no AppleScript timeout while you look for the folder.
-    if ! music="$(osascript \
-      -e 'with timeout of 3600 seconds' \
-      -e 'tell me to activate' \
-      -e 'POSIX path of (choose folder with prompt "Choose a folder of music for dj" default location (path to music folder))' \
-      -e 'end timeout' 2>"$root/target/console-picker.err")"; then
-      if grep -q -- '-128' "$root/target/console-picker.err"; then
-        die "no folder chosen. Run again and pick one, give a folder (scripts/console ~/Music/set), or use --test."
-      fi
-      die "the folder picker failed: $(cat "$root/target/console-picker.err"). Give the folder instead: scripts/console ~/Music/set"
-    fi
-    music="${music%/}"
-  fi
-fi
-if [ -z "$music" ]; then
+# Without a folder the engine starts with none (or the one it played last), and the console
+# offers to choose one.
+if [ "$test" = 1 ]; then
   music="$root/fixtures/out"
   if ! compgen -G "$music/*.wav" >/dev/null; then
     say "rendering the synthetic test tracks into fixtures/out (once)"
@@ -128,14 +106,13 @@ if [ -z "$music" ]; then
   fi
   [ -z "$first" ] && first="house_124_am"
 fi
-[ -d "$music" ] || die "no such folder: $music"
-music="$(cd "$music" && pwd)"
-tracks=$(find "$music" -maxdepth 4 -type f \( -iname '*.wav' -o -iname '*.mp3' -o -iname '*.flac' \
-  -o -iname '*.m4a' -o -iname '*.aif' -o -iname '*.aiff' -o -iname '*.ogg' \) | wc -l | tr -d ' ')
-[ "$tracks" -gt 0 ] || die "no audio files (wav, mp3, flac, m4a, aiff, ogg) in $music. Run with --pick to choose another folder."
-if [ "$test" = 0 ]; then
-  mkdir -p "$(dirname "$last_file")"
-  printf '%s\n' "$music" >"$last_file"
+tracks=0
+if [ -n "$music" ]; then
+  [ -d "$music" ] || die "no such folder: $music"
+  music="$(cd "$music" && pwd)"
+  tracks=$(find "$music" -maxdepth 4 -type f \( -iname '*.wav' -o -iname '*.mp3' -o -iname '*.flac' \
+    -o -iname '*.m4a' -o -iname '*.aif' -o -iname '*.aiff' -o -iname '*.ogg' \) | wc -l | tr -d ' ')
+  [ "$tracks" -gt 0 ] || die "no audio files (wav, mp3, flac, m4a, aiff, ogg) in $music"
 fi
 [ -z "$mock" ] && mock=0
 
@@ -143,6 +120,9 @@ fi
 if [ "$real" = 1 ]; then
   home="${DJ_HOME:-$HOME/Library/Application Support/dj}"
   say "using your real data in $home"
+elif [ "$test" = 1 ]; then
+  # Separate, so test runs never replace the folder you chose for real.
+  home="$root/target/console-test"
 else
   home="$root/target/console"
 fi
@@ -213,7 +193,7 @@ else
 fi
 
 # --- Run ----------------------------------------------------------------------------------
-args=(serve "$music" --models "$models" --listen "127.0.0.1:$port")
+args=(serve ${music:+"$music"} --models "$models" --listen "127.0.0.1:$port")
 [ "$mock" = 1 ] && args+=(--mock)
 if [ "$resume" = 1 ]; then
   args+=(--resume)
@@ -242,8 +222,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-say "starting the engine on $tracks files in $music ($([ "$mock" = 1 ] && echo silent || echo "sound card"))"
-say "new files are analysed first and cached; later starts are quick"
+if [ -n "$music" ]; then
+  say "starting the engine on $tracks files in $music ($([ "$mock" = 1 ] && echo silent || echo "sound card"))"
+  say "new files are analysed first and cached; later starts are quick"
+else
+  say "starting the engine ($([ "$mock" = 1 ] && echo silent || echo "sound card")); choose music in the console"
+fi
 DJ_HOME="$home" "$root/target/release/dj" "${args[@]}" > >(tee -a "$log") 2>&1 &
 pids+=($!)
 engine=$!
@@ -264,7 +248,8 @@ if [ "$dev" = 1 ]; then
   done
 fi
 
-say "ready: $url   (Ctrl-C to stop)"
+say "ready: $url"
+say "the music plays from this engine, not the browser: Stop in the console, or Ctrl-C here to quit"
 [ "$dev" = 1 ] && say "editing ui/src reloads the page; editing Rust needs a restart of this command"
 [ "$open_browser" = 1 ] && open "$url"
 wait "$engine"

@@ -9,6 +9,7 @@ use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value};
 
 use crate::api::{ApiCommand, StatusView};
+use crate::folder::{FolderAck, FolderCommand, PlayCommand};
 use crate::library::LibraryView;
 use crate::session::Ack;
 
@@ -24,6 +25,8 @@ pub fn api_schema() -> Result<Value, String> {
         .for_deserialize()
         .into_generator();
     add::<ApiCommand>(&mut requests);
+    add::<FolderCommand>(&mut requests);
+    add::<PlayCommand>(&mut requests);
     merge(&mut defs, requests.take_definitions(true))?;
 
     let mut responses = SchemaSettings::draft2020_12()
@@ -32,6 +35,7 @@ pub fn api_schema() -> Result<Value, String> {
     add::<Ack>(&mut responses);
     add::<StatusView>(&mut responses);
     add::<LibraryView>(&mut responses);
+    add::<FolderAck>(&mut responses);
     merge(&mut defs, responses.take_definitions(true))?;
 
     let mut doc = Map::new();
@@ -136,6 +140,8 @@ mod tests {
             "RequestView",
             "LibraryView",
             "LibraryTrack",
+            "LibraryStatus",
+            "FolderAck",
         ] {
             let def = &doc["$defs"][name];
             let props: Vec<&String> = def["properties"].as_object().unwrap().keys().collect();

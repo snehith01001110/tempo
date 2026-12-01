@@ -8,6 +8,9 @@
 //! - `GET /v1/status`: the latest [`StatusView`].
 //! - `GET /v1/metrics`: Prometheus text format.
 //! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
+//! - `POST /v1/library/folder`: play the music in a folder ([`FolderCommand`]).
+//! - `POST /v1/library/pick`: open the folder picker on the engine's machine, then the same.
+//! - `POST /v1/stop`, `POST /v1/play`: stop the music, and play it again or resume it.
 //! - Anything else: the built UI when one was given ([`UiFiles`]), else `404`. An unknown path
 //!   under `/v1` is always `404`.
 //! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change, and at least
@@ -15,6 +18,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -29,6 +33,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::folder::{
+    FolderAck, FolderCommand, LibraryStatus, MusicAction, MusicRequest, PlayCommand,
+};
 use crate::guard::{self, Guard};
 use crate::library::{LibraryTrack, LibraryView};
 use crate::session::Ack;
@@ -199,6 +206,8 @@ pub struct StatusView {
     pub upcoming: Vec<TransitionView>,
     /// Pending operator requests, in the order they will play.
     pub requests: Vec<RequestView>,
+    /// The music folder: none yet, being analysed, playing, or failed.
+    pub library: LibraryStatus,
     /// Health counters.
     pub metrics: MetricsView,
 }
@@ -223,7 +232,9 @@ pub struct ApiOptions {
 /// The control loop's side of the API.
 pub struct ControlLink {
     requests: mpsc::Receiver<ApiRequest>,
+    music: mpsc::Receiver<MusicRequest>,
     status: watch::Sender<StatusView>,
+    library: watch::Sender<Arc<LibraryView>>,
     session_id: String,
 }
 
@@ -231,6 +242,31 @@ impl ControlLink {
     /// The next waiting command, if any. Never blocks.
     pub fn try_recv(&mut self) -> Option<ApiRequest> {
         self.requests.try_recv().ok()
+    }
+
+    /// The next music action a client asked for (a folder, play, stop), if any. Never blocks.
+    pub fn try_recv_music(&mut self) -> Option<MusicRequest> {
+        self.music.try_recv().ok()
+    }
+
+    /// A new set has started: statuses and the library carry `session_id` from now on.
+    pub fn set_session_id(&mut self, session_id: String) {
+        self.library.send_modify(|lib| {
+            let mut next = (**lib).clone();
+            next.session_id.clone_from(&session_id);
+            *lib = Arc::new(next);
+        });
+        self.session_id = session_id;
+    }
+
+    /// Replaces what `GET /v1/library` lists: the tracks of the set now playing.
+    pub fn set_library(&self, folder: Option<String>, tracks: Vec<LibraryTrack>) {
+        let session_id = self.session_id.clone();
+        self.library.send_replace(Arc::new(LibraryView {
+            session_id,
+            folder,
+            tracks,
+        }));
     }
 
     /// Publishes a new status (WebSocket clients see it if it changed). Its `session_id` is
@@ -276,9 +312,12 @@ impl Drop for ApiServer {
 #[derive(Clone)]
 struct AppState {
     requests: mpsc::Sender<ApiRequest>,
+    music: mpsc::Sender<MusicRequest>,
     status: watch::Receiver<StatusView>,
-    library: Arc<LibraryView>,
+    library: watch::Receiver<Arc<LibraryView>>,
     ui: Option<Arc<UiFiles>>,
+    /// A folder picker is open; a second one is refused.
+    picking: Arc<AtomicBool>,
 }
 
 /// Binds `listen` (errors surface here) and starts the API on its own thread.
@@ -289,6 +328,12 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     // Checked against the address the listener got (port 0 binds a real port).
     let guard = Guard::new(addr, &options.allow_hosts, &options.allow_origins);
     let (req_tx, req_rx) = mpsc::channel(QUEUE);
+    let (music_tx, music_rx) = mpsc::channel(4);
+    let (library_tx, library_rx) = watch::channel(Arc::new(LibraryView {
+        session_id: options.session_id.clone(),
+        folder: None,
+        tracks: options.library,
+    }));
     // Until the control loop first publishes, clients already see this process's id.
     let (status_tx, status_rx) = watch::channel(StatusView {
         session_id: options.session_id.clone(),
@@ -297,12 +342,11 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let state = AppState {
         requests: req_tx,
+        music: music_tx,
         status: status_rx,
-        library: Arc::new(LibraryView {
-            session_id: options.session_id.clone(),
-            tracks: options.library,
-        }),
+        library: library_rx,
         ui: options.ui.map(Arc::new),
+        picking: Arc::new(AtomicBool::new(false)),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -320,6 +364,10 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/metrics", get(metrics))
                     .route("/v1/events", get(events))
                     .route("/v1/library", get(library))
+                    .route("/v1/library/folder", post(choose_folder))
+                    .route("/v1/library/pick", post(pick_folder))
+                    .route("/v1/play", post(play))
+                    .route("/v1/stop", post(stop))
                     .fallback(fallback)
                     .with_state(state)
                     .layer(axum::middleware::from_fn_with_state(guard, guard::check));
@@ -338,7 +386,9 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         },
         ControlLink {
             requests: req_rx,
+            music: music_rx,
             status: status_tx,
+            library: library_tx,
             session_id: options.session_id,
         },
     ))
@@ -388,7 +438,82 @@ async fn fallback(State(state): State<AppState>, method: Method, uri: Uri) -> Re
 }
 
 async fn library(State(state): State<AppState>) -> Response {
-    axum::Json(state.library.as_ref().clone()).into_response()
+    let view = state.library.borrow().as_ref().clone();
+    axum::Json(view).into_response()
+}
+
+/// Hands a music action to the control loop and waits for its answer.
+async fn send_music(state: &AppState, action: MusicAction) -> Response {
+    let (tx, rx) = oneshot::channel();
+    if state
+        .music
+        .try_send(MusicRequest { action, reply: tx })
+        .is_err()
+    {
+        return (StatusCode::SERVICE_UNAVAILABLE, "control loop busy").into_response();
+    }
+    match tokio::time::timeout(REPLY_TIMEOUT, rx).await {
+        Ok(Ok(ack)) => axum::Json(ack).into_response(),
+        _ => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "control loop did not answer",
+        )
+            .into_response(),
+    }
+}
+
+async fn choose_folder(
+    State(state): State<AppState>,
+    axum::Json(cmd): axum::Json<FolderCommand>,
+) -> Response {
+    send_music(
+        &state,
+        MusicAction::Load(std::path::PathBuf::from(cmd.folder)),
+    )
+    .await
+}
+
+/// The body is optional: empty means "from the start".
+async fn play(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
+    let cmd = if body.iter().all(u8::is_ascii_whitespace) {
+        PlayCommand::default()
+    } else {
+        match serde_json::from_slice::<PlayCommand>(&body) {
+            Ok(cmd) => cmd,
+            Err(e) => return (StatusCode::BAD_REQUEST, format!("bad body: {e}")).into_response(),
+        }
+    };
+    send_music(&state, MusicAction::Play { resume: cmd.resume }).await
+}
+
+async fn stop(State(state): State<AppState>) -> Response {
+    send_music(&state, MusicAction::Stop).await
+}
+
+/// Opens the folder picker on the engine's machine (it can stay open for minutes, so it runs
+/// on the blocking pool), then hands the chosen folder to the control loop.
+async fn pick_folder(State(state): State<AppState>) -> Response {
+    if state.picking.swap(true, Ordering::AcqRel) {
+        return axum::Json(FolderAck::refused(
+            None,
+            "a folder picker is already open on the engine's Mac",
+        ))
+        .into_response();
+    }
+    let picked = tokio::task::spawn_blocking(crate::folder::pick_folder).await;
+    state.picking.store(false, Ordering::Release);
+    match picked {
+        Ok(Ok(Some(folder))) => send_music(&state, MusicAction::Load(folder)).await,
+        Ok(Ok(None)) => axum::Json(FolderAck {
+            accepted: false,
+            folder: None,
+            cancelled: true,
+            message: "no folder chosen".into(),
+        })
+        .into_response(),
+        Ok(Err(e)) => axum::Json(FolderAck::refused(None, e)).into_response(),
+        Err(_) => axum::Json(FolderAck::refused(None, "the folder picker crashed")).into_response(),
+    }
 }
 
 async fn status(State(state): State<AppState>) -> Response {

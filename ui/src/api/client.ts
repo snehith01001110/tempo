@@ -6,7 +6,7 @@
 //   server's session id has changed.
 // - A refused command (`accepted: false`) is a normal result with a reason, not an error.
 
-import type { Ack, ApiCommand, LibraryView } from "./types.gen.ts";
+import type { Ack, ApiCommand, FolderAck, LibraryView } from "./types.gen.ts";
 
 /** A command without the fields the client fills in. */
 export type CommandKind = ApiCommand extends infer C
@@ -80,6 +80,16 @@ function isAck(x: unknown): x is Ack {
   );
 }
 
+function isFolderAck(x: unknown): x is FolderAck {
+  if (typeof x !== "object" || x === null) return false;
+  const a = x as Record<string, unknown>;
+  return (
+    typeof a.accepted === "boolean" &&
+    typeof a.cancelled === "boolean" &&
+    typeof a.message === "string"
+  );
+}
+
 function isLibrary(x: unknown): x is LibraryView {
   if (typeof x !== "object" || x === null) return false;
   const l = x as Record<string, unknown>;
@@ -93,7 +103,21 @@ export interface Client {
   sendCommand(kind: CommandKind): Promise<Ack>;
   /** Every playable track. */
   getLibrary(): Promise<LibraryView>;
+  /**
+   * Opens the folder picker on the engine's Mac and waits (as long as the person needs) for a
+   * folder; the engine then analyses and plays it. A closed picker is `cancelled`, not an error.
+   */
+  pickFolder(): Promise<FolderAck>;
+  /** Plays the music in a folder on the engine's machine, by path. */
+  chooseFolder(folder: string): Promise<FolderAck>;
+  /** Stops the music; the engine keeps running. */
+  stop(): Promise<FolderAck>;
+  /** Plays the current folder again: resumed where it stopped, or from the start. */
+  play(resume: boolean): Promise<FolderAck>;
 }
+
+/** The picker waits for a person; never time it out or send it twice. */
+const PICKER_TIMEOUT_MS = 60 * 60 * 1000;
 
 export function createClient(options: ClientOptions = {}): Client {
   const caller = options.caller ?? "operator-ui";
@@ -109,9 +133,10 @@ export function createClient(options: ClientOptions = {}): Client {
   async function attempt(
     path: string,
     init: RequestInit,
+    limitMs: number,
   ): Promise<Response | { retry: ApiErrorKind; detail: string }> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), limitMs);
     try {
       const res = await doFetch(`${base}${path}`, { ...init, signal: controller.signal });
       if (res.status === 503) return { retry: "unavailable", detail: await res.text() };
@@ -124,10 +149,15 @@ export function createClient(options: ClientOptions = {}): Client {
     }
   }
 
-  async function request(path: string, init: RequestInit): Promise<unknown> {
+  async function request(
+    path: string,
+    init: RequestInit,
+    limits: { timeoutMs?: number; retries?: number } = {},
+  ): Promise<unknown> {
     const startedIn = session();
+    const tries = limits.retries ?? retries;
     let last: { retry: ApiErrorKind; detail: string } = { retry: "unavailable", detail: "" };
-    for (let n = 0; n <= retries; n++) {
+    for (let n = 0; n <= tries; n++) {
       if (n > 0) {
         await sleep(retryDelayMs * 2 ** (n - 1));
         if (session() !== startedIn) {
@@ -137,7 +167,7 @@ export function createClient(options: ClientOptions = {}): Client {
           );
         }
       }
-      const res = await attempt(path, init);
+      const res = await attempt(path, init, limits.timeoutMs ?? timeoutMs);
       if (!(res instanceof Response)) {
         last = res;
         continue;
@@ -181,6 +211,70 @@ export function createClient(options: ClientOptions = {}): Client {
         throw new ApiError(
           "malformed",
           "The engine's acknowledgement was not understood.",
+          200,
+          JSON.stringify(body),
+        );
+      }
+      return body;
+    },
+
+    async pickFolder() {
+      const body = await request(
+        "/v1/library/pick",
+        { method: "POST" },
+        { timeoutMs: PICKER_TIMEOUT_MS, retries: 0 },
+      );
+      if (!isFolderAck(body)) {
+        throw new ApiError(
+          "malformed",
+          "The engine's answer was not understood.",
+          200,
+          JSON.stringify(body),
+        );
+      }
+      return body;
+    },
+
+    async chooseFolder(folder) {
+      const body = await request("/v1/library/folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder }),
+      });
+      if (!isFolderAck(body)) {
+        throw new ApiError(
+          "malformed",
+          "The engine's answer was not understood.",
+          200,
+          JSON.stringify(body),
+        );
+      }
+      return body;
+    },
+
+    async stop() {
+      const body = await request("/v1/stop", { method: "POST" });
+      if (!isFolderAck(body)) {
+        throw new ApiError(
+          "malformed",
+          "The engine's answer was not understood.",
+          200,
+          JSON.stringify(body),
+        );
+      }
+      return body;
+    },
+
+    async play(resume) {
+      const body = await request("/v1/play", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resume }),
+      });
+      if (!isFolderAck(body)) {
+        throw new ApiError(
+          "malformed",
+          "The engine's answer was not understood.",
           200,
           JSON.stringify(body),
         );

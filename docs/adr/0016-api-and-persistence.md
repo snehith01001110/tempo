@@ -54,4 +54,4 @@ memory for the life of the process.
   Origin checks so a web page cannot use it.) Guest access (later) needs
   auth and rate limits in front of it.
 - The library is read at start-up only: tracks dropped in mid-event are not picked up yet
-  (backlog).
+  (backlog). (ADR 0021: a client can now choose another folder at run time.)

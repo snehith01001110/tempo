@@ -109,6 +109,177 @@ fn http(addr: &str, method: &str, path: &str, body: &str) -> (u16, String) {
     )
 }
 
+fn status(addr: &str) -> serde_json::Value {
+    let (code, body) = http(addr, "GET", "/v1/status", "");
+    assert_eq!(code, 200, "{body}");
+    serde_json::from_str::<serde_json::Value>(&body).unwrap()
+}
+
+/// Waits until the folder is analysed and its set is playing.
+fn wait_ready(addr: &str) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let s = status(addr);
+        match s["library"]["state"].as_str() {
+            Some("ready") if !s["playing"].is_null() => return s,
+            Some("failed") => panic!("the folder failed: {s}"),
+            _ => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "not ready in 120 s: {s}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// Starts `dj serve` with `args`; returns the child and its API address once it answers.
+fn spawn_serve(args: &[&std::ffi::OsStr], env: &[(&str, &str)]) -> (std::process::Child, String) {
+    use std::io::BufRead;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dj"));
+    cmd.arg("serve")
+        .args(args)
+        .args(["--listen", "127.0.0.1:0"]);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut lines = std::io::BufReader::new(stdout).lines();
+    let addr = loop {
+        let line = lines.next().expect("serve exited early").unwrap();
+        if let Some(rest) = line.strip_prefix("API on http://") {
+            break rest.trim_end_matches("/v1/").to_owned();
+        }
+    };
+    std::thread::spawn(move || lines.for_each(drop));
+    (child, addr)
+}
+
+#[test]
+fn serve_starts_without_music_and_plays_the_folder_a_client_chooses() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let state = tmp.path().join("state");
+    let common: Vec<std::ffi::OsString> = vec![
+        "--db".into(),
+        tmp.path().join("lib.sqlite").into(),
+        "--models".into(),
+        tmp.path().join("no-models").into(),
+        "--state-dir".into(),
+        state.clone().into(),
+        "--mock".into(),
+        "--seconds".into(),
+        "60".into(),
+    ];
+    let args: Vec<&std::ffi::OsStr> = common.iter().map(|s| s.as_os_str()).collect();
+
+    // 1. No folder: the API answers, nothing plays, commands are refused with a reason.
+    let (mut child, addr) = spawn_serve(&args, &[]);
+    let idle = status(&addr);
+    assert_eq!(idle["library"]["state"], "empty", "{idle}");
+    assert!(idle["playing"].is_null(), "{idle}");
+    let idle_session = idle["session_id"].as_str().unwrap().to_owned();
+    let (_, body) = http(
+        &addr,
+        "POST",
+        "/v1/commands",
+        r#"{"caller":"t","request_id":"1","kind":"skip"}"#,
+    );
+    assert!(
+        body.contains("\"accepted\":false") && body.contains("no music yet"),
+        "{body}"
+    );
+    let (_, body) = http(&addr, "GET", "/v1/library", "");
+    assert!(
+        body.contains("\"folder\":null") && body.contains("\"tracks\":[]"),
+        "{body}"
+    );
+
+    // 2. A folder that does not exist is refused; the real one is analysed, then played.
+    let (_, body) = http(
+        &addr,
+        "POST",
+        "/v1/library/folder",
+        r#"{"folder":"/no/such/folder"}"#,
+    );
+    assert!(body.contains("\"accepted\":false"), "{body}");
+    let choose = format!(r#"{{"folder":{}}}"#, serde_json::json!(music));
+    let (code, body) = http(&addr, "POST", "/v1/library/folder", &choose);
+    assert_eq!(code, 200, "{body}");
+    assert!(body.contains("\"accepted\":true"), "{body}");
+    let playing = wait_ready(&addr);
+    assert_ne!(
+        playing["session_id"],
+        idle_session.as_str(),
+        "a new set is a new session"
+    );
+    let (_, body) = http(&addr, "GET", "/v1/library", "");
+    let lib: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(lib["tracks"].as_array().unwrap().len(), 4, "{lib}");
+    assert_eq!(lib["session_id"], playing["session_id"]);
+
+    // Stop: silence, the engine keeps answering. Resume: the same track again.
+    let track = playing["playing"]["track"]["name"].clone();
+    let (_, body) = http(&addr, "POST", "/v1/play", "{}");
+    assert!(body.contains("already playing"), "{body}");
+    let (_, body) = http(&addr, "POST", "/v1/stop", "");
+    assert!(body.contains("\"accepted\":true"), "{body}");
+    let stopped = status(&addr);
+    assert_eq!(stopped["library"]["state"], "stopped", "{stopped}");
+    assert!(stopped["playing"].is_null(), "{stopped}");
+    let (_, body) = http(&addr, "POST", "/v1/stop", "");
+    assert!(body.contains("nothing is playing"), "{body}");
+    let (_, body) = http(&addr, "POST", "/v1/play", r#"{"resume":true}"#);
+    assert!(body.contains("\"accepted\":true"), "{body}");
+    let resumed = wait_ready(&addr);
+    assert_eq!(resumed["playing"]["track"]["name"], track, "{resumed}");
+    assert!(
+        resumed["playing"]["position_s"].as_f64().unwrap_or(0.0) > 0.5,
+        "{resumed}"
+    );
+    // Start over: a new set, from the start.
+    http(&addr, "POST", "/v1/stop", "");
+    let (_, body) = http(&addr, "POST", "/v1/play", "");
+    assert!(body.contains("\"accepted\":true"), "{body}");
+    wait_ready(&addr);
+    child.kill().unwrap();
+    let _ = child.wait();
+
+    // 3. The next start plays the remembered folder without being told.
+    let (mut child, addr) = spawn_serve(&args, &[]);
+    let again = wait_ready(&addr);
+    assert!(
+        again["library"]["folder"]
+            .as_str()
+            .unwrap()
+            .ends_with("music"),
+        "{again}"
+    );
+    child.kill().unwrap();
+    let _ = child.wait();
+
+    // 4. The picker endpoint, with a stand-in picker: cancelled, then a folder.
+    std::fs::remove_file(state.join("folder.txt")).unwrap();
+    let (mut child, addr) = spawn_serve(&args, &[("DJ_FOLDER_PICKER", "true")]);
+    let (_, body) = http(&addr, "POST", "/v1/library/pick", "");
+    assert!(body.contains("\"cancelled\":true"), "{body}");
+    child.kill().unwrap();
+    let _ = child.wait();
+    let picker = format!("printf '%s' '{}'", music.display());
+    let (mut child, addr) = spawn_serve(&args, &[("DJ_FOLDER_PICKER", &picker)]);
+    let (_, body) = http(&addr, "POST", "/v1/library/pick", "");
+    assert!(body.contains("\"accepted\":true"), "{body}");
+    wait_ready(&addr);
+    child.kill().unwrap();
+    let _ = child.wait();
+}
+
 #[test]
 fn serve_takes_api_commands_saves_the_session_and_resumes() {
     use std::io::BufRead;
@@ -148,15 +319,13 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
         };
         // Keep draining stdout so the child never blocks on a full pipe.
         std::thread::spawn(move || lines.for_each(drop));
+        // The API answers at once; the set starts when the folder is analysed.
+        wait_ready(&addr);
         std::thread::sleep(std::time::Duration::from_millis(500));
         (child, addr)
     };
-    let status = |addr: &str| {
-        let (code, body) = http(addr, "GET", "/v1/status", "");
-        assert_eq!(code, 200, "{body}");
-        serde_json::from_str::<serde_json::Value>(&body).unwrap()
-    };
-    let (mut child, addr) = start(&["--seconds", "8", "--first", "house_124"]);
+    let status = |addr: &str| status(addr);
+    let (mut child, addr) = start(&["--seconds", "20", "--first", "house_124"]);
     let first = status(&addr);
     let session = first["session_id"].as_str().unwrap().to_owned();
     assert!(!session.is_empty(), "{first}");
@@ -223,12 +392,16 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     println!("{stdout}");
-    assert!(out.status.success());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(stdout.contains("resuming "), "{stdout}");
     assert!(stdout.contains("xruns 0"), "{stdout}");
 
     // A resumed server is a new session to API clients.
-    let (mut child, addr) = start(&["--resume", "--seconds", "2"]);
+    let (mut child, addr) = start(&["--resume", "--seconds", "10"]);
     let resumed = status(&addr);
     let id = resumed["session_id"].as_str().unwrap();
     assert!(!id.is_empty() && id != session, "{resumed}");

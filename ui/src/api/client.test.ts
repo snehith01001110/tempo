@@ -148,7 +148,7 @@ test("a command is not retried once the engine has restarted", async () => {
 });
 
 test("the library is fetched and checked", async () => {
-  const lib = { session_id: "s", tracks: [] };
+  const lib = { session_id: "s", folder: null, tracks: [] };
   const { fetch, sent } = scripted([json(lib)]);
   await expect(createClient({ fetch }).getLibrary()).resolves.toEqual(lib);
   expect(sent[0]?.url).toBe("/v1/library");
@@ -168,4 +168,28 @@ test("ids work without randomUUID (plain HTTP on a LAN)", () => {
   } finally {
     Object.defineProperty(globalThis.crypto, "randomUUID", { value: original, configurable: true });
   }
+});
+
+test("the picker call waits for the person and is never retried", async () => {
+  const { fetch, sent } = scripted([new Response("busy", { status: 503 })]);
+  const client = createClient({ fetch, sleep: noSleep, timeoutMs: 10 });
+  const err = (await client.pickFolder().catch((e: unknown) => e)) as ApiError;
+  expect(err.kind).toBe("unavailable");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.url).toBe("/v1/library/pick");
+
+  // Slower than the normal timeout: still answered.
+  const ack = { accepted: false, cancelled: true, folder: null, message: "no folder chosen" };
+  const slow = vi.fn(
+    (_url: RequestInfo | URL, _init?: RequestInit) =>
+      new Promise<Response>((ok) => setTimeout(() => ok(json(ack)), 50)),
+  ) as unknown as typeof globalThis.fetch;
+  await expect(createClient({ fetch: slow, timeoutMs: 10 }).pickFolder()).resolves.toEqual(ack);
+});
+
+test("a folder is chosen by path", async () => {
+  const ack = { accepted: true, cancelled: false, folder: "/m", message: "analysing" };
+  const { fetch, sent } = scripted([json(ack)]);
+  await expect(createClient({ fetch }).chooseFolder("/m")).resolves.toEqual(ack);
+  expect(sent[0]).toEqual({ url: "/v1/library/folder", body: { folder: "/m" } });
 });

@@ -74,6 +74,39 @@ export type ApiCommand =
     kind: "status";
   };
 
+/** The answer to choosing a folder. */
+export type FolderAck = {
+  /** Whether the folder will be analysed and played. */
+  accepted: boolean;
+  /** The picker was closed without choosing (not an error). */
+  cancelled: boolean;
+  /** The folder, when one was chosen. */
+  folder: string | null;
+  /** Human-readable detail. */
+  message: string;
+};
+
+/** `POST /v1/library/folder`: play the music in this folder. */
+export type FolderCommand = {
+  /** Absolute path of a folder on the engine's machine. */
+  folder: string;
+};
+
+/** Where the music stands. */
+export type LibraryState = "empty" | "analysing" | "ready" | "failed" | "stopped";
+
+/** The music folder in the status. */
+export type LibraryStatus = {
+  /** The folder chosen last (being analysed, playing, or failed). */
+  folder: string | null;
+  /** Why it failed, or other detail. */
+  message: string | null;
+  /** While analysing: tracks still to analyse, once known. */
+  pending: number | null;
+  /** Where it stands. */
+  state: LibraryState;
+};
+
 /** A playable track, with what its analysis says about it. */
 export type LibraryTrack = {
   /** Artist tag, if the file has one. */
@@ -103,7 +136,9 @@ export type LibraryTrack = {
 
 /** `GET /v1/library`: every playable track, by name. Not paginated. */
 export type LibraryView = {
-  /** The server process (as in the status). */
+  /** The folder they come from; `null` before a folder is chosen. */
+  folder: string | null;
+  /** The set these tracks belong to (as in the status). */
   session_id: string;
   /** Every playable track, ordered by name. */
   tracks: LibraryTrack[];
@@ -139,6 +174,15 @@ export type MetricsView = {
  */
 export type MixCapability = "full" | "unsynced_only" | "plain_crossfade_only";
 
+/** `POST /v1/play`: play the current folder again. */
+export type PlayCommand = {
+  /**
+   * Continue the stopped set where it stopped (track, position, history, requests) rather
+   * than start a new one.
+   */
+  resume?: boolean;
+};
+
 /** The track playing, and where it is. */
 export type PlayingView = {
   /** Length of the track's audio, in seconds, when known. */
@@ -162,6 +206,8 @@ export type RequestView = {
 
 /** What the control loop publishes. */
 export type StatusView = {
+  /** The music folder: none yet, being analysed, playing, or failed. */
+  library: LibraryStatus;
   /** Health counters. */
   metrics: MetricsView;
   /** Output position, in seconds since the set (or the resumed set) started. */

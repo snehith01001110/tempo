@@ -83,6 +83,12 @@ pub(crate) fn tracks(
     workers: Option<usize>,
     config: &Config,
 ) -> anyhow::Result<Tracks> {
+    // One spelling of the folder for scanning and for looking its tracks up again, whatever
+    // path led here (`/var` and `/private/var` on macOS, symlinks).
+    let canonical = dir
+        .canonicalize()
+        .with_context(|| format!("opening {}", dir.display()))?;
+    let dir = canonical.as_path();
     crate::analyze::run(AnalyzeArgs {
         dir: dir.to_owned(),
         common: common.clone(),

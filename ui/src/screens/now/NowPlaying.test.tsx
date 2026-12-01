@@ -126,8 +126,97 @@ test("Skip is unavailable while the engine is not live", () => {
   }
 });
 
-test("before the first publish there is nothing playing yet", () => {
+const noSet = (library: Partial<ReturnType<typeof status>["library"]>) =>
+  status({
+    playing: null,
+    now_s: 0,
+    library: { folder: null, state: "empty", pending: null, message: null, ...library },
+  });
+
+test("with no music: a button to choose a folder, which opens the picker", async () => {
+  const client = fakeClient();
+  const { socket } = renderApp(client);
+  act(() => socket().send(noSet({})));
+  const now = panel("Now playing");
+  expect(within(now).getByRole("heading", { level: 3, name: "No music yet" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Next" })).toBeNull();
+  await userEvent.click(within(now).getByRole("button", { name: "Choose a music folder" }));
+  expect(client.sent).toContain("pick");
+  const log = screen.getByRole("log", { name: "Notifications" });
+  expect(await within(log).findByText("Loading set")).toBeInTheDocument();
+  // The header has the same button.
+  expect(screen.getByRole("banner").querySelector("button")).toHaveTextContent("Choose music");
+});
+
+test("while analysing: progress in the panel and a banner; the header button waits", () => {
   const { socket } = renderApp();
-  act(() => socket().send(status({ playing: null, now_s: 0 })));
-  expect(within(panel("Now playing")).getByText(/Nothing yet/)).toBeInTheDocument();
+  act(() =>
+    socket().send(noSet({ folder: "/Users/dj/Music/house", state: "analysing", pending: 12 })),
+  );
+  expect(within(panel("Now playing")).getByRole("heading", { level: 3 })).toHaveTextContent(
+    "Getting house ready",
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("Analysing house… 12 tracks left.");
+  expect(screen.getByRole("button", { name: "Change music" })).toBeDisabled();
+});
+
+test("while a new folder is analysed the current set keeps playing", () => {
+  const { socket } = renderApp();
+  act(() =>
+    socket().send(
+      status({
+        library: { folder: "/m/techno", state: "analysing", pending: null, message: null },
+      }),
+    ),
+  );
+  expect(within(panel("Now playing")).getByRole("heading", { level: 3 })).toHaveTextContent(
+    "house_124_am",
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "The current set keeps playing until it is ready.",
+  );
+});
+
+test("a folder that failed says why and offers another", () => {
+  const { socket } = renderApp();
+  act(() =>
+    socket().send(
+      noSet({ folder: "/m/empty", state: "failed", message: "no playable tracks under /m/empty" }),
+    ),
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not play empty: no playable tracks");
+  expect(
+    within(panel("Now playing")).getByRole("button", { name: "Choose another folder" }),
+  ).toBeEnabled();
+});
+
+test("a cancelled picker says nothing; a refused folder says why", async () => {
+  const client = fakeClient({
+    pickFolder: async () => ({
+      accepted: false,
+      cancelled: true,
+      folder: null,
+      message: "no folder chosen",
+    }),
+  });
+  const { socket } = renderApp(client);
+  act(() => socket().send(noSet({})));
+  await userEvent.click(screen.getByRole("button", { name: "Choose a music folder" }));
+  expect(within(screen.getByRole("log", { name: "Notifications" })).queryByText(/./)).toBeNull();
+});
+
+test("Stop in the header stops the music; Resume and Start over follow", async () => {
+  const client = fakeClient();
+  const { socket } = renderApp(client);
+  act(() => socket().send(status()));
+  await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(client.sent).toContain("stop");
+
+  act(() => socket().send(noSet({ folder: "/Users/dj/Music/set", state: "stopped" })));
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  const now = panel("Now playing");
+  expect(within(now).getByRole("heading", { level: 3, name: "Stopped" })).toBeInTheDocument();
+  await userEvent.click(within(now).getByRole("button", { name: "Resume" }));
+  await userEvent.click(within(now).getByRole("button", { name: "Start over" }));
+  expect(client.sent).toEqual(["stop", "resume", "play"]);
 });

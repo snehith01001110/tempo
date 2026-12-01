@@ -41,8 +41,10 @@ pub struct LibraryTrack {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryView {
-    /// The server process (as in the status).
+    /// The set these tracks belong to (as in the status).
     pub session_id: String,
+    /// The folder they come from; `null` before a folder is chosen.
+    pub folder: Option<String>,
     /// Every playable track, ordered by name.
     pub tracks: Vec<LibraryTrack>,
 }

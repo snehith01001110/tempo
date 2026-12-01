@@ -7,7 +7,20 @@ import s from "./shell.module.css";
 
 export function HealthStrip() {
   const m = useStatus((st) => st.status?.metrics ?? null, shallowEqual);
+  const playing = useStatus((st) => st.status?.playing != null);
   if (!m) return <section className={s.health} aria-label="Engine health" />;
+  if (!playing) {
+    // No set, no audio path: zeros here would read as alarms (0% headroom).
+    return (
+      <section className={s.health} aria-label="Engine health">
+        <Stat
+          label="Engine"
+          value="idle"
+          hint="Nothing is playing, so there is no audio to measure"
+        />
+      </section>
+    );
+  }
   const fault = (n: number): Tone => (n > 0 ? "danger" : "ok");
   const headroom = m.ring_capacity_frames > 0 ? m.ring_low_frames / m.ring_capacity_frames : 0;
   const load = m.block_budget_us > 0 ? m.render_p99_us / m.block_budget_us : 0;

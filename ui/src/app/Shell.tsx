@@ -8,6 +8,7 @@ import { clock } from "../design/format.ts";
 import { Badge, type Tone } from "../design/primitives.tsx";
 import { ConnectionBanner } from "./ConnectionBanner.tsx";
 import { HealthStrip } from "./HealthStrip.tsx";
+import { FolderButton, LibraryBanner, StopButton } from "./music.tsx";
 import { ROUTES, type Route } from "./route.ts";
 import s from "./shell.module.css";
 
@@ -60,6 +61,8 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             </a>
           ))}
         </nav>
+        <FolderButton />
+        <StopButton />
         <div className={s.clock}>
           <SetClock />
           <Badge tone={c.tone}>
@@ -69,6 +72,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
         </div>
       </header>
       <ConnectionBanner />
+      <LibraryBanner />
       <main
         id={main}
         className={s.main}

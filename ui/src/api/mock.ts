@@ -58,5 +58,37 @@ export function replayClient(
     async getLibrary() {
       return library;
     },
+    async pickFolder() {
+      return {
+        accepted: false,
+        cancelled: false,
+        folder: null,
+        message: "mock mode plays a recording; there is no engine to give a folder to",
+      };
+    },
+    async stop() {
+      return {
+        accepted: false,
+        cancelled: false,
+        folder: null,
+        message: "mock mode plays a recording",
+      };
+    },
+    async play() {
+      return {
+        accepted: false,
+        cancelled: false,
+        folder: null,
+        message: "mock mode plays a recording",
+      };
+    },
+    async chooseFolder() {
+      return {
+        accepted: false,
+        cancelled: false,
+        folder: null,
+        message: "mock mode plays a recording",
+      };
+    },
   };
 }

@@ -39,17 +39,19 @@ export interface Engine {
 }
 
 export async function startEngine(opts: {
-  music: string;
+  /** Omit to start with no music (the console then offers to choose a folder). */
+  music?: string;
   home: string;
   port: number;
   ui?: string;
   resume?: boolean;
+  env?: Record<string, string>;
 }): Promise<Engine> {
   if (!existsSync(DJ))
     throw new Error(`${DJ} is missing; build it: cargo build --release -p dj-cli`);
   const args = [
     "serve",
-    opts.music,
+    ...(opts.music ? [opts.music] : []),
     "--mock",
     "--models",
     join(opts.home, "no-models"),
@@ -58,9 +60,9 @@ export async function startEngine(opts: {
   ];
   if (opts.ui) args.push("--ui", opts.ui);
   if (opts.resume) args.push("--resume");
-  else args.push("--first", "house_124_am");
+  else if (opts.music) args.push("--first", "house_124_am");
   const child = spawn(DJ, args, {
-    env: { ...process.env, DJ_HOME: opts.home },
+    env: { ...process.env, DJ_HOME: opts.home, ...opts.env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stderr = "";
@@ -87,6 +89,8 @@ export async function startEngine(opts: {
   });
   // Keep draining output so the engine never blocks on a full pipe.
   lines.on("line", () => {});
+  // With a folder, the API answers at once and the set starts after analysis.
+  if (opts.music) await waitReady(url);
   return {
     url,
     process: child,
@@ -97,6 +101,18 @@ export async function startEngine(opts: {
         child.kill(signal);
       }),
   };
+}
+
+/** Waits until the folder is analysed and its set is playing. */
+export async function waitReady(url: string, timeoutMs = 120_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const st = await (await fetch(`${url}/v1/status`)).json();
+    if (st.library.state === "ready" && st.playing) return;
+    if (st.library.state === "failed") throw new Error(`the folder failed: ${st.library.message}`);
+    if (Date.now() > deadline) throw new Error("the set did not start in time");
+    await new Promise((r) => setTimeout(r, 200));
+  }
 }
 
 /** The engine's Prometheus metrics as numbers. */

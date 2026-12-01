@@ -1,7 +1,10 @@
 //! `dj play` and `dj serve`: a live set on the output device, steered from the console and/or
 //! the HTTP API, with the session saved every second and resumable after a restart.
+//!
+//! `dj serve` may start without music: a client chooses a folder through the API, which is
+//! analysed in the background and then played, replacing any set already playing (ADR 0021).
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -10,16 +13,21 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::Args;
+use dj_core::config::Config;
 use dj_core::ids::{Digest, TrackId};
-use dj_engine::{AudioOutput, CpalOutput, FrameSource, LiveStatus, MockOutput, live, prepare};
+use dj_engine::{
+    AudioOutput, Controller, CpalOutput, FrameSource, LiveStatus, MockOutput, live, prepare,
+};
 use dj_planner::Planner;
 use dj_server::{
-    ApiKind, ApiOptions, Command, CommandKind, MetricsView, PlayingView, RequestView, Session,
-    Snapshot, StatusView, TrackView, TransitionView, UiFiles, status_sample,
+    Ack, ApiCommand, ApiKind, ApiOptions, Command, CommandKind, ControlLink, FolderAck,
+    LibraryState, LibraryStatus, LibraryTrack, MetricsView, MusicAction, PlayingView, RequestView,
+    Session, Snapshot, StatusView, TrackView, TransitionView, UiFiles, status_sample,
 };
 
 use crate::analyze::{Common, load_config};
@@ -28,8 +36,9 @@ use crate::library::{MediaCache, Tracks, tracks};
 /// `dj play`.
 #[derive(Debug, Args)]
 pub(crate) struct PlayArgs {
-    /// Folder of audio files.
-    pub(crate) dir: PathBuf,
+    /// Folder of audio files. `dj serve` may leave it out and have a client choose one; it then
+    /// plays the folder it played last, if any.
+    pub(crate) dir: Option<PathBuf>,
     #[command(flatten)]
     pub(crate) common: Common,
     /// Track to open with (file name or its start).
@@ -80,21 +89,52 @@ pub(crate) struct ServeArgs {
 const TICK: Duration = Duration::from_millis(20);
 const SNAPSHOT_FILE: &str = "session.json";
 const COMMAND_LOG_FILE: &str = "commands.jsonl";
-
-/// Where and what the API serves.
-struct Api {
-    listen: SocketAddr,
-    ui: Option<UiFiles>,
-    allow_hosts: Vec<String>,
-    allow_origins: Vec<String>,
-}
+/// The folder `dj serve` played last, so the next start plays it again.
+const FOLDER_FILE: &str = "folder.txt";
+/// How often analysis progress is read from the library while a folder is analysed.
+const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 
 pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
-    run_live(&args, None, true)
+    let dir = args
+        .dir
+        .clone()
+        .context("dj play needs a folder of music")?;
+    let config = load_config(args.common.config.as_deref())?;
+    let library = tracks(&dir, &args.common, args.workers, &config)?;
+    let state_dir = state_dir(&args)?;
+    let mut set = LiveSet::start(
+        &config,
+        library,
+        args.mock,
+        args.first.as_deref(),
+        &state_dir,
+        args.resume,
+    )?;
+    let lines = console_lines();
+    let started = Instant::now();
+    let mut seq = 0u64;
+    'run: loop {
+        while let Ok(line) = lines.try_recv() {
+            if !set.console_line(&line, &mut seq) {
+                break 'run;
+            }
+        }
+        set.tick()?;
+        if args
+            .seconds
+            .is_some_and(|s| started.elapsed().as_secs_f64() >= s)
+        {
+            break;
+        }
+        std::thread::sleep(TICK);
+    }
+    set.stop()?;
+    Ok(ExitCode::SUCCESS)
 }
 
+#[allow(clippy::print_stdout)] // the operator's console
 pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
-    // Before analysis, which can take minutes: a wrong directory fails at once.
+    // Before anything slow: a wrong UI directory fails at once.
     let ui = match &args.ui {
         Some(dir) => {
             let files = UiFiles::load(dir)
@@ -103,13 +143,578 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         }
         None => None,
     };
-    let api = Api {
-        listen: args.listen,
+    let play = &args.play;
+    let config = load_config(play.common.config.as_deref())?;
+    let state_dir = state_dir(play)?;
+    // The API answers from the start, before any music is analysed.
+    let options = ApiOptions {
+        session_id: session_id(),
+        library: Vec::new(),
         ui,
-        allow_hosts: args.allow_hosts,
-        allow_origins: args.allow_origins,
+        allow_hosts: args.allow_hosts.clone(),
+        allow_origins: args.allow_origins.clone(),
     };
-    run_live(&args.play, Some(api), args.console)
+    let with_ui = options.ui.is_some();
+    let (server, mut link) = dj_server::serve(args.listen, options)
+        .with_context(|| format!("listening on {}", args.listen))?;
+    println!("API on http://{}/v1/", server.addr());
+    if with_ui {
+        println!("UI on http://{}/", server.addr());
+    }
+
+    let mut sup = Supervisor {
+        config,
+        args: play,
+        state_dir,
+        set: None,
+        analysis: None,
+        library: LibraryStatus::default(),
+    };
+    let remembered = std::fs::read_to_string(sup.state_dir.join(FOLDER_FILE))
+        .ok()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| p.is_dir());
+    match play.dir.clone().or(remembered) {
+        Some(dir) => {
+            let ack = sup.load(dir, play.resume);
+            if let Some(a) = sup.analysis.as_mut() {
+                a.first.clone_from(&play.first);
+            }
+            if !ack.accepted {
+                anyhow::bail!("{}", ack.message);
+            }
+        }
+        None => println!("no music yet: choose a folder in the console"),
+    }
+
+    let lines = if args.console {
+        console_lines()
+    } else {
+        mpsc::channel().1
+    };
+    let started = Instant::now();
+    let mut seq = 0u64;
+    'run: loop {
+        while let Ok(line) = lines.try_recv() {
+            match sup.set.as_mut() {
+                Some(set) => {
+                    if !set.console_line(&line, &mut seq) {
+                        break 'run;
+                    }
+                }
+                None if matches!(line.trim(), "quit" | "exit") => break 'run,
+                None => println!("no music yet: choose a folder in the console"),
+            }
+        }
+        while let Some(req) = link.try_recv() {
+            let ack = match sup.set.as_mut() {
+                Some(set) => set.api_command(req.command),
+                None => Ack {
+                    request_id: req.command.request_id,
+                    accepted: false,
+                    effective_at_s: None,
+                    message: "no music yet: choose a folder first".into(),
+                },
+            };
+            let _ = req.reply.send(ack);
+        }
+        while let Some(req) = link.try_recv_music() {
+            let ack = match req.action {
+                MusicAction::Load(folder) => sup.load(folder, false),
+                MusicAction::Play { resume } => sup.play(resume),
+                MusicAction::Stop => sup.stop()?,
+            };
+            let _ = req.reply.send(ack);
+        }
+        sup.poll_analysis(&mut link)?;
+        let mut view = match sup.set.as_mut() {
+            Some(set) => {
+                let status = set.tick()?;
+                set.view(&status)
+            }
+            None => StatusView::default(),
+        };
+        view.library = sup.library.clone();
+        link.publish(view);
+        if play
+            .seconds
+            .is_some_and(|s| started.elapsed().as_secs_f64() >= s)
+        {
+            break;
+        }
+        std::thread::sleep(TICK);
+    }
+    drop(server);
+    if let Some(set) = sup.set.take() {
+        set.stop()?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn state_dir(args: &PlayArgs) -> anyhow::Result<PathBuf> {
+    let dir = args.state_dir.clone().unwrap_or_else(crate::paths::dj_home);
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Lines typed on stdin, read on their own thread.
+#[allow(clippy::print_stdout)] // the operator's console
+fn console_lines() -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    println!("commands: next <track> | soon <track> [n] | skip | status | quit");
+    rx
+}
+
+/// A folder being analysed on its own thread (analysis runs in worker processes).
+struct Analysis {
+    folder: PathBuf,
+    /// Continue the saved session when the set starts.
+    resume: bool,
+    /// The track to open with (`--first`, for the folder given at start only).
+    first: Option<String>,
+    thread: JoinHandle<anyhow::Result<Tracks>>,
+    db: PathBuf,
+    last_progress: Instant,
+}
+
+/// What `dj serve` runs: at most one set playing, and at most one folder being analysed.
+struct Supervisor<'a> {
+    config: Config,
+    args: &'a PlayArgs,
+    state_dir: PathBuf,
+    set: Option<LiveSet>,
+    analysis: Option<Analysis>,
+    library: LibraryStatus,
+}
+
+impl Supervisor<'_> {
+    /// Stops the music, saving the session; the engine and the API keep running.
+    #[allow(clippy::print_stdout)]
+    fn stop(&mut self) -> anyhow::Result<FolderAck> {
+        let folder = self.library.folder.clone();
+        let Some(set) = self.set.take() else {
+            return Ok(FolderAck::refused(folder, "nothing is playing"));
+        };
+        set.stop()?;
+        println!("stopped by a client; the set is saved");
+        self.library.state = LibraryState::Stopped;
+        Ok(FolderAck {
+            accepted: true,
+            folder,
+            cancelled: false,
+            message: "stopped; resume continues where it stopped".into(),
+        })
+    }
+
+    /// Plays the current folder again: resumed where it stopped, or a new set.
+    fn play(&mut self, resume: bool) -> FolderAck {
+        if self.set.is_some() {
+            return FolderAck::refused(self.library.folder.clone(), "already playing");
+        }
+        match self.library.folder.clone() {
+            Some(folder) => self.load(PathBuf::from(folder), resume),
+            None => FolderAck::refused(None, "no music yet: choose a folder first"),
+        }
+    }
+
+    /// Starts analysing `folder`; the set starts (or replaces the current one) when it is done,
+    /// resumed from the saved session when `resume` is set.
+    #[allow(clippy::print_stdout)]
+    fn load(&mut self, folder: PathBuf, resume: bool) -> FolderAck {
+        let shown = Some(folder.display().to_string());
+        if let Some(a) = &self.analysis {
+            return FolderAck::refused(
+                shown,
+                format!(
+                    "still analysing {}; try again when it is done",
+                    a.folder.display()
+                ),
+            );
+        }
+        if !folder.is_dir() {
+            return FolderAck::refused(shown, "no such folder on the engine's machine");
+        }
+        let folder = folder.canonicalize().unwrap_or(folder);
+        println!("analysing {}", folder.display());
+        let (common, workers, config) = (
+            self.args.common.clone(),
+            self.args.workers,
+            self.config.clone(),
+        );
+        let dir = folder.clone();
+        let thread = std::thread::Builder::new()
+            .name("dj-analysis".into())
+            .spawn(move || tracks(&dir, &common, workers, &config));
+        let thread = match thread {
+            Ok(t) => t,
+            Err(e) => return FolderAck::refused(shown, format!("could not start analysis: {e}")),
+        };
+        let db = self
+            .args
+            .common
+            .db
+            .clone()
+            .unwrap_or_else(crate::paths::default_db);
+        self.library = LibraryStatus {
+            folder: Some(folder.display().to_string()),
+            state: LibraryState::Analysing,
+            pending: None,
+            message: None,
+        };
+        self.analysis = Some(Analysis {
+            folder: folder.clone(),
+            resume,
+            first: None,
+            thread,
+            db,
+            last_progress: Instant::now(),
+        });
+        FolderAck {
+            accepted: true,
+            folder: Some(folder.display().to_string()),
+            cancelled: false,
+            message: if self.set.is_some() {
+                "analysing; the current set plays until the new one is ready".into()
+            } else {
+                "analysing; the set starts when it is done".into()
+            },
+        }
+    }
+
+    /// Reports analysis progress, and when it is done starts the new set.
+    #[allow(clippy::print_stdout)]
+    fn poll_analysis(&mut self, link: &mut ControlLink) -> anyhow::Result<()> {
+        let Some(a) = self.analysis.as_mut() else {
+            return Ok(());
+        };
+        if !a.thread.is_finished() {
+            if a.last_progress.elapsed() >= PROGRESS_EVERY {
+                a.last_progress = Instant::now();
+                // Reading while the workers write is fine: the library is SQLite in WAL mode.
+                if let Ok(lib) = dj_library::Library::open(&a.db)
+                    && let Ok(c) = lib.job_counts()
+                {
+                    let left = (c.queued + c.running) as u32;
+                    self.library.pending = (left > 0).then_some(left);
+                }
+            }
+            return Ok(());
+        }
+        let Some(a) = self.analysis.take() else {
+            return Ok(());
+        };
+        let folder = a.folder.display().to_string();
+        let result = a
+            .thread
+            .join()
+            .map_err(|_| anyhow::anyhow!("analysis crashed"))
+            .and_then(|r| r);
+        let library = match result {
+            Ok(library) => library,
+            Err(e) => {
+                println!("could not use {folder}: {e:#}");
+                self.library = LibraryStatus {
+                    folder: Some(folder),
+                    state: LibraryState::Failed,
+                    pending: None,
+                    message: Some(format!("{e:#}")),
+                };
+                return Ok(());
+            }
+        };
+        // The new set replaces the old one: a short gap, then the new set from its start.
+        if let Some(old) = self.set.take() {
+            old.stop()?;
+        }
+        let set = match LiveSet::start(
+            &self.config,
+            library,
+            self.args.mock,
+            a.first.as_deref(),
+            &self.state_dir,
+            a.resume,
+        ) {
+            Ok(set) => set,
+            Err(e) => {
+                println!("could not start {folder}: {e:#}");
+                self.library = LibraryStatus {
+                    folder: Some(folder),
+                    state: LibraryState::Failed,
+                    pending: None,
+                    message: Some(format!("{e:#}")),
+                };
+                return Ok(());
+            }
+        };
+        link.set_session_id(session_id());
+        link.set_library(Some(folder.clone()), set.listed.clone());
+        if let Err(e) = std::fs::write(self.state_dir.join(FOLDER_FILE), &folder) {
+            tracing::warn!("remembering the folder: {e}");
+        }
+        self.library = LibraryStatus {
+            folder: Some(folder),
+            state: LibraryState::Ready,
+            pending: None,
+            message: None,
+        };
+        self.set = Some(set);
+        Ok(())
+    }
+}
+
+/// One live set: a library, its session, the render thread and the output device.
+struct LiveSet {
+    config: Config,
+    library: Tracks,
+    listed: Vec<LibraryTrack>,
+    session: Session,
+    cache: MediaCache,
+    ctl: Controller,
+    stop: Arc<AtomicBool>,
+    render_thread: Option<JoinHandle<()>>,
+    device: Option<CpalOutput>,
+    command_log: File,
+    logged: usize,
+    snapshot_path: PathBuf,
+    persist_every: Duration,
+    last_persist: Instant,
+    playing: Option<TrackId>,
+    sr: u32,
+}
+
+impl LiveSet {
+    /// Plans the set and starts playing it.
+    #[allow(clippy::print_stdout)]
+    fn start(
+        config: &Config,
+        library: Tracks,
+        mock: bool,
+        first: Option<&str>,
+        state_dir: &Path,
+        resume: bool,
+    ) -> anyhow::Result<Self> {
+        let snapshot_path = state_dir.join(SNAPSHOT_FILE);
+        let sr = config.engine.sample_rate_hz;
+        let planner = Planner::new(library.plan.clone(), config);
+        // Read before the planner moves into the session.
+        let listed = dj_server::library_tracks(&library.plan, &planner, |id| library.name(id));
+        let mut session = if resume && snapshot_path.exists() {
+            let text = std::fs::read_to_string(&snapshot_path)?;
+            let snapshot: Snapshot = serde_json::from_str(&text)
+                .with_context(|| format!("reading {}", snapshot_path.display()))?;
+            println!(
+                "resuming {} at {:.1} s ({} tracks played before)",
+                library.name(snapshot.current),
+                snapshot.position_s,
+                snapshot.history.len()
+            );
+            Session::resume(planner, config, &snapshot).context("resuming the session")?
+        } else {
+            let first = match first {
+                Some(q) => Some(library.find(q).map_err(|e| anyhow::anyhow!(e))?),
+                None => None,
+            };
+            Session::new(planner, config, first).context("starting the session")?
+        };
+        let command_log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(state_dir.join(COMMAND_LOG_FILE))
+            .context("opening the command log")?;
+        let mut cache = MediaCache::new(library.paths.clone(), sr);
+        let (mut ctl, mut renderer, source) = live(&config.engine);
+        if let Some(t) = session.update(0, 0) {
+            cache.ensure(&session.wanted(0))?;
+            ctl.send(prepare(&config.engine, t, cache.media())?)
+                .map_err(|_| anyhow::anyhow!("timeline queue full"))?;
+        }
+        // Fill the ring before the device starts pulling, so the first callback is not short.
+        renderer.pump();
+        let stop = Arc::new(AtomicBool::new(false));
+        let render_stop = Arc::clone(&stop);
+        let render_thread = std::thread::Builder::new()
+            .name("dj-render".into())
+            .spawn(move || renderer.run(&render_stop))
+            .context("starting the render thread")?;
+        let mut device: Option<CpalOutput> = None;
+        if mock {
+            spawn_mock(Box::new(source), sr, Arc::clone(&stop));
+        } else {
+            let retry = Duration::from_millis(u64::from(config.engine.output.reopen_retry_ms));
+            let mut out = CpalOutput::new(sr, retry);
+            if let Err(e) = out.start(Box::new(source)) {
+                stop.store(true, Ordering::Release);
+                let _ = render_thread.join();
+                anyhow::bail!("opening the output device: {e}");
+            }
+            device = Some(out);
+        }
+        Ok(Self {
+            config: config.clone(),
+            library,
+            listed,
+            session,
+            cache,
+            ctl,
+            stop,
+            render_thread: Some(render_thread),
+            device,
+            command_log,
+            logged: 0,
+            snapshot_path,
+            persist_every: Duration::from_millis(u64::from(
+                config.engine.output.persist_interval_ms,
+            )),
+            last_persist: Instant::now(),
+            playing: None,
+            sr,
+        })
+    }
+
+    /// One control-loop iteration: replan, load, send timelines, log, persist.
+    #[allow(clippy::print_stdout)]
+    fn tick(&mut self) -> anyhow::Result<LiveStatus> {
+        let status = self.ctl.status();
+        if let Some(t) = self.session.update(status.rendered, status.quiet_samples) {
+            self.cache.ensure(&self.session.wanted(status.rendered))?;
+            if self
+                .ctl
+                .send(prepare(&self.config.engine, t, self.cache.media())?)
+                .is_err()
+            {
+                tracing::warn!("timeline queue full; will retry");
+            }
+        }
+        self.ctl.collect();
+        if let Some(out) = self.device.as_mut()
+            && let Err(e) = out.maintain()
+        {
+            tracing::warn!("output device: {e}");
+        }
+        for entry in &self.session.log()[self.logged..] {
+            let written = serde_json::to_string(entry)
+                .map_err(anyhow::Error::from)
+                .and_then(|line| writeln!(self.command_log, "{line}").map_err(anyhow::Error::from));
+            if let Err(e) = written {
+                tracing::warn!("command log: {e}");
+            }
+        }
+        self.logged = self.session.log().len();
+        if self.last_persist.elapsed() >= self.persist_every {
+            self.last_persist = Instant::now();
+            if let Err(e) =
+                write_atomic(&self.snapshot_path, &self.session.snapshot(status.rendered))
+            {
+                tracing::warn!("saving the session: {e}");
+            }
+        }
+        let current = self.session.status(status.rendered).current;
+        if self.playing != Some(current) {
+            self.playing = Some(current);
+            println!(
+                "{}  now playing {}",
+                clock(status.rendered as f64 / f64::from(self.sr)),
+                self.library.name(current)
+            );
+        }
+        Ok(status)
+    }
+
+    fn view(&self, status: &LiveStatus) -> StatusView {
+        view(&self.session, status, &self.library, self.sr)
+    }
+
+    /// A command from the API: tracks are named by id or file name.
+    fn api_command(&mut self, c: ApiCommand) -> Ack {
+        let now = self.ctl.status().rendered;
+        match resolve(&c.kind, &self.library) {
+            Ok(kind) => self.session.command(
+                Command {
+                    caller: c.caller,
+                    request_id: c.request_id,
+                    idempotency_key: c.idempotency_key,
+                    kind,
+                },
+                now,
+            ),
+            Err(e) => Ack {
+                request_id: c.request_id,
+                accepted: false,
+                effective_at_s: None,
+                message: e,
+            },
+        }
+    }
+
+    /// A line typed on the console. Returns false for `quit`.
+    #[allow(clippy::print_stdout)]
+    fn console_line(&mut self, line: &str, seq: &mut u64) -> bool {
+        let now = self.ctl.status().rendered;
+        match parse(line, &self.library) {
+            Ok(None) => return false,
+            Ok(Some(kind)) => {
+                *seq += 1;
+                let ack = self.session.command(
+                    Command {
+                        caller: "console".into(),
+                        request_id: format!("console-{seq}"),
+                        idempotency_key: None,
+                        kind,
+                    },
+                    now,
+                );
+                let when = ack
+                    .effective_at_s
+                    .map(|t| {
+                        format!(
+                            " (at {}, in {:.0} s)",
+                            clock(t),
+                            t - now as f64 / f64::from(self.sr)
+                        )
+                    })
+                    .unwrap_or_default();
+                println!(
+                    "{} {}{when}",
+                    if ack.accepted { "ok:" } else { "refused:" },
+                    ack.message
+                );
+                print_status(&self.session, now, &self.library);
+            }
+            Err(e) => println!("? {e}"),
+        }
+        true
+    }
+
+    /// Saves the session and stops the audio.
+    #[allow(clippy::print_stdout)]
+    fn stop(mut self) -> anyhow::Result<()> {
+        let final_status = self.ctl.status();
+        write_atomic(
+            &self.snapshot_path,
+            &self.session.snapshot(final_status.rendered),
+        )?;
+        self.stop.store(true, Ordering::Release);
+        if let Some(mut out) = self.device.take() {
+            let _ = out.stop();
+        }
+        if let Some(t) = self.render_thread.take() {
+            let _ = t.join();
+        }
+        println!(
+            "stopped at {}; xruns {}, resyncs {}",
+            clock(final_status.rendered as f64 / f64::from(self.sr)),
+            final_status.xruns,
+            final_status.resyncs
+        );
+        Ok(())
+    }
 }
 
 /// Drives a mock device's callbacks at the real-time rate on its own thread.
@@ -139,236 +744,6 @@ fn write_atomic(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()
     std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
-}
-
-#[allow(clippy::print_stdout)] // the operator's console
-fn run_live(args: &PlayArgs, api: Option<Api>, console: bool) -> anyhow::Result<ExitCode> {
-    let config = load_config(args.common.config.as_deref())?;
-    let library = tracks(&args.dir, &args.common, args.workers, &config)?;
-    let state_dir = args.state_dir.clone().unwrap_or_else(crate::paths::dj_home);
-    std::fs::create_dir_all(&state_dir)
-        .with_context(|| format!("creating {}", state_dir.display()))?;
-    let snapshot_path = state_dir.join(SNAPSHOT_FILE);
-    let sr = config.engine.sample_rate_hz;
-    let planner = Planner::new(library.plan.clone(), &config);
-    // Read before the planner moves into the session.
-    let listed = dj_server::library_tracks(&library.plan, &planner, |id| library.name(id));
-    let mut session = if args.resume && snapshot_path.exists() {
-        let text = std::fs::read_to_string(&snapshot_path)?;
-        let snapshot: Snapshot = serde_json::from_str(&text)
-            .with_context(|| format!("reading {}", snapshot_path.display()))?;
-        println!(
-            "resuming {} at {:.1} s ({} tracks played before)",
-            library.name(snapshot.current),
-            snapshot.position_s,
-            snapshot.history.len()
-        );
-        Session::resume(planner, &config, &snapshot).context("resuming the session")?
-    } else {
-        let first = match &args.first {
-            Some(q) => Some(library.find(q).map_err(|e| anyhow::anyhow!(e))?),
-            None => None,
-        };
-        Session::new(planner, &config, first).context("starting the session")?
-    };
-    let mut command_log = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(state_dir.join(COMMAND_LOG_FILE))
-        .context("opening the command log")?;
-    let mut logged = 0usize;
-    let mut cache = MediaCache::new(library.paths.clone(), sr);
-    let (mut ctl, mut renderer, source) = live(&config.engine);
-    if let Some(t) = session.update(0, 0) {
-        cache.ensure(&session.wanted(0))?;
-        ctl.send(prepare(&config.engine, t, cache.media())?)
-            .map_err(|_| anyhow::anyhow!("timeline queue full"))?;
-    }
-    // Fill the ring before the device starts pulling, so the first callback is not short.
-    renderer.pump();
-    let stop = Arc::new(AtomicBool::new(false));
-    let render_stop = Arc::clone(&stop);
-    let render_thread = std::thread::Builder::new()
-        .name("dj-render".into())
-        .spawn(move || renderer.run(&render_stop))
-        .context("starting the render thread")?;
-    let mut device: Option<CpalOutput> = None;
-    if args.mock {
-        spawn_mock(Box::new(source), sr, Arc::clone(&stop));
-    } else {
-        let retry = Duration::from_millis(u64::from(config.engine.output.reopen_retry_ms));
-        let mut out = CpalOutput::new(sr, retry);
-        out.start(Box::new(source))
-            .map_err(|e| anyhow::anyhow!("opening the output device: {e}"))?;
-        device = Some(out);
-    }
-    let mut api = match api {
-        Some(Api {
-            listen: addr,
-            ui,
-            allow_hosts,
-            allow_origins,
-        }) => {
-            let with_ui = ui.is_some();
-            let options = ApiOptions {
-                session_id: session_id(),
-                library: listed,
-                ui,
-                allow_hosts,
-                allow_origins,
-            };
-            let (server, link) =
-                dj_server::serve(addr, options).with_context(|| format!("listening on {addr}"))?;
-            println!("API on http://{}/v1/", server.addr());
-            if with_ui {
-                println!("UI on http://{}/", server.addr());
-            }
-            Some((server, link))
-        }
-        None => None,
-    };
-    let (lines_tx, lines) = mpsc::channel::<String>();
-    if console {
-        std::thread::spawn(move || {
-            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-                if lines_tx.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        println!("commands: next <track> | soon <track> [n] | skip | status | quit");
-    }
-    let persist_every = Duration::from_millis(u64::from(config.engine.output.persist_interval_ms));
-    let mut last_persist = Instant::now();
-    let started = Instant::now();
-    let mut seq = 0u64;
-    let mut playing = None;
-    'run: loop {
-        while let Ok(line) = lines.try_recv() {
-            let now = ctl.status().rendered;
-            match parse(&line, &library) {
-                Ok(None) => break 'run,
-                Ok(Some(kind)) => {
-                    seq += 1;
-                    let ack = session.command(
-                        Command {
-                            caller: "console".into(),
-                            request_id: format!("console-{seq}"),
-                            idempotency_key: None,
-                            kind,
-                        },
-                        now,
-                    );
-                    let when = ack
-                        .effective_at_s
-                        .map(|t| {
-                            format!(
-                                " (at {}, in {:.0} s)",
-                                clock(t),
-                                t - now as f64 / f64::from(sr)
-                            )
-                        })
-                        .unwrap_or_default();
-                    println!(
-                        "{} {}{when}",
-                        if ack.accepted { "ok:" } else { "refused:" },
-                        ack.message
-                    );
-                    print_status(&session, now, &library);
-                }
-                Err(e) => println!("? {e}"),
-            }
-        }
-        if let Some((_, link)) = api.as_mut() {
-            while let Some(req) = link.try_recv() {
-                let now = ctl.status().rendered;
-                let c = req.command;
-                let ack = match resolve(&c.kind, &library) {
-                    Ok(kind) => session.command(
-                        Command {
-                            caller: c.caller,
-                            request_id: c.request_id,
-                            idempotency_key: c.idempotency_key,
-                            kind,
-                        },
-                        now,
-                    ),
-                    Err(e) => dj_server::Ack {
-                        request_id: c.request_id,
-                        accepted: false,
-                        effective_at_s: None,
-                        message: e,
-                    },
-                };
-                let _ = req.reply.send(ack);
-            }
-        }
-        let status = ctl.status();
-        if let Some(t) = session.update(status.rendered, status.quiet_samples) {
-            cache.ensure(&session.wanted(status.rendered))?;
-            if ctl
-                .send(prepare(&config.engine, t, cache.media())?)
-                .is_err()
-            {
-                tracing::warn!("timeline queue full; will retry");
-            }
-        }
-        ctl.collect();
-        if let Some(out) = device.as_mut()
-            && let Err(e) = out.maintain()
-        {
-            tracing::warn!("output device: {e}");
-        }
-        if let Some((_, link)) = api.as_ref() {
-            link.publish(view(&session, &status, &library, sr));
-        }
-        for entry in &session.log()[logged..] {
-            let written = serde_json::to_string(entry)
-                .map_err(anyhow::Error::from)
-                .and_then(|line| writeln!(command_log, "{line}").map_err(anyhow::Error::from));
-            if let Err(e) = written {
-                tracing::warn!("command log: {e}");
-            }
-        }
-        logged = session.log().len();
-        if last_persist.elapsed() >= persist_every {
-            last_persist = Instant::now();
-            if let Err(e) = write_atomic(&snapshot_path, &session.snapshot(status.rendered)) {
-                tracing::warn!("saving the session: {e}");
-            }
-        }
-        let current = session.status(status.rendered).current;
-        if playing != Some(current) {
-            playing = Some(current);
-            println!(
-                "{}  now playing {}",
-                clock(status.rendered as f64 / f64::from(sr)),
-                library.name(current)
-            );
-        }
-        if args
-            .seconds
-            .is_some_and(|s| started.elapsed().as_secs_f64() >= s)
-        {
-            break;
-        }
-        std::thread::sleep(TICK);
-    }
-    let final_status = ctl.status();
-    write_atomic(&snapshot_path, &session.snapshot(final_status.rendered))?;
-    drop(api);
-    stop.store(true, Ordering::Release);
-    if let Some(mut out) = device {
-        let _ = out.stop();
-    }
-    let _ = render_thread.join();
-    println!(
-        "stopped at {}; xruns {}, resyncs {}",
-        clock(final_status.rendered as f64 / f64::from(sr)),
-        final_status.xruns,
-        final_status.resyncs
-    );
-    Ok(ExitCode::SUCCESS)
 }
 
 /// A track named by id (64 hex digits) or file name.
@@ -476,6 +851,8 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
         transition,
         upcoming,
         requests,
+        // Filled in by the supervisor.
+        library: LibraryStatus::default(),
         metrics: MetricsView {
             xruns: live.xruns,
             ring_low_frames: live.ring_low_frames,
