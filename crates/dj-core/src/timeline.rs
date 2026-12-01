@@ -1,0 +1,747 @@
+//! The `Timeline`: the only thing the engine executes.
+//!
+//! The planner compiles musical decisions into a timeline expressed in **output sample time**.
+//! The engine knows no music theory: it plays each [`Clip`] by following its [`WarpMap`] and
+//! applies its [`AutomationLane`]s sample-accurately. The same timeline renders offline and live.
+//!
+//! # Units
+//!
+//! - Output time is a `u64` sample index at [`Timeline::sample_rate_hz`], counted from the
+//!   start of the session.
+//! - Source position is an `f64` frame index into the clip's track as loaded by the engine:
+//!   decoded (with gapless trimming) and resampled to the output rate. Frame 0 is the first
+//!   decoded frame, the same origin analysis uses (`frame = seconds × sample_rate_hz`).
+//!
+//! # JSON
+//!
+//! Timelines serialize to JSON with [`Timeline::to_json`]. The format is versioned by
+//! [`TIMELINE_SCHEMA_VERSION`]; `schemas/timeline.schema.json` is generated from these types.
+//! Parsing is exact: a timeline survives a JSON round trip bit for bit.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ids::TrackId;
+use crate::stems::Stem;
+
+/// Version of the timeline JSON format.
+pub const TIMELINE_SCHEMA_VERSION: u32 = 1;
+
+/// A complete instruction for the engine from `start_sample` on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Timeline {
+    /// Must equal [`TIMELINE_SCHEMA_VERSION`].
+    pub schema_version: u32,
+    /// Output sample rate this timeline's sample positions refer to.
+    pub sample_rate_hz: u32,
+    /// Monotonically increasing revision; the engine reports which revision it is playing.
+    pub revision: u64,
+    /// The engine switches to this timeline at the first block boundary at or after this output
+    /// sample. Clips may begin earlier (a clip that is already playing continues).
+    pub start_sample: u64,
+    /// What each deck plays, and how.
+    pub clips: Vec<Clip>,
+    /// Master-bus automation.
+    #[serde(default)]
+    pub master: MasterLanes,
+}
+
+/// One track on one deck slot.
+///
+/// A clip owns its deck from its first warp anchor until the next clip on the same deck starts
+/// (or forever if none does). Its lanes apply during that interval, which may extend past the
+/// last warp anchor so effect tails (echo) can be automated after the dry signal ends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+    /// Deck slot, `0..decks`.
+    pub deck: u8,
+    /// Which audio to play.
+    pub media: MediaRef,
+    /// Constant gain applied before the fader (loudness normalization), in dB.
+    pub trim_db: f32,
+    /// Output-time to source-frame mapping.
+    pub warp: WarpMap,
+    /// Per-deck automation.
+    #[serde(default)]
+    pub lanes: DeckLanes,
+}
+
+/// Reference to the audio a clip plays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaRef {
+    /// Content hash of the file.
+    pub track_id: TrackId,
+    /// File path, for offline rendering without a library. Live playback resolves the track
+    /// through the library and ignores this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// Monotone mapping from output samples to source frames.
+///
+/// Between consecutive anchors the source position is interpolated linearly; the slope is the
+/// playback ratio (1.0 = native speed). During beat-synced passages the planner places one
+/// anchor per beat, which also locks variable-tempo tracks to the master grid. The deck plays
+/// from the first anchor to the last and is silent outside that span.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WarpMap {
+    /// At least two anchors, strictly increasing in both coordinates.
+    pub anchors: Vec<WarpAnchor>,
+}
+
+/// A point of a [`WarpMap`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WarpAnchor {
+    /// Output sample.
+    pub output_sample: u64,
+    /// Source frame playing at that output sample.
+    pub source_frame: f64,
+}
+
+impl WarpMap {
+    /// Output span `[first, last]` the deck plays, if the map has anchors.
+    pub fn span(&self) -> Option<(u64, u64)> {
+        Some((
+            self.anchors.first()?.output_sample,
+            self.anchors.last()?.output_sample,
+        ))
+    }
+
+    /// The anchors `(a, b)` whose segment contains output sample `t`.
+    fn segment_at(&self, t: u64) -> Option<(&WarpAnchor, &WarpAnchor)> {
+        let (first, last) = self.span()?;
+        if t < first || t > last {
+            return None;
+        }
+        // Index of the first anchor strictly after t (at least 1 because t >= first).
+        let after = self
+            .anchors
+            .partition_point(|a| a.output_sample <= t)
+            .min(self.anchors.len() - 1)
+            .max(1);
+        Some((&self.anchors[after - 1], &self.anchors[after]))
+    }
+
+    /// Source frame at output sample `t`, or `None` outside the playing span.
+    pub fn source_at(&self, t: u64) -> Option<f64> {
+        let (a, b) = self.segment_at(t)?;
+        let span = (b.output_sample - a.output_sample) as f64;
+        let x = (t - a.output_sample) as f64 / span;
+        Some(a.source_frame + (b.source_frame - a.source_frame) * x)
+    }
+
+    /// Playback ratio at output sample `t`, or `None` outside the playing span.
+    pub fn ratio_at(&self, t: u64) -> Option<f64> {
+        let (a, b) = self.segment_at(t)?;
+        Some((b.source_frame - a.source_frame) / (b.output_sample - a.output_sample) as f64)
+    }
+}
+
+/// Shape of an automation segment from one point to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CurveShape {
+    /// Straight line.
+    Linear,
+    /// Equal-power: rising segments follow a quarter sine, falling segments a quarter cosine,
+    /// so a fade-out and a fade-in of equal length sum to constant power.
+    EqualPower,
+    /// Geometric interpolation (constant ratio per sample), for frequencies and gains. Both
+    /// endpoint values must be positive.
+    Exponential,
+    /// Keep this point's value until the next point, then jump. The engine slew-limits the
+    /// jump so it cannot click.
+    Hold,
+}
+
+impl CurveShape {
+    /// Value at fraction `x` (0..=1) of the way from `v0` to `v1`.
+    pub fn interpolate(self, v0: f32, v1: f32, x: f64) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        let (v0, v1) = (f64::from(v0), f64::from(v1));
+        let v = match self {
+            CurveShape::Linear => v0 + (v1 - v0) * x,
+            CurveShape::EqualPower => {
+                let quarter = std::f64::consts::FRAC_PI_2 * x;
+                if v1 >= v0 {
+                    v0 + (v1 - v0) * quarter.sin()
+                } else {
+                    v1 + (v0 - v1) * quarter.cos()
+                }
+            }
+            CurveShape::Exponential => {
+                if v0 > 0.0 && v1 > 0.0 {
+                    v0 * (v1 / v0).powf(x)
+                } else {
+                    // Invalid for exponential; validation rejects it. Degrade to linear.
+                    v0 + (v1 - v0) * x
+                }
+            }
+            CurveShape::Hold => {
+                if x < 1.0 {
+                    v0
+                } else {
+                    v1
+                }
+            }
+        };
+        v as f32
+    }
+}
+
+/// A breakpoint of an [`AutomationLane`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LanePoint {
+    /// Output sample.
+    pub at: u64,
+    /// Parameter value at `at` (units depend on the lane).
+    pub value: f32,
+    /// Shape of the segment from this point to the next. Ignored on the last point.
+    pub shape: CurveShape,
+}
+
+/// A piecewise automation curve. Before the first point the first value holds; after the last
+/// point the last value holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationLane {
+    /// At least one point, strictly increasing in `at`.
+    pub points: Vec<LanePoint>,
+}
+
+impl AutomationLane {
+    /// A lane holding one value forever.
+    pub fn constant(value: f32) -> Self {
+        Self {
+            points: vec![LanePoint {
+                at: 0,
+                value,
+                shape: CurveShape::Hold,
+            }],
+        }
+    }
+
+    /// Value at output sample `t`, or `None` if the lane has no points.
+    pub fn value_at(&self, t: u64) -> Option<f32> {
+        let first = self.points.first()?;
+        let last = self.points.last()?;
+        if t <= first.at {
+            return Some(first.value);
+        }
+        if t >= last.at {
+            return Some(last.value);
+        }
+        let after = self.points.partition_point(|p| p.at <= t);
+        let (a, b) = (&self.points[after - 1], &self.points[after]);
+        let x = (t - a.at) as f64 / (b.at - a.at) as f64;
+        Some(a.shape.interpolate(a.value, b.value, x))
+    }
+}
+
+/// Per-deck automation. An absent lane means the parameter's neutral value
+/// ([`LaneParam::neutral`]); absent filter lanes mean the filter is bypassed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLanes {
+    /// Fader gain, linear amplitude (1.0 = unity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain: Option<AutomationLane>,
+    /// Isolator low band, linear gain (0.0 = kill, 1.0 = unity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq_low: Option<AutomationLane>,
+    /// Isolator mid band, linear gain (0.0 = kill, 1.0 = unity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq_mid: Option<AutomationLane>,
+    /// Isolator high band, linear gain (0.0 = kill, 1.0 = unity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq_high: Option<AutomationLane>,
+    /// High-pass cutoff in Hz. Absent: bypassed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hpf_hz: Option<AutomationLane>,
+    /// Low-pass cutoff in Hz. Absent: bypassed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lpf_hz: Option<AutomationLane>,
+    /// Filter resonance as Q (0.707 = no peak).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_q: Option<AutomationLane>,
+    /// Echo send level, 0..1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo_send: Option<AutomationLane>,
+    /// Echo feedback, 0..0.99.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo_feedback: Option<AutomationLane>,
+    /// Echo delay in output samples (the planner converts beat divisions using the tempo).
+    /// Required whenever `echo_send` is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo_delay_samples: Option<AutomationLane>,
+    /// Pitch shift in semitones, independent of playback ratio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_semitones: Option<AutomationLane>,
+    /// Per-stem gains. Ignored by the engine until stems exist (M6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stems: Option<StemLanes>,
+}
+
+/// Per-stem gain lanes, linear amplitude.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StemLanes {
+    /// Drums.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drums: Option<AutomationLane>,
+    /// Bass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bass: Option<AutomationLane>,
+    /// Vocals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocals: Option<AutomationLane>,
+    /// Everything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<AutomationLane>,
+}
+
+/// Master-bus automation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MasterLanes {
+    /// Master gain before the limiter, linear amplitude.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain: Option<AutomationLane>,
+}
+
+/// Every automatable parameter, for validation and defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LaneParam {
+    /// [`DeckLanes::gain`].
+    Gain,
+    /// [`DeckLanes::eq_low`].
+    EqLow,
+    /// [`DeckLanes::eq_mid`].
+    EqMid,
+    /// [`DeckLanes::eq_high`].
+    EqHigh,
+    /// [`DeckLanes::hpf_hz`].
+    HpfHz,
+    /// [`DeckLanes::lpf_hz`].
+    LpfHz,
+    /// [`DeckLanes::filter_q`].
+    FilterQ,
+    /// [`DeckLanes::echo_send`].
+    EchoSend,
+    /// [`DeckLanes::echo_feedback`].
+    EchoFeedback,
+    /// [`DeckLanes::echo_delay_samples`].
+    EchoDelaySamples,
+    /// [`DeckLanes::pitch_semitones`].
+    PitchSemitones,
+    /// A [`StemLanes`] gain.
+    StemGain(Stem),
+    /// [`MasterLanes::gain`].
+    MasterGain,
+}
+
+impl LaneParam {
+    /// Name used in error messages, matching the JSON field.
+    pub const fn name(self) -> &'static str {
+        match self {
+            LaneParam::Gain => "gain",
+            LaneParam::EqLow => "eq_low",
+            LaneParam::EqMid => "eq_mid",
+            LaneParam::EqHigh => "eq_high",
+            LaneParam::HpfHz => "hpf_hz",
+            LaneParam::LpfHz => "lpf_hz",
+            LaneParam::FilterQ => "filter_q",
+            LaneParam::EchoSend => "echo_send",
+            LaneParam::EchoFeedback => "echo_feedback",
+            LaneParam::EchoDelaySamples => "echo_delay_samples",
+            LaneParam::PitchSemitones => "pitch_semitones",
+            LaneParam::StemGain(Stem::Drums) => "stems.drums",
+            LaneParam::StemGain(Stem::Bass) => "stems.bass",
+            LaneParam::StemGain(Stem::Vocals) => "stems.vocals",
+            LaneParam::StemGain(Stem::Other) => "stems.other",
+            LaneParam::MasterGain => "master.gain",
+        }
+    }
+
+    /// Value used when the lane is absent. `None` means "bypassed" (filters).
+    pub const fn neutral(self) -> Option<f32> {
+        match self {
+            LaneParam::Gain
+            | LaneParam::EqLow
+            | LaneParam::EqMid
+            | LaneParam::EqHigh
+            | LaneParam::StemGain(_)
+            | LaneParam::MasterGain => Some(1.0),
+            LaneParam::FilterQ => Some(std::f32::consts::FRAC_1_SQRT_2),
+            LaneParam::EchoSend | LaneParam::EchoFeedback | LaneParam::PitchSemitones => Some(0.0),
+            LaneParam::HpfHz | LaneParam::LpfHz | LaneParam::EchoDelaySamples => None,
+        }
+    }
+
+    /// Valid value range `[lo, hi]` at `sample_rate_hz`.
+    pub fn range(self, sample_rate_hz: u32) -> (f32, f32) {
+        let nyquist = sample_rate_hz as f32 / 2.0;
+        match self {
+            // Up to +12 dB.
+            LaneParam::Gain
+            | LaneParam::EqLow
+            | LaneParam::EqMid
+            | LaneParam::EqHigh
+            | LaneParam::StemGain(_)
+            | LaneParam::MasterGain => (0.0, 4.0),
+            LaneParam::HpfHz | LaneParam::LpfHz => (1.0, nyquist),
+            LaneParam::FilterQ => (0.1, 20.0),
+            LaneParam::EchoSend => (0.0, 1.0),
+            LaneParam::EchoFeedback => (0.0, 0.99),
+            // Up to 8 seconds of delay.
+            LaneParam::EchoDelaySamples => (1.0, sample_rate_hz as f32 * 8.0),
+            LaneParam::PitchSemitones => (-12.0, 12.0),
+        }
+    }
+}
+
+impl DeckLanes {
+    /// Every present lane with its parameter.
+    pub fn iter(&self) -> impl Iterator<Item = (LaneParam, &AutomationLane)> {
+        let stems = self.stems.as_ref();
+        [
+            (LaneParam::Gain, self.gain.as_ref()),
+            (LaneParam::EqLow, self.eq_low.as_ref()),
+            (LaneParam::EqMid, self.eq_mid.as_ref()),
+            (LaneParam::EqHigh, self.eq_high.as_ref()),
+            (LaneParam::HpfHz, self.hpf_hz.as_ref()),
+            (LaneParam::LpfHz, self.lpf_hz.as_ref()),
+            (LaneParam::FilterQ, self.filter_q.as_ref()),
+            (LaneParam::EchoSend, self.echo_send.as_ref()),
+            (LaneParam::EchoFeedback, self.echo_feedback.as_ref()),
+            (
+                LaneParam::EchoDelaySamples,
+                self.echo_delay_samples.as_ref(),
+            ),
+            (LaneParam::PitchSemitones, self.pitch_semitones.as_ref()),
+            (
+                LaneParam::StemGain(Stem::Drums),
+                stems.and_then(|s| s.drums.as_ref()),
+            ),
+            (
+                LaneParam::StemGain(Stem::Bass),
+                stems.and_then(|s| s.bass.as_ref()),
+            ),
+            (
+                LaneParam::StemGain(Stem::Vocals),
+                stems.and_then(|s| s.vocals.as_ref()),
+            ),
+            (
+                LaneParam::StemGain(Stem::Other),
+                stems.and_then(|s| s.other.as_ref()),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(param, lane)| lane.map(|lane| (param, lane)))
+    }
+}
+
+/// Structural limits a timeline is validated against.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimelineLimits {
+    /// Number of deck slots.
+    pub decks: u8,
+    /// Slowest playback ratio of any warp segment.
+    pub min_ratio: f64,
+    /// Fastest playback ratio of any warp segment.
+    pub max_ratio: f64,
+}
+
+impl Default for TimelineLimits {
+    /// Hard engine limits. The planner applies the tighter musical limits from its config.
+    fn default() -> Self {
+        Self {
+            decks: 4,
+            min_ratio: 0.5,
+            max_ratio: 2.0,
+        }
+    }
+}
+
+/// A timeline that is malformed or violates the engine's limits.
+#[derive(Debug, thiserror::Error)]
+pub enum TimelineError {
+    /// Not valid JSON for this schema.
+    #[error("timeline JSON does not parse: {0}")]
+    Json(#[from] serde_json::Error),
+    /// A schema version this build does not understand.
+    #[error(
+        "timeline schema version {found} is not supported (expected {TIMELINE_SCHEMA_VERSION})"
+    )]
+    UnsupportedVersion {
+        /// Version found.
+        found: u32,
+    },
+    /// Sample rate is zero.
+    #[error("sample_rate_hz must be positive")]
+    ZeroSampleRate,
+    /// Deck slot out of range.
+    #[error("clip {clip}: deck {deck} is outside 0..{decks}")]
+    DeckOutOfRange {
+        /// Clip index.
+        clip: usize,
+        /// Deck given.
+        deck: u8,
+        /// Number of decks.
+        decks: u8,
+    },
+    /// A warp map is too short or not strictly increasing.
+    #[error("clip {clip}: warp anchor {anchor}: {reason}")]
+    BadWarp {
+        /// Clip index.
+        clip: usize,
+        /// Anchor index.
+        anchor: usize,
+        /// What is wrong.
+        reason: String,
+    },
+    /// Two clips on one deck overlap.
+    #[error("clips {first} and {second} overlap on deck {deck}")]
+    DeckOverlap {
+        /// Deck.
+        deck: u8,
+        /// Earlier clip index.
+        first: usize,
+        /// Later clip index.
+        second: usize,
+    },
+    /// A lane point is invalid.
+    #[error("{owner}: lane `{lane}` point {point}: {reason}")]
+    BadLane {
+        /// `clip N` or `master`.
+        owner: String,
+        /// Lane name.
+        lane: &'static str,
+        /// Point index.
+        point: usize,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A lane requires another lane that is missing.
+    #[error("clip {clip}: lane `{lane}` requires lane `{requires}`")]
+    MissingLane {
+        /// Clip index.
+        clip: usize,
+        /// The lane present.
+        lane: &'static str,
+        /// The lane it needs.
+        requires: &'static str,
+    },
+    /// Trim gain is not finite or out of range.
+    #[error("clip {clip}: trim_db {value} outside [-60, 24]")]
+    BadTrim {
+        /// Clip index.
+        clip: usize,
+        /// Value given.
+        value: f32,
+    },
+}
+
+impl Timeline {
+    /// Parses and validates a timeline.
+    pub fn from_json(text: &str, limits: &TimelineLimits) -> Result<Self, TimelineError> {
+        let timeline: Timeline = serde_json::from_str(text)?;
+        timeline.validate(limits)?;
+        Ok(timeline)
+    }
+
+    /// Serializes to pretty-printed JSON. Equal timelines always produce identical text.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
+
+    /// Checks every structural rule of the format.
+    pub fn validate(&self, limits: &TimelineLimits) -> Result<(), TimelineError> {
+        if self.schema_version != TIMELINE_SCHEMA_VERSION {
+            return Err(TimelineError::UnsupportedVersion {
+                found: self.schema_version,
+            });
+        }
+        if self.sample_rate_hz == 0 {
+            return Err(TimelineError::ZeroSampleRate);
+        }
+        for (i, clip) in self.clips.iter().enumerate() {
+            if clip.deck >= limits.decks {
+                return Err(TimelineError::DeckOutOfRange {
+                    clip: i,
+                    deck: clip.deck,
+                    decks: limits.decks,
+                });
+            }
+            if !(clip.trim_db.is_finite() && (-60.0..=24.0).contains(&clip.trim_db)) {
+                return Err(TimelineError::BadTrim {
+                    clip: i,
+                    value: clip.trim_db,
+                });
+            }
+            validate_warp(i, &clip.warp, limits)?;
+        }
+        let owned = self.ownership_intervals()?;
+        for (i, clip) in self.clips.iter().enumerate() {
+            let owner = format!("clip {i}");
+            let (start, end) = owned[i];
+            for (param, lane) in clip.lanes.iter() {
+                validate_lane(&owner, param, lane, self.sample_rate_hz, start, end)?;
+            }
+            if clip.lanes.echo_send.is_some() && clip.lanes.echo_delay_samples.is_none() {
+                return Err(TimelineError::MissingLane {
+                    clip: i,
+                    lane: "echo_send",
+                    requires: "echo_delay_samples",
+                });
+            }
+        }
+        if let Some(lane) = &self.master.gain {
+            validate_lane(
+                "master",
+                LaneParam::MasterGain,
+                lane,
+                self.sample_rate_hz,
+                0,
+                u64::MAX,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// For each clip, the output interval `[start, end)` during which it owns its deck.
+    fn ownership_intervals(&self) -> Result<Vec<(u64, u64)>, TimelineError> {
+        let mut by_deck: Vec<(u8, u64, usize)> = self
+            .clips
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.warp.span().map(|(start, _)| (c.deck, start, i)))
+            .collect();
+        by_deck.sort_unstable();
+        let mut owned = vec![(0, u64::MAX); self.clips.len()];
+        for (i, clip) in self.clips.iter().enumerate() {
+            if let Some((start, _)) = clip.warp.span() {
+                owned[i].0 = start;
+            }
+        }
+        for pair in by_deck.windows(2) {
+            let (deck_a, _, a) = pair[0];
+            let (deck_b, start_b, b) = pair[1];
+            if deck_a != deck_b {
+                continue;
+            }
+            let end_a = self.clips[a].warp.span().map_or(0, |(_, end)| end);
+            if start_b <= end_a {
+                return Err(TimelineError::DeckOverlap {
+                    deck: deck_a,
+                    first: a,
+                    second: b,
+                });
+            }
+            owned[a].1 = start_b;
+        }
+        Ok(owned)
+    }
+}
+
+fn validate_warp(
+    clip: usize,
+    warp: &WarpMap,
+    limits: &TimelineLimits,
+) -> Result<(), TimelineError> {
+    let bad = |anchor: usize, reason: String| TimelineError::BadWarp {
+        clip,
+        anchor,
+        reason,
+    };
+    if warp.anchors.len() < 2 {
+        return Err(bad(0, "a warp map needs at least two anchors".to_owned()));
+    }
+    for (i, anchor) in warp.anchors.iter().enumerate() {
+        if !anchor.source_frame.is_finite() || anchor.source_frame < 0.0 {
+            return Err(bad(
+                i,
+                "source_frame must be finite and non-negative".to_owned(),
+            ));
+        }
+    }
+    for (i, pair) in warp.anchors.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        if b.output_sample <= a.output_sample || b.source_frame <= a.source_frame {
+            return Err(bad(
+                i + 1,
+                "anchors must strictly increase in output_sample and source_frame".to_owned(),
+            ));
+        }
+        let ratio = (b.source_frame - a.source_frame) / (b.output_sample - a.output_sample) as f64;
+        if !(limits.min_ratio..=limits.max_ratio).contains(&ratio) {
+            return Err(bad(
+                i + 1,
+                format!(
+                    "playback ratio {ratio} outside [{}, {}]",
+                    limits.min_ratio, limits.max_ratio
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_lane(
+    owner: &str,
+    param: LaneParam,
+    lane: &AutomationLane,
+    sample_rate_hz: u32,
+    owned_start: u64,
+    owned_end: u64,
+) -> Result<(), TimelineError> {
+    let bad = |point: usize, reason: String| TimelineError::BadLane {
+        owner: owner.to_owned(),
+        lane: param.name(),
+        point,
+        reason,
+    };
+    if lane.points.is_empty() {
+        return Err(bad(0, "a lane needs at least one point".to_owned()));
+    }
+    let (lo, hi) = param.range(sample_rate_hz);
+    for (i, p) in lane.points.iter().enumerate() {
+        if !(p.value.is_finite() && p.value >= lo && p.value <= hi) {
+            return Err(bad(i, format!("value {} outside [{lo}, {hi}]", p.value)));
+        }
+        if p.at < owned_start || p.at >= owned_end {
+            return Err(bad(
+                i,
+                format!(
+                    "at {} is outside the clip's deck ownership [{owned_start}, {owned_end})",
+                    p.at
+                ),
+            ));
+        }
+    }
+    for (i, pair) in lane.points.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        if b.at <= a.at {
+            return Err(bad(
+                i + 1,
+                "points must strictly increase in `at`".to_owned(),
+            ));
+        }
+        if a.shape == CurveShape::Exponential && !(a.value > 0.0 && b.value > 0.0) {
+            return Err(bad(
+                i,
+                "exponential segments need positive values at both ends".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

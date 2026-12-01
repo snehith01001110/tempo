@@ -1,0 +1,438 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Timeline",
+  "description": "A complete instruction for the engine from `start_sample` on.",
+  "type": "object",
+  "properties": {
+    "clips": {
+      "description": "What each deck plays, and how.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Clip"
+      }
+    },
+    "master": {
+      "description": "Master-bus automation.",
+      "$ref": "#/$defs/MasterLanes",
+      "default": {}
+    },
+    "revision": {
+      "description": "Monotonically increasing revision; the engine reports which revision it is playing.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "sample_rate_hz": {
+      "description": "Output sample rate this timeline's sample positions refer to.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "schema_version": {
+      "description": "Must equal [`TIMELINE_SCHEMA_VERSION`].",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "start_sample": {
+      "description": "The engine switches to this timeline at the first block boundary at or after this output\nsample. Clips may begin earlier (a clip that is already playing continues).",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "sample_rate_hz",
+    "revision",
+    "start_sample",
+    "clips"
+  ],
+  "$defs": {
+    "AutomationLane": {
+      "description": "A piecewise automation curve. Before the first point the first value holds; after the last\npoint the last value holds.",
+      "type": "object",
+      "properties": {
+        "points": {
+          "description": "At least one point, strictly increasing in `at`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LanePoint"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "points"
+      ]
+    },
+    "Clip": {
+      "description": "One track on one deck slot.\n\nA clip owns its deck from its first warp anchor until the next clip on the same deck starts\n(or forever if none does). Its lanes apply during that interval, which may extend past the\nlast warp anchor so effect tails (echo) can be automated after the dry signal ends.",
+      "type": "object",
+      "properties": {
+        "deck": {
+          "description": "Deck slot, `0..decks`.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "lanes": {
+          "description": "Per-deck automation.",
+          "$ref": "#/$defs/DeckLanes",
+          "default": {}
+        },
+        "media": {
+          "description": "Which audio to play.",
+          "$ref": "#/$defs/MediaRef"
+        },
+        "trim_db": {
+          "description": "Constant gain applied before the fader (loudness normalization), in dB.",
+          "type": "number",
+          "format": "float"
+        },
+        "warp": {
+          "description": "Output-time to source-frame mapping.",
+          "$ref": "#/$defs/WarpMap"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "deck",
+        "media",
+        "trim_db",
+        "warp"
+      ]
+    },
+    "CurveShape": {
+      "description": "Shape of an automation segment from one point to the next.",
+      "oneOf": [
+        {
+          "description": "Straight line.",
+          "type": "string",
+          "const": "linear"
+        },
+        {
+          "description": "Equal-power: rising segments follow a quarter sine, falling segments a quarter cosine,\nso a fade-out and a fade-in of equal length sum to constant power.",
+          "type": "string",
+          "const": "equal_power"
+        },
+        {
+          "description": "Geometric interpolation (constant ratio per sample), for frequencies and gains. Both\nendpoint values must be positive.",
+          "type": "string",
+          "const": "exponential"
+        },
+        {
+          "description": "Keep this point's value until the next point, then jump. The engine slew-limits the\njump so it cannot click.",
+          "type": "string",
+          "const": "hold"
+        }
+      ]
+    },
+    "DeckLanes": {
+      "description": "Per-deck automation. An absent lane means the parameter's neutral value\n([`LaneParam::neutral`]); absent filter lanes mean the filter is bypassed.",
+      "type": "object",
+      "properties": {
+        "echo_delay_samples": {
+          "description": "Echo delay in output samples (the planner converts beat divisions using the tempo).\nRequired whenever `echo_send` is present.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "echo_feedback": {
+          "description": "Echo feedback, 0..0.99.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "echo_send": {
+          "description": "Echo send level, 0..1.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eq_high": {
+          "description": "Isolator high band, linear gain (0.0 = kill, 1.0 = unity).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eq_low": {
+          "description": "Isolator low band, linear gain (0.0 = kill, 1.0 = unity).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eq_mid": {
+          "description": "Isolator mid band, linear gain (0.0 = kill, 1.0 = unity).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "filter_q": {
+          "description": "Filter resonance as Q (0.707 = no peak).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gain": {
+          "description": "Fader gain, linear amplitude (1.0 = unity).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hpf_hz": {
+          "description": "High-pass cutoff in Hz. Absent: bypassed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lpf_hz": {
+          "description": "Low-pass cutoff in Hz. Absent: bypassed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pitch_semitones": {
+          "description": "Pitch shift in semitones, independent of playback ratio.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stems": {
+          "description": "Per-stem gains. Ignored by the engine until stems exist (M6).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StemLanes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Digest": {
+      "description": "BLAKE3 digest as 64 lowercase hex characters.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "LanePoint": {
+      "description": "A breakpoint of an [`AutomationLane`].",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Output sample.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "shape": {
+          "description": "Shape of the segment from this point to the next. Ignored on the last point.",
+          "$ref": "#/$defs/CurveShape"
+        },
+        "value": {
+          "description": "Parameter value at `at` (units depend on the lane).",
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "value",
+        "shape"
+      ]
+    },
+    "MasterLanes": {
+      "description": "Master-bus automation.",
+      "type": "object",
+      "properties": {
+        "gain": {
+          "description": "Master gain before the limiter, linear amplitude.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "MediaRef": {
+      "description": "Reference to the audio a clip plays.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "File path, for offline rendering without a library. Live playback resolves the track\nthrough the library and ignores this.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track_id": {
+          "description": "Content hash of the file.",
+          "$ref": "#/$defs/TrackId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "track_id"
+      ]
+    },
+    "StemLanes": {
+      "description": "Per-stem gain lanes, linear amplitude.",
+      "type": "object",
+      "properties": {
+        "bass": {
+          "description": "Bass.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drums": {
+          "description": "Drums.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "other": {
+          "description": "Everything else.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vocals": {
+          "description": "Vocals.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrackId": {
+      "description": "Identity of a track: the BLAKE3 digest of the file's bytes.\n\nTwo copies of the same file are the same track. Re-encoding or editing tags makes a new\ntrack (and a new analysis).",
+      "$ref": "#/$defs/Digest"
+    },
+    "WarpAnchor": {
+      "description": "A point of a [`WarpMap`].",
+      "type": "object",
+      "properties": {
+        "output_sample": {
+          "description": "Output sample.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_frame": {
+          "description": "Source frame playing at that output sample.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "output_sample",
+        "source_frame"
+      ]
+    },
+    "WarpMap": {
+      "description": "Monotone mapping from output samples to source frames.\n\nBetween consecutive anchors the source position is interpolated linearly; the slope is the\nplayback ratio (1.0 = native speed). During beat-synced passages the planner places one\nanchor per beat, which also locks variable-tempo tracks to the master grid. The deck plays\nfrom the first anchor to the last and is silent outside that span.",
+      "type": "object",
+      "properties": {
+        "anchors": {
+          "description": "At least two anchors, strictly increasing in both coordinates.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WarpAnchor"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "anchors"
+      ]
+    }
+  }
+}

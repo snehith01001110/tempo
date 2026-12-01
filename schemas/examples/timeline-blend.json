@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "sample_rate_hz": 48000,
+  "revision": 1,
+  "start_sample": 0,
+  "clips": [
+    {
+      "deck": 0,
+      "media": {
+        "track_id": "0d87bd99d6b06a35ecb1ec5702a4c3a71b051d57f496e3c1be6c5f114db3fbbc",
+        "path": "fixtures/out/house_124_a_minor.wav"
+      },
+      "trim_db": -2.5,
+      "warp": {
+        "anchors": [
+          {
+            "output_sample": 0,
+            "source_frame": 0.0
+          },
+          {
+            "output_sample": 1474560,
+            "source_frame": 1474560.0
+          }
+        ]
+      },
+      "lanes": {
+        "gain": {
+          "points": [
+            {
+              "at": 1290240,
+              "value": 1.0,
+              "shape": "equal_power"
+            },
+            {
+              "at": 1474560,
+              "value": 0.0,
+              "shape": "hold"
+            }
+          ]
+        },
+        "eq_low": {
+          "points": [
+            {
+              "at": 1105920,
+              "value": 1.0,
+              "shape": "linear"
+            },
+            {
+              "at": 1128960,
+              "value": 0.0,
+              "shape": "hold"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "deck": 1,
+      "media": {
+        "track_id": "a54657b6e92e805056bd9e1e194bea2a189c3dbe55b40dd6d96a3cb8c46eeb32"
+      },
+      "trim_db": 1.0,
+      "warp": {
+        "anchors": [
+          {
+            "output_sample": 737280,
+            "source_frame": 24000.0
+          },
+          {
+            "output_sample": 921600,
+            "source_frame": 211317.07317073172
+          },
+          {
+            "output_sample": 1105920,
+            "source_frame": 398634.14634146343
+          },
+          {
+            "output_sample": 1290240,
+            "source_frame": 585951.2195121952
+          },
+          {
+            "output_sample": 1474560,
+            "source_frame": 773268.2926829269
+          },
+          {
+            "output_sample": 1658880,
+            "source_frame": 960585.3658536586
+          },
+          {
+            "output_sample": 1843200,
+            "source_frame": 1147902.4390243904
+          },
+          {
+            "output_sample": 2027520,
+            "source_frame": 1335219.512195122
+          },
+          {
+            "output_sample": 2211840,
+            "source_frame": 1522536.5853658537
+          },
+          {
+            "output_sample": 2396160,
+            "source_frame": 1709853.6585365855
+          },
+          {
+            "output_sample": 2580480,
+            "source_frame": 1897170.7317073173
+          },
+          {
+            "output_sample": 2764800,
+            "source_frame": 2084487.804878049
+          },
+          {
+            "output_sample": 2949120,
+            "source_frame": 2271804.878048781
+          }
+        ]
+      },
+      "lanes": {
+        "gain": {
+          "points": [
+            {
+              "at": 737280,
+              "value": 0.0,
+              "shape": "equal_power"
+            },
+            {
+              "at": 921600,
+              "value": 1.0,
+              "shape": "hold"
+            }
+          ]
+        },
+        "eq_low": {
+          "points": [
+            {
+              "at": 1105920,
+              "value": 0.0,
+              "shape": "linear"
+            },
+            {
+              "at": 1128960,
+              "value": 1.0,
+              "shape": "hold"
+            }
+          ]
+        },
+        "hpf_hz": {
+          "points": [
+            {
+              "at": 737280,
+              "value": 400.0,
+              "shape": "exponential"
+            },
+            {
+              "at": 921600,
+              "value": 20.0,
+              "shape": "hold"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "master": {}
+}

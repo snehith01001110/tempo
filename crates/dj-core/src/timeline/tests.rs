@@ -1,0 +1,447 @@
+use proptest::prelude::*;
+
+use super::*;
+use crate::ids::Digest;
+
+const SR: u32 = 48_000;
+/// One beat at 125 BPM, 48 kHz.
+const BEAT: u64 = 23_040;
+
+fn track(name: &str) -> TrackId {
+    TrackId(Digest::of_bytes(name.as_bytes()))
+}
+
+fn pt(at: u64, value: f32, shape: CurveShape) -> LanePoint {
+    LanePoint { at, value, shape }
+}
+
+fn lane(points: Vec<LanePoint>) -> Option<AutomationLane> {
+    Some(AutomationLane { points })
+}
+
+fn anchor(output_sample: u64, source_frame: f64) -> WarpAnchor {
+    WarpAnchor {
+        output_sample,
+        source_frame,
+    }
+}
+
+/// A 32-beat blend with a bass swap: A plays natively; B enters at beat 32 time-stretched from
+/// 123 to 125 BPM with its lows killed, the lows swap at beat 48, A fades out by beat 64.
+fn example_blend() -> Timeline {
+    use CurveShape::*;
+    let ratio_b = 125.0 / 123.0;
+    let b_start = 32 * BEAT;
+    let b_anchors = (0..=12)
+        .map(|i| {
+            let out = b_start + i * 8 * BEAT;
+            anchor(out, 24_000.0 + (i * 8 * BEAT) as f64 * ratio_b)
+        })
+        .collect();
+    Timeline {
+        schema_version: TIMELINE_SCHEMA_VERSION,
+        sample_rate_hz: SR,
+        revision: 1,
+        start_sample: 0,
+        clips: vec![
+            Clip {
+                deck: 0,
+                media: MediaRef {
+                    track_id: track("example track A"),
+                    path: Some("fixtures/out/house_124_a_minor.wav".to_owned()),
+                },
+                trim_db: -2.5,
+                warp: WarpMap {
+                    anchors: vec![anchor(0, 0.0), anchor(64 * BEAT, (64 * BEAT) as f64)],
+                },
+                lanes: DeckLanes {
+                    gain: lane(vec![
+                        pt(56 * BEAT, 1.0, EqualPower),
+                        pt(64 * BEAT, 0.0, Hold),
+                    ]),
+                    eq_low: lane(vec![pt(48 * BEAT, 1.0, Linear), pt(49 * BEAT, 0.0, Hold)]),
+                    ..DeckLanes::default()
+                },
+            },
+            Clip {
+                deck: 1,
+                media: MediaRef {
+                    track_id: track("example track B"),
+                    path: None,
+                },
+                trim_db: 1.0,
+                warp: WarpMap { anchors: b_anchors },
+                lanes: DeckLanes {
+                    gain: lane(vec![pt(b_start, 0.0, EqualPower), pt(40 * BEAT, 1.0, Hold)]),
+                    eq_low: lane(vec![pt(48 * BEAT, 0.0, Linear), pt(49 * BEAT, 1.0, Hold)]),
+                    hpf_hz: lane(vec![
+                        pt(b_start, 400.0, Exponential),
+                        pt(40 * BEAT, 20.0, Hold),
+                    ]),
+                    ..DeckLanes::default()
+                },
+            },
+        ],
+        master: MasterLanes::default(),
+    }
+}
+
+#[test]
+fn example_validates_and_matches_committed_file() {
+    let timeline = example_blend();
+    timeline.validate(&TimelineLimits::default()).unwrap();
+    let mut json = timeline.to_json().unwrap();
+    json.push('\n');
+    crate::golden::check("schemas/examples/timeline-blend.json", &json);
+    let parsed = Timeline::from_json(&json, &TimelineLimits::default()).unwrap();
+    assert_eq!(parsed, timeline);
+}
+
+#[test]
+fn committed_schema_is_current() {
+    let schema = schemars::schema_for!(Timeline);
+    let mut json = serde_json::to_string_pretty(&schema).unwrap();
+    json.push('\n');
+    crate::golden::check("schemas/timeline.schema.json", &json);
+}
+
+#[test]
+fn curve_endpoints_are_exact() {
+    for shape in [
+        CurveShape::Linear,
+        CurveShape::EqualPower,
+        CurveShape::Exponential,
+    ] {
+        for (v0, v1) in [(0.25f32, 1.0f32), (1.0, 0.25), (20.0, 400.0)] {
+            assert_eq!(shape.interpolate(v0, v1, 0.0), v0, "{shape:?}");
+            assert!(
+                (shape.interpolate(v0, v1, 1.0) - v1).abs() <= v1 * 1e-6,
+                "{shape:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn equal_power_crossfade_has_constant_power() {
+    for i in 0..=100 {
+        let x = f64::from(i) / 100.0;
+        let fade_in = f64::from(CurveShape::EqualPower.interpolate(0.0, 1.0, x));
+        let fade_out = f64::from(CurveShape::EqualPower.interpolate(1.0, 0.0, x));
+        assert!(
+            (fade_in * fade_in + fade_out * fade_out - 1.0).abs() < 1e-6,
+            "x={x}"
+        );
+    }
+}
+
+#[test]
+fn exponential_midpoint_is_geometric_mean() {
+    let mid = CurveShape::Exponential.interpolate(100.0, 10_000.0, 0.5);
+    assert!((mid - 1_000.0).abs() < 0.01, "{mid}");
+}
+
+#[test]
+fn hold_keeps_value_until_the_next_point() {
+    assert_eq!(CurveShape::Hold.interpolate(1.0, 0.0, 0.999), 1.0);
+    let lane = AutomationLane {
+        points: vec![
+            pt(100, 1.0, CurveShape::Hold),
+            pt(200, 0.0, CurveShape::Hold),
+        ],
+    };
+    assert_eq!(lane.value_at(199), Some(1.0));
+    assert_eq!(lane.value_at(200), Some(0.0));
+}
+
+#[test]
+fn lane_holds_outside_its_points() {
+    let lane = AutomationLane {
+        points: vec![
+            pt(100, 0.5, CurveShape::Linear),
+            pt(200, 1.0, CurveShape::Linear),
+        ],
+    };
+    assert_eq!(lane.value_at(0), Some(0.5));
+    assert_eq!(lane.value_at(150), Some(0.75));
+    assert_eq!(lane.value_at(10_000), Some(1.0));
+    assert_eq!(AutomationLane { points: vec![] }.value_at(5), None);
+}
+
+#[test]
+fn warp_interpolates_linearly_and_is_silent_outside() {
+    let warp = WarpMap {
+        anchors: vec![
+            anchor(1_000, 0.0),
+            anchor(2_000, 1_100.0),
+            anchor(3_000, 2_100.0),
+        ],
+    };
+    assert_eq!(warp.source_at(999), None);
+    assert_eq!(warp.source_at(1_000), Some(0.0));
+    assert_eq!(warp.source_at(1_500), Some(550.0));
+    assert_eq!(warp.ratio_at(1_500), Some(1.1));
+    assert_eq!(warp.source_at(2_000), Some(1_100.0));
+    assert_eq!(warp.ratio_at(2_500), Some(1.0));
+    assert_eq!(warp.source_at(3_000), Some(2_100.0));
+    assert_eq!(warp.source_at(3_001), None);
+}
+
+fn expect_err(mutate: impl FnOnce(&mut Timeline), want: &str) {
+    let mut t = example_blend();
+    mutate(&mut t);
+    let err = t
+        .validate(&TimelineLimits::default())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(want), "expected `{want}` in `{err}`");
+}
+
+#[test]
+fn rejects_malformed_timelines() {
+    expect_err(|t| t.schema_version = 2, "schema version 2");
+    expect_err(|t| t.sample_rate_hz = 0, "sample_rate_hz");
+    expect_err(|t| t.clips[1].deck = 4, "deck 4 is outside");
+    expect_err(|t| t.clips[0].trim_db = f32::NAN, "trim_db");
+    expect_err(
+        |t| t.clips[0].warp.anchors.truncate(1),
+        "at least two anchors",
+    );
+    expect_err(
+        |t| t.clips[0].warp.anchors[1].source_frame = 0.0,
+        "strictly increase",
+    );
+    expect_err(
+        |t| t.clips[0].warp.anchors[1].source_frame = (64 * BEAT) as f64 * 3.0,
+        "playback ratio",
+    );
+    expect_err(|t| t.clips[1].deck = 0, "overlap on deck 0");
+    expect_err(
+        |t| t.clips[0].lanes.gain.as_mut().unwrap().points[0].value = 5.0,
+        "outside [0, 4]",
+    );
+    expect_err(
+        |t| t.clips[0].lanes.gain.as_mut().unwrap().points[1].at = 56 * BEAT,
+        "strictly increase in `at`",
+    );
+    expect_err(
+        |t| t.clips[1].lanes.hpf_hz.as_mut().unwrap().points[0].value = 0.5,
+        "outside [1, 24000]",
+    );
+    expect_err(
+        |t| {
+            t.clips[0].lanes.eq_mid = lane(vec![
+                pt(0, 0.0, CurveShape::Exponential),
+                pt(BEAT, 1.0, CurveShape::Hold),
+            ]);
+        },
+        "positive values",
+    );
+    expect_err(
+        |t| t.clips[0].lanes.echo_send = Some(AutomationLane::constant(0.5)),
+        "requires lane `echo_delay_samples`",
+    );
+    expect_err(
+        |t| {
+            // Deck 1 reused for a later clip: the earlier clip's lanes must end before it starts.
+            let mut later = t.clips[1].clone();
+            let shift = 200 * BEAT;
+            for a in &mut later.warp.anchors {
+                a.output_sample += shift;
+            }
+            later.lanes = DeckLanes::default();
+            t.clips[1].lanes.gain = lane(vec![
+                pt(32 * BEAT, 0.0, CurveShape::Linear),
+                pt(300 * BEAT, 1.0, CurveShape::Hold),
+            ]);
+            t.clips.push(later);
+        },
+        "outside the clip's deck ownership",
+    );
+}
+
+#[test]
+fn rejects_unknown_json_fields() {
+    let mut json: serde_json::Value = serde_json::to_value(example_blend()).unwrap();
+    json["clips"][0]["lanes"]["eq_lo"] = serde_json::json!({ "points": [] });
+    let err = Timeline::from_json(&json.to_string(), &TimelineLimits::default()).unwrap_err();
+    assert!(matches!(err, TimelineError::Json(_)), "{err}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Property test: any valid timeline survives a JSON round trip exactly.
+
+fn arb_shape() -> impl Strategy<Value = CurveShape> {
+    prop_oneof![
+        Just(CurveShape::Linear),
+        Just(CurveShape::EqualPower),
+        Just(CurveShape::Exponential),
+        Just(CurveShape::Hold),
+    ]
+}
+
+fn arb_warp() -> impl Strategy<Value = WarpMap> {
+    (
+        0u64..10_000_000,
+        0.0f64..1.0e7,
+        prop::collection::vec((1u64..200_000, 0.6f64..1.9), 1..40),
+    )
+        .prop_map(|(start_out, start_src, steps)| {
+            let mut anchors = vec![anchor(start_out, start_src)];
+            let (mut out, mut src) = (start_out, start_src);
+            for (step, ratio) in steps {
+                let next_src = src + step as f64 * ratio;
+                // Guard against float rounding pushing the slope out of bounds.
+                let slope = (next_src - src) / step as f64;
+                if !(0.5..=2.0).contains(&slope) || next_src <= src {
+                    continue;
+                }
+                out += step;
+                src = next_src;
+                anchors.push(anchor(out, src));
+            }
+            if anchors.len() < 2 {
+                anchors.push(anchor(start_out + 1, start_src + 1.0));
+            }
+            WarpMap { anchors }
+        })
+}
+
+/// A lane for `param` with points inside `[start, start + len)`.
+fn arb_lane(
+    param: LaneParam,
+    sample_rate_hz: u32,
+    start: u64,
+    len: u64,
+) -> impl Strategy<Value = AutomationLane> {
+    let (lo, hi) = param.range(sample_rate_hz);
+    prop::collection::vec((0u64..len.max(1), lo..=hi, arb_shape()), 1..16).prop_map(
+        move |mut raw| {
+            raw.sort_by_key(|(at, _, _)| *at);
+            raw.dedup_by_key(|(at, _, _)| *at);
+            let mut points: Vec<LanePoint> = raw
+                .into_iter()
+                .map(|(off, value, shape)| pt(start + off, value, shape))
+                .collect();
+            for i in 0..points.len().saturating_sub(1) {
+                let (v0, v1) = (points[i].value, points[i + 1].value);
+                if points[i].shape == CurveShape::Exponential && !(v0 > 0.0 && v1 > 0.0) {
+                    points[i].shape = CurveShape::Linear;
+                }
+            }
+            AutomationLane { points }
+        },
+    )
+}
+
+fn arb_clip(deck: u8, sr: u32) -> impl Strategy<Value = Clip> {
+    (arb_warp(), any::<[u8; 32]>(), -60.0f32..24.0, any::<bool>()).prop_flat_map(
+        move |(warp, id, trim_db, with_path)| {
+            let (start, end) = warp.span().unwrap_or((0, 1));
+            let len = end - start + 48_000; // lanes may run past the warp (echo tails)
+            let opt = |param| prop::option::of(arb_lane(param, sr, start, len));
+            (
+                (
+                    opt(LaneParam::Gain),
+                    opt(LaneParam::EqLow),
+                    opt(LaneParam::EqMid),
+                    opt(LaneParam::EqHigh),
+                    opt(LaneParam::HpfHz),
+                    opt(LaneParam::LpfHz),
+                ),
+                (
+                    opt(LaneParam::FilterQ),
+                    prop::option::of((
+                        arb_lane(LaneParam::EchoSend, sr, start, len),
+                        arb_lane(LaneParam::EchoDelaySamples, sr, start, len),
+                    )),
+                    opt(LaneParam::EchoFeedback),
+                    opt(LaneParam::PitchSemitones),
+                    opt(LaneParam::StemGain(Stem::Vocals)),
+                ),
+            )
+                .prop_map(move |(a, b)| {
+                    let (gain, eq_low, eq_mid, eq_high, hpf_hz, lpf_hz) = a;
+                    let (filter_q, echo, echo_feedback, pitch_semitones, vocals) = b;
+                    let (echo_send, echo_delay_samples) = match echo {
+                        Some((s, d)) => (Some(s), Some(d)),
+                        None => (None, None),
+                    };
+                    Clip {
+                        deck,
+                        media: MediaRef {
+                            track_id: TrackId(Digest::from_bytes(id)),
+                            path: with_path.then(|| format!("tracks/{deck}.mp3")),
+                        },
+                        trim_db,
+                        warp: warp.clone(),
+                        lanes: DeckLanes {
+                            gain,
+                            eq_low,
+                            eq_mid,
+                            eq_high,
+                            hpf_hz,
+                            lpf_hz,
+                            filter_q,
+                            echo_send,
+                            echo_feedback,
+                            echo_delay_samples,
+                            pitch_semitones,
+                            stems: vocals.map(|v| StemLanes {
+                                vocals: Some(v),
+                                ..StemLanes::default()
+                            }),
+                        },
+                    }
+                })
+        },
+    )
+}
+
+fn arb_timeline() -> impl Strategy<Value = Timeline> {
+    prop::sample::select(vec![44_100u32, 48_000, 96_000]).prop_flat_map(|sr| {
+        (
+            any::<u64>(),
+            0u64..1_000_000,
+            (1usize..=4).prop_flat_map(move |n| {
+                (0..n)
+                    .map(|deck| arb_clip(deck as u8, sr))
+                    .collect::<Vec<_>>()
+            }),
+            prop::option::of(arb_lane(LaneParam::MasterGain, sr, 0, 1_000_000)),
+        )
+            .prop_map(move |(revision, start_sample, clips, master)| Timeline {
+                schema_version: TIMELINE_SCHEMA_VERSION,
+                sample_rate_hz: sr,
+                revision,
+                start_sample,
+                clips,
+                master: MasterLanes { gain: master },
+            })
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn json_round_trip_is_exact(t in arb_timeline()) {
+        let limits = TimelineLimits::default();
+        t.validate(&limits).unwrap();
+        let json = t.to_json().unwrap();
+        let back = Timeline::from_json(&json, &limits).unwrap();
+        prop_assert_eq!(&back, &t);
+        prop_assert_eq!(back.to_json().unwrap(), json);
+    }
+
+    #[test]
+    fn warp_source_is_monotone(warp in arb_warp(), probes in prop::collection::vec(any::<u64>(), 2..50)) {
+        let (start, end) = warp.span().unwrap();
+        let mut ts: Vec<u64> = probes.into_iter().map(|p| start + p % (end - start + 1)).collect();
+        ts.sort_unstable();
+        let sources: Vec<f64> = ts.iter().map(|&t| warp.source_at(t).unwrap()).collect();
+        for pair in sources.windows(2) {
+            prop_assert!(pair[1] >= pair[0]);
+        }
+    }
+}
