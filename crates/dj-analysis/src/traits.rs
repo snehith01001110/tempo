@@ -3,7 +3,6 @@
 use dj_core::analysis::BeatGrid;
 use dj_core::decode::{DecodeError, DecodedAudio};
 use dj_core::music::KeyEstimate;
-use dj_core::stems::Stem;
 
 /// Mono audio at the analysis sample rate.
 #[derive(Clone, Copy, Debug)]
@@ -97,16 +96,10 @@ pub trait StructureAnalyzer {
 }
 
 /// Separated sources of one track.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Stems {
-    /// Sample rate of every stem.
-    pub sample_rate_hz: u32,
-    /// Planar audio per stem.
-    pub stems: Vec<(Stem, Vec<Vec<f32>>)>,
-}
+pub type Stems = dj_core::stems::StemAudio;
 
-/// Separates a track into stems. Interface only until M6: no implementation or weights ship
-/// (ADR 0002), and every transition must work without stems.
+/// Separates a track into stems. No implementation or weights ship (ADR 0002); every
+/// transition works without stems (ADR 0017).
 pub trait StemSeparator {
     /// Identity recorded in analysis provenance.
     fn id(&self) -> String;

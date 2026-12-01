@@ -8,6 +8,9 @@
 //! died is re-queued, and after the configured number of attempts the track is recorded as
 //! failed and stays playable with a plain crossfade only.
 
+pub mod stems;
+pub use stems::FsStemStore;
+
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
