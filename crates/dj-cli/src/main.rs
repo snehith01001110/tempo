@@ -1,7 +1,7 @@
 //! The `dj` binary.
 //!
-//! Subcommands are wired up milestone by milestone; a subcommand whose milestone has not landed
-//! exits with status 2 and says which milestone delivers it.
+//! `analyze`, `render`, `play`, `serve`, `soak` and `config`; `analyze-worker` is the hidden
+//! child process `analyze` spawns.
 
 use std::process::ExitCode;
 
@@ -36,8 +36,8 @@ enum Command {
     Render(render::RenderArgs),
     /// Play a live set on the output device, steered with stdin commands.
     Play(play::PlayArgs),
-    /// Serve the HTTP/WebSocket API (M5).
-    Serve,
+    /// Play a live set steered through the HTTP and WebSocket API.
+    Serve(play::ServeArgs),
     /// Drive randomized commands against the live session on a virtual clock for hours.
     Soak(soak::SoakArgs),
     /// Inspect and check configuration.
@@ -54,7 +54,7 @@ fn main() -> ExitCode {
         Command::Render(args) => render::run(args),
         Command::Soak(args) => soak::run(args),
         Command::Play(args) => play::run(args),
-        Command::Serve => not_yet("M5"),
+        Command::Serve(args) => play::serve(args),
         Command::Config(cmd) => config_cmd::run(cmd),
     };
     match result {
@@ -64,11 +64,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn not_yet(milestone: &str) -> anyhow::Result<ExitCode> {
-    tracing::error!("this subcommand lands in milestone {milestone}");
-    Ok(ExitCode::from(2))
 }
 
 fn init_tracing() {

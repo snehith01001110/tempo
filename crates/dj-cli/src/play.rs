@@ -1,8 +1,12 @@
-//! `dj play`: a live set on the default output device, steered from stdin.
+//! `dj play` and `dj serve`: a live set on the output device, steered from the console and/or
+//! the HTTP API, with the session saved every second and resumable after a restart.
 
-use std::io::BufRead;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::{BufRead, Write};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -10,9 +14,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::Args;
-use dj_engine::{AudioOutput, CpalOutput, FrameSource, MockOutput, live, prepare};
+use dj_core::ids::{Digest, TrackId};
+use dj_engine::{AudioOutput, CpalOutput, FrameSource, LiveStatus, MockOutput, live, prepare};
 use dj_planner::Planner;
-use dj_server::{Command, CommandKind, Session};
+use dj_server::{
+    ApiKind, Command, CommandKind, MetricsView, Session, Snapshot, StatusView, TrackView,
+    TransitionView,
+};
 
 use crate::analyze::{Common, load_config};
 use crate::library::{MediaCache, Tracks, tracks};
@@ -36,10 +44,39 @@ pub(crate) struct PlayArgs {
     /// Analysis worker processes (default: from config).
     #[arg(long)]
     pub(crate) workers: Option<usize>,
+    /// Resume the saved session (track, position, history, requests) instead of starting anew.
+    #[arg(long)]
+    pub(crate) resume: bool,
+    /// Where the session snapshot and command log are kept (default: $DJ_HOME).
+    #[arg(long)]
+    pub(crate) state_dir: Option<PathBuf>,
+}
+
+/// `dj serve`.
+#[derive(Debug, Args)]
+pub(crate) struct ServeArgs {
+    #[command(flatten)]
+    pub(crate) play: PlayArgs,
+    /// Address for the HTTP and WebSocket API.
+    #[arg(long, default_value = "127.0.0.1:7878")]
+    pub(crate) listen: SocketAddr,
+    /// Also read commands from stdin.
+    #[arg(long)]
+    pub(crate) console: bool,
 }
 
 /// How often the control loop runs.
 const TICK: Duration = Duration::from_millis(20);
+const SNAPSHOT_FILE: &str = "session.json";
+const COMMAND_LOG_FILE: &str = "commands.jsonl";
+
+pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
+    run_live(&args, None, true)
+}
+
+pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
+    run_live(&args.play, Some(args.listen), args.console)
+}
 
 /// Drives a mock device's callbacks at the real-time rate on its own thread.
 fn spawn_mock(source: Box<dyn FrameSource>, sample_rate_hz: u32, stop: Arc<AtomicBool>) {
@@ -62,20 +99,54 @@ fn spawn_mock(source: Box<dyn FrameSource>, sample_rate_hz: u32, stop: Arc<Atomi
     });
 }
 
+/// Writes `value` as JSON to `path` atomically (temporary file, then rename).
+fn write_atomic(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 #[allow(clippy::print_stdout)] // the operator's console
-pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
+fn run_live(
+    args: &PlayArgs,
+    listen: Option<SocketAddr>,
+    console: bool,
+) -> anyhow::Result<ExitCode> {
     let config = load_config(args.common.config.as_deref())?;
     let library = tracks(&args.dir, &args.common, args.workers, &config)?;
-    let first = match &args.first {
-        Some(q) => Some(library.find(q).map_err(|e| anyhow::anyhow!(e))?),
-        None => None,
-    };
+    let state_dir = args.state_dir.clone().unwrap_or_else(crate::paths::dj_home);
+    std::fs::create_dir_all(&state_dir)
+        .with_context(|| format!("creating {}", state_dir.display()))?;
+    let snapshot_path = state_dir.join(SNAPSHOT_FILE);
     let sr = config.engine.sample_rate_hz;
     let planner = Planner::new(library.plan.clone(), &config);
-    let mut session = Session::new(planner, &config, first).context("starting the session")?;
+    let mut session = if args.resume && snapshot_path.exists() {
+        let text = std::fs::read_to_string(&snapshot_path)?;
+        let snapshot: Snapshot = serde_json::from_str(&text)
+            .with_context(|| format!("reading {}", snapshot_path.display()))?;
+        println!(
+            "resuming {} at {:.1} s ({} tracks played before)",
+            library.name(snapshot.current),
+            snapshot.position_s,
+            snapshot.history.len()
+        );
+        Session::resume(planner, &config, &snapshot).context("resuming the session")?
+    } else {
+        let first = match &args.first {
+            Some(q) => Some(library.find(q).map_err(|e| anyhow::anyhow!(e))?),
+            None => None,
+        };
+        Session::new(planner, &config, first).context("starting the session")?
+    };
+    let mut command_log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(state_dir.join(COMMAND_LOG_FILE))
+        .context("opening the command log")?;
+    let mut logged = 0usize;
     let mut cache = MediaCache::new(library.paths.clone(), sr);
     let (mut ctl, mut renderer, source) = live(&config.engine);
-    // The first timeline before anything plays.
     if let Some(t) = session.update(0, 0) {
         cache.ensure(&session.wanted(0))?;
         ctl.send(prepare(&config.engine, t, cache.media())?)
@@ -99,15 +170,28 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
             .map_err(|e| anyhow::anyhow!("opening the output device: {e}"))?;
         device = Some(out);
     }
-    let (lines_tx, lines) = mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if lines_tx.send(line).is_err() {
-                break;
-            }
+    let mut api = match listen {
+        Some(addr) => {
+            let (server, link) =
+                dj_server::serve(addr).with_context(|| format!("listening on {addr}"))?;
+            println!("API on http://{}/v1/", server.addr());
+            Some((server, link))
         }
-    });
-    println!("commands: next <track> | soon <track> [n] | skip | status | quit");
+        None => None,
+    };
+    let (lines_tx, lines) = mpsc::channel::<String>();
+    if console {
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if lines_tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        println!("commands: next <track> | soon <track> [n] | skip | status | quit");
+    }
+    let persist_every = Duration::from_millis(u64::from(config.engine.output.persist_interval_ms));
+    let mut last_persist = Instant::now();
     let started = Instant::now();
     let mut seq = 0u64;
     let mut playing = None;
@@ -147,10 +231,37 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
                 Err(e) => println!("? {e}"),
             }
         }
+        if let Some((_, link)) = api.as_mut() {
+            while let Some(req) = link.try_recv() {
+                let now = ctl.status().rendered;
+                let c = req.command;
+                let ack = match resolve(&c.kind, &library) {
+                    Ok(kind) => session.command(
+                        Command {
+                            caller: c.caller,
+                            request_id: c.request_id,
+                            idempotency_key: c.idempotency_key,
+                            kind,
+                        },
+                        now,
+                    ),
+                    Err(e) => dj_server::Ack {
+                        request_id: c.request_id,
+                        accepted: false,
+                        effective_at_s: None,
+                        message: e,
+                    },
+                };
+                let _ = req.reply.send(ack);
+            }
+        }
         let status = ctl.status();
         if let Some(t) = session.update(status.rendered, status.quiet_samples) {
             cache.ensure(&session.wanted(status.rendered))?;
-            if let Err(_full) = ctl.send(prepare(&config.engine, t, cache.media())?) {
+            if ctl
+                .send(prepare(&config.engine, t, cache.media())?)
+                .is_err()
+            {
                 tracing::warn!("timeline queue full; will retry");
             }
         }
@@ -159,6 +270,24 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
             && let Err(e) = out.maintain()
         {
             tracing::warn!("output device: {e}");
+        }
+        if let Some((_, link)) = api.as_ref() {
+            link.publish(view(&session, &status, &library, sr));
+        }
+        for entry in &session.log()[logged..] {
+            let written = serde_json::to_string(entry)
+                .map_err(anyhow::Error::from)
+                .and_then(|line| writeln!(command_log, "{line}").map_err(anyhow::Error::from));
+            if let Err(e) = written {
+                tracing::warn!("command log: {e}");
+            }
+        }
+        logged = session.log().len();
+        if last_persist.elapsed() >= persist_every {
+            last_persist = Instant::now();
+            if let Err(e) = write_atomic(&snapshot_path, &session.snapshot(status.rendered)) {
+                tracing::warn!("saving the session: {e}");
+            }
         }
         let current = session.status(status.rendered).current;
         if playing != Some(current) {
@@ -177,19 +306,103 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
         }
         std::thread::sleep(TICK);
     }
+    let final_status = ctl.status();
+    write_atomic(&snapshot_path, &session.snapshot(final_status.rendered))?;
+    drop(api);
     stop.store(true, Ordering::Release);
     if let Some(mut out) = device {
         let _ = out.stop();
     }
     let _ = render_thread.join();
-    let status = ctl.status();
     println!(
         "stopped at {}; xruns {}, resyncs {}",
-        clock(status.rendered as f64 / f64::from(sr)),
-        status.xruns,
-        status.resyncs
+        clock(final_status.rendered as f64 / f64::from(sr)),
+        final_status.xruns,
+        final_status.resyncs
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// A track named by id (64 hex digits) or file name.
+fn track(query: &str, library: &Tracks) -> Result<TrackId, String> {
+    if query.len() == 64
+        && let Ok(d) = Digest::from_str(query)
+    {
+        let id = TrackId(d);
+        if library.paths.contains_key(&id) {
+            return Ok(id);
+        }
+    }
+    library.find(query)
+}
+
+fn resolve(kind: &ApiKind, library: &Tracks) -> Result<CommandKind, String> {
+    Ok(match kind {
+        ApiKind::PlayNext { track: t } => CommandKind::PlayNext(track(t, library)?),
+        ApiKind::PlaySoon { track: t, within } => CommandKind::PlaySoon {
+            track: track(t, library)?,
+            within: *within,
+        },
+        ApiKind::Skip => CommandKind::Skip,
+        ApiKind::Status => CommandKind::Status,
+    })
+}
+
+fn track_view(id: TrackId, library: &Tracks) -> TrackView {
+    TrackView {
+        id: id.to_string(),
+        name: library.name(id),
+    }
+}
+
+/// The API's view of the session and engine.
+fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> StatusView {
+    let st = session.status(live.rendered);
+    let transitions = &session.compiled().transitions;
+    let now_s = live.rendered as f64 / f64::from(sr);
+    let transition = st.transition.map(|(template, from, to, out)| {
+        let start = transitions
+            .iter()
+            .find(|t| t.from == from && t.to == to)
+            .map_or(0.0, |t| t.start_s);
+        TransitionView {
+            template: format!("{template:?}"),
+            from: track_view(from, library),
+            to: track_view(to, library),
+            start_s: start,
+            outgoing_end_s: out,
+        }
+    });
+    let upcoming = transitions
+        .iter()
+        .filter(|t| t.start_s > now_s)
+        .map(|t| TransitionView {
+            template: format!("{:?}", t.template),
+            from: track_view(t.from, library),
+            to: track_view(t.to, library),
+            start_s: t.start_s,
+            outgoing_end_s: t.outgoing_end_s,
+        })
+        .collect();
+    StatusView {
+        now_s: (now_s * 10.0).round() / 10.0,
+        revision: st.revision,
+        playing: Some(track_view(st.current, library)),
+        transition,
+        upcoming,
+        metrics: MetricsView {
+            xruns: live.xruns,
+            ring_low_frames: live.ring_low_frames,
+            ring_capacity_frames: live.ring_capacity_frames,
+            render_p99_us: live.render_p99_us,
+            render_max_us: live.render_max_us,
+            block_budget_us: live.block_budget_us,
+            limiter_reduction_db: live.limiter_reduction_db,
+            resyncs: live.resyncs,
+            plan_errors: st.errors,
+            dropped_timelines: live.dropped_timelines,
+        },
+    }
 }
 
 /// A console line: `Ok(None)` means quit.
@@ -203,16 +416,17 @@ fn parse(line: &str, library: &Tracks) -> Result<Option<CommandKind>, String> {
         "quit" | "exit" => Ok(None),
         "skip" => Ok(Some(CommandKind::Skip)),
         "status" => Ok(Some(CommandKind::Status)),
-        "next" if !rest.is_empty() => {
-            Ok(Some(CommandKind::PlayNext(library.find(&rest.join(" "))?)))
-        }
+        "next" if !rest.is_empty() => Ok(Some(CommandKind::PlayNext(track(
+            &rest.join(" "),
+            library,
+        )?))),
         "soon" if !rest.is_empty() => {
             let (name, within) = match rest.last().and_then(|w| w.parse::<u32>().ok()) {
                 Some(n) if rest.len() > 1 => (rest[..rest.len() - 1].join(" "), Some(n)),
                 _ => (rest.join(" "), None),
             };
             Ok(Some(CommandKind::PlaySoon {
-                track: library.find(&name)?,
+                track: track(&name, library)?,
                 within,
             }))
         }
