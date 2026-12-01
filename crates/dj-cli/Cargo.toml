@@ -16,6 +16,7 @@ anyhow.workspace = true
 clap.workspace = true
 dj-analysis.workspace = true
 dj-core.workspace = true
+dj-engine.workspace = true
 dj-library.workspace = true
 hound.workspace = true
 libc.workspace = true

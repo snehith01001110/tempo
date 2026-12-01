@@ -604,6 +604,7 @@ dependencies = [
  "clap",
  "dj-analysis",
  "dj-core",
+ "dj-engine",
  "dj-fixtures",
  "dj-library",
  "hound",

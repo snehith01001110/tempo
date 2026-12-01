@@ -11,6 +11,7 @@ mod analyze;
 mod config_cmd;
 mod ffi;
 mod paths;
+mod render;
 mod report;
 
 /// Automatic DJ engine.
@@ -28,8 +29,8 @@ enum Command {
     /// Background analysis worker process; spawned by `dj analyze`.
     #[command(hide = true)]
     AnalyzeWorker(analyze::WorkerArgs),
-    /// Render a timeline or an automatic mix to a WAV file (M2, M3).
-    Render,
+    /// Render a timeline to a WAV file (an automatic mix arrives with M3).
+    Render(render::RenderArgs),
     /// Play a live set with stdin commands (M4).
     Play,
     /// Serve the HTTP/WebSocket API (M5).
@@ -47,7 +48,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Analyze(args) => analyze::run(args),
         Command::AnalyzeWorker(args) => analyze::run_worker(args),
-        Command::Render => not_yet("M2"),
+        Command::Render(args) => render::run(args),
         Command::Play | Command::Soak => not_yet("M4"),
         Command::Serve => not_yet("M5"),
         Command::Config(cmd) => config_cmd::run(cmd),
