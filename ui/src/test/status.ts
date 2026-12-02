@@ -37,6 +37,8 @@ export const transition = (
   pivot_s: 115,
   outgoing_end_s: 130,
   end_s: 130,
+  rating: null,
+  rateable_until_s: null,
   ...over,
 });
 

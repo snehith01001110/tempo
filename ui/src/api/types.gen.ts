@@ -74,6 +74,24 @@ export type ApiCommand =
     kind: "status";
   };
 
+/** A rating as it arrives over HTTP. */
+export type FeedbackCommand = {
+  /** Who sends it (recorded). */
+  caller?: string | null;
+  /** Optional free text, at most 280 characters; stored as given. */
+  note?: string | null;
+  /** Who rates (default: the host). */
+  rater?: Rater;
+  /** Optional reasons; each must belong to the verdict. */
+  reasons?: Reason[];
+  /** Caller-chosen id, echoed in the acknowledgement. */
+  request_id?: string;
+  /** The transition's id (from the status). */
+  transition: string;
+  /** Thumbs up or down. */
+  verdict: Verdict;
+};
+
 /** The answer to choosing a folder. */
 export type FolderAck = {
   /** Whether the folder will be analysed and played. */
@@ -209,6 +227,26 @@ export type PlayingView = {
   track: TrackView;
 };
 
+/** Who rates. */
+export type Rater = {
+  /** Host or guest. Guest ratings will be kept apart from the host's. */
+  kind: RaterKind;
+};
+
+/** Who rates. */
+export type RaterKind = "host" | "guest";
+
+/** A rating as the status shows it. */
+export type RatingView = {
+  /** Reasons given. */
+  reasons: Reason[];
+  /** Thumbs up or down. */
+  verdict: Verdict;
+};
+
+/** Why a transition was good or bad. Each belongs to one verdict ([`Reason::verdict`]). */
+export type Reason = "too_abrupt" | "too_long" | "level_dipped" | "level_jumped" | "off_beat" | "keys_clash" | "vocals_clash" | "bass_muddy" | "wrong_moment" | "cut_good_part" | "wrong_song" | "too_plain" | "too_busy" | "smooth" | "great_moment" | "great_song" | "creative" | "kept_energy";
+
 /** A pending operator request. */
 export type RequestView = {
   /** The requested track. */
@@ -283,6 +321,13 @@ export type TransitionView = {
   /** Output time of its pivot (where the outgoing track hands over), in seconds. */
   pivot_s: number;
   /**
+   * Output time until which it can be rated, in seconds; `null` when it cannot be (yet, or
+   * any more).
+   */
+  rateable_until_s: number | null;
+  /** The host's rating, if given (ADR 0027). */
+  rating: RatingView | null;
+  /**
    * Hash of what the DJ will do (technique, mix points, lengths, tempo): `(id, recipe)`
    * names exactly what was shown or rated.
    */
@@ -294,3 +339,6 @@ export type TransitionView = {
   /** Incoming track. */
   to: TrackView;
 };
+
+/** Thumbs up or down. */
+export type Verdict = "up" | "down";

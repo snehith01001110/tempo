@@ -128,6 +128,14 @@
         }
       }
     },
+    "feedback": {
+      "description": "Rating transitions.",
+      "$ref": "#/$defs/FeedbackConfig",
+      "default": {
+        "rateable": 2,
+        "window_s": 180.0
+      }
+    },
     "library": {
       "description": "Library and analysis-worker parameters.",
       "$ref": "#/$defs/LibraryConfig",
@@ -700,6 +708,26 @@
           "type": "number",
           "format": "double",
           "default": 4000.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "FeedbackConfig": {
+      "description": "When a transition can be rated.",
+      "type": "object",
+      "properties": {
+        "rateable": {
+          "description": "How many of the latest finished transitions can be rated (besides the running one).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "window_s": {
+          "description": "How long after a transition ends it can still be rated, in seconds. Ratings are given\nlive, while the transition is fresh (owner's decision D1).",
+          "type": "number",
+          "format": "double",
+          "default": 180.0
         }
       },
       "additionalProperties": false

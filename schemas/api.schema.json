@@ -132,6 +132,61 @@
       ],
       "type": "object"
     },
+    "FeedbackCommand": {
+      "additionalProperties": false,
+      "description": "A rating as it arrives over HTTP.",
+      "properties": {
+        "caller": {
+          "default": null,
+          "description": "Who sends it (recorded).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "default": null,
+          "description": "Optional free text, at most 280 characters; stored as given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rater": {
+          "$ref": "#/$defs/Rater",
+          "default": {
+            "kind": "host"
+          },
+          "description": "Who rates (default: the host)."
+        },
+        "reasons": {
+          "default": [],
+          "description": "Optional reasons; each must belong to the verdict.",
+          "items": {
+            "$ref": "#/$defs/Reason"
+          },
+          "type": "array"
+        },
+        "request_id": {
+          "default": "",
+          "description": "Caller-chosen id, echoed in the acknowledgement.",
+          "type": "string"
+        },
+        "transition": {
+          "description": "The transition's id (from the status).",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict",
+          "description": "Thumbs up or down."
+        }
+      },
+      "required": [
+        "transition",
+        "verdict"
+      ],
+      "type": "object"
+    },
     "FolderAck": {
       "additionalProperties": false,
       "description": "The answer to choosing a folder.",
@@ -524,6 +579,152 @@
       ],
       "type": "object"
     },
+    "Rater": {
+      "additionalProperties": false,
+      "description": "Who rates.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/RaterKind",
+          "description": "Host or guest. Guest ratings will be kept apart from the host's."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "RaterKind": {
+      "description": "Who rates.",
+      "oneOf": [
+        {
+          "const": "host",
+          "description": "The host, from the console.",
+          "type": "string"
+        },
+        {
+          "const": "guest",
+          "description": "A guest (not enabled yet: needs authentication first).",
+          "type": "string"
+        }
+      ]
+    },
+    "RatingView": {
+      "additionalProperties": false,
+      "description": "A rating as the status shows it.",
+      "properties": {
+        "reasons": {
+          "description": "Reasons given.",
+          "items": {
+            "$ref": "#/$defs/Reason"
+          },
+          "type": "array"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict",
+          "description": "Thumbs up or down."
+        }
+      },
+      "required": [
+        "verdict",
+        "reasons"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "description": "Why a transition was good or bad. Each belongs to one verdict ([`Reason::verdict`]).",
+      "oneOf": [
+        {
+          "const": "too_abrupt",
+          "description": "Down: it changed too suddenly.",
+          "type": "string"
+        },
+        {
+          "const": "too_long",
+          "description": "Down: it went on too long.",
+          "type": "string"
+        },
+        {
+          "const": "level_dipped",
+          "description": "Down: the level dropped (a hole).",
+          "type": "string"
+        },
+        {
+          "const": "level_jumped",
+          "description": "Down: the level jumped up.",
+          "type": "string"
+        },
+        {
+          "const": "off_beat",
+          "description": "Down: the beats did not line up.",
+          "type": "string"
+        },
+        {
+          "const": "keys_clash",
+          "description": "Down: the keys clashed.",
+          "type": "string"
+        },
+        {
+          "const": "vocals_clash",
+          "description": "Down: two vocals sang over each other.",
+          "type": "string"
+        },
+        {
+          "const": "bass_muddy",
+          "description": "Down: the two bass lines muddied each other.",
+          "type": "string"
+        },
+        {
+          "const": "wrong_moment",
+          "description": "Down: the moment to leave or enter was wrong.",
+          "type": "string"
+        },
+        {
+          "const": "cut_good_part",
+          "description": "Down: it cut off a good part of a song.",
+          "type": "string"
+        },
+        {
+          "const": "wrong_song",
+          "description": "Down: the next song was the wrong choice.",
+          "type": "string"
+        },
+        {
+          "const": "too_plain",
+          "description": "Down: too simple for the moment.",
+          "type": "string"
+        },
+        {
+          "const": "too_busy",
+          "description": "Down: too much going on.",
+          "type": "string"
+        },
+        {
+          "const": "smooth",
+          "description": "Up: smooth.",
+          "type": "string"
+        },
+        {
+          "const": "great_moment",
+          "description": "Up: a great moment to mix.",
+          "type": "string"
+        },
+        {
+          "const": "great_song",
+          "description": "Up: a great choice of song.",
+          "type": "string"
+        },
+        {
+          "const": "creative",
+          "description": "Up: creative.",
+          "type": "string"
+        },
+        {
+          "const": "kept_energy",
+          "description": "Up: it kept the energy.",
+          "type": "string"
+        }
+      ]
+    },
     "RequestView": {
       "additionalProperties": false,
       "description": "A pending operator request.",
@@ -753,6 +954,27 @@
           "format": "double",
           "type": "number"
         },
+        "rateable_until_s": {
+          "default": null,
+          "description": "Output time until which it can be rated, in seconds; `null` when it cannot be (yet, or\nany more).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rating": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RatingView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The host's rating, if given (ADR 0027)."
+        },
         "recipe": {
           "description": "Hash of what the DJ will do (technique, mix points, lengths, tempo): `(id, recipe)`\nnames exactly what was shown or rated.",
           "type": "string"
@@ -780,9 +1002,26 @@
         "start_s",
         "pivot_s",
         "outgoing_end_s",
-        "end_s"
+        "end_s",
+        "rating",
+        "rateable_until_s"
       ],
       "type": "object"
+    },
+    "Verdict": {
+      "description": "Thumbs up or down.",
+      "oneOf": [
+        {
+          "const": "up",
+          "description": "Good.",
+          "type": "string"
+        },
+        {
+          "const": "down",
+          "description": "Bad.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

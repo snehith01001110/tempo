@@ -69,6 +69,30 @@ Semantics (ADR 0015):
   never a cut. A third press changes nothing (ADR 0026).
 - **`status`:** changes nothing.
 
+## Feedback
+
+`POST /v1/feedback` rates a transition (ADR 0027):
+
+```json
+{"transition": "19ad7c3e2f1-1a2b:3", "verdict": "down", "reasons": ["off_beat", "level_dipped"],
+ "note": "kick flammed", "rater": {"kind": "host"}, "request_id": "f-1"}
+```
+
+- `verdict` is `up` or `down`. `reasons` are optional, and each must explain the verdict:
+  - down: `too_abrupt`, `too_long`, `level_dipped`, `level_jumped`, `off_beat`,
+    `keys_clash`, `vocals_clash`, `bass_muddy`, `wrong_moment`, `cut_good_part`,
+    `wrong_song`, `too_plain`, `too_busy`;
+  - up: `smooth`, `great_moment`, `great_song`, `creative`, `kept_energy`.
+- `note` is optional, at most 280 characters, stored as given.
+- `rater.kind` is `host` (the default). `guest` is refused until a guest page exists.
+- Only the running transition and the latest `feedback.rateable` (2) finished ones can be
+  rated, until `feedback.window_s` (180 s) after each ends: ratings are given live. A later
+  rating of the same transition replaces the earlier one.
+- The answer is an acknowledgement like a command's: `{"request_id": "f-1", "accepted": true,
+  "effective_at_s": null, "message": "rated"}`, or `accepted: false` with the reason ("too
+  late to rate, or no such transition", "reason off_beat does not explain that verdict", …).
+- Each accepted rating is appended to `feedback.jsonl` (see Persistence).
+
 ## Status
 
 `GET /v1/status` returns the latest status:
@@ -117,6 +141,9 @@ Semantics (ADR 0015):
   over; `end_s` is when the incoming track plays alone.
 - `last_transition` is the transition that finished most recently, until the next one
   starts; `null` before the first.
+- A transition's `rating` is the host's latest rating of it (`verdict`, `reasons`), or
+  `null`; `rateable_until_s` is the output time until which it can still be rated, `null`
+  when it cannot be (a planned transition, or one too old).
 - `upcoming` holds the planned transitions that have not started, never the running one. The set beyond them is replanned on every
   event, so there is no fixed set list to show.
 - `library` says where the music stands: `state` is `empty` (no folder yet), `analysing`
@@ -254,6 +281,10 @@ In `--state-dir` (default `$DJ_HOME`):
   position, pitch and free time of the outgoing track), the `build` (commit, planner
   version, analysis provenance, planner settings digest) and the `timeline` excerpt (the two
   clips and the master lanes). It names your music: it is never committed.
+- `feedback.jsonl` gets one line per accepted rating, with `"kind": "rating"`: the time
+  (`at_unix_ms`, and output time `at_s`), the `transition` id and its `recipe` when rated,
+  `verdict`, `reasons`, `note`, `rater` and `caller`. A restart starts a new session with new
+  ids, so earlier ratings are not shown again; they stay in the file for the report.
 
 `dj play --resume` or `dj serve --resume` starts from `session.json`. The track fades in over
 2 s at its saved position, with history, queue and deadlines kept.

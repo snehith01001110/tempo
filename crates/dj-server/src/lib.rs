@@ -3,6 +3,7 @@
 //! Never on the audio path.
 
 pub mod api;
+pub mod feedback;
 pub mod folder;
 #[cfg(test)]
 mod golden;
@@ -17,6 +18,10 @@ pub use api::{
     ApiCommand, ApiKind, ApiOptions, ApiRequest, ApiServer, ControlLink, HEARTBEAT, MetricsView,
     PendingSkipView, PlayingView, RequestView, STATUS_STEP_S, StatusView, TrackView,
     TransitionView, serve, status_sample,
+};
+pub use feedback::{
+    FeedbackCommand, FeedbackLine, FeedbackRequest, Rateable, Rater, RaterKind, RatingView,
+    Ratings, Reason, Verdict, rateable,
 };
 pub use folder::{
     FolderAck, FolderCommand, LibraryState, LibraryStatus, MusicAction, MusicRequest, PlayCommand,

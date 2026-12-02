@@ -8,6 +8,7 @@
 //! - `GET /v1/status`: the latest [`StatusView`].
 //! - `GET /v1/metrics`: Prometheus text format.
 //! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
+//! - `POST /v1/feedback`: a rating of a transition ([`FeedbackCommand`]), the [`Ack`] out.
 //! - `POST /v1/library/folder`: play the music in a folder ([`FolderCommand`]).
 //! - `POST /v1/library/pick`: open the folder picker on the engine's machine, then the same.
 //! - `POST /v1/stop`, `POST /v1/play`: stop the music, and play it again or resume it.
@@ -33,6 +34,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::feedback::{FeedbackCommand, FeedbackRequest, RatingView};
 use crate::folder::{
     FolderAck, FolderCommand, LibraryStatus, MusicAction, MusicRequest, PlayCommand,
 };
@@ -169,6 +171,13 @@ pub struct TransitionView {
     pub outgoing_end_s: f64,
     /// Output time it is over (the incoming track plays alone), in seconds.
     pub end_s: f64,
+    /// The host's rating, if given (ADR 0027).
+    #[serde(default)]
+    pub rating: Option<RatingView>,
+    /// Output time until which it can be rated, in seconds; `null` when it cannot be (yet, or
+    /// any more).
+    #[serde(default)]
+    pub rateable_until_s: Option<f64>,
 }
 
 /// A skip waiting to start.
@@ -258,6 +267,7 @@ pub struct ApiOptions {
 /// The control loop's side of the API.
 pub struct ControlLink {
     requests: mpsc::Receiver<ApiRequest>,
+    feedback: mpsc::Receiver<FeedbackRequest>,
     music: mpsc::Receiver<MusicRequest>,
     status: watch::Sender<StatusView>,
     library: watch::Sender<Arc<LibraryView>>,
@@ -268,6 +278,11 @@ impl ControlLink {
     /// The next waiting command, if any. Never blocks.
     pub fn try_recv(&mut self) -> Option<ApiRequest> {
         self.requests.try_recv().ok()
+    }
+
+    /// The next rating a client sent, if any. Never blocks.
+    pub fn try_recv_feedback(&mut self) -> Option<FeedbackRequest> {
+        self.feedback.try_recv().ok()
     }
 
     /// The next music action a client asked for (a folder, play, stop), if any. Never blocks.
@@ -338,6 +353,7 @@ impl Drop for ApiServer {
 #[derive(Clone)]
 struct AppState {
     requests: mpsc::Sender<ApiRequest>,
+    feedback: mpsc::Sender<FeedbackRequest>,
     music: mpsc::Sender<MusicRequest>,
     status: watch::Receiver<StatusView>,
     library: watch::Receiver<Arc<LibraryView>>,
@@ -355,6 +371,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let guard = Guard::new(addr, &options.allow_hosts, &options.allow_origins);
     let (req_tx, req_rx) = mpsc::channel(QUEUE);
     let (music_tx, music_rx) = mpsc::channel(4);
+    let (feedback_tx, feedback_rx) = mpsc::channel(QUEUE);
     let (library_tx, library_rx) = watch::channel(Arc::new(LibraryView {
         session_id: options.session_id.clone(),
         folder: None,
@@ -368,6 +385,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let state = AppState {
         requests: req_tx,
+        feedback: feedback_tx,
         music: music_tx,
         status: status_rx,
         library: library_rx,
@@ -386,6 +404,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                 };
                 let app = Router::new()
                     .route("/v1/commands", post(command))
+                    .route("/v1/feedback", post(feedback))
                     .route("/v1/status", get(status))
                     .route("/v1/metrics", get(metrics))
                     .route("/v1/events", get(events))
@@ -412,6 +431,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         },
         ControlLink {
             requests: req_rx,
+            feedback: feedback_rx,
             music: music_rx,
             status: status_tx,
             library: library_tx,
@@ -435,6 +455,31 @@ async fn command(
     if state
         .requests
         .try_send(ApiRequest {
+            command: cmd,
+            reply: tx,
+        })
+        .is_err()
+    {
+        return (StatusCode::SERVICE_UNAVAILABLE, "control loop busy").into_response();
+    }
+    match tokio::time::timeout(REPLY_TIMEOUT, rx).await {
+        Ok(Ok(ack)) => axum::Json(ack).into_response(),
+        _ => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "control loop did not answer",
+        )
+            .into_response(),
+    }
+}
+
+async fn feedback(
+    State(state): State<AppState>,
+    axum::Json(cmd): axum::Json<FeedbackCommand>,
+) -> Response {
+    let (tx, rx) = oneshot::channel();
+    if state
+        .feedback
+        .try_send(FeedbackRequest {
             command: cmd,
             reply: tx,
         })

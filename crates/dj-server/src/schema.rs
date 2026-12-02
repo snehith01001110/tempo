@@ -9,6 +9,7 @@ use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value};
 
 use crate::api::{ApiCommand, StatusView};
+use crate::feedback::FeedbackCommand;
 use crate::folder::{FolderAck, FolderCommand, PlayCommand};
 use crate::library::LibraryView;
 use crate::session::Ack;
@@ -27,6 +28,7 @@ pub fn api_schema() -> Result<Value, String> {
     add::<ApiCommand>(&mut requests);
     add::<FolderCommand>(&mut requests);
     add::<PlayCommand>(&mut requests);
+    add::<FeedbackCommand>(&mut requests);
     merge(&mut defs, requests.take_definitions(true))?;
 
     let mut responses = SchemaSettings::draft2020_12()

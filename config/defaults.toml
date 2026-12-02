@@ -247,3 +247,7 @@ reopen_retry_ms = 500
 [library]
 analysis_workers = 0
 max_attempts = 3
+
+[feedback]
+window_s = 180.0
+rateable = 2

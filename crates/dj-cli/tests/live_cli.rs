@@ -522,3 +522,91 @@ fn a_track_whose_file_disappears_is_left_out_and_the_set_goes_on() {
     child.kill().unwrap();
     let _ = child.wait();
 }
+
+/// Presses Skip twice (sooner) and waits for the transition to start; returns its id.
+fn skip_into_a_transition(addr: &str) -> String {
+    for k in 0..2 {
+        let body = format!(r#"{{"caller":"t","request_id":"s{k}","kind":"skip"}}"#);
+        let (code, ack) = http(addr, "POST", "/v1/commands", &body);
+        assert_eq!(code, 200, "{ack}");
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let s = status(addr);
+        if let Some(id) = s["transition"]["id"].as_str() {
+            return id.to_owned();
+        }
+        assert!(std::time::Instant::now() < deadline, "no transition: {s}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_transition_is_recorded_and_can_be_rated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let state = tmp.path().join("state");
+    let (mut child, addr) = spawn_serve(
+        &[
+            music.as_os_str(),
+            "--db".as_ref(),
+            tmp.path().join("lib.sqlite").as_os_str(),
+            "--models".as_ref(),
+            tmp.path().join("no-models").as_os_str(),
+            "--state-dir".as_ref(),
+            state.as_os_str(),
+            "--mock".as_ref(),
+        ],
+        &[],
+    );
+    wait_ready(&addr);
+    let id = skip_into_a_transition(&addr);
+    let session = status(&addr)["session_id"].as_str().unwrap().to_owned();
+    assert_eq!(id, format!("{session}:1"));
+    let rate = |verdict: &str, reasons: &str, extra: &str| {
+        let body = format!(
+            r#"{{"transition":"{id}","verdict":"{verdict}","reasons":[{reasons}],"request_id":"f"{extra}}}"#
+        );
+        let (code, ack) = http(&addr, "POST", "/v1/feedback", &body);
+        assert_eq!(code, 200, "{ack}");
+        serde_json::from_str::<serde_json::Value>(&ack).unwrap()
+    };
+    let ack = rate("down", r#""off_beat","level_dipped""#, "");
+    assert_eq!(ack["accepted"], true, "{ack}");
+    let ack = rate("up", r#""smooth""#, "");
+    assert_eq!(ack["accepted"], true, "{ack}");
+    let ack = rate("up", r#""off_beat""#, "");
+    assert_eq!(ack["accepted"], false, "{ack}");
+    let ack = rate("up", "", r#","rater":{"kind":"guest"}"#);
+    assert_eq!(ack["accepted"], false, "{ack}");
+    assert!(ack["message"].as_str().unwrap().contains("guest"), "{ack}");
+    let long = format!(r#","note":"{}""#, "x".repeat(281));
+    assert_eq!(rate("up", "", &long)["accepted"], false);
+    let (_, ack) = http(
+        &addr,
+        "POST",
+        "/v1/feedback",
+        r#"{"transition":"nope:9","verdict":"up","request_id":"g"}"#,
+    );
+    assert!(ack.contains("\"accepted\":false"), "{ack}");
+    // The status shows the latest rating, and until when it can change.
+    let s = status(&addr);
+    let shown = if s["transition"]["id"] == id.as_str() {
+        &s["transition"]
+    } else {
+        &s["last_transition"]
+    };
+    assert_eq!(shown["rating"]["verdict"], "up", "{s}");
+    assert!(shown["rateable_until_s"].as_f64().is_some(), "{s}");
+    child.kill().unwrap();
+    let _ = child.wait();
+    let ratings = std::fs::read_to_string(state.join("feedback.jsonl")).unwrap();
+    assert_eq!(ratings.lines().count(), 2, "{ratings}");
+    assert!(ratings.contains(&format!("\"transition\":\"{id}\"")));
+    let records = std::fs::read_to_string(state.join("transitions.jsonl")).unwrap();
+    let first: serde_json::Value = serde_json::from_str(records.lines().next().unwrap()).unwrap();
+    assert_eq!(first["id"], id.as_str());
+    assert_eq!(first["cause"], "sooner");
+    assert_eq!(first["timeline"]["clips"].as_array().unwrap().len(), 2);
+}

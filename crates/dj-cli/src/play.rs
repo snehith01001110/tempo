@@ -25,10 +25,10 @@ use dj_engine::{
 };
 use dj_planner::Planner;
 use dj_server::{
-    Ack, ApiCommand, ApiKind, ApiOptions, Command, CommandKind, ControlLink, FolderAck,
-    LibraryState, LibraryStatus, LibraryTrack, MetricsView, MusicAction, PendingSkipView,
-    PlayingView, RecordContext, RequestView, Session, Snapshot, StatusView, TrackView,
-    TransitionView, UiFiles, status_sample,
+    Ack, ApiCommand, ApiKind, ApiOptions, Command, CommandKind, ControlLink, FeedbackCommand,
+    FolderAck, LibraryState, LibraryStatus, LibraryTrack, MetricsView, MusicAction,
+    PendingSkipView, PlayingView, Rateable, Ratings, RecordContext, RequestView, Session, Snapshot,
+    StatusView, TrackView, TransitionView, UiFiles, status_sample,
 };
 
 use crate::analyze::{Common, load_config};
@@ -220,6 +220,18 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
                     accepted: false,
                     effective_at_s: None,
                     message: "no music yet: choose a folder first".into(),
+                },
+            };
+            let _ = req.reply.send(ack);
+        }
+        while let Some(req) = link.try_recv_feedback() {
+            let ack = match sup.set.as_mut() {
+                Some(set) => set.rate(req.command),
+                None => Ack {
+                    request_id: req.command.request_id,
+                    accepted: false,
+                    effective_at_s: None,
+                    message: "nothing is playing".into(),
                 },
             };
             let _ = req.reply.send(ack);
@@ -512,6 +524,10 @@ struct LiveSet {
     recorded: usize,
     /// Records that could not be written.
     record_errors: u64,
+    /// Ratings of this set's transitions.
+    ratings: Ratings,
+    /// `feedback.jsonl`.
+    feedback_log: File,
     snapshot_path: PathBuf,
     persist_every: Duration,
     last_persist: Instant,
@@ -565,6 +581,11 @@ impl LiveSet {
             .append(true)
             .open(state_dir.join(dj_server::record::TRANSITIONS_FILE))
             .context("opening the transition log")?;
+        let feedback_log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(state_dir.join(dj_server::feedback::FEEDBACK_FILE))
+            .context("opening the feedback log")?;
         let mut cache = MediaCache::new(library.paths.clone(), sr);
         let (mut ctl, mut renderer, source) = live(&config.engine);
         if let Some(t) = session.update(0, 0) {
@@ -609,6 +630,8 @@ impl LiveSet {
             transition_log,
             recorded: 0,
             record_errors: 0,
+            ratings: Ratings::new(),
+            feedback_log,
             snapshot_path,
             persist_every: Duration::from_millis(u64::from(
                 config.engine.output.persist_interval_ms,
@@ -711,13 +734,58 @@ impl LiveSet {
     }
 
     fn view(&self, status: &LiveStatus) -> StatusView {
+        let rateable = self.rateable(status.rendered);
         view(
             &self.session,
             status,
             &self.library,
             self.sr,
             &self.session_id,
+            &self.ratings,
+            &rateable,
         )
+    }
+
+    fn rateable(&self, now: u64) -> Vec<Rateable> {
+        dj_server::rateable(
+            &self.session,
+            &self.session_id,
+            status_sample(now, self.sr),
+            self.sr,
+            &self.config.feedback,
+        )
+    }
+
+    /// A rating from the API (ADR 0027): checked, kept for the status, appended to
+    /// `feedback.jsonl`.
+    fn rate(&mut self, cmd: FeedbackCommand) -> Ack {
+        let now = self.ctl.status().rendered;
+        let rateable = self.rateable(now);
+        let now_s = now as f64 / f64::from(self.sr);
+        let result = self
+            .ratings
+            .rate(&cmd, &rateable, now_s, dj_server::record::unix_ms());
+        let (accepted, message) = match result {
+            Ok(line) => {
+                let written = serde_json::to_string(&line)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|l| writeln!(self.feedback_log, "{l}").map_err(anyhow::Error::from));
+                match written {
+                    Ok(()) => (true, "rated".to_owned()),
+                    Err(e) => {
+                        tracing::warn!("feedback log: {e}");
+                        (false, format!("the rating could not be saved: {e}"))
+                    }
+                }
+            }
+            Err(why) => (false, why),
+        };
+        Ack {
+            request_id: cmd.request_id,
+            accepted,
+            effective_at_s: None,
+            message,
+        }
     }
 
     /// Appends a record for every transition that has started sounding since the last call.
@@ -978,6 +1046,8 @@ fn view(
     library: &Tracks,
     sr: u32,
     session_id: &str,
+    ratings: &Ratings,
+    rateable: &[Rateable],
 ) -> StatusView {
     let now = status_sample(live.rendered, sr);
     let st = session.status(now);
@@ -985,8 +1055,11 @@ fn view(
     let now_s = now as f64 / f64::from(sr);
     let transition_view = |i: usize| {
         let t = &transitions[i];
+        let id = dj_server::record::transition_id(session_id, session.transition_number(i));
         TransitionView {
-            id: dj_server::record::transition_id(session_id, session.transition_number(i)),
+            rating: ratings.get(&id).cloned(),
+            rateable_until_s: rateable.iter().find(|r| r.id == id).map(|r| r.until_s),
+            id,
             recipe: session
                 .plan()
                 .steps

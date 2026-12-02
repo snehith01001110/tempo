@@ -15,11 +15,13 @@
 
 mod analysis;
 mod engine;
+mod feedback;
 mod library;
 mod planner;
 
 pub use analysis::*;
 pub use engine::*;
+pub use feedback::*;
 pub use library::*;
 pub use planner::*;
 
@@ -44,6 +46,8 @@ pub struct Config {
     pub engine: EngineConfig,
     /// Library and analysis-worker parameters.
     pub library: LibraryConfig,
+    /// Rating transitions.
+    pub feedback: FeedbackConfig,
 }
 
 impl Default for Config {
@@ -54,6 +58,7 @@ impl Default for Config {
             planner: PlannerConfig::default(),
             engine: EngineConfig::default(),
             library: LibraryConfig::default(),
+            feedback: FeedbackConfig::default(),
         }
     }
 }
@@ -104,6 +109,7 @@ impl Config {
         self.planner.validate()?;
         self.engine.validate()?;
         self.library.validate()?;
+        self.feedback.validate()?;
         Ok(())
     }
 }
