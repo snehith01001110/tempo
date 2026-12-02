@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 const IGNORED = new Set([
   "description",
   "format",
+  "pattern",
   "minimum",
   "maximum",
   "default",
@@ -73,6 +74,10 @@ export function typeOf(schema, indent, where) {
         return "null";
       case "array": {
         const item = typeOf(schema.items ?? {}, indent, `${where}[]`);
+        // A fixed length (a Rust array such as [f64; 2]) is a tuple.
+        if (schema.minItems !== undefined && schema.minItems === schema.maxItems) {
+          return `[${Array(schema.minItems).fill(item).join(", ")}]`;
+        }
         return item.includes(" ") ? `Array<${item}>` : `${item}[]`;
       }
       case "object":
@@ -83,7 +88,15 @@ export function typeOf(schema, indent, where) {
   });
   checkKeys(
     schema,
-    new Set(["type", "items", "properties", "required", "additionalProperties"]),
+    new Set([
+      "type",
+      "items",
+      "properties",
+      "required",
+      "additionalProperties",
+      "minItems",
+      "maxItems",
+    ]),
     where,
   );
   return parts.join(" | ");

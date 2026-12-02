@@ -974,6 +974,127 @@ impl Session {
         })
     }
 
+    /// The detail of the plan's `i`-th transition (HU-05): alignment, automation, prediction
+    /// and trace. With `techniques`, also the best option of each technique for the pair
+    /// (costly: only for the next transition).
+    pub fn transition_detail(
+        &self,
+        i: usize,
+        session_id: &str,
+        techniques: bool,
+    ) -> Option<crate::transition_detail::TransitionDetailView> {
+        use crate::transition_detail::{
+            CandidateView, DeckView, PredictionView, TechniqueView, TransitionDetailView, lane_at,
+            lanes, warp,
+        };
+        let step = self.plan.steps.get(i)?;
+        let placed = self.compiled.transitions.get(i)?;
+        let spec = &step.transition;
+        let clips = &self.compiled.timeline.clips;
+        let sr = self.sr;
+        let pivot = (placed.pivot_s * sr).round().max(0.0) as u64;
+        let deck = |k: usize| -> Option<DeckView> {
+            let clip = clips.get(k)?;
+            let native = self
+                .planner
+                .beat_period(clip.media.track_id)
+                .map(|p| 60.0 / p);
+            Some(DeckView {
+                track: clip.media.track_id.to_string(),
+                warp: warp(clip, sr),
+                lanes: lanes(&clip.lanes, sr),
+                trim_db: clip.trim_db,
+                native_bpm: native,
+                played_bpm: native.zip(clip.warp.ratio_at(pivot)).map(|(b, r)| b * r),
+                pitch_semitones: lane_at(clip.lanes.pitch_semitones.as_ref(), pivot, 0.0),
+            })
+        };
+        let point = |id: TrackId, bar: Option<i32>| {
+            let map = self
+                .planner
+                .track(id)?
+                .analysis
+                .as_ref()?
+                .mix_map
+                .as_ref()?;
+            map.points.iter().find(|p| Some(p.bar) == bar).cloned()
+        };
+        let sel = &self.planner.config().selection;
+        let prediction = self.planner.predict(spec).map(|p| PredictionView {
+            start_s: placed.pivot_s + p.from_s,
+            step_s: p.step_s,
+            mix_lufs: p.mix.iter().map(|v| *v as f32).collect(),
+            a_lufs: p.a.iter().map(|v| *v as f32).collect(),
+            b_lufs: p.b.iter().map(|v| *v as f32).collect(),
+            hole_lu: p.hole_lu,
+            jump_db: p.jump_db,
+            hole_limit_lu: sel.hole_tolerance_lu,
+            jump_limit_db: if spec.template == TemplateKind::CutOnOne {
+                sel.drop_jump_tolerance_db
+            } else {
+                sel.jump_tolerance_db
+            },
+        });
+        let shortlist = self.shortlist(i);
+        let techniques = if techniques {
+            let mut base = self.plan.clone();
+            base.steps.truncate(i);
+            let state = self.state_from(&base);
+            self.planner
+                .techniques(&state, spec.incoming)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| TechniqueView {
+                    template: s.transition.template,
+                    cost: s.cost,
+                    parts: s.parts,
+                    exit_s: s.transition.outgoing_s,
+                    entry_s: s.transition.incoming_s,
+                    length_beats: s.transition.length_beats,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some(TransitionDetailView {
+            id: transition_id(session_id, self.transition_number(i)),
+            recipe: recipe(spec),
+            template: spec.template,
+            from: spec.outgoing.to_string(),
+            to: spec.incoming.to_string(),
+            start_s: placed.start_s,
+            pivot_s: placed.pivot_s,
+            outgoing_end_s: placed.outgoing_end_s,
+            end_s: placed.end_s,
+            spec: spec.clone(),
+            cause: self.cause(i),
+            cost: step.cost,
+            parts: step.parts,
+            shortlist: shortlist
+                .map(|l| {
+                    l.entries
+                        .iter()
+                        .map(|e| CandidateView {
+                            track: e.step.track.to_string(),
+                            template: e.step.transition.template,
+                            cost: e.step.cost,
+                            parts: e.step.parts,
+                            path_cost: e.path_cost,
+                            chosen: e.chosen,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            chosen_rank: shortlist.map(|l| l.chosen_rank),
+            techniques,
+            decks: [i, i + 1].into_iter().filter_map(deck).collect(),
+            exit_point: point(spec.outgoing, spec.outgoing_bar),
+            entry_point: point(spec.incoming, spec.incoming_bar),
+            prediction,
+            measured: None,
+        })
+    }
+
     /// A snapshot for operators.
     pub fn status(&self, now: u64) -> SessionStatus {
         let fixed = self.committed(now);

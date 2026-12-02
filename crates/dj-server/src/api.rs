@@ -13,6 +13,8 @@
 //! - `GET /v1/tracks/{id}`: a track's detail ([`crate::TrackDetailView`]), from memory.
 //! - `GET /v1/tracks/{id}/waveform`: its waveform bytes (ADR 0028), read on the blocking pool.
 //! - `GET /v1/tracks/{id}/art`: its artwork (JPEG or PNG), read on the blocking pool.
+//! - `GET /v1/transitions/{id}`: a transition's detail ([`crate::TransitionDetailView`]), as
+//!   the control loop last built it.
 //! - `POST /v1/library/folder`: play the music in a folder ([`FolderCommand`]).
 //! - `POST /v1/library/pick`: open the folder picker on the engine's machine, then the same.
 //! - `POST /v1/stop`, `POST /v1/play`: stop the music, and play it again or resume it.
@@ -280,10 +282,20 @@ pub struct ControlLink {
     status: watch::Sender<StatusView>,
     library: watch::Sender<Arc<LibraryView>>,
     assets: watch::Sender<Arc<TrackAssets>>,
+    transitions: watch::Sender<Arc<TransitionMap>>,
     session_id: String,
 }
 
+/// Transition details by id.
+pub type TransitionMap =
+    std::collections::HashMap<String, Arc<crate::transition_detail::TransitionDetailView>>;
+
 impl ControlLink {
+    /// Replaces the transitions `GET /v1/transitions/{id}` answers for.
+    pub fn set_transitions(&self, map: TransitionMap) {
+        self.transitions.send_replace(Arc::new(map));
+    }
+
     /// Replaces how the API serves the tracks of the set now playing (detail, waveform, art).
     pub fn set_assets(&self, assets: TrackAssets) {
         self.assets.send_replace(Arc::new(assets));
@@ -372,6 +384,7 @@ struct AppState {
     status: watch::Receiver<StatusView>,
     library: watch::Receiver<Arc<LibraryView>>,
     assets: watch::Receiver<Arc<TrackAssets>>,
+    transitions: watch::Receiver<Arc<TransitionMap>>,
     ui: Option<Arc<UiFiles>>,
     /// A folder picker is open; a second one is refused.
     picking: Arc<AtomicBool>,
@@ -388,6 +401,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let (music_tx, music_rx) = mpsc::channel(4);
     let (feedback_tx, feedback_rx) = mpsc::channel(QUEUE);
     let (assets_tx, assets_rx) = watch::channel(Arc::new(TrackAssets::default()));
+    let (transitions_tx, transitions_rx) = watch::channel(Arc::new(TransitionMap::new()));
     let (library_tx, library_rx) = watch::channel(Arc::new(LibraryView {
         session_id: options.session_id.clone(),
         folder: None,
@@ -406,6 +420,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         status: status_rx,
         library: library_rx,
         assets: assets_rx,
+        transitions: transitions_rx,
         ui: options.ui.map(Arc::new),
         picking: Arc::new(AtomicBool::new(false)),
     };
@@ -426,6 +441,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/tracks/{id}", get(track_detail))
                     .route("/v1/tracks/{id}/waveform", get(track_waveform))
                     .route("/v1/tracks/{id}/art", get(track_art))
+                    .route("/v1/transitions/{id}", get(transition_detail))
                     .route("/v1/status", get(status))
                     .route("/v1/metrics", get(metrics))
                     .route("/v1/events", get(events))
@@ -457,6 +473,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
             status: status_tx,
             library: library_tx,
             assets: assets_tx,
+            transitions: transitions_tx,
             session_id: options.session_id,
         },
     ))
@@ -613,6 +630,21 @@ async fn track_art(
             None => (StatusCode::NOT_FOUND, "no artwork").into_response(),
         },
         _ => (StatusCode::NOT_FOUND, "no artwork").into_response(),
+    }
+}
+
+async fn transition_detail(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let map = state.transitions.borrow().clone();
+    match map.get(&id) {
+        Some(d) => axum::Json(d.as_ref().clone()).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            "no such transition: only the running one, the planned ones and the latest finished ones are kept",
+        )
+            .into_response(),
     }
 }
 

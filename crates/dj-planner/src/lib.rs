@@ -19,6 +19,7 @@ mod track;
 
 pub use compile::{Compiled, PlacedTrack, PlacedTransition, compile};
 pub use dj_core::transition::TransitionSpec;
+pub use predict::Prediction;
 pub use sequence::{
     CutShort, Planner, Request, SetPlan, SetState, Shortlist, ShortlistEntry, Step,
 };

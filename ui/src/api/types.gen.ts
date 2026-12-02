@@ -82,6 +82,50 @@ export type BarView = {
   time_s: number;
 };
 
+/** A song the DJ compared for the slot. */
+export type CandidateView = {
+  /** It is the one chosen. */
+  chosen: boolean;
+  /** Its step cost (lower is better). */
+  cost: number;
+  /** The cost by part. */
+  parts: CostParts;
+  /** The cheapest look-ahead path through it, if one survived. */
+  path_cost: number | null;
+  /** The technique it would have come in with. */
+  template: TemplateKind;
+  /** Track id. */
+  track: string;
+};
+
+/** Why a transition happened. */
+export type Cause = "planned" | "skip" | "sooner" | "request" | "nudge" | "dead_air";
+
+/**
+ * A step's cost by part, so a screen or a report can say why the DJ chose it (HU-04). The
+ * parts sum to the step's cost.
+ */
+export type CostParts = {
+  /** Distance from the set's energy arc, and any drop it does not ask for. */
+  energy: number;
+  /** How well the keys go together over the overlap. */
+  key: number;
+  /** Each song's level just before it changes and just after it is alone, below its body. */
+  level: number;
+  /** How good the exit and entry moments are (phrase starts, cues). */
+  moment: number;
+  /** Two bodies (or two vocals) playing over each other. */
+  overlap: number;
+  /** The predicted hole beyond its tolerance. */
+  predicted_hole: number;
+  /** The predicted jump beyond its tolerance. */
+  predicted_jump: number;
+  /** The technique's own cost, its length preference and any pitch-shift penalty. */
+  technique: number;
+  /** The tempo gap between the songs. */
+  tempo: number;
+};
+
 /** Mix-in or mix-out. */
 export type CueKind = "mix_in" | "mix_out";
 
@@ -94,6 +138,30 @@ export type CueView = {
   /** Its time, seconds. */
   time_s: number;
 };
+
+/** One song in a transition. */
+export type DeckView = {
+  /** Its automation, only the lanes it has. */
+  lanes: LaneView[];
+  /** Its own tempo, when it has a grid. */
+  native_bpm: number | null;
+  /** Pitch shift at the pivot, semitones. */
+  pitch_semitones: number;
+  /** Its tempo as played at the pivot. */
+  played_bpm: number | null;
+  /** Track id. */
+  track: string;
+  /** Its constant loudness trim, dB. */
+  trim_db: number;
+  /**
+   * Output seconds against the song's own seconds, where the playing speed changes (a
+   * passage at constant speed is two points).
+   */
+  warp: Array<[number, number]>;
+};
+
+/** BLAKE3 digest as 64 lowercase hex characters. */
+export type Digest = string;
 
 /** How a track ends. */
 export type Ending = {
@@ -170,6 +238,17 @@ export type IntroKind = "beatless" | "drums_only" | "full_band" | "vocal_first";
 /** What a lane shows. */
 export type LaneKind = "low" | "mid" | "high" | "drums" | "bass" | "vocals" | "other";
 
+/** One automation lane of a deck. */
+export type LaneView = {
+  /**
+   * The parameter: `gain`, `eq_low`, `eq_mid`, `eq_high`, `hpf_hz`, `lpf_hz`, `filter_q`,
+   * `echo_send`, `echo_feedback`, `pitch_semitones`, or `stem_drums` and the other stems.
+   */
+  param: string;
+  /** Its breakpoints: output seconds and value (linear gain, hertz, semitones). */
+  points: Array<[number, number]>;
+};
+
 /** Where the music stands. */
 export type LibraryState = "empty" | "analysing" | "ready" | "failed" | "stopped";
 
@@ -225,6 +304,24 @@ export type LibraryView = {
   session_id: string;
   /** Every playable track, ordered by name. */
   tracks: LibraryTrack[];
+};
+
+/** What the played transition measured (FB-05), once measured. */
+export type MeasuredView = {
+  /** Beat offset median, ms (synced blends with clear hits). */
+  beat_median_ms: number | null;
+  /** The gates it failed, in words. */
+  failures: string[];
+  /** Hole, LU. */
+  hole_lu: number;
+  /** Jump, dB. */
+  jump_db: number;
+  /** The mix's measured momentary loudness every 0.1 s, LUFS. */
+  mix_lufs: number[];
+  /** Output time of `mix_lufs[0]`, seconds. */
+  mix_start_s: number;
+  /** Every gate met. */
+  passed: boolean;
 };
 
 /** Engine and session health. */
@@ -345,6 +442,28 @@ export type PlayingView = {
   track: TrackView;
 };
 
+/** The planner's prediction of the mix's loudness (TR-09). */
+export type PredictionView = {
+  /** The outgoing song's part, LUFS. */
+  a_lufs: number[];
+  /** The incoming song's part, LUFS. */
+  b_lufs: number[];
+  /** The hole the planner tolerates before it costs, LU. */
+  hole_limit_lu: number;
+  /** Predicted hole, LU. */
+  hole_lu: number;
+  /** Predicted jump, dB. */
+  jump_db: number;
+  /** The jump the planner tolerates before it costs, dB. */
+  jump_limit_db: number;
+  /** The mix's momentary loudness, LUFS. */
+  mix_lufs: number[];
+  /** Output time of the first value, seconds. */
+  start_s: number;
+  /** Seconds between values. */
+  step_s: number;
+};
+
 /** Who rates. */
 export type Rater = {
   /** Host or guest. Guest ratings will be kept apart from the host's. */
@@ -421,6 +540,22 @@ export type StatusView = {
   upcoming: TransitionView[];
 };
 
+/** The best option of one technique for this pair. */
+export type TechniqueView = {
+  /** Its step cost. */
+  cost: number;
+  /** Where it would enter the incoming one, seconds of it. */
+  entry_s: number;
+  /** Where it would leave the outgoing song, seconds of it. */
+  exit_s: number;
+  /** Its length, beats. */
+  length_beats: number;
+  /** The cost by part. */
+  parts: CostParts;
+  /** The technique. */
+  template: TemplateKind;
+};
+
 /**
  * The transition techniques the planner can choose from.
  *
@@ -429,6 +564,19 @@ export type StatusView = {
  * that `skip` uses to leave a track quickly without a hard cut.
  */
 export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade";
+
+/** How tempo is handled during a transition. */
+export type TempoPlan = {
+  kind: "native";
+} | {
+  /** B beats per A beat: 1, or 2 / ½ for double- and half-time matches. */
+  beats_ratio: number;
+  kind: "synced";
+  /** Master beats of ramp after the overlap. */
+  ramp_after_beats: number;
+  /** Master beats of ramp before the overlap. */
+  ramp_before_beats: number;
+};
 
 /** `GET /v1/tracks/{id}`. */
 export type TrackDetailView = {
@@ -471,6 +619,14 @@ export type TrackDetailView = {
   waveform: WaveformInfo | null;
 };
 
+/**
+ * Identity of a track: the BLAKE3 digest of the file's bytes.
+ *
+ * Two copies of the same file are the same track. Re-encoding or editing tags makes a new
+ * track (and a new analysis).
+ */
+export type TrackId = Digest;
+
 /** A track as the API shows it. */
 export type TrackView = {
   /** Artist tag, if the file has one. */
@@ -481,6 +637,96 @@ export type TrackView = {
   name: string;
   /** Title tag, if the file has one. */
   title: string | null;
+};
+
+/** `GET /v1/transitions/{id}`. */
+export type TransitionDetailView = {
+  /** Why it happens. */
+  cause: Cause;
+  /** Rank (from 0) of the chosen song by step cost among all compared. */
+  chosen_rank: number | null;
+  /** Its step cost. */
+  cost: number;
+  /** The outgoing deck, then the incoming one. */
+  decks: DeckView[];
+  /** Output time it is over, seconds. */
+  end_s: number;
+  /** The incoming song's mix point at the entry. */
+  entry_point: MixPoint | null;
+  /** The outgoing song's mix point at the exit. */
+  exit_point: MixPoint | null;
+  /** Outgoing track id. */
+  from: string;
+  /** Its id. */
+  id: string;
+  /** What it measured, once played and measured. */
+  measured: MeasuredView | null;
+  /** Output time the outgoing song is out, seconds. */
+  outgoing_end_s: number;
+  /** The cost by part. */
+  parts: CostParts;
+  /** Output time of its pivot, seconds. */
+  pivot_s: number;
+  /** The planner's prediction. */
+  prediction: PredictionView | null;
+  /** Its recipe hash. */
+  recipe: string;
+  /** The songs the DJ compared, best step cost first (empty when not its own choice). */
+  shortlist: CandidateView[];
+  /** Everything the planner chose. */
+  spec: TransitionSpec;
+  /** Output time it starts, seconds. */
+  start_s: number;
+  /**
+   * The best option of each technique for this pair, cheapest first (the next transition
+   * only; empty for the others).
+   */
+  techniques: TechniqueView[];
+  /** The technique. */
+  template: TemplateKind;
+  /** Incoming track id. */
+  to: string;
+};
+
+/**
+ * A planned transition, in the musical domain.
+ *
+ * Every transition has a pivot: a moment of A (`outgoing_s`) and a moment of B
+ * (`incoming_s`) that play at the same output instant. What happens around it depends on the
+ * template:
+ *
+ * - synced blends and filter fades: the overlap starts at the pivot and lasts
+ *   `length_beats` of A;
+ * - echo-out: A's echo builds over `length_beats` before the pivot, A's dry signal stops at the
+ *   pivot and B lands on its one there;
+ * - cut: A stops and B starts at the pivot;
+ * - plain crossfade: the crossfade starts at the pivot and lasts `length_s`.
+ */
+export type TransitionSpec = {
+  /** The shortened variant used by `skip`. */
+  express: boolean;
+  /** Track being mixed in (B). */
+  incoming: TrackId;
+  /** B's bar at the pivot (`None` when B has no usable grid). */
+  incoming_bar: number | null;
+  /** B's time at the pivot, in seconds of B's audio. */
+  incoming_s: number;
+  /** Length in A's beats (see the type's documentation for what it measures per template). */
+  length_beats: number;
+  /** Length in seconds at A's native speed. */
+  length_s: number;
+  /** Track being mixed out (A). */
+  outgoing: TrackId;
+  /** A's bar at the pivot (`None` when A has no usable grid). */
+  outgoing_bar: number | null;
+  /** A's time at the pivot, in seconds of A's audio. */
+  outgoing_s: number;
+  /** Pitch shift applied to B for as long as it plays, in semitones (normally −1, 0 or +1). */
+  pitch_shift_semitones: number;
+  /** Technique. */
+  template: TemplateKind;
+  /** Tempo handling. */
+  tempo: TempoPlan;
 };
 
 /** A transition as the API shows it. */

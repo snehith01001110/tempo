@@ -258,6 +258,9 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         let mut view = match sup.set.as_mut() {
             Some(set) => {
                 let status = set.tick()?;
+                if let Some(map) = set.transition_details() {
+                    link.set_transitions(map);
+                }
                 set.view(&status)
             }
             None => StatusView::default(),
@@ -557,6 +560,11 @@ struct LiveSet {
     waveforms: crate::library::WaveformStore,
     /// Every track's detail, for the API.
     details: HashMap<TrackId, Arc<dj_server::TrackDetailView>>,
+    /// Measurements of played transitions, by id (FB-05), for transition details.
+    measured: HashMap<String, dj_server::MeasuredView>,
+    /// What the transition details were last built from: revision, transitions started,
+    /// measurements.
+    details_built: Option<(u64, usize, usize)>,
 }
 
 impl LiveSet {
@@ -704,6 +712,8 @@ impl LiveSet {
             waiting: None,
             waveforms,
             details,
+            measured: HashMap::new(),
+            details_built: None,
         })
     }
 
@@ -782,7 +792,22 @@ impl LiveSet {
             .poll(status.rendered as f64 / f64::from(self.sr), status.xruns);
         for m in measured {
             match m {
-                Ok(line) => append_line(&mut self.transition_log, &line, "transition log"),
+                Ok(line) => {
+                    append_line(&mut self.transition_log, &line, "transition log");
+                    let c = &line.measured.scorecard;
+                    self.measured.insert(
+                        line.id.clone(),
+                        dj_server::MeasuredView {
+                            passed: line.passed,
+                            hole_lu: c.hole_lu,
+                            jump_db: c.jump_db,
+                            beat_median_ms: c.beat_median_ms,
+                            failures: c.failures.clone(),
+                            mix_start_s: line.measured.mix_start_s,
+                            mix_lufs: line.measured.mix_momentary.clone(),
+                        },
+                    );
+                }
                 Err(e) => tracing::warn!("measuring a transition: {e}"),
             }
         }
@@ -879,6 +904,36 @@ impl LiveSet {
             effective_at_s: None,
             message,
         }
+    }
+
+    /// The details of the transitions a screen may ask for (HU-05), when the plan, the
+    /// running transition or the measurements changed since they were last built.
+    fn transition_details(&mut self) -> Option<dj_server::api::TransitionMap> {
+        let now = self.ctl.status().rendered;
+        let started = self.session.transitions_started(now);
+        let key = (
+            self.session.status(now).revision,
+            started,
+            self.measured.len(),
+        );
+        if self.details_built == Some(key) {
+            return None;
+        }
+        self.details_built = Some(key);
+        let n = self.session.compiled().transitions.len();
+        let keep_from = started.saturating_sub(1 + self.config.feedback.rateable as usize);
+        let mut map = dj_server::api::TransitionMap::new();
+        for i in keep_from..n {
+            // Techniques for the next transition only (the first not started).
+            if let Some(mut d) = self
+                .session
+                .transition_detail(i, &self.session_id, i == started)
+            {
+                d.measured = self.measured.get(&d.id).cloned();
+                map.insert(d.id.clone(), Arc::new(d));
+            }
+        }
+        Some(map)
     }
 
     /// How the API serves this set's tracks (ADR 0028).

@@ -226,3 +226,94 @@ fn commands_give_signals() {
     let line = serde_json::to_string(&sooner).unwrap();
     assert!(line.contains("\"signal\":\"sooner\""), "{line}");
 }
+
+/// Output time of song time `src` through a served warp (output s, song s), if inside it.
+fn through(warp: &[[f64; 2]], src: f64) -> Option<f64> {
+    warp.windows(2).find_map(|w| {
+        let ([o0, s0], [o1, s1]) = (w[0], w[1]);
+        (s0 <= src && src <= s1).then(|| o0 + (src - s0) * (o1 - o0) / (s1 - s0).max(1e-12))
+    })
+}
+
+#[test]
+fn a_transition_detail_shows_the_alignment_the_lanes_and_the_prediction() {
+    use dj_core::transition::TempoPlan;
+    let cfg = Config::default();
+    let mut session = Session::new(planner(&cfg), &cfg, Some(id("a"))).unwrap();
+    session.update(0, 0);
+    let synced = (0..session.plan().steps.len())
+        .find(|&i| {
+            matches!(
+                session.plan().steps[i].transition.tempo,
+                TempoPlan::Synced { .. }
+            )
+        })
+        .expect("a synced blend in the plan");
+    let d = session.transition_detail(synced, "s", true).unwrap();
+    let placed = &session.compiled().transitions[synced];
+    assert_eq!(d.decks.len(), 2);
+    // The served lanes are the timeline's.
+    let clip = &session.compiled().timeline.clips[synced];
+    let gain = d.decks[0].lanes.iter().find(|l| l.param == "gain").unwrap();
+    let lane = clip.lanes.gain.as_ref().unwrap();
+    assert_eq!(gain.points.len(), lane.points.len());
+    // Beats that sound together are drawn together: B's beats through B's warp land on A's.
+    let grid = |t: TrackId| {
+        session
+            .planner()
+            .track(t)
+            .unwrap()
+            .analysis
+            .as_ref()
+            .unwrap()
+            .grid
+            .as_ref()
+            .unwrap()
+            .beats
+            .iter()
+            .map(|b| b.time_s)
+            .collect::<Vec<_>>()
+    };
+    let a_all: Vec<f64> = grid(d.spec.outgoing)
+        .iter()
+        .filter_map(|t| through(&d.decks[0].warp, *t))
+        .collect();
+    let a_out: Vec<f64> = a_all
+        .iter()
+        .copied()
+        .filter(|o| *o >= d.pivot_s && *o <= d.outgoing_end_s)
+        .collect();
+    let b_out: Vec<f64> = grid(d.spec.incoming)
+        .iter()
+        .filter_map(|t| through(&d.decks[1].warp, *t))
+        .filter(|o| *o >= d.pivot_s && *o <= d.outgoing_end_s)
+        .collect();
+    assert!(
+        a_out.len() >= 8,
+        "{} beats of A in the overlap",
+        a_out.len()
+    );
+    let worst = b_out
+        .iter()
+        .map(|b| {
+            a_all
+                .iter()
+                .map(|a| (a - b).abs())
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0, f64::max);
+    assert!(worst < 0.001, "beats {worst:.4} s apart");
+    // The served prediction is the planner's (these synthetic songs have none; the live test
+    // on analysed fixtures has).
+    match (d.prediction.as_ref(), placed.predicted) {
+        (Some(p), Some((hole, jump))) => {
+            assert!((p.hole_lu - hole).abs() < 1e-9 && (p.jump_db - jump).abs() < 1e-9);
+            assert!(!p.mix_lufs.is_empty() && p.mix_lufs.len() == p.a_lufs.len());
+        }
+        (None, None) => {}
+        other => panic!("prediction and placed disagree: {other:?}"),
+    }
+    assert!(!d.techniques.is_empty());
+    assert!((d.parts.total() - d.cost).abs() < 1e-9);
+    assert!(d.decks[1].played_bpm.is_some());
+}

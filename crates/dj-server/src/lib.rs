@@ -15,6 +15,7 @@ pub mod record;
 pub mod schema;
 pub mod session;
 pub mod signals;
+pub mod transition_detail;
 pub mod ui;
 
 pub use api::{
@@ -37,4 +38,5 @@ pub use record::{Cause, RecordContext, TransitionRecord};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};
 pub use signals::{SignalKind, SignalLine, signal, signal_for_command};
+pub use transition_detail::{MeasuredView, TransitionDetailView};
 pub use ui::UiFiles;

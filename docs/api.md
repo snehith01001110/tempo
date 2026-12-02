@@ -247,6 +247,29 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
   `visuals.max_art_bytes`; sent with `X-Content-Type-Options: nosniff`. `404` without one.
   The detail's `art` is true when the track has a file to look in.
 
+## Transitions
+
+`GET /v1/transitions/{id}` (HU-05) for the running transition, the planned ones the status
+lists, and the latest finished ones that can still be rated; `404` otherwise. Built by the
+control loop when the plan changes, never per tick:
+
+- what the status says (`id`, `recipe`, `template`, `from`, `to` as track ids, the times),
+  the whole `spec`, the `cause`, the `cost` and its `parts`;
+- `shortlist` (the songs the DJ compared, best step cost first, each with its `cost`,
+  `parts`, `path_cost` and whether it was `chosen`) and `chosen_rank`, empty when the song
+  was not the DJ's own choice;
+- `techniques`: the best option of each technique for the pair, cheapest first, for the
+  next transition only;
+- `decks`, the outgoing then the incoming song: `warp` (output seconds against the song's
+  seconds, where its speed changes), `lanes` (each automation lane it has, as output
+  seconds and value), `trim_db`, `native_bpm`, `played_bpm` and `pitch_semitones` at the
+  pivot;
+- `exit_point` and `entry_point` from the mix maps;
+- `prediction`: the mix's predicted momentary loudness and each song's part every `step_s`
+  from `start_s`, the predicted hole and jump and the limits the planner tolerates;
+- `measured` once it has been played and measured: whether every gate was met, the hole,
+  jump and beat offset, the failures, and the measured loudness curve.
+
 ## Schema
 
 `schemas/api.schema.json` describes every type above, one definition each under `$defs`:

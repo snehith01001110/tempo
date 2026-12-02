@@ -27,13 +27,23 @@ const JUMP_AFTER_S: f64 = 2.0;
 const FLOOR_DB: f64 = -70.0;
 
 /// What a transition is predicted to do to the mix's loudness.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Prediction {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prediction {
     /// S1: the mix's quietest 1.5 s inside the transition below the quieter body level, LU.
-    pub(crate) hole_lu: f64,
+    pub hole_lu: f64,
     /// S2: the largest rise over half a second around the transition beyond the songs' own
     /// nearby, dB.
-    pub(crate) jump_db: f64,
+    pub jump_db: f64,
+    /// Time of the curves' first value, seconds from the pivot.
+    pub from_s: f64,
+    /// Seconds between values.
+    pub step_s: f64,
+    /// The mix's predicted momentary loudness, LUFS (normalized songs).
+    pub mix: Vec<f64>,
+    /// The outgoing song's part of it, LUFS.
+    pub a: Vec<f64>,
+    /// The incoming song's part of it, LUFS.
+    pub b: Vec<f64>,
 }
 
 /// One song's part: where its source is at mix time `u` (seconds from the pivot), and its
@@ -422,11 +432,16 @@ pub(crate) fn predict(
     // The mix's momentary loudness from before S2's span to after it.
     let (from, to) = (window.0 - JUMP_BEFORE_S, window.1 + JUMP_AFTER_S);
     let n = ((to - from) / STEP_S).round() as usize + 1;
+    let mut curve_a = Vec::with_capacity(n);
+    let mut curve_b = Vec::with_capacity(n);
     let mix: Vec<(f64, f64)> = (0..n)
         .map(|k| {
             let u = from + k as f64 * STEP_S;
-            let p = part_a.power(u) + part_b.power(u) + extra.as_ref().map_or(0.0, |e| e.power(u));
-            (u, db(p))
+            let (pa, pb) = (part_a.power(u), part_b.power(u));
+            let echo = extra.as_ref().map_or(0.0, |e| e.power(u));
+            curve_a.push(db(pa + echo));
+            curve_b.push(db(pb));
+            (u, db(pa + pb + echo))
         })
         .collect();
     let inside: Vec<f64> = mix
@@ -462,6 +477,11 @@ pub(crate) fn predict(
     Some(Prediction {
         hole_lu: body_a.min(body_b) - lowest,
         jump_db,
+        from_s: from,
+        step_s: STEP_S,
+        mix: levels,
+        a: curve_a,
+        b: curve_b,
     })
 }
 

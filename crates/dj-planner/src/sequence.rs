@@ -262,6 +262,18 @@ impl Planner {
         })
     }
 
+    /// The predicted loudness of a transition between two of the planner's tracks (TR-09):
+    /// the mix and each song's part, and the hole and jump. `None` without the loudness or
+    /// grid the prediction needs.
+    pub fn predict(&self, spec: &TransitionSpec) -> Option<crate::predict::Prediction> {
+        crate::predict::predict(
+            self.prepared(spec.outgoing)?,
+            self.prepared(spec.incoming)?,
+            spec,
+            &self.cfg,
+        )
+    }
+
     /// A track's phrase starts (bars) as the planner uses them: every section start and every
     /// `phrase_bars` bars inside a section.
     pub fn phrase_starts(&self, id: TrackId) -> Option<&[i32]> {

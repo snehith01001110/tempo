@@ -153,6 +153,147 @@
       ],
       "type": "object"
     },
+    "CandidateView": {
+      "additionalProperties": false,
+      "description": "A song the DJ compared for the slot.",
+      "properties": {
+        "chosen": {
+          "description": "It is the one chosen.",
+          "type": "boolean"
+        },
+        "cost": {
+          "description": "Its step cost (lower is better).",
+          "format": "double",
+          "type": "number"
+        },
+        "parts": {
+          "$ref": "#/$defs/CostParts",
+          "description": "The cost by part."
+        },
+        "path_cost": {
+          "description": "The cheapest look-ahead path through it, if one survived.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateKind",
+          "description": "The technique it would have come in with."
+        },
+        "track": {
+          "description": "Track id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "template",
+        "cost",
+        "parts",
+        "path_cost",
+        "chosen"
+      ],
+      "type": "object"
+    },
+    "Cause": {
+      "description": "Why a transition happened.",
+      "oneOf": [
+        {
+          "const": "planned",
+          "description": "The DJ's own choice (including bridge tracks it routed in for a request).",
+          "type": "string"
+        },
+        {
+          "const": "skip",
+          "description": "The host pressed Skip.",
+          "type": "string"
+        },
+        {
+          "const": "sooner",
+          "description": "The host pressed Skip again: the pending skip was moved sooner.",
+          "type": "string"
+        },
+        {
+          "const": "request",
+          "description": "A `play_next` or `play_soon` request named this song.",
+          "type": "string"
+        },
+        {
+          "const": "nudge",
+          "description": "The host steered the choice (take, veto, technique).",
+          "type": "string"
+        },
+        {
+          "const": "dead_air",
+          "description": "The output was silent too long and the dead-air guard skipped.",
+          "type": "string"
+        }
+      ]
+    },
+    "CostParts": {
+      "description": "A step's cost by part, so a screen or a report can say why the DJ chose it (HU-04). The\nparts sum to the step's cost.",
+      "properties": {
+        "energy": {
+          "description": "Distance from the set's energy arc, and any drop it does not ask for.",
+          "format": "double",
+          "type": "number"
+        },
+        "key": {
+          "description": "How well the keys go together over the overlap.",
+          "format": "double",
+          "type": "number"
+        },
+        "level": {
+          "description": "Each song's level just before it changes and just after it is alone, below its body.",
+          "format": "double",
+          "type": "number"
+        },
+        "moment": {
+          "description": "How good the exit and entry moments are (phrase starts, cues).",
+          "format": "double",
+          "type": "number"
+        },
+        "overlap": {
+          "description": "Two bodies (or two vocals) playing over each other.",
+          "format": "double",
+          "type": "number"
+        },
+        "predicted_hole": {
+          "description": "The predicted hole beyond its tolerance.",
+          "format": "double",
+          "type": "number"
+        },
+        "predicted_jump": {
+          "description": "The predicted jump beyond its tolerance.",
+          "format": "double",
+          "type": "number"
+        },
+        "technique": {
+          "description": "The technique's own cost, its length preference and any pitch-shift penalty.",
+          "format": "double",
+          "type": "number"
+        },
+        "tempo": {
+          "description": "The tempo gap between the songs.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "technique",
+        "key",
+        "moment",
+        "overlap",
+        "level",
+        "predicted_hole",
+        "predicted_jump",
+        "tempo",
+        "energy"
+      ],
+      "type": "object"
+    },
     "CueKind": {
       "description": "Mix-in or mix-out.",
       "oneOf": [
@@ -193,6 +334,77 @@
         "time_s"
       ],
       "type": "object"
+    },
+    "DeckView": {
+      "additionalProperties": false,
+      "description": "One song in a transition.",
+      "properties": {
+        "lanes": {
+          "description": "Its automation, only the lanes it has.",
+          "items": {
+            "$ref": "#/$defs/LaneView"
+          },
+          "type": "array"
+        },
+        "native_bpm": {
+          "description": "Its own tempo, when it has a grid.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "pitch_semitones": {
+          "description": "Pitch shift at the pivot, semitones.",
+          "format": "float",
+          "type": "number"
+        },
+        "played_bpm": {
+          "description": "Its tempo as played at the pivot.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "Track id.",
+          "type": "string"
+        },
+        "trim_db": {
+          "description": "Its constant loudness trim, dB.",
+          "format": "float",
+          "type": "number"
+        },
+        "warp": {
+          "description": "Output seconds against the song's own seconds, where the playing speed changes (a\npassage at constant speed is two points).",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "track",
+        "warp",
+        "lanes",
+        "trim_db",
+        "native_bpm",
+        "played_bpm",
+        "pitch_semitones"
+      ],
+      "type": "object"
+    },
+    "Digest": {
+      "description": "BLAKE3 digest as 64 lowercase hex characters.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
     },
     "Ending": {
       "description": "How a track ends.",
@@ -480,6 +692,34 @@
         }
       ]
     },
+    "LaneView": {
+      "additionalProperties": false,
+      "description": "One automation lane of a deck.",
+      "properties": {
+        "param": {
+          "description": "The parameter: `gain`, `eq_low`, `eq_mid`, `eq_high`, `hpf_hz`, `lpf_hz`, `filter_q`,\n`echo_send`, `echo_feedback`, `pitch_semitones`, or `stem_drums` and the other stems.",
+          "type": "string"
+        },
+        "points": {
+          "description": "Its breakpoints: output seconds and value (linear gain, hertz, semitones).",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "param",
+        "points"
+      ],
+      "type": "object"
+    },
     "LibraryState": {
       "description": "Where the music stands.",
       "oneOf": [
@@ -664,6 +904,64 @@
         "session_id",
         "folder",
         "tracks"
+      ],
+      "type": "object"
+    },
+    "MeasuredView": {
+      "additionalProperties": false,
+      "description": "What the played transition measured (FB-05), once measured.",
+      "properties": {
+        "beat_median_ms": {
+          "description": "Beat offset median, ms (synced blends with clear hits).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "failures": {
+          "description": "The gates it failed, in words.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hole_lu": {
+          "description": "Hole, LU.",
+          "format": "float",
+          "type": "number"
+        },
+        "jump_db": {
+          "description": "Jump, dB.",
+          "format": "float",
+          "type": "number"
+        },
+        "mix_lufs": {
+          "description": "The mix's measured momentary loudness every 0.1 s, LUFS.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "mix_start_s": {
+          "description": "Output time of `mix_lufs[0]`, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "passed": {
+          "description": "Every gate met.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "passed",
+        "hole_lu",
+        "jump_db",
+        "beat_median_ms",
+        "failures",
+        "mix_start_s",
+        "mix_lufs"
       ],
       "type": "object"
     },
@@ -974,6 +1272,78 @@
         "track",
         "position_s",
         "duration_s"
+      ],
+      "type": "object"
+    },
+    "PredictionView": {
+      "additionalProperties": false,
+      "description": "The planner's prediction of the mix's loudness (TR-09).",
+      "properties": {
+        "a_lufs": {
+          "description": "The outgoing song's part, LUFS.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "b_lufs": {
+          "description": "The incoming song's part, LUFS.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "hole_limit_lu": {
+          "description": "The hole the planner tolerates before it costs, LU.",
+          "format": "double",
+          "type": "number"
+        },
+        "hole_lu": {
+          "description": "Predicted hole, LU.",
+          "format": "double",
+          "type": "number"
+        },
+        "jump_db": {
+          "description": "Predicted jump, dB.",
+          "format": "double",
+          "type": "number"
+        },
+        "jump_limit_db": {
+          "description": "The jump the planner tolerates before it costs, dB.",
+          "format": "double",
+          "type": "number"
+        },
+        "mix_lufs": {
+          "description": "The mix's momentary loudness, LUFS.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "start_s": {
+          "description": "Output time of the first value, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "step_s": {
+          "description": "Seconds between values.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start_s",
+        "step_s",
+        "mix_lufs",
+        "a_lufs",
+        "b_lufs",
+        "hole_lu",
+        "jump_db",
+        "hole_limit_lu",
+        "jump_limit_db"
       ],
       "type": "object"
     },
@@ -1329,6 +1699,50 @@
       ],
       "type": "object"
     },
+    "TechniqueView": {
+      "additionalProperties": false,
+      "description": "The best option of one technique for this pair.",
+      "properties": {
+        "cost": {
+          "description": "Its step cost.",
+          "format": "double",
+          "type": "number"
+        },
+        "entry_s": {
+          "description": "Where it would enter the incoming one, seconds of it.",
+          "format": "double",
+          "type": "number"
+        },
+        "exit_s": {
+          "description": "Where it would leave the outgoing song, seconds of it.",
+          "format": "double",
+          "type": "number"
+        },
+        "length_beats": {
+          "description": "Its length, beats.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parts": {
+          "$ref": "#/$defs/CostParts",
+          "description": "The cost by part."
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateKind",
+          "description": "The technique."
+        }
+      },
+      "required": [
+        "template",
+        "cost",
+        "parts",
+        "exit_s",
+        "entry_s",
+        "length_beats"
+      ],
+      "type": "object"
+    },
     "TemplateKind": {
       "description": "The transition techniques the planner can choose from.\n\nEach template is a pure function from two cue points and their analysis to a\n[`TransitionSpec`]. Each has preconditions (checked by the planner) and an \"express\" variant\nthat `skip` uses to leave a track quickly without a hard cut.",
       "oneOf": [
@@ -1366,6 +1780,57 @@
           "const": "plain_crossfade",
           "description": "An equal-power crossfade without beat alignment. The fallback when analysis is missing\nor untrusted, and the fail-safe when no other plan is valid near the end of a track.",
           "type": "string"
+        }
+      ]
+    },
+    "TempoPlan": {
+      "description": "How tempo is handled during a transition.",
+      "oneOf": [
+        {
+          "description": "Both tracks play at native speed; beats are not aligned.",
+          "properties": {
+            "kind": {
+              "const": "native",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Beats are aligned. B's beat `incoming_bar`'s downbeat + `beats_ratio × m` plays together\nwith A's beat at the pivot + `m`. Tempo moves from A's tempo to B's tempo over a ramp\nthat covers the overlap and extends `ramp_before_beats` before it (A alone) and\n`ramp_after_beats` after it (B alone), so each track plays at native speed outside the\nramp.",
+          "properties": {
+            "beats_ratio": {
+              "description": "B beats per A beat: 1, or 2 / ½ for double- and half-time matches.",
+              "format": "double",
+              "type": "number"
+            },
+            "kind": {
+              "const": "synced",
+              "type": "string"
+            },
+            "ramp_after_beats": {
+              "description": "Master beats of ramp after the overlap.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ramp_before_beats": {
+              "description": "Master beats of ramp before the overlap.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "beats_ratio",
+            "ramp_before_beats",
+            "ramp_after_beats"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1513,6 +1978,10 @@
       ],
       "type": "object"
     },
+    "TrackId": {
+      "$ref": "#/$defs/Digest",
+      "description": "Identity of a track: the BLAKE3 digest of the file's bytes.\n\nTwo copies of the same file are the same track. Re-encoding or editing tags makes a new\ntrack (and a new analysis)."
+    },
     "TrackView": {
       "additionalProperties": false,
       "description": "A track as the API shows it.",
@@ -1545,6 +2014,251 @@
         "name",
         "title",
         "artist"
+      ],
+      "type": "object"
+    },
+    "TransitionDetailView": {
+      "additionalProperties": false,
+      "description": "`GET /v1/transitions/{id}`.",
+      "properties": {
+        "cause": {
+          "$ref": "#/$defs/Cause",
+          "description": "Why it happens."
+        },
+        "chosen_rank": {
+          "description": "Rank (from 0) of the chosen song by step cost among all compared.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost": {
+          "description": "Its step cost.",
+          "format": "double",
+          "type": "number"
+        },
+        "decks": {
+          "description": "The outgoing deck, then the incoming one.",
+          "items": {
+            "$ref": "#/$defs/DeckView"
+          },
+          "type": "array"
+        },
+        "end_s": {
+          "description": "Output time it is over, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "entry_point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MixPoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The incoming song's mix point at the entry."
+        },
+        "exit_point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MixPoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The outgoing song's mix point at the exit."
+        },
+        "from": {
+          "description": "Outgoing track id.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Its id.",
+          "type": "string"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeasuredView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it measured, once played and measured."
+        },
+        "outgoing_end_s": {
+          "description": "Output time the outgoing song is out, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "parts": {
+          "$ref": "#/$defs/CostParts",
+          "description": "The cost by part."
+        },
+        "pivot_s": {
+          "description": "Output time of its pivot, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "prediction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PredictionView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The planner's prediction."
+        },
+        "recipe": {
+          "description": "Its recipe hash.",
+          "type": "string"
+        },
+        "shortlist": {
+          "description": "The songs the DJ compared, best step cost first (empty when not its own choice).",
+          "items": {
+            "$ref": "#/$defs/CandidateView"
+          },
+          "type": "array"
+        },
+        "spec": {
+          "$ref": "#/$defs/TransitionSpec",
+          "description": "Everything the planner chose."
+        },
+        "start_s": {
+          "description": "Output time it starts, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "techniques": {
+          "description": "The best option of each technique for this pair, cheapest first (the next transition\nonly; empty for the others).",
+          "items": {
+            "$ref": "#/$defs/TechniqueView"
+          },
+          "type": "array"
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateKind",
+          "description": "The technique."
+        },
+        "to": {
+          "description": "Incoming track id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "recipe",
+        "template",
+        "from",
+        "to",
+        "start_s",
+        "pivot_s",
+        "outgoing_end_s",
+        "end_s",
+        "spec",
+        "cause",
+        "cost",
+        "parts",
+        "shortlist",
+        "chosen_rank",
+        "techniques",
+        "decks",
+        "exit_point",
+        "entry_point",
+        "prediction",
+        "measured"
+      ],
+      "type": "object"
+    },
+    "TransitionSpec": {
+      "description": "A planned transition, in the musical domain.\n\nEvery transition has a pivot: a moment of A (`outgoing_s`) and a moment of B\n(`incoming_s`) that play at the same output instant. What happens around it depends on the\ntemplate:\n\n- synced blends and filter fades: the overlap starts at the pivot and lasts\n  `length_beats` of A;\n- echo-out: A's echo builds over `length_beats` before the pivot, A's dry signal stops at the\n  pivot and B lands on its one there;\n- cut: A stops and B starts at the pivot;\n- plain crossfade: the crossfade starts at the pivot and lasts `length_s`.",
+      "properties": {
+        "express": {
+          "description": "The shortened variant used by `skip`.",
+          "type": "boolean"
+        },
+        "incoming": {
+          "$ref": "#/$defs/TrackId",
+          "description": "Track being mixed in (B)."
+        },
+        "incoming_bar": {
+          "description": "B's bar at the pivot (`None` when B has no usable grid).",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "incoming_s": {
+          "description": "B's time at the pivot, in seconds of B's audio.",
+          "format": "double",
+          "type": "number"
+        },
+        "length_beats": {
+          "description": "Length in A's beats (see the type's documentation for what it measures per template).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "length_s": {
+          "description": "Length in seconds at A's native speed.",
+          "format": "double",
+          "type": "number"
+        },
+        "outgoing": {
+          "$ref": "#/$defs/TrackId",
+          "description": "Track being mixed out (A)."
+        },
+        "outgoing_bar": {
+          "description": "A's bar at the pivot (`None` when A has no usable grid).",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outgoing_s": {
+          "description": "A's time at the pivot, in seconds of A's audio.",
+          "format": "double",
+          "type": "number"
+        },
+        "pitch_shift_semitones": {
+          "description": "Pitch shift applied to B for as long as it plays, in semitones (normally −1, 0 or +1).",
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateKind",
+          "description": "Technique."
+        },
+        "tempo": {
+          "$ref": "#/$defs/TempoPlan",
+          "description": "Tempo handling."
+        }
+      },
+      "required": [
+        "template",
+        "express",
+        "outgoing",
+        "incoming",
+        "outgoing_bar",
+        "outgoing_s",
+        "incoming_bar",
+        "incoming_s",
+        "length_beats",
+        "length_s",
+        "tempo",
+        "pitch_shift_semitones"
       ],
       "type": "object"
     },
