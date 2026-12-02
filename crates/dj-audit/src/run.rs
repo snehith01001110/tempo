@@ -362,6 +362,16 @@ pub fn audit(
                 })
                 .unwrap_or_default()
         };
+        let beats = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Vec<f64> {
+            an.and_then(|a| a.grid.as_ref())
+                .map(|g| {
+                    g.beats
+                        .iter()
+                        .filter_map(|b| output_of(&clip.warp, b.time_s, sr))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let ratio_at = |clip: &Clip, at: f64| {
             clip.warp
                 .ratio_at((at * sr).round().max(0.0) as u64)
@@ -410,6 +420,7 @@ pub fn audit(
             declares_drop: t.template == TemplateKind::CutOnOne,
             declares_build: false,
             beat_s,
+            a_beats_s: beats(aa, ca),
             a_downbeats_s: downbeats(aa, ca),
             b_downbeats_s: downbeats(ab, cb),
             exit_on_phrase: on_phrase(aa, ca),

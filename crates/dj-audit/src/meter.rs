@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 
 /// Resolution of the loudness and bass curves, in seconds.
 pub const STEP_S: f64 = 0.1;
+/// Energy window of the onset envelope, in onset steps (10 ms: longer than a bassline's ripple,
+/// shorter than the gap between drum hits). The envelope peaks once a hit has filled the
+/// window, `ONSET_WINDOW_STEPS - 1` steps after it starts.
+pub const ONSET_WINDOW_STEPS: usize = 10;
+
 /// Resolution of the onset envelope, in seconds (1 ms: beat offsets are judged in ms).
 pub const ONSET_STEP_S: f64 = 0.001;
 /// Floor of every level curve: silence reads as this, never as minus infinity.
@@ -112,7 +117,8 @@ pub struct Meter {
     onset_hop: usize,
     onset_acc: f64,
     onset_n: usize,
-    onset_prev: f64,
+    /// Energy of the last `2 × ONSET_WINDOW_STEPS` onset steps, oldest first.
+    onset_ring: std::collections::VecDeque<f64>,
     with_onsets: bool,
     curves: Curves,
 }
@@ -142,7 +148,7 @@ impl Meter {
             onset_hop: (ONSET_STEP_S * sr).round().max(1.0) as usize,
             onset_acc: 0.0,
             onset_n: 0,
-            onset_prev: 0.0,
+            onset_ring: std::collections::VecDeque::with_capacity(2 * ONSET_WINDOW_STEPS),
             with_onsets,
             curves: Curves {
                 start_s,
@@ -168,11 +174,30 @@ impl Meter {
                     self.onset_acc += mono * mono;
                     self.onset_n += 1;
                     if self.onset_n == self.onset_hop {
-                        let e = (self.onset_acc / self.onset_n as f64 + 1e-10).log10();
-                        self.curves
-                            .onset
-                            .push((e - self.onset_prev).max(0.0) as f32);
-                        self.onset_prev = e;
+                        // Rise of the energy over the last window against the window before:
+                        // a window spans several cycles of a bassline, so its ripple does not
+                        // read as attacks; a drum hit does.
+                        if self.onset_ring.len() == 2 * ONSET_WINDOW_STEPS {
+                            self.onset_ring.pop_front();
+                        }
+                        self.onset_ring
+                            .push_back(self.onset_acc / self.onset_n as f64);
+                        let rise = if self.onset_ring.len() == 2 * ONSET_WINDOW_STEPS {
+                            let (old, new) = self.onset_ring.iter().enumerate().fold(
+                                (0.0, 0.0),
+                                |(o, n), (i, e)| {
+                                    if i < ONSET_WINDOW_STEPS {
+                                        (o + e, n)
+                                    } else {
+                                        (o, n + e)
+                                    }
+                                },
+                            );
+                            ((new + 1e-10).log10() - (old + 1e-10).log10()).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        self.curves.onset.push(rise as f32);
                         self.onset_acc = 0.0;
                         self.onset_n = 0;
                     }
@@ -289,7 +314,13 @@ mod tests {
                 c.onset[i] > 1.0 && c.onset[i] >= c.onset[i - 1] && c.onset[i] > c.onset[i + 1]
             })
             .collect();
-        assert_eq!(peaks, vec![200, 450, 700, 950], "{peaks:?}");
+        // The envelope peaks once the window has filled with the click: a fixed delay.
+        let delay = ONSET_WINDOW_STEPS - 1;
+        assert_eq!(
+            peaks,
+            vec![200 + delay, 450 + delay, 700 + delay, 950 + delay],
+            "{peaks:?}"
+        );
     }
 
     #[test]

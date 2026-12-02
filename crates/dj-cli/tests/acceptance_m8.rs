@@ -50,10 +50,10 @@ fn record(transitions: usize, passing: usize, failing: &[(&str, usize)]) -> Reco
 /// The recorded state of each set, with the DSP fallback (no model files).
 fn expected_dsp(set: &str) -> Record {
     match set {
-        // Baseline (TR-03, 2026-12-01).
+        // TR-04: S7 measures each song's hit at each beat (ADR 0022).
         "club" => record(
             14,
-            5,
+            6,
             &[
                 ("beat offset", 1),
                 ("entry below body", 5),
@@ -65,7 +65,6 @@ fn expected_dsp(set: &str) -> Record {
             7,
             0,
             &[
-                ("beat offset", 1),
                 ("entry below body", 2),
                 ("exit below body", 1),
                 ("hole", 7),
@@ -79,7 +78,7 @@ fn expected_dsp(set: &str) -> Record {
 /// The recorded state of each set, with the small Beat This! model.
 fn expected_small_model(set: &str) -> Record {
     match set {
-        // Baseline (TR-03, 2026-12-01).
+        // Baseline (TR-03, 2026-12-01); unchanged by the TR-04 S7 fix.
         "club" => record(
             14,
             5,
@@ -91,11 +90,11 @@ fn expected_small_model(set: &str) -> Record {
                 ("stretch", 1),
             ],
         ),
+        // TR-04: S7 measures each song's hit at each beat (ADR 0022).
         "songs" => record(
             7,
             0,
             &[
-                ("beat offset", 3),
                 ("downbeats do not line up", 1),
                 ("entry below body", 1),
                 ("exit below body", 1),

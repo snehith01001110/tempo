@@ -1,5 +1,6 @@
 //! `dj audit`: plan a set through a folder, render it, and measure every transition against
-//! the scorecard (ADR 0022). Writes `audit.json`, `report.html` and audio clips.
+//! the scorecard (ADR 0022). Writes `audit.json`, `report.html`, `timeline.json` (what was
+//! rendered, for `dj render --timeline`) and audio clips.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,7 +24,8 @@ pub(crate) struct AuditArgs {
     pub(crate) dir: PathBuf,
     #[command(flatten)]
     pub(crate) common: Common,
-    /// Where to write `audit.json`, `report.html` and `clips/` (created if needed).
+    /// Where to write `audit.json`, `report.html`, `timeline.json` and `clips/` (created if
+    /// needed).
     #[arg(long)]
     pub(crate) out: PathBuf,
     /// Varies the set: 0 lets the planner choose the opening song; any other value opens with
@@ -102,6 +104,9 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
             args.out.clone()
         };
         std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+        let timeline = out.join("timeline.json");
+        std::fs::write(&timeline, serde_json::to_string(&compiled.timeline)?)
+            .with_context(|| format!("writing {}", timeline.display()))?;
         let clips = (!args.no_clips).then_some(out.as_path());
         let audit = dj_audit::audit(&config, &compiled, &analyses, &names, &mut load, clips)?;
         let title = format!(

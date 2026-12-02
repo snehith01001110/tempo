@@ -19,14 +19,19 @@ measured, and measured the same way every time.
   per transition, worst first) and `clips/`.
 - **Metrics live in `dj-audit`** as pure functions over curves measured every 100 ms
   (EBU R128 momentary and short-term loudness, a bass band below 150 Hz) and a 1 ms onset
-  envelope. The scorecard and its gates are the plan's section 4:
+  envelope (the rise of energy over a 10 ms window against the 10 ms before, so a bassline's
+  ripple does not read as attacks). The scorecard and its gates are the plan's section 4:
   - S1 hole ≤ 3 LU below the quieter song's body level (70th percentile of its short-term
     loudness);
   - S2 jump ≤ 4 dB over 0.5 s (8 dB for a declared drop);
   - S3 and S4: the outgoing song left, and the incoming one arrived, within 4 LU of body
     level;
   - S5 two basslines at full level ≤ 1 beat;
-  - S7 and S8 beat offsets and downbeats in synced techniques;
+  - S7 beat offset in synced techniques: at each of the outgoing song's beats where both
+    songs are audible, each song's hit near the beat (within 50 ms; peaks within 5 ms are
+    one hit; it must be 1.6 times stronger than anything else near the beat, or the beat is
+    skipped), compared; the median over beats ≤ 12 ms and the worst bar's median ≤ 25 ms;
+  - S8 downbeats in synced techniques;
   - S9 clashing keys audible ≤ 2 s;
   - S10 on the phrase;
   - S12 stretch and pitch.
@@ -35,6 +40,15 @@ measured, and measured the same way every time.
   contributed, which the mix cannot.
 - **Real music stays private.** The report names files; it is written under `target/`.
   Only the aggregate summary (`--summary`, no names) may be recorded in the repository.
+
+## Changes
+
+- **S7 (TR-04).** S7 first cross-correlated the two songs' onset envelopes bar by bar. On
+  aligned audio (true beats within 1.5 ms through the timeline, hits within 2 ms in each
+  song's render) it read 24 ms: with a bass-swapped song and a bassline's ripple in the
+  envelope, the best lag matched unrelated events. It now compares each song's own hit at
+  each beat, and skips beats where no single hit stands out. The real-music baseline in
+  `docs/acceptance/m8.md` was taken with the old S7; its beat-offset count is too high.
 
 ## Consequences
 

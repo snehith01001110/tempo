@@ -75,6 +75,8 @@ pub struct TransitionMeasure {
     pub declares_build: bool,
     /// Beat period around the transition, seconds of output.
     pub beat_s: f64,
+    /// The outgoing song's beats, in output time.
+    pub a_beats_s: Vec<f64>,
     /// The outgoing song's downbeats, in output time.
     pub a_downbeats_s: Vec<f64>,
     /// The incoming song's downbeats, in output time.
@@ -235,59 +237,121 @@ fn onset_span(c: &Curves, from: f64, to: f64) -> &[f32] {
     c.onset.get(i..j).unwrap_or(&[])
 }
 
-/// S7: offset between the two drum parts, bar by bar, where both songs are clearly audible.
-/// Returns (median, worst) in ms, or `None` when fewer than two bars have clear onsets in
-/// both.
+/// Search radius around each beat for the attack that marks it, in ms.
+const ATTACK_RADIUS_MS: f64 = 50.0;
+/// An attack counts when it rises at least this share of the song's typical beat attack.
+const ATTACK_MIN_SHARE: f32 = 0.3;
+
+/// Peaks of the onset envelope this close together (in onset steps) are one hit.
+const HIT_MERGE_STEPS: usize = 5;
+/// A beat is marked by a hit only when that hit is this much stronger than anything else near
+/// the beat; where hats, bass notes and the tail of the previous hit compete, the beat is
+/// skipped rather than guessed.
+const HIT_DOMINANCE: f32 = 1.6;
+
+/// The hit that marks the beat near `t`: within `ATTACK_RADIUS_MS`, the onset envelope's
+/// peaks are merged into hits, and the strongest hit counts if it dominates. Returns its
+/// start (its first peak reaching 80 % of its height) and its height. A rise still climbing
+/// at the edge of the window is not a peak.
+fn attack_near(c: &Curves, t: f64) -> Option<(f64, f32)> {
+    let r = ATTACK_RADIUS_MS / 1e3;
+    let span = onset_span(c, t - r, t + r);
+    let peaks: Vec<(usize, f32)> = (1..span.len().saturating_sub(1))
+        .filter(|&i| span[i] > span[i - 1] && span[i] >= span[i + 1] && span[i] > 0.0)
+        .map(|i| (i, span[i]))
+        .collect();
+    // Hits: runs of peaks less than HIT_MERGE_STEPS apart.
+    let mut hits: Vec<Vec<(usize, f32)>> = Vec::new();
+    for p in peaks {
+        match hits.last_mut() {
+            Some(h) if h.last().is_some_and(|q| p.0 - q.0 < HIT_MERGE_STEPS) => h.push(p),
+            _ => hits.push(vec![p]),
+        }
+    }
+    let height = |h: &Vec<(usize, f32)>| h.iter().map(|p| p.1).fold(0.0f32, f32::max);
+    let mut order: Vec<usize> = (0..hits.len()).collect();
+    order.sort_by(|&x, &y| height(&hits[y]).total_cmp(&height(&hits[x])));
+    let best = &hits[*order.first()?];
+    let top = height(best);
+    if let Some(&second) = order.get(1)
+        && top < HIT_DOMINANCE * height(&hits[second])
+    {
+        return None;
+    }
+    let (i, _) = *best.iter().find(|p| p.1 >= 0.8 * top)?;
+    let from = ((t - r - c.start_s) / ONSET_STEP_S).round().max(0.0);
+    let delay = (crate::meter::ONSET_WINDOW_STEPS - 1) as f64;
+    Some((c.start_s + (from + i as f64 - delay) * ONSET_STEP_S, top))
+}
+
+/// A hit's time and height.
+type Hit = Option<(f64, f32)>;
+
+/// S7: how far apart the two songs' drum hits land, measured at each of the outgoing song's
+/// beats (`beats`, output time) inside `from..to` where both songs are clearly audible: each
+/// song's strongest attack near the beat, compared. Returns the median over all beats and the
+/// worst bar's median (bars of `beats_per_bar` beats), in ms, or `None` when fewer than four
+/// beats have a clear attack in both songs.
 #[allow(clippy::too_many_arguments)]
 pub fn beat_offset_ms(
     a: &Curves,
     b: &Curves,
     body_a: f32,
     body_b: f32,
-    bar_s: f64,
+    beats: &[f64],
+    beats_per_bar: usize,
     from: f64,
     to: f64,
 ) -> Option<(f32, f32)> {
-    const MAX_LAG_MS: i64 = 40;
-    let mut offsets = Vec::new();
-    let mut t = from;
-    while t + bar_s <= to {
-        let audible = at(&a.momentary, a, t + bar_s / 2.0) >= body_a - 15.0
-            && at(&b.momentary, b, t + bar_s / 2.0) >= body_b - 15.0;
-        let x = onset_span(a, t, t + bar_s);
-        let y = onset_span(b, t, t + bar_s);
-        if audible && x.len() == y.len() && x.len() > 2 * MAX_LAG_MS as usize {
-            let energy = |v: &[f32]| v.iter().map(|s| f64::from(*s) * f64::from(*s)).sum::<f64>();
-            let norm = (energy(x) * energy(y)).sqrt();
-            if norm > 1e-9 {
-                let mut best = (0i64, f64::NEG_INFINITY);
-                for lag in -MAX_LAG_MS..=MAX_LAG_MS {
-                    let mut sum = 0.0;
-                    for (i, xv) in x.iter().enumerate() {
-                        let j = i as i64 + lag;
-                        if j >= 0 && (j as usize) < y.len() {
-                            sum += f64::from(*xv) * f64::from(y[j as usize]);
-                        }
-                    }
-                    if sum > best.1 {
-                        best = (lag, sum);
-                    }
-                }
-                // Only bars where the onsets clearly line up at some lag count.
-                if best.1 / norm > 0.3 {
-                    offsets.push(best.0.unsigned_abs() as f32);
-                }
-            }
-        }
-        t += bar_s;
-    }
-    if offsets.len() < 2 {
+    let inside: Vec<(usize, f64)> = beats
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, t)| (from..to).contains(t))
+        .filter(|(_, t)| {
+            at(&a.momentary, a, *t) >= body_a - 15.0 && at(&b.momentary, b, *t) >= body_b - 15.0
+        })
+        .collect();
+    let attacks: Vec<(usize, Hit, Hit)> = inside
+        .iter()
+        .map(|&(k, t)| (k, attack_near(a, t), attack_near(b, t)))
+        .collect();
+    // Each song's typical beat attack: the median of its attacks at these beats.
+    let typical = |pick: fn(&(usize, Hit, Hit)) -> Option<f32>| {
+        let mut v: Vec<f32> = attacks.iter().filter_map(pick).collect();
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let (ta, tb) = (typical(|x| x.1.map(|p| p.1)), typical(|x| x.2.map(|p| p.1)));
+    if ta <= 0.0 || tb <= 0.0 {
         return None;
     }
-    offsets.sort_by(f32::total_cmp);
-    let median = offsets[offsets.len() / 2];
-    let worst = offsets[offsets.len() - 1];
-    Some((median, worst))
+    let mut per_bar: std::collections::BTreeMap<usize, Vec<f32>> = Default::default();
+    let mut all = Vec::new();
+    for (k, x, y) in &attacks {
+        if let (Some((xa, va)), Some((yb, vb))) = (x, y)
+            && *va >= ATTACK_MIN_SHARE * ta
+            && *vb >= ATTACK_MIN_SHARE * tb
+        {
+            let d = ((yb - xa).abs() * 1e3) as f32;
+            all.push(d);
+            per_bar.entry(k / beats_per_bar.max(1)).or_default().push(d);
+        }
+    }
+    if all.len() < 4 {
+        return None;
+    }
+    let median = |v: &mut Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    };
+    let overall = median(&mut all);
+    let worst = per_bar
+        .values_mut()
+        .filter(|v| v.len() >= 2)
+        .map(median)
+        .fold(overall, f32::max);
+    Some((overall, worst))
 }
 
 /// S8: every incoming downbeat inside `from..=to` lands within an eighth of a beat of an
@@ -356,7 +420,8 @@ pub fn score(
             b,
             body_a,
             body_b,
-            4.0 * beat,
+            &m.a_beats_s,
+            4,
             m.start_s,
             m.outgoing_end_s,
         ) {
@@ -557,11 +622,29 @@ mod tests {
             a.onset[i] = 1.0;
             b.onset[i + 15] = 1.0;
         }
-        let (median, worst) = beat_offset_ms(&a, &b, -14.0, -14.0, 2.0, 1.0, 18.0).unwrap();
-        assert_eq!((median, worst), (15.0, 15.0));
+        let beats: Vec<f64> = (0..40).map(|k| k as f64 * 0.5 + 0.1).collect();
+        let (median, worst) = beat_offset_ms(&a, &b, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
+        assert!((median - 15.0).abs() < 0.01 && (worst - 15.0).abs() < 0.01);
         // Aligned: zero.
-        let (m0, _) = beat_offset_ms(&a, &a, -14.0, -14.0, 2.0, 1.0, 18.0).unwrap();
+        let (m0, _) = beat_offset_ms(&a, &a, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
         assert_eq!(m0, 0.0);
+        // Hats between the beats in B do not count: only the attack near each beat does.
+        for k in 0..40 {
+            let i = (k as f64 * 0.5 / ONSET_STEP_S) as usize + 100 + 250;
+            b.onset[i] = 0.6;
+        }
+        let (median, _) = beat_offset_ms(&a, &b, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
+        assert!((median - 15.0).abs() < 0.01);
+        // A beat where B has two similar hits 30 ms apart is ambiguous and skipped, not
+        // guessed: with every beat like that there is nothing to measure.
+        for k in 0..40 {
+            let i = (k as f64 * 0.5 / ONSET_STEP_S) as usize + 100;
+            b.onset[i + 15 + 30] = 0.9;
+        }
+        assert_eq!(
+            beat_offset_ms(&a, &b, -14.0, -14.0, &beats, 4, 1.0, 18.0),
+            None
+        );
     }
 
     #[test]
