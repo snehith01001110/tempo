@@ -8,7 +8,8 @@ Guidance for anyone, human or coding agent, changing this codebase. Read
 An automatic DJ: it analyzes a folder of music, sequences a set, and mixes it live on one
 Apple Silicon Mac, steered from a browser console in `ui/`. Milestones: M0 skeleton,
 M1 analysis, M2 offline engine, M3 planner, M4 live playback (groundwork done at M4), M5 API,
-M6 stem interfaces, M7 UI groundwork.
+M6 stem interfaces, M7 UI groundwork, M8 transitions and skip (`docs/transitions/plan.md`),
+M9 the feedback loop and the host UI (`docs/host/plan.md`).
 
 ## Commands
 
@@ -44,6 +45,9 @@ M6 stem interfaces, M7 UI groundwork.
 | UI: end-to-end tests (in `ui/`; needs `target/release/dj`, `fixtures/out`, `npm run build:kit`) | `npx playwright install chromium && npm run e2e` (`AUDIO_CHECK_S=10` for a quicker audio check) |
 | UI: re-record status fixtures after changing the status or library types | `scripts/record-ui-fixtures` |
 | UI: mock mode (recorded set, no engine) | `cd ui && VITE_MOCK=1 npm run dev` |
+| UI: host UI mock-ups (every display scene and the control screen, frozen on recorded data) | `npm run build:kit`, then `npx playwright test e2e/mockups.spec.ts` (screens in `test-results/screens/mockups/`), or open `#/mock` in a kit build |
+| UI: the display's frame budget (writes `test-results/perf.json`) | `npx playwright test e2e/perf.spec.ts` (in `ui/`) |
+| The room display | Click "Open display" in the console header, drag the window to the TV, press F (or open `http://127.0.0.1:7878/#/display`) |
 | Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open `http://127.0.0.1:7878/` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
@@ -76,6 +80,16 @@ templates state their musical intent.
 
 **Determinism.** The planner and analysis are deterministic: same inputs, same outputs.
 Golden files (schemas, example timeline, default fingerprint) change only deliberately.
+
+**The host UI** (ADR 0030). The room display never shows a control, a rating or an error other
+than a lost connection. Display scenes and the waveform renderer are pure functions of data
+and an output time; keep them so (the mock-ups and tests depend on it). One colour means one
+kind of sound everywhere; numbers have units, tabular digits and "—" when unknown.
+
+**Feedback data stays home.** `transitions.jsonl`, `feedback.jsonl`, `signals.jsonl`, feedback
+reports and replay clips name the owner's music: they stay in the state directory or under
+`target/`. Only aggregates are committed. The committed sample
+(`crates/dj-cli/tests/data/feedback-sample/`) is synthetic fixture songs only.
 
 **Feedback benchmark.** A change to `dj-planner` (templates, prediction, compile, sequence)
 is committed with the benchmark's aggregate before and after (`scripts/feedback-replay`) in
@@ -133,6 +147,8 @@ schemas/            generated JSON schemas (config, timeline, API) and example t
 models/             MANIFEST.toml (model files are fetched, not committed)
 fixtures/mp3/       small committed MP3 fixtures
 scripts/            fetch-models, make-mp3-fixtures, check-unsafe, console, record-ui-fixtures, eval-real
-ui/                 the operator console: React + TypeScript on Vite (ADR 0018); not a crate
+ui/                 the operator console and room display: React + TypeScript on Vite (ADR 0018,
+                    0030), not a crate: src/control (control screen), src/display (display
+                    scenes, director), src/waveform (renderer), src/host (kit, clock, fetching)
 docs/               architecture, ADRs, listening and visual checklists, backlog, API
 ```
