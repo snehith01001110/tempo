@@ -19,31 +19,39 @@ use support::Evaluation;
 
 /// Fixtures the DSP fallback (no model files) does not yet analyze to the M1 bar. With a
 /// model they all pass. Each needs the model's judgement of where the beat is:
-/// - hiphop_85: tracked at double time (allowed); interpolated off-beats miss by up to 6 ms.
 /// - dnb_170: tracked at half time (allowed) but on the off-beat parity in places.
 /// - swing_96: swung sixteenths pull stretches of the grid half a beat off.
-const KNOWN_DSP_LIMITATIONS: &[&str] = &["dnb_170", "hiphop_85", "swing_96"];
+const KNOWN_DSP_LIMITATIONS: &[&str] = &["dnb_170", "swing_96"];
 
 /// The M8 songs (vocals, fade-outs, half-time feels, beatless openings) the analysis does not
-/// yet get right: the baseline TR-04 works from (docs/transitions/plan.md). Each entry that
-/// starts passing must be removed, so the lists only shrink.
+/// yet get right (docs/transitions/plan.md, TR-04). Each entry that starts passing must be
+/// removed, so the lists only shrink. Why each still fails, with either model:
+/// - ballad_beatless_76: its first minute has no drums; pad and bass attacks register 5 to 15
+///   ms late, which tilts the line to a worst beat about 6 ms off.
+/// - hiphop_cold_90: its outro is the single closing hit (bar 53), shorter than
+///   `min_section_bars`; the mix map reports such cold endings (TR-08).
+/// - rock_live_drift_120: the wobble is followed to within 5.6 ms at worst, against 5 ms.
+/// - edm_drop_128 (small model only): it beats on the off-beat hats in the kick-only intro and
+///   outro; the full model, the default, gets them right.
 const SONGS_FAILING_DSP: &[&str] = &[
     "ballad_beatless_76",
     "edm_drop_128",
     "hiphop_cold_90",
-    "pop_fade_100",
     "rnb_halftime_70",
     "rock_live_drift_120",
-    "trap_140",
 ];
 /// As above, with the small Beat This! model.
 const SONGS_FAILING_SMALL_MODEL: &[&str] = &[
     "ballad_beatless_76",
     "edm_drop_128",
     "hiphop_cold_90",
-    "pop_fade_100",
     "rock_live_drift_120",
-    "trap_140",
+];
+/// As above, with the full Beat This! model (the default).
+const SONGS_FAILING_FULL_MODEL: &[&str] = &[
+    "ballad_beatless_76",
+    "hiphop_cold_90",
+    "rock_live_drift_120",
 ];
 
 /// The fixtures M1 was accepted on: the catalog without the M8 songs.
@@ -151,6 +159,26 @@ fn m8_songs_with_the_small_model() {
     }
     let results = evaluate(dj_fixtures::songs(), true, BeatTrackerChoice::BeatThisSmall);
     check_songs(&results, SONGS_FAILING_SMALL_MODEL, "the small model");
+}
+
+/// The full model is the default but too large for CI: this runs where its file is present
+/// (`scripts/fetch-models`).
+#[test]
+fn m8_songs_with_the_full_model() {
+    if !support::models_dir().is_some_and(|d| d.join("beat_this.onnx").is_file()) {
+        println!("skipped: no full model file (run scripts/fetch-models)");
+        return;
+    }
+    let results = evaluate(dj_fixtures::songs(), true, BeatTrackerChoice::BeatThisFull);
+    for e in &results {
+        assert!(
+            e.tracker.starts_with("beat_this_full"),
+            "{}: {}",
+            e.name,
+            e.tracker
+        );
+    }
+    check_songs(&results, SONGS_FAILING_FULL_MODEL, "the full model");
 }
 
 #[test]

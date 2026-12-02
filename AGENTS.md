@@ -25,7 +25,7 @@ M6 stem interfaces, M7 UI groundwork.
 | Regenerate MP3 fixtures | `scripts/make-mp3-fixtures` (needs `lame`) |
 | Print default config | `cargo run -p dj-cli -- config defaults` |
 | Analyze a folder (with report) | `cargo run --release -p dj-cli -- analyze <dir> --db /tmp/lib.sqlite --report /tmp/report` |
-| M1 acceptance | `cargo test -p dj-analysis --test acceptance_m1 -- --nocapture` (add models for the model path) |
+| M1 acceptance | `cargo test -p dj-analysis --test acceptance_m1 -- --nocapture` (add `DJ_MODELS_DIR=$PWD/models` for the model paths; the full-model song record needs `scripts/fetch-models`) |
 | Per-fixture analysis metrics | `PROBE_MODE=small cargo test --release -p dj-analysis --test probe_all -- --ignored --nocapture` |
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
 | M8 acceptance (transition scorecard on fixture sets) | `cargo test --release -p dj-cli --test acceptance_m8 -- --nocapture` (add `DJ_MODELS_DIR=$PWD/models` for the small-model record) |

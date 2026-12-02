@@ -20,7 +20,8 @@ pub(crate) struct BarSpan {
 pub(crate) fn bars(grid: &BeatGrid, end_s: f64) -> Vec<BarSpan> {
     let downbeats: Vec<(i32, f64)> = grid
         .downbeats()
-        .filter(|b| b.bar >= 1)
+        // The grid runs on through a fade below the silence threshold; bars stop at `end_s`.
+        .filter(|b| b.bar >= 1 && b.time_s < end_s)
         .map(|b| (b.bar, b.time_s))
         .collect();
     let mut out: Vec<BarSpan> = Vec::with_capacity(downbeats.len());

@@ -50,17 +50,9 @@ fn record(transitions: usize, passing: usize, failing: &[(&str, usize)]) -> Reco
 /// The recorded state of each set, with the DSP fallback (no model files).
 fn expected_dsp(set: &str) -> Record {
     match set {
-        // TR-04: S7 measures each song's hit at each beat (ADR 0022).
-        "club" => record(
-            14,
-            6,
-            &[
-                ("beat offset", 1),
-                ("entry below body", 5),
-                ("hole", 6),
-                ("jump", 4),
-            ],
-        ),
+        // TR-04: S7 measures each song's hit at each beat (ADR 0022); grids follow drifting
+        // tempo closely enough that the last beat-offset failure is gone.
+        "club" => record(14, 6, &[("entry below body", 5), ("hole", 6), ("jump", 4)]),
         "songs" => record(
             7,
             0,
@@ -90,13 +82,14 @@ fn expected_small_model(set: &str) -> Record {
                 ("stretch", 1),
             ],
         ),
-        // TR-04: S7 measures each song's hit at each beat (ADR 0022).
+        // TR-04: S7 measures each song's hit at each beat (ADR 0022). With the new grids the
+        // planner picks another entry, below body level (TR-10 owns loudness).
         "songs" => record(
             7,
             0,
             &[
                 ("downbeats do not line up", 1),
-                ("entry below body", 1),
+                ("entry below body", 2),
                 ("exit below body", 1),
                 ("hole", 7),
                 ("jump", 6),

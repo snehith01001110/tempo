@@ -7,6 +7,9 @@ use ebur128::{EbuR128, Mode};
 
 use crate::traits::AnalysisError;
 
+/// Below this a signal has ended (above 16-bit dither, below anything played), in dBFS.
+pub(crate) const SIGNAL_FLOOR_DBFS: f32 = -90.0;
+
 /// Hop of the short-term loudness series, in seconds.
 pub(crate) const SHORT_TERM_HOP_S: f64 = 0.5;
 

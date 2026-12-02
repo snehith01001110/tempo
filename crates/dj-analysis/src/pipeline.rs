@@ -16,7 +16,7 @@ use crate::traits::{AnalysisError, BeatTracker, MonoSignal, RawBeats};
 use crate::{describe, key, loudness, signal, structure};
 
 /// Version of the analysis code. Bump when results change for the same inputs and config.
-pub const ANALYZER_VERSION: u32 = 2;
+pub const ANALYZER_VERSION: u32 = 3;
 
 /// Shortest track worth analyzing, in seconds.
 const MIN_DURATION_S: f64 = 4.0;
@@ -140,6 +140,17 @@ impl Analyzer {
         let mono = signal::resample(&audio.to_mono(), audio.sample_rate_hz, rate)?;
         let loud = loudness::measure(audio)?;
         let bounds = loudness::audible_bounds(&mono, rate, &self.cfg.silence);
+        // A fade-out carries on below the silence threshold; its beats are still there.
+        let signal_end = loudness::audible_bounds(
+            &mono,
+            rate,
+            &dj_core::config::SilenceConfig {
+                threshold_dbfs: loudness::SIGNAL_FLOOR_DBFS,
+                ..self.cfg.silence.clone()
+            },
+        )
+        .end_s
+        .max(bounds.end_s);
         let onset = OnsetEnvelope::new(&mono, rate);
         let attacks = AttackEnvelopes::new(&mono, rate);
         let harmony = Harmony::new(&mono, rate, &self.cfg.key);
@@ -157,6 +168,7 @@ impl Analyzer {
                 attacks: &attacks,
                 onset: &onset,
                 bounds: (bounds.start_s, bounds.end_s),
+                signal_end,
                 cfg: &self.cfg,
                 model_tempo,
             },

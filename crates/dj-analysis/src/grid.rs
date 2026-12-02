@@ -24,6 +24,9 @@ pub(crate) struct GridInput<'a> {
     pub(crate) onset: &'a OnsetEnvelope,
     /// Audible region `(start, end)` in seconds.
     pub(crate) bounds: (f64, f64),
+    /// Where the signal itself ends (at or after `bounds.1`): the grid runs on through a fade
+    /// that falls below the silence threshold.
+    pub(crate) signal_end: f64,
     pub(crate) cfg: &'a AnalysisConfig,
     /// Whether the raw tempo came from a model (its octave choice is trusted more).
     pub(crate) model_tempo: bool,
@@ -53,6 +56,10 @@ const MODEL_OCTAVE_SWITCH: f64 = 3.0;
 const MAX_OUTLIER_RUN: usize = 4;
 /// Weight from which a beat's attack counts as strong support.
 const STRONG_SUPPORT: f64 = 0.5;
+/// A line needs at least this many strongly supported beats: one fitted through a handful
+/// (a hats-only intro next to the first bars of drums) has a slope that is mostly noise, and
+/// extrapolating it drifts by tens of milliseconds. Such stretches borrow a neighbour's line.
+const MIN_LINE_SUPPORT: usize = 8;
 /// Half-width of the local quadratic fit used where tempo varies, in beats.
 const LOCAL_HALF_WIDTH: i64 = 8;
 
@@ -127,6 +134,7 @@ pub(crate) fn refine(
         snap(&mut grid, input.attacks, window, cfg);
         fit(&mut grid, cfg);
     }
+    extend_tail(&mut grid, input.signal_end);
 
     // Raw downbeat evidence onto grid beats (nearest raw beat within 60 ms).
     let have_model_evidence = !input.raw.downbeat_evidence.is_empty();
@@ -408,6 +416,35 @@ fn predict_all(slots: &[Slot], bounds: (f64, f64)) -> Option<Vec<Slot>> {
     // Drop interior beats that fall before the audible start (raw beats in leading silence).
     head.retain(|s| s.t >= bounds.0 - 0.5 * head_period && s.t <= bounds.1 + 0.5 * tail_period);
     Some(head)
+}
+
+/// Continues the fitted grid past the audible end to `signal_end` at its last period: a
+/// fade-out carries on below the silence threshold, and so does its beat.
+fn extend_tail(grid: &mut Vec<Slot>, signal_end: f64) {
+    let n = grid.len();
+    if n < 2 {
+        return;
+    }
+    let (a, b) = (grid[n - 2], grid[n - 1]);
+    let period = (b.t - a.t) / (b.k - a.k).max(1) as f64;
+    if period <= 0.0 {
+        return;
+    }
+    let mut k = b.k + 1;
+    loop {
+        let t = b.t + (k - b.k) as f64 * period;
+        if t > signal_end {
+            break;
+        }
+        grid.push(Slot {
+            k,
+            t,
+            onset: None,
+            w: 0.0,
+            downbeat: 0.0,
+        });
+        k += 1;
+    }
 }
 
 /// Cost of switching between "in phase" and "slipped by half a beat", in units of per-beat
@@ -696,6 +733,67 @@ fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
     }
 }
 
+/// A line whose residual is above `segment_max_residual_ms` is still kept when the residual is
+/// jitter: dense arrangements and sung syllables near the beat move each snapped attack a
+/// little, independently. A drifting or wobbling tempo moves neighbouring beats together, which
+/// shows as correlation between consecutive residuals. Lag-one autocorrelation below this is
+/// jitter.
+const JITTER_MAX_AUTOCORRELATION: f64 = 0.3;
+/// Jitter is accepted up to this residual, in seconds.
+const JITTER_MAX_RMS_S: f64 = 0.004;
+/// With jitter, scattered mis-snaps (onto hats between the beats) may leave up to this share of
+/// supported beats as outliers; a run of them still means a tempo change.
+const JITTER_MIN_INLIERS: f64 = 0.8;
+
+/// Lag-one autocorrelation of the residuals of strongly supported inliers, in beat order.
+fn residual_autocorrelation(points: &[(i64, f64, f64)], a: f64, b: f64, inlier: &[bool]) -> f64 {
+    let r: Vec<f64> = points
+        .iter()
+        .zip(inlier)
+        .filter(|(p, ok)| **ok && p.2 >= STRONG_SUPPORT)
+        .map(|(p, _)| p.1 - (a + b * p.0 as f64))
+        .collect();
+    let e0: f64 = r.iter().map(|x| x * x).sum();
+    if r.len() < 8 || e0 <= 0.0 {
+        return 1.0;
+    }
+    r.windows(2).map(|w| w[0] * w[1]).sum::<f64>() / e0
+}
+
+/// Best place to split `[lo, hi]` in two (both sides at least `min_beats`), with its cost.
+fn best_cut(
+    points: &[(i64, f64, f64)],
+    lo: usize,
+    hi: usize,
+    outlier: f64,
+    min_beats: usize,
+) -> Option<(usize, f64)> {
+    // Truncated quadratic: outliers cost as much as a residual at the outlier limit, so a split
+    // that leaves a whole tempo region as "outliers" is not free.
+    let cost = |a: usize, b: usize| -> f64 {
+        let s = &points[a..=b];
+        match robust_line(s, outlier) {
+            Some((la, lb, _)) => s
+                .iter()
+                .filter(|p| p.2 > 0.0)
+                .map(|p| {
+                    let r = p.1 - (la + lb * p.0 as f64);
+                    p.2 * (r * r).min(outlier * outlier)
+                })
+                .sum(),
+            None => 0.0,
+        }
+    };
+    let mut best: Option<(usize, f64)> = None;
+    for cut in (lo + min_beats)..=(hi + 1).saturating_sub(min_beats) {
+        let c = cost(lo, cut - 1) + cost(cut, hi);
+        if best.is_none_or(|(_, bc)| c < bc) {
+            best = Some((cut, c));
+        }
+    }
+    best
+}
+
 #[allow(clippy::too_many_arguments)]
 fn split(
     points: &[(i64, f64, f64)],
@@ -706,9 +804,18 @@ fn split(
     min_beats: usize,
     out: &mut Vec<Piece>,
 ) {
+    let len = hi + 1 - lo;
     let slice = &points[lo..=hi];
+    let strong = slice.iter().filter(|p| p.2 >= STRONG_SUPPORT).count();
     let weighted = slice.iter().filter(|p| p.2 > 0.0).count();
-    if let Some((a, b, inlier)) = robust_line(slice, outlier) {
+    let splittable = len >= 2 * min_beats && weighted >= 2 * min_beats.min(8);
+    let cut = if splittable {
+        best_cut(points, lo, hi, outlier, min_beats)
+    } else {
+        None
+    };
+    if let Some((a, b, inlier)) = robust_line(slice, outlier).filter(|_| strong >= MIN_LINE_SUPPORT)
+    {
         let rms = rms_residual(slice, a, b, &inlier);
         let inliers = inlier
             .iter()
@@ -732,7 +839,11 @@ fn split(
                 longest_run = longest_run.max(run);
             }
         }
-        if rms <= max_rms && inliers * 10 >= weighted * 9 && longest_run < MAX_OUTLIER_RUN {
+        let tight = rms <= max_rms && inliers * 10 >= weighted * 9;
+        let jitter = rms <= JITTER_MAX_RMS_S
+            && inliers as f64 >= JITTER_MIN_INLIERS * weighted as f64
+            && residual_autocorrelation(slice, a, b, &inlier) < JITTER_MAX_AUTOCORRELATION;
+        if (tight || jitter) && longest_run < MAX_OUTLIER_RUN {
             out.push(Piece {
                 lo,
                 hi,
@@ -742,41 +853,7 @@ fn split(
             return;
         }
     }
-    let len = hi + 1 - lo;
-    if len < 2 * min_beats || weighted < 2 * min_beats.min(8) {
-        out.push(Piece {
-            lo,
-            hi,
-            line: None,
-            rms: f64::NAN,
-        });
-        return;
-    }
-    // Split where the two halves fit best (candidates every beat, both sides >= min_beats).
-    let mut best: Option<(usize, f64)> = None;
-    for cut in (lo + min_beats)..=(hi + 1 - min_beats) {
-        // Truncated quadratic: outliers cost as much as a residual at the outlier limit, so a
-        // split that leaves a whole tempo region as "outliers" is not free.
-        let cost = |a: usize, b: usize| -> f64 {
-            let s = &points[a..=b];
-            match robust_line(s, outlier) {
-                Some((la, lb, _)) => s
-                    .iter()
-                    .filter(|p| p.2 > 0.0)
-                    .map(|p| {
-                        let r = p.1 - (la + lb * p.0 as f64);
-                        p.2 * (r * r).min(outlier * outlier)
-                    })
-                    .sum(),
-                None => 0.0,
-            }
-        };
-        let c = cost(lo, cut - 1) + cost(cut, hi);
-        if best.is_none_or(|(_, bc)| c < bc) {
-            best = Some((cut, c));
-        }
-    }
-    match best {
+    match cut {
         Some((cut, _)) => {
             split(points, lo, cut - 1, outlier, max_rms, min_beats, out);
             split(points, cut, hi, outlier, max_rms, min_beats, out);
