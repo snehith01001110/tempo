@@ -18,6 +18,7 @@ mod paths;
 mod play;
 mod render;
 mod report;
+mod report_feedback;
 mod soak;
 
 /// The git commit this binary was built from (`-dirty` with local changes), from `build.rs`.

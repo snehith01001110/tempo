@@ -1102,6 +1102,10 @@ fn record_track(id: TrackId, library: &Tracks) -> dj_server::record::RecordTrack
             .and_then(|a| a.key.key)
             .map(|k| k.to_string()),
         key_confidence: analysis.as_ref().map(|a| a.key.confidence),
+        camelot: analysis
+            .as_ref()
+            .and_then(|a| a.key.key)
+            .map(|k| k.camelot().to_string()),
         duration_s: meta.map_or(0.0, |m| m.duration_s),
     }
 }

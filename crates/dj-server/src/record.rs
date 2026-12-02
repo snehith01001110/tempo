@@ -68,6 +68,9 @@ pub struct RecordTrack {
     pub key: Option<String>,
     /// How sure the key detector was, 0 to 1.
     pub key_confidence: Option<f32>,
+    /// The key's Camelot code (for example `8A`).
+    #[serde(default)]
+    pub camelot: Option<String>,
     /// Length of its audio, seconds.
     pub duration_s: f64,
 }

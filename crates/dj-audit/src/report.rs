@@ -186,7 +186,8 @@ pub fn summary_text(s: &Summary) -> String {
     o
 }
 
-fn escape(s: &str) -> String {
+/// Escapes text for HTML.
+pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

@@ -16,10 +16,10 @@ use dj_analysis::decode::SymphoniaDecoder;
 use dj_core::ids::TrackId;
 use dj_engine::{EngineError, TrackBuffer};
 use dj_planner::PlacedTransition;
-use dj_server::RaterKind;
 use dj_server::feedback::FeedbackLine;
 use dj_server::record::{TRANSITIONS_FILE, TransitionRecord};
 use dj_server::signals::{SIGNALS_FILE, SignalLine};
+use dj_server::{RaterKind, Verdict};
 
 use crate::analyze::{Common, load_config};
 use crate::measure::MeasuredLine;
@@ -36,6 +36,8 @@ pub(crate) struct FeedbackArgs {
 pub(crate) enum FeedbackCommand {
     /// Measure the played transitions that have no measurement yet.
     Measure(MeasureArgs),
+    /// Write the feedback report: approval, reasons, measurements against verdicts.
+    Report(crate::report_feedback::ReportArgs),
 }
 
 /// `dj feedback measure`.
@@ -56,6 +58,7 @@ pub(crate) struct MeasureArgs {
 pub(crate) fn run(args: FeedbackArgs) -> anyhow::Result<ExitCode> {
     match args.command {
         FeedbackCommand::Measure(a) => measure(a),
+        FeedbackCommand::Report(a) => crate::report_feedback::run(a),
     }
 }
 
@@ -114,6 +117,25 @@ impl Log {
         }
         Ok(log)
     }
+}
+
+impl Log {
+    /// The host's rating of a transition.
+    pub(crate) fn host_rating(&self, id: &str) -> Option<&FeedbackLine> {
+        self.ratings.get(&(id.to_owned(), RaterKind::Host))
+    }
+
+    /// Host-rated records, with their rating, in the order played.
+    pub(crate) fn rated(&self) -> impl Iterator<Item = (&TransitionRecord, &FeedbackLine)> {
+        self.records
+            .iter()
+            .filter_map(|r| self.host_rating(&r.id).map(|f| (r, f)))
+    }
+}
+
+/// Whether a rating's verdict is up.
+pub(crate) fn is_up(f: &FeedbackLine) -> bool {
+    f.verdict == Verdict::Up
 }
 
 /// Non-empty lines of a file; none when it does not exist.
