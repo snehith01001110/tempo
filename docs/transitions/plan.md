@@ -611,6 +611,12 @@ track that was not preloaded when it can be ready in time, and never one that ca
 
 ### E. Console and feedback
 
+> **Superseded on 2026-12-02 by `docs/host/plan.md`.** TR-16 and TR-18 are replaced by FB-01
+> to FB-08 there (records, live rating, signals, live measurement, report, benchmark). TR-17's
+> rate card is FB-03; its skip part is in the console (ADR 0026); its style slider waits for
+> TR-13 and goes into the new control screen (HU-17). Where TR-19 says "run TR-18", run the
+> report of FB-06. The text below is kept for the record.
+
 #### TR-16 · Every transition is recorded, and can be rated · M
 
 **Do.**

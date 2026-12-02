@@ -23,3 +23,7 @@ forgotten.
 | Exercise `CpalOutput` device loss on real hardware | Unit tests use the mock device; reopen logic is untested against CoreAudio | ADR 0015 | before an event |
 | Stem separation with weights cleared for commercial use | Vocal-aware transitions; every interface is in place (ADR 0017) | ADR 0002, ADR 0017 | when such weights exist |
 | Wire a separator into `dj analyze` (store with `FsStemStore`, fill vocal activity) and load stems in `dj play` | Waits for the separator | ADR 0017 | with the separator |
+| Feedback loop: a record and id for every transition, live rating with reasons, signals, live measurement, report, benchmark (FB-01 to FB-08) | The owner judges transitions by ear in the console; ratings must be tied to what was played and turn into numbers | `docs/host/plan.md` | M9, first |
+| Host UI: room display and control screen, with waveforms, the decision shown and steered (HU-01 to HU-23) | The console shows text only; the host needs to see the songs being chosen and aligned | `docs/host/plan.md` | M9, after the feedback tickets; stems (HU-22) after TR-07 |
+| A guest page for rating transitions, guest ratings kept apart from the host's | Users rate too, later; the feedback API and files leave room | `docs/host/plan.md` 3.5, ADR 0016 | after API authentication |
+| Tune the planner automatically from ratings | Too few ratings to learn from yet; a report and a benchmark come first | `docs/host/plan.md` D3 | after a few hundred ratings |
