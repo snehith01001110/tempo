@@ -658,6 +658,13 @@ fn a_transition_is_recorded_and_can_be_rated() {
     );
     assert!(!measured["mix_momentary"].as_array().unwrap().is_empty());
     assert!(status(&addr)["metrics"]["xruns"] == 0);
+    let (code, body) = http(&addr, "GET", "/v1/feedback/summary", "");
+    assert_eq!(code, 200, "{body}");
+    let counts: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(counts["set_played"], 1, "{counts}");
+    assert_eq!(counts["set_rated"], 1, "{counts}");
+    assert_eq!(counts["set_up"], 1, "{counts}");
+    assert_eq!(counts["all_rated"], 1, "{counts}");
     child.kill().unwrap();
     let _ = child.wait();
     let ratings = std::fs::read_to_string(state.join("feedback.jsonl")).unwrap();

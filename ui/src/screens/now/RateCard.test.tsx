@@ -113,3 +113,26 @@ test("the last transition can still be rated after it ends, with its saved ratin
   );
   expect(within(card()).getByRole("status")).toHaveTextContent("you can still change it");
 });
+
+test("the Health view counts ratings", () => {
+  window.location.hash = "#/health";
+  const { socket } = renderApp();
+  act(() =>
+    socket().send(
+      status({
+        feedback: {
+          set_played: 22,
+          set_rated: 14,
+          set_up: 10,
+          set_down: 4,
+          all_played: 40,
+          all_rated: 30,
+          all_up: 20,
+          all_down: 10,
+        },
+      }),
+    ),
+  );
+  expect(screen.getByText(/rated 14 of 22 transitions · 10 up, 4 down/)).toBeInTheDocument();
+  window.location.hash = "";
+});

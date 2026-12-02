@@ -187,6 +187,71 @@
       ],
       "type": "object"
     },
+    "FeedbackCounts": {
+      "additionalProperties": false,
+      "description": "How many transitions were played and rated (FB-08).",
+      "properties": {
+        "all_down": {
+          "description": "Rated down.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "all_played": {
+          "description": "Transitions played in every set recorded in the state directory.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "all_rated": {
+          "description": "Of those, rated by the host.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "all_up": {
+          "description": "Rated up.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set_down": {
+          "description": "Rated down.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set_played": {
+          "description": "Transitions played in this set.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set_rated": {
+          "description": "Of those, rated by the host.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set_up": {
+          "description": "Rated up.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "set_played",
+        "set_rated",
+        "set_up",
+        "set_down",
+        "all_played",
+        "all_rated",
+        "all_up",
+        "all_down"
+      ],
+      "type": "object"
+    },
     "FolderAck": {
       "additionalProperties": false,
       "description": "The answer to choosing a folder.",
@@ -753,6 +818,20 @@
       "additionalProperties": false,
       "description": "What the control loop publishes.",
       "properties": {
+        "feedback": {
+          "$ref": "#/$defs/FeedbackCounts",
+          "default": {
+            "all_down": 0,
+            "all_played": 0,
+            "all_rated": 0,
+            "all_up": 0,
+            "set_down": 0,
+            "set_played": 0,
+            "set_rated": 0,
+            "set_up": 0
+          },
+          "description": "Transitions played and rated, this set and in all (FB-08)."
+        },
         "last_transition": {
           "anyOf": [
             {
@@ -848,7 +927,8 @@
         "requests",
         "pending_skip",
         "library",
-        "metrics"
+        "metrics",
+        "feedback"
       ],
       "type": "object"
     },

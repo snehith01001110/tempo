@@ -92,6 +92,26 @@ export type FeedbackCommand = {
   verdict: Verdict;
 };
 
+/** How many transitions were played and rated (FB-08). */
+export type FeedbackCounts = {
+  /** Rated down. */
+  all_down: number;
+  /** Transitions played in every set recorded in the state directory. */
+  all_played: number;
+  /** Of those, rated by the host. */
+  all_rated: number;
+  /** Rated up. */
+  all_up: number;
+  /** Rated down. */
+  set_down: number;
+  /** Transitions played in this set. */
+  set_played: number;
+  /** Of those, rated by the host. */
+  set_rated: number;
+  /** Rated up. */
+  set_up: number;
+};
+
 /** The answer to choosing a folder. */
 export type FolderAck = {
   /** Whether the folder will be analysed and played. */
@@ -257,6 +277,8 @@ export type RequestView = {
 
 /** What the control loop publishes. */
 export type StatusView = {
+  /** Transitions played and rated, this set and in all (FB-08). */
+  feedback: FeedbackCounts;
   /** The transition that finished most recently, until the next one starts. */
   last_transition: TransitionView | null;
   /** The music folder: none yet, being analysed, playing, or failed. */

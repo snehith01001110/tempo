@@ -9,6 +9,7 @@
 //! - `GET /v1/metrics`: Prometheus text format.
 //! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
 //! - `POST /v1/feedback`: a rating of a transition ([`FeedbackCommand`]), the [`Ack`] out.
+//! - `GET /v1/feedback/summary`: transitions played and rated ([`FeedbackCounts`]).
 //! - `POST /v1/library/folder`: play the music in a folder ([`FolderCommand`]).
 //! - `POST /v1/library/pick`: open the folder picker on the engine's machine, then the same.
 //! - `POST /v1/stop`, `POST /v1/play`: stop the music, and play it again or resume it.
@@ -34,7 +35,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::feedback::{FeedbackCommand, FeedbackRequest, RatingView};
+use crate::feedback::{FeedbackCommand, FeedbackCounts, FeedbackRequest, RatingView};
 use crate::folder::{
     FolderAck, FolderCommand, LibraryStatus, MusicAction, MusicRequest, PlayCommand,
 };
@@ -245,6 +246,9 @@ pub struct StatusView {
     pub library: LibraryStatus,
     /// Health counters.
     pub metrics: MetricsView,
+    /// Transitions played and rated, this set and in all (FB-08).
+    #[serde(default)]
+    pub feedback: FeedbackCounts,
 }
 
 /// What the API is started with.
@@ -405,6 +409,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                 let app = Router::new()
                     .route("/v1/commands", post(command))
                     .route("/v1/feedback", post(feedback))
+                    .route("/v1/feedback/summary", get(feedback_summary))
                     .route("/v1/status", get(status))
                     .route("/v1/metrics", get(metrics))
                     .route("/v1/events", get(events))
@@ -495,6 +500,10 @@ async fn feedback(
         )
             .into_response(),
     }
+}
+
+async fn feedback_summary(State(state): State<AppState>) -> Response {
+    axum::Json(state.status.borrow().feedback.clone()).into_response()
 }
 
 async fn fallback(State(state): State<AppState>, method: Method, uri: Uri) -> Response {

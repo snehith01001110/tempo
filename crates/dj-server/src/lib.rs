@@ -21,8 +21,8 @@ pub use api::{
     TransitionView, serve, status_sample,
 };
 pub use feedback::{
-    FeedbackCommand, FeedbackLine, FeedbackRequest, Rateable, Rater, RaterKind, RatingView,
-    Ratings, Reason, Verdict, rateable,
+    FeedbackCommand, FeedbackCounts, FeedbackLine, FeedbackRequest, Rateable, Rater, RaterKind,
+    RatingView, Ratings, Reason, Verdict, rateable,
 };
 pub use folder::{
     FolderAck, FolderCommand, LibraryState, LibraryStatus, MusicAction, MusicRequest, PlayCommand,

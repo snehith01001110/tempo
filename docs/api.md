@@ -93,6 +93,10 @@ Semantics (ADR 0015):
   late to rate, or no such transition", "reason off_beat does not explain that verdict", …).
 - Each accepted rating is appended to `feedback.jsonl` (see Persistence).
 
+`GET /v1/feedback/summary` (and the status's `feedback` field) counts transitions played and
+rated by the host: `set_played`, `set_rated`, `set_up`, `set_down` for this set, and
+`all_played`, `all_rated`, `all_up`, `all_down` over every set in the state directory.
+
 ## Status
 
 `GET /v1/status` returns the latest status:

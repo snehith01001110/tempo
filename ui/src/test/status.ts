@@ -60,5 +60,15 @@ export const status = (over: Partial<StatusView> = {}): StatusView => ({
     without_beat_model: 0,
   },
   metrics: metrics(),
+  feedback: {
+    set_played: 0,
+    set_rated: 0,
+    set_up: 0,
+    set_down: 0,
+    all_played: 0,
+    all_rated: 0,
+    all_up: 0,
+    all_down: 0,
+  },
   ...over,
 });

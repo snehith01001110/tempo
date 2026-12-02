@@ -529,6 +529,8 @@ struct LiveSet {
     record_errors: u64,
     /// Ratings of this set's transitions.
     ratings: Ratings,
+    /// Played and rated counts in the state directory before this set.
+    counts_before: dj_server::FeedbackCounts,
     /// `feedback.jsonl`.
     feedback_log: File,
     /// `signals.jsonl`.
@@ -643,6 +645,7 @@ impl LiveSet {
             recorded: 0,
             record_errors: 0,
             ratings: Ratings::new(),
+            counts_before: dj_server::FeedbackCounts::read(state_dir),
             feedback_log,
             signal_log,
             measurer: crate::measure::Measurer::start(config),
@@ -772,7 +775,7 @@ impl LiveSet {
 
     fn view(&self, status: &LiveStatus) -> StatusView {
         let rateable = self.rateable(status.rendered);
-        view(
+        let mut v = view(
             &self.session,
             status,
             &self.library,
@@ -780,7 +783,13 @@ impl LiveSet {
             &self.session_id,
             &self.ratings,
             &rateable,
-        )
+        );
+        v.feedback = dj_server::FeedbackCounts::with_set(
+            &self.counts_before,
+            self.recorded as u32,
+            &self.ratings,
+        );
+        v
     }
 
     fn rateable(&self, now: u64) -> Vec<Rateable> {
@@ -1218,6 +1227,8 @@ fn view(
         }),
         // Filled in by the supervisor.
         library: LibraryStatus::default(),
+        // Filled in by the live set.
+        feedback: dj_server::FeedbackCounts::default(),
         metrics: MetricsView {
             xruns: live.xruns,
             ring_low_frames: live.ring_low_frames,

@@ -80,6 +80,77 @@ pub struct RatingView {
     pub reasons: Vec<Reason>,
 }
 
+/// How many transitions were played and rated (FB-08).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeedbackCounts {
+    /// Transitions played in this set.
+    pub set_played: u32,
+    /// Of those, rated by the host.
+    pub set_rated: u32,
+    /// Rated up.
+    pub set_up: u32,
+    /// Rated down.
+    pub set_down: u32,
+    /// Transitions played in every set recorded in the state directory.
+    pub all_played: u32,
+    /// Of those, rated by the host.
+    pub all_rated: u32,
+    /// Rated up.
+    pub all_up: u32,
+    /// Rated down.
+    pub all_down: u32,
+}
+
+impl FeedbackCounts {
+    /// Counts in the state directory `dir` (before this set): records and the host's latest
+    /// rating of each.
+    pub fn read(dir: &std::path::Path) -> Self {
+        let mut c = Self::default();
+        if let Ok(text) = std::fs::read_to_string(dir.join(crate::record::TRANSITIONS_FILE)) {
+            c.all_played = text
+                .lines()
+                .filter(|l| l.contains("\"kind\":\"transition\""))
+                .count() as u32;
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join(FEEDBACK_FILE)) {
+            let mut latest: HashMap<String, Verdict> = HashMap::new();
+            for line in text.lines() {
+                if let Ok(f) = serde_json::from_str::<FeedbackLine>(line)
+                    && f.rater.kind == RaterKind::Host
+                {
+                    latest.insert(f.transition, f.verdict);
+                }
+            }
+            c.all_rated = latest.len() as u32;
+            c.all_up = latest.values().filter(|v| **v == Verdict::Up).count() as u32;
+            c.all_down = c.all_rated - c.all_up;
+        }
+        c
+    }
+
+    /// These counts for a set that has played `played` transitions with `ratings`, on top of
+    /// `before` (the state directory before the set).
+    pub fn with_set(before: &Self, played: u32, ratings: &Ratings) -> Self {
+        let up = ratings
+            .by_transition
+            .values()
+            .filter(|r| r.verdict == Verdict::Up)
+            .count() as u32;
+        let rated = ratings.by_transition.len() as u32;
+        Self {
+            set_played: played,
+            set_rated: rated,
+            set_up: up,
+            set_down: rated - up,
+            all_played: before.all_played + played,
+            all_rated: before.all_rated + rated,
+            all_up: before.all_up + up,
+            all_down: before.all_down + rated - up,
+        }
+    }
+}
+
 /// One line of `feedback.jsonl`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FeedbackLine {
