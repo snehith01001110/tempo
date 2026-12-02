@@ -26,6 +26,16 @@ against it. Before this, a transition was only "the one from A to B".
 - **Build stamp.** `dj-cli`'s `build.rs` embeds the git commit (`-dirty` with local changes).
   `dj_planner::PLANNER_VERSION` is bumped whenever planning, templates, prediction or
   compilation change what is played for the same inputs. `dj --version` prints both.
+- **Ratings** (`POST /v1/feedback`) are thumbs up or down with optional reasons from a fixed
+  list (`dj_core::feedback`), each reason belonging to one verdict. Only the running
+  transition and the latest `feedback.rateable` finished ones can be rated, until
+  `feedback.window_s` after each ends: rating is live (owner's decision D1). The latest rating
+  of a transition counts; every one is kept in `feedback.jsonl`. Guest ratings are refused
+  until a guest page exists, and will go to their own file.
+- **Signals** nobody has to tap (skips, sooner, requests, stops, other music, and later
+  steering) go to `signals.jsonl` with the track heard, where in it, and the transition last
+  finished. A skip within 30 s of a transition's end is flagged: it may be about the
+  transition or the song. Signals are weaker than ratings and reported apart.
 - **Audio first.** Writing a record never stops a set: a failed write is logged and counted.
 - **Privacy.** The records name the owner's music. They stay in the state directory; only
   aggregate numbers are ever committed.

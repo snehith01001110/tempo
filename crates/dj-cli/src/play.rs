@@ -363,6 +363,9 @@ impl Supervisor<'_> {
         }
         let folder = folder.canonicalize().unwrap_or(folder);
         println!("analysing {}", folder.display());
+        if let Some(set) = self.set.as_mut() {
+            set.signal(dj_server::SignalKind::FolderChanged);
+        }
         let (common, workers, config) = (
             self.args.common.clone(),
             self.args.workers,
@@ -528,6 +531,8 @@ struct LiveSet {
     ratings: Ratings,
     /// `feedback.jsonl`.
     feedback_log: File,
+    /// `signals.jsonl`.
+    signal_log: File,
     snapshot_path: PathBuf,
     persist_every: Duration,
     last_persist: Instant,
@@ -586,6 +591,11 @@ impl LiveSet {
             .append(true)
             .open(state_dir.join(dj_server::feedback::FEEDBACK_FILE))
             .context("opening the feedback log")?;
+        let signal_log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(state_dir.join(dj_server::signals::SIGNALS_FILE))
+            .context("opening the signal log")?;
         let mut cache = MediaCache::new(library.paths.clone(), sr);
         let (mut ctl, mut renderer, source) = live(&config.engine);
         if let Some(t) = session.update(0, 0) {
@@ -632,6 +642,7 @@ impl LiveSet {
             record_errors: 0,
             ratings: Ratings::new(),
             feedback_log,
+            signal_log,
             snapshot_path,
             persist_every: Duration::from_millis(u64::from(
                 config.engine.output.persist_interval_ms,
@@ -699,6 +710,16 @@ impl LiveSet {
                 .and_then(|line| writeln!(self.command_log, "{line}").map_err(anyhow::Error::from));
             if let Err(e) = written {
                 tracing::warn!("command log: {e}");
+            }
+            if let Some(line) = dj_server::signal_for_command(
+                &self.session,
+                &self.session_id,
+                now,
+                self.sr,
+                entry,
+                dj_server::record::unix_ms(),
+            ) {
+                append_line(&mut self.signal_log, &line, "signal log");
             }
         }
         self.logged = self.session.log().len();
@@ -879,9 +900,24 @@ impl LiveSet {
         true
     }
 
+    /// Appends a signal that is not a command (stop, other music) to `signals.jsonl`.
+    fn signal(&mut self, kind: dj_server::SignalKind) {
+        let now = self.ctl.status().rendered;
+        let line = dj_server::signal(
+            &self.session,
+            &self.session_id,
+            now,
+            self.sr,
+            kind,
+            dj_server::record::unix_ms(),
+        );
+        append_line(&mut self.signal_log, &line, "signal log");
+    }
+
     /// Saves the session and stops the audio.
     #[allow(clippy::print_stdout)]
     fn stop(mut self) -> anyhow::Result<()> {
+        self.signal(dj_server::SignalKind::Stop);
         let final_status = self.ctl.status();
         write_atomic(
             &self.snapshot_path,
@@ -953,6 +989,17 @@ fn spawn_mock(source: Box<dyn FrameSource>, sample_rate_hz: u32, stop: Arc<Atomi
             }
         }
     });
+}
+
+/// Appends `value` as one JSON line to `file`. A failure is logged: audio first, the set plays
+/// on.
+fn append_line(file: &mut File, value: &impl serde::Serialize, what: &str) {
+    let written = serde_json::to_string(value)
+        .map_err(anyhow::Error::from)
+        .and_then(|line| writeln!(file, "{line}").map_err(anyhow::Error::from));
+    if let Err(e) = written {
+        tracing::warn!("{what}: {e}");
+    }
 }
 
 /// Writes `value` as JSON to `path` atomically (temporary file, then rename).

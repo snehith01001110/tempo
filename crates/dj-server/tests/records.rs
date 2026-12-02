@@ -166,3 +166,52 @@ fn a_request_is_recorded_as_a_request() {
     assert_eq!(records[0].to.id, wanted.to_string());
     assert_eq!(records[0].cause, Cause::Request);
 }
+
+#[test]
+fn commands_give_signals() {
+    use dj_server::{SignalKind, signal_for_command};
+    let cfg = Config::default();
+    let mut session = Session::new(planner(&cfg), &cfg, Some(id("a"))).unwrap();
+    let mut recorded = 0;
+    // Into the set, then requests and two skips.
+    drive(&mut session, 0.0, 40.0, "s", &mut recorded);
+    let now = (40.0 * f64::from(SR)) as u64;
+    let order = session.plan().order();
+    let free: Vec<TrackId> = ["b", "c", "d", "e", "f", "g", "h"]
+        .iter()
+        .map(|n| id(n))
+        .filter(|t| !order.contains(t))
+        .collect();
+    let mut send = |kind: CommandKind| {
+        session.command(
+            Command {
+                caller: "t".into(),
+                request_id: "r".into(),
+                idempotency_key: None,
+                kind,
+            },
+            now,
+        );
+        let entry = session.log().last().unwrap().clone();
+        signal_for_command(&session, "s", now, SR, &entry, 0)
+    };
+    let soon = send(CommandKind::PlaySoon {
+        track: free[0],
+        within: Some(3),
+    })
+    .unwrap();
+    assert_eq!(soon.signal, SignalKind::PlaySoon);
+    assert_eq!(soon.target, Some(free[0].to_string()));
+    assert!(send(CommandKind::Status).is_none());
+    let skip = send(CommandKind::Skip).unwrap();
+    assert_eq!(skip.signal, SignalKind::Skip);
+    assert!(skip.causes.is_some(), "{skip:?}");
+    assert_eq!(skip.track, id("a").to_string());
+    assert!(skip.track_share.is_some_and(|s| s > 0.0 && s < 1.0));
+    let sooner = send(CommandKind::Skip).unwrap();
+    assert_eq!(sooner.signal, SignalKind::Sooner);
+    assert_eq!(sooner.causes, skip.causes);
+    assert!(sooner.last_transition.is_none());
+    let line = serde_json::to_string(&sooner).unwrap();
+    assert!(line.contains("\"signal\":\"sooner\""), "{line}");
+}

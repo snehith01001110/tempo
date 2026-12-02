@@ -12,6 +12,7 @@ pub mod library;
 pub mod record;
 pub mod schema;
 pub mod session;
+pub mod signals;
 pub mod ui;
 
 pub use api::{
@@ -31,4 +32,5 @@ pub use library::{LibraryTrack, LibraryView, library_tracks};
 pub use record::{Cause, RecordContext, TransitionRecord};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};
+pub use signals::{SignalKind, SignalLine, signal, signal_for_command};
 pub use ui::UiFiles;

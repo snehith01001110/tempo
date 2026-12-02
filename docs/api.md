@@ -285,6 +285,13 @@ In `--state-dir` (default `$DJ_HOME`):
   (`at_unix_ms`, and output time `at_s`), the `transition` id and its `recipe` when rated,
   `verdict`, `reasons`, `note`, `rater` and `caller`. A restart starts a new session with new
   ids, so earlier ratings are not shown again; they stay in the file for the report.
+- `signals.jsonl` gets one line per signal nobody had to tap (ADR 0027), with `"kind":
+  "signal"` and `signal` one of `skip`, `sooner`, `skip_during_transition`, `play_next`,
+  `play_soon`, `stop`, `folder_changed` (and later `take`, `veto`, `technique`): the time,
+  the transition that finished last, the track heard and where in it (`track_share`), for a
+  skip the transition it `causes`, for a request its `target`, whether it was `accepted`, and
+  `soon_after_transition` when a skip came within 30 s of a transition's end (it may be
+  about the transition or about the song).
 
 `dj play --resume` or `dj serve --resume` starts from `session.json`. The track fades in over
 2 s at its saved position, with history, queue and deadlines kept.

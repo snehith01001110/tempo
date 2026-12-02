@@ -609,4 +609,14 @@ fn a_transition_is_recorded_and_can_be_rated() {
     assert_eq!(first["id"], id.as_str());
     assert_eq!(first["cause"], "sooner");
     assert_eq!(first["timeline"]["clips"].as_array().unwrap().len(), 2);
+    let signals = std::fs::read_to_string(state.join("signals.jsonl")).unwrap();
+    let kinds: Vec<String> = signals
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["signal"].to_string())
+        .collect();
+    assert_eq!(kinds[..2], ["\"skip\"", "\"sooner\""], "{signals}");
+    assert!(
+        signals.contains(&format!("\"causes\":\"{id}\"")),
+        "{signals}"
+    );
 }

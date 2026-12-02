@@ -800,6 +800,20 @@ impl Session {
         set.into_iter().collect()
     }
 
+    /// The planner.
+    pub fn planner(&self) -> &Planner {
+        &self.planner
+    }
+
+    /// Index of the pending skip's transition in the plan, if a skip is pending.
+    pub fn pending_skip_index(&self) -> Option<usize> {
+        let (p, _) = self.pinned.as_ref()?;
+        self.plan
+            .steps
+            .iter()
+            .position(|s| s.transition == p.transition)
+    }
+
     /// Why the `i`-th transition of the plan happens.
     pub fn cause(&self, i: usize) -> Cause {
         self.causes.get(i).copied().unwrap_or_default()
