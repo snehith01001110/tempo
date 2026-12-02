@@ -665,6 +665,15 @@ fn a_transition_is_recorded_and_can_be_rated() {
     assert_eq!(counts["set_rated"], 1, "{counts}");
     assert_eq!(counts["set_up"], 1, "{counts}");
     assert_eq!(counts["all_rated"], 1, "{counts}");
+    // The set log lists it, newest first, with its rating and measurement.
+    let (code, body) = http(&addr, "GET", "/v1/transitions", "");
+    assert_eq!(code, 200, "{body}");
+    let log: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let first = &log["transitions"][0];
+    assert_eq!(first["id"], id.as_str(), "{log}");
+    assert_eq!(first["rating"]["verdict"], "up", "{log}");
+    assert!(first["measured"]["hole_lu"].as_f64().is_some(), "{log}");
+    assert_eq!(log["session_id"], session.as_str());
     child.kill().unwrap();
     let _ = child.wait();
     let ratings = std::fs::read_to_string(state.join("feedback.jsonl")).unwrap();

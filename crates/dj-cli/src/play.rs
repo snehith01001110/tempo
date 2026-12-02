@@ -261,6 +261,12 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
                 if let Some(map) = set.transition_details() {
                     link.set_transitions(map);
                 }
+                if std::mem::take(&mut set.set_log_dirty) {
+                    link.set_log(dj_server::SetLogView {
+                        session_id: String::new(),
+                        transitions: set.set_log.iter().rev().cloned().collect(),
+                    });
+                }
                 set.view(&status)
             }
             None => StatusView::default(),
@@ -565,6 +571,10 @@ struct LiveSet {
     /// What the transition details were last built from: revision, transitions started,
     /// measurements.
     details_built: Option<(u64, usize, usize)>,
+    /// The set log (HU-20): played transitions, oldest first.
+    set_log: Vec<dj_server::SetLogEntry>,
+    /// The set log changed since it was last handed to the API.
+    set_log_dirty: bool,
 }
 
 impl LiveSet {
@@ -714,6 +724,8 @@ impl LiveSet {
             details,
             measured: HashMap::new(),
             details_built: None,
+            set_log: Vec::new(),
+            set_log_dirty: true,
         })
     }
 
@@ -795,18 +807,20 @@ impl LiveSet {
                 Ok(line) => {
                     append_line(&mut self.transition_log, &line, "transition log");
                     let c = &line.measured.scorecard;
-                    self.measured.insert(
-                        line.id.clone(),
-                        dj_server::MeasuredView {
-                            passed: line.passed,
-                            hole_lu: c.hole_lu,
-                            jump_db: c.jump_db,
-                            beat_median_ms: c.beat_median_ms,
-                            failures: c.failures.clone(),
-                            mix_start_s: line.measured.mix_start_s,
-                            mix_lufs: line.measured.mix_momentary.clone(),
-                        },
-                    );
+                    let view = dj_server::MeasuredView {
+                        passed: line.passed,
+                        hole_lu: c.hole_lu,
+                        jump_db: c.jump_db,
+                        beat_median_ms: c.beat_median_ms,
+                        failures: c.failures.clone(),
+                        mix_start_s: line.measured.mix_start_s,
+                        mix_lufs: line.measured.mix_momentary.clone(),
+                    };
+                    if let Some(e) = self.set_log.iter_mut().find(|e| e.id == line.id) {
+                        e.measured = Some(view.clone());
+                        self.set_log_dirty = true;
+                    }
+                    self.measured.insert(line.id.clone(), view);
                 }
                 Err(e) => tracing::warn!("measuring a transition: {e}"),
             }
@@ -885,6 +899,13 @@ impl LiveSet {
             .rate(&cmd, &rateable, now_s, dj_server::record::unix_ms());
         let (accepted, message) = match result {
             Ok(line) => {
+                if let Some(e) = self.set_log.iter_mut().find(|e| e.id == line.transition) {
+                    e.rating = Some(dj_server::RatingView {
+                        verdict: line.verdict,
+                        reasons: line.reasons.clone(),
+                    });
+                    self.set_log_dirty = true;
+                }
                 let written = serde_json::to_string(&line)
                     .map_err(anyhow::Error::from)
                     .and_then(|l| writeln!(self.feedback_log, "{l}").map_err(anyhow::Error::from));
@@ -1000,6 +1021,20 @@ impl LiveSet {
             let Some(record) = self.session.record(i, &ctx) else {
                 continue;
             };
+            self.set_log.push(dj_server::SetLogEntry {
+                id: record.id.clone(),
+                start_s: record.start_s,
+                from: track_view(record.spec.outgoing, library),
+                to: track_view(record.spec.incoming, library),
+                template: record.spec.template,
+                cause: record.cause,
+                cost: record.cost,
+                parts: record.cost_parts,
+                predicted: record.predicted.map(|p| [p.hole_lu, p.jump_db]),
+                rating: None,
+                measured: None,
+            });
+            self.set_log_dirty = true;
             if let Some(placed) = self.session.compiled().transitions.get(i) {
                 let ids = [placed.from, placed.to];
                 let media = ids

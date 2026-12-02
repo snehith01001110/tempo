@@ -569,6 +569,40 @@ export type SectionView = {
   start_s: number;
 };
 
+/** One played transition in the set log (HU-20). */
+export type SetLogEntry = {
+  /** Why it happened. */
+  cause: Cause;
+  /** Its step cost. */
+  cost: number;
+  /** Outgoing song. */
+  from: TrackView;
+  /** Its id. */
+  id: string;
+  /** What it measured, once measured. */
+  measured: MeasuredView | null;
+  /** The cost by part. */
+  parts: CostParts;
+  /** Predicted hole, LU, and jump, dB. */
+  predicted: [number, number] | null;
+  /** The host's rating, if any. */
+  rating: RatingView | null;
+  /** Output time it started, seconds. */
+  start_s: number;
+  /** The technique. */
+  template: TemplateKind;
+  /** Incoming song. */
+  to: TrackView;
+};
+
+/** `GET /v1/transitions`: this set's played transitions, newest first. */
+export type SetLogView = {
+  /** The set. */
+  session_id: string;
+  /** Played transitions, newest first. */
+  transitions: SetLogEntry[];
+};
+
 /** What the control loop publishes. */
 export type StatusView = {
   /** Transitions played and rated, this set and in all (FB-08). */

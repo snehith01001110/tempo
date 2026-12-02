@@ -62,6 +62,9 @@ export function replayClient(
     async getLibrary() {
       return library;
     },
+    async getSetLog() {
+      return { session_id: "mock", transitions: [] };
+    },
     async getTrack(id) {
       const { recordedVisuals } = await import("../test/recording.ts");
       return recordedVisuals.tracks[id]?.detail ?? null;

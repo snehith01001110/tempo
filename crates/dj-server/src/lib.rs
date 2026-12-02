@@ -38,5 +38,5 @@ pub use record::{Cause, RecordContext, TransitionRecord};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};
 pub use signals::{SignalKind, SignalLine, signal, signal_for_command};
-pub use transition_detail::{MeasuredView, TransitionDetailView};
+pub use transition_detail::{MeasuredView, SetLogEntry, SetLogView, TransitionDetailView};
 pub use ui::UiFiles;

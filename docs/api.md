@@ -265,6 +265,10 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
 
 ## Transitions
 
+`GET /v1/transitions` lists this set's played transitions, newest first (HU-20): `id`,
+`start_s`, `from`, `to`, `template`, `cause`, `cost` and its `parts`, the `predicted` hole
+and jump, the host's `rating` and the `measured` numbers once measured.
+
 `GET /v1/transitions/{id}` (HU-05) for the running transition, the planned ones the status
 lists, and the latest finished ones that can still be rated; `404` otherwise. Built by the
 control loop when the plan changes, never per tick:

@@ -239,3 +239,41 @@ pub fn warp(clip: &Clip, sr: f64) -> Vec<CurvePoint> {
 pub fn lane_at(lane: Option<&AutomationLane>, t: u64, default: f32) -> f32 {
     lane.and_then(|l| l.value_at(t)).unwrap_or(default)
 }
+
+/// One played transition in the set log (HU-20).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLogEntry {
+    /// Its id.
+    pub id: String,
+    /// Output time it started, seconds.
+    pub start_s: f64,
+    /// Outgoing song.
+    pub from: crate::api::TrackView,
+    /// Incoming song.
+    pub to: crate::api::TrackView,
+    /// The technique.
+    pub template: TemplateKind,
+    /// Why it happened.
+    pub cause: Cause,
+    /// Its step cost.
+    pub cost: f64,
+    /// The cost by part.
+    pub parts: CostParts,
+    /// Predicted hole, LU, and jump, dB.
+    pub predicted: Option<[f64; 2]>,
+    /// The host's rating, if any.
+    pub rating: Option<crate::feedback::RatingView>,
+    /// What it measured, once measured.
+    pub measured: Option<MeasuredView>,
+}
+
+/// `GET /v1/transitions`: this set's played transitions, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLogView {
+    /// The set.
+    pub session_id: String,
+    /// Played transitions, newest first.
+    pub transitions: Vec<SetLogEntry>,
+}

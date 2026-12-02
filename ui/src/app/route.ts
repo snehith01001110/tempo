@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 export const ROUTES = [
   { id: "now", label: "Now" },
   { id: "library", label: "Library" },
+  { id: "log", label: "Set log" },
   { id: "health", label: "Health" },
 ] as const;
 

@@ -1662,6 +1662,117 @@
       ],
       "type": "object"
     },
+    "SetLogEntry": {
+      "additionalProperties": false,
+      "description": "One played transition in the set log (HU-20).",
+      "properties": {
+        "cause": {
+          "$ref": "#/$defs/Cause",
+          "description": "Why it happened."
+        },
+        "cost": {
+          "description": "Its step cost.",
+          "format": "double",
+          "type": "number"
+        },
+        "from": {
+          "$ref": "#/$defs/TrackView",
+          "description": "Outgoing song."
+        },
+        "id": {
+          "description": "Its id.",
+          "type": "string"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeasuredView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it measured, once measured."
+        },
+        "parts": {
+          "$ref": "#/$defs/CostParts",
+          "description": "The cost by part."
+        },
+        "predicted": {
+          "description": "Predicted hole, LU, and jump, dB.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "rating": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RatingView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The host's rating, if any."
+        },
+        "start_s": {
+          "description": "Output time it started, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "template": {
+          "$ref": "#/$defs/TemplateKind",
+          "description": "The technique."
+        },
+        "to": {
+          "$ref": "#/$defs/TrackView",
+          "description": "Incoming song."
+        }
+      },
+      "required": [
+        "id",
+        "start_s",
+        "from",
+        "to",
+        "template",
+        "cause",
+        "cost",
+        "parts",
+        "predicted",
+        "rating",
+        "measured"
+      ],
+      "type": "object"
+    },
+    "SetLogView": {
+      "additionalProperties": false,
+      "description": "`GET /v1/transitions`: this set's played transitions, newest first.",
+      "properties": {
+        "session_id": {
+          "description": "The set.",
+          "type": "string"
+        },
+        "transitions": {
+          "description": "Played transitions, newest first.",
+          "items": {
+            "$ref": "#/$defs/SetLogEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "session_id",
+        "transitions"
+      ],
+      "type": "object"
+    },
     "StatusView": {
       "additionalProperties": false,
       "description": "What the control loop publishes.",

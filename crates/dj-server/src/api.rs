@@ -316,6 +316,7 @@ pub struct ControlLink {
     library: watch::Sender<Arc<LibraryView>>,
     assets: watch::Sender<Arc<TrackAssets>>,
     transitions: watch::Sender<Arc<TransitionMap>>,
+    set_log: watch::Sender<Arc<crate::transition_detail::SetLogView>>,
     session_id: String,
 }
 
@@ -324,6 +325,12 @@ pub type TransitionMap =
     std::collections::HashMap<String, Arc<crate::transition_detail::TransitionDetailView>>;
 
 impl ControlLink {
+    /// Replaces what `GET /v1/transitions` lists: this set's played transitions.
+    pub fn set_log(&self, mut log: crate::transition_detail::SetLogView) {
+        log.session_id.clone_from(&self.session_id);
+        self.set_log.send_replace(Arc::new(log));
+    }
+
     /// Replaces the transitions `GET /v1/transitions/{id}` answers for.
     pub fn set_transitions(&self, map: TransitionMap) {
         self.transitions.send_replace(Arc::new(map));
@@ -418,6 +425,7 @@ struct AppState {
     library: watch::Receiver<Arc<LibraryView>>,
     assets: watch::Receiver<Arc<TrackAssets>>,
     transitions: watch::Receiver<Arc<TransitionMap>>,
+    set_log: watch::Receiver<Arc<crate::transition_detail::SetLogView>>,
     ui: Option<Arc<UiFiles>>,
     /// A folder picker is open; a second one is refused.
     picking: Arc<AtomicBool>,
@@ -435,6 +443,8 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let (feedback_tx, feedback_rx) = mpsc::channel(QUEUE);
     let (assets_tx, assets_rx) = watch::channel(Arc::new(TrackAssets::default()));
     let (transitions_tx, transitions_rx) = watch::channel(Arc::new(TransitionMap::new()));
+    let (set_log_tx, set_log_rx) =
+        watch::channel(Arc::new(crate::transition_detail::SetLogView::default()));
     let (library_tx, library_rx) = watch::channel(Arc::new(LibraryView {
         session_id: options.session_id.clone(),
         folder: None,
@@ -454,6 +464,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         library: library_rx,
         assets: assets_rx,
         transitions: transitions_rx,
+        set_log: set_log_rx,
         ui: options.ui.map(Arc::new),
         picking: Arc::new(AtomicBool::new(false)),
     };
@@ -474,6 +485,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/tracks/{id}", get(track_detail))
                     .route("/v1/tracks/{id}/waveform", get(track_waveform))
                     .route("/v1/tracks/{id}/art", get(track_art))
+                    .route("/v1/transitions", get(set_log))
                     .route("/v1/transitions/{id}", get(transition_detail))
                     .route("/v1/status", get(status))
                     .route("/v1/metrics", get(metrics))
@@ -507,6 +519,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
             library: library_tx,
             assets: assets_tx,
             transitions: transitions_tx,
+            set_log: set_log_tx,
             session_id: options.session_id,
         },
     ))
@@ -664,6 +677,10 @@ async fn track_art(
         },
         _ => (StatusCode::NOT_FOUND, "no artwork").into_response(),
     }
+}
+
+async fn set_log(State(state): State<AppState>) -> Response {
+    axum::Json(state.set_log.borrow().as_ref().clone()).into_response()
 }
 
 async fn transition_detail(

@@ -12,6 +12,7 @@ import type {
   FeedbackCommand,
   FolderAck,
   LibraryView,
+  SetLogView,
   TrackDetailView,
   TransitionDetailView,
 } from "./types.gen.ts";
@@ -124,6 +125,8 @@ export interface Client {
   getWaveform(id: string, key: string): Promise<ArrayBuffer | null>;
   /** A transition's detail (HU-05); null when it is no longer kept. */
   getTransition(id: string): Promise<TransitionDetailView | null>;
+  /** This set's played transitions, newest first (HU-20). */
+  getSetLog(): Promise<SetLogView>;
   /**
    * Opens the folder picker on the engine's Mac and waits (as long as the person needs) for a
    * folder; the engine then analyses and plays it. A closed picker is `cancelled`, not an error.
@@ -285,6 +288,12 @@ export function createClient(options: ClientOptions = {}): Client {
       if (res.status === 404) return null;
       if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
       return (await res.json()) as TransitionDetailView;
+    },
+
+    async getSetLog() {
+      const res = await doFetch(`${base}/v1/transitions`);
+      if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
+      return (await res.json()) as SetLogView;
     },
 
     async pickFolder() {
