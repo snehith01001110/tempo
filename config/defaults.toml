@@ -206,6 +206,7 @@ skip_min_stay_s = 20.0
 skip_max_wait_beats = 8
 skip_compress_min_beats = 4
 skip_compress_max_beats = 8
+veto_songs = 8
 
 [engine]
 sample_rate_hz = 48000

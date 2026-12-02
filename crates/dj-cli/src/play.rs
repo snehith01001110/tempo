@@ -1227,6 +1227,11 @@ fn resolve(kind: &ApiKind, library: &Tracks) -> Result<CommandKind, String> {
         },
         ApiKind::Skip => CommandKind::Skip,
         ApiKind::Status => CommandKind::Status,
+        ApiKind::Take { track: t } => CommandKind::Take(track(t, library)?),
+        ApiKind::Veto { track: t } => {
+            CommandKind::Veto(t.as_deref().map(|t| track(t, library)).transpose()?)
+        }
+        ApiKind::Technique { template } => CommandKind::Technique(*template),
     })
 }
 
@@ -1428,7 +1433,17 @@ fn parse(line: &str, library: &Tracks) -> Result<Option<CommandKind>, String> {
                 within,
             }))
         }
-        _ => Err("commands: next <track> | soon <track> [n] | skip | status | quit".into()),
+        "take" if !rest.is_empty() => Ok(Some(CommandKind::Take(track(&rest.join(" "), library)?))),
+        "veto" if rest.is_empty() => Ok(Some(CommandKind::Veto(None))),
+        "veto" => Ok(Some(CommandKind::Veto(Some(track(
+            &rest.join(" "),
+            library,
+        )?)))),
+        _ => Err(
+            "commands: next <track> | soon <track> [n] | take <track> | veto [track] | skip | \
+             status | quit"
+                .into(),
+        ),
     }
 }
 

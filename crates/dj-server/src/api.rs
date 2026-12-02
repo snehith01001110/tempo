@@ -90,6 +90,23 @@ pub enum ApiKind {
     Skip,
     /// Change nothing; acknowledge with the current revision.
     Status,
+    /// Take this song from the DJ's shortlist: it is mixed in next (HU-06).
+    Take {
+        /// Track id or name.
+        track: String,
+    },
+    /// Not this song (default: the planned next one): the DJ leaves it out of its own choices
+    /// for `planner.requests.veto_songs` songs.
+    Veto {
+        /// Track id or name; omitted means the planned next song.
+        #[serde(default)]
+        track: Option<String>,
+    },
+    /// The next transition uses this technique, if the pair allows it.
+    Technique {
+        /// The technique.
+        template: TemplateKind,
+    },
 }
 
 /// A command as it arrives over HTTP.

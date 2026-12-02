@@ -106,6 +106,63 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "description": "Take this song from the DJ's shortlist: it is mixed in next (HU-06).",
+          "properties": {
+            "kind": {
+              "const": "take",
+              "type": "string"
+            },
+            "track": {
+              "description": "Track id or name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "track"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not this song (default: the planned next one): the DJ leaves it out of its own choices\nfor `planner.requests.veto_songs` songs.",
+          "properties": {
+            "kind": {
+              "const": "veto",
+              "type": "string"
+            },
+            "track": {
+              "default": null,
+              "description": "Track id or name; omitted means the planned next song.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The next transition uses this technique, if the pair allows it.",
+          "properties": {
+            "kind": {
+              "const": "technique",
+              "type": "string"
+            },
+            "template": {
+              "$ref": "#/$defs/TemplateKind",
+              "description": "The technique."
+            }
+          },
+          "required": [
+            "kind",
+            "template"
+          ],
+          "type": "object"
         }
       ],
       "properties": {

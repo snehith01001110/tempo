@@ -56,6 +56,15 @@ pub struct Snapshot {
     pub queue: Vec<TrackId>,
     /// `play_soon` deadlines: the track must come within this many tracks after `current`.
     pub deadlines: Vec<(TrackId, u32)>,
+    /// Vetoed tracks and for how many more tracks after `current` (HU-06).
+    #[serde(default)]
+    pub vetoes: Vec<(TrackId, u32)>,
+    /// A technique the host asked for the next transition into this track (HU-06).
+    #[serde(default)]
+    pub forced: Option<(TrackId, TemplateKind)>,
+    /// Tracks in `queue` the host took from the shortlist (HU-06).
+    #[serde(default)]
+    pub taken: Vec<TrackId>,
     /// Tracks in `queue` that someone asked for (the rest are bridges the planner chose).
     /// Absent in snapshots written before it existed.
     #[serde(default)]
@@ -79,6 +88,13 @@ pub enum CommandKind {
     Skip,
     /// Report the state without changing it.
     Status,
+    /// The host takes this song from the shortlist: it is the next one mixed in (HU-06).
+    Take(TrackId),
+    /// Not this song (default: the planned next one): left out of the DJ's own choices for a
+    /// while (HU-06).
+    Veto(Option<TrackId>),
+    /// The next transition uses this technique, if the pair allows it (HU-06).
+    Technique(TemplateKind),
 }
 
 /// A command with its provenance (ADR 0015).
@@ -166,6 +182,15 @@ pub struct Session {
     skip_sooner: bool,
     /// The pending skip came from the dead-air guard, not the host.
     pinned_dead_air: bool,
+    /// Vetoed tracks and the play-order index (counting `prior`) from which they may be chosen
+    /// again.
+    vetoes: Vec<(TrackId, usize)>,
+    /// A technique forced for the next transition into this track.
+    forced: Option<(TrackId, TemplateKind)>,
+    /// Queued tracks the host took from the shortlist (their transitions are nudges).
+    taken: Vec<TrackId>,
+    /// At the last take or veto: the DJ's own pick then, and the taken song's rank.
+    last_steer: Option<(TrackId, Option<usize>)>,
     /// Why each step of the plan happens, parallel to `plan.steps`.
     causes: Vec<Cause>,
     /// The songs compared for each step the DJ chose itself, parallel to `plan.steps`.
@@ -205,6 +230,10 @@ impl Session {
             pinned: None,
             skip_sooner: false,
             pinned_dead_air: false,
+            vetoes: Vec::new(),
+            forced: None,
+            taken: Vec::new(),
+            last_steer: None,
             causes: Vec::new(),
             shortlists: Vec::new(),
             windows: Vec::new(),
@@ -266,6 +295,15 @@ impl Session {
         self.queue.retain(|t| !done.contains(t));
         self.deadlines.retain(|(t, _)| !done.contains(t));
         self.requested.retain(|t| !done.contains(t));
+        self.taken.retain(|t| !done.contains(t));
+        if self.forced.is_some_and(|(t, _)| done.contains(&t)) {
+            self.forced = None;
+        }
+        // Vetoes hold for the DJ's own choices until their song count runs out.
+        let next_index = self.prior.len() + fixed + 1;
+        self.vetoes.retain(|(_, until)| *until > next_index);
+        let avoided: Vec<TrackId> = self.vetoes.iter().map(|(t, _)| *t).collect();
+        self.planner.set_avoided(&avoided);
         let mut queue = self.queue.clone();
         // A pinned skip that has started is history; one that no longer starts from the
         // current track is stale.
@@ -299,7 +337,9 @@ impl Session {
                 if state.history.contains(&next) {
                     continue;
                 }
-                let cause = if self.requested.contains(&next) {
+                let cause = if self.taken.contains(&next) {
+                    Cause::Nudge
+                } else if self.requested.contains(&next) {
                     Cause::Request
                 } else {
                     Cause::Planned
@@ -314,6 +354,23 @@ impl Session {
                     None => (None, Cause::Planned),
                 }
             };
+            // A technique the host asked for the next transition (HU-06).
+            let (step, cause) = match (step, self.forced) {
+                (Some(s), Some((to, template)))
+                    if steps.len() == fixed
+                        && s.track == to
+                        && s.transition.template != template =>
+                {
+                    match self.planner.transition_with(&state, to, template) {
+                        Ok(Some(forced)) => (Some(forced), Cause::Nudge),
+                        _ => (Some(s), cause),
+                    }
+                }
+                (Some(s), Some((to, _))) if steps.len() == fixed && s.track == to => {
+                    (Some(s), Cause::Nudge)
+                }
+                (step, _) => (step, cause),
+            };
             match step {
                 Some(s) => {
                     steps.push(s);
@@ -323,6 +380,11 @@ impl Session {
                 }
                 None => break,
             }
+        }
+        if let Some((to, _)) = self.forced
+            && steps.get(fixed).is_some_and(|s| s.track != to)
+        {
+            self.forced = None;
         }
         candidate.steps = steps;
         match compile(&self.planner, &candidate, &self.config) {
@@ -380,6 +442,9 @@ impl Session {
                 self.play_soon(*track, within, now, &command.request_id)
             }
             CommandKind::Skip => self.skip(now, &command.request_id),
+            CommandKind::Take(t) => self.take(*t, now, &command.request_id),
+            CommandKind::Veto(t) => self.veto(*t, now, &command.request_id),
+            CommandKind::Technique(template) => self.technique(*template, now, &command.request_id),
             CommandKind::Status => Ack {
                 request_id: command.request_id.clone(),
                 accepted: true,
@@ -459,6 +524,16 @@ impl Session {
             queue: self.queue.clone(),
             deadlines,
             requested: self.requested.clone(),
+            vetoes: {
+                let here = self.prior.len() + k;
+                self.vetoes
+                    .iter()
+                    .filter(|(_, until)| *until > here)
+                    .map(|(t, until)| (*t, (until - here) as u32))
+                    .collect()
+            },
+            forced: self.forced,
+            taken: self.taken.clone(),
         }
     }
 
@@ -496,6 +571,10 @@ impl Session {
             pinned: None,
             skip_sooner: false,
             pinned_dead_air: false,
+            vetoes: Vec::new(),
+            forced: None,
+            taken: Vec::new(),
+            last_steer: None,
             causes: Vec::new(),
             shortlists: Vec::new(),
             windows: Vec::new(),
@@ -510,6 +589,19 @@ impl Session {
             errors: 0,
             dirty: true,
         };
+        let base = snapshot.history.len();
+        session.vetoes = snapshot
+            .vetoes
+            .iter()
+            .map(|(t, n)| (*t, base + *n as usize))
+            .collect();
+        session.forced = snapshot.forced;
+        session.taken = snapshot
+            .taken
+            .iter()
+            .copied()
+            .filter(|t| known.contains(t))
+            .collect();
         session.replan(0);
         Ok(session)
     }
@@ -538,6 +630,151 @@ impl Session {
         let committed = self.committed_tracks(now).contains(&t);
         self.replan(now);
         !committed
+    }
+
+    /// What the DJ's own pick was, and where a taken song ranked in its shortlist, at the last
+    /// take or veto (for the signal log).
+    pub fn last_steer(&self) -> Option<(TrackId, Option<usize>)> {
+        self.last_steer
+    }
+
+    /// The first planned (not committed) step's index, and the step.
+    fn next_step(&self, now: u64) -> Option<(usize, &Step)> {
+        let fixed = self.committed(now);
+        self.plan.steps.get(fixed).map(|s| (fixed, s))
+    }
+
+    /// "X next: echo_out in 72 s, at bar 81" for the planned step into `t`.
+    fn next_message(&self, t: TrackId, now: u64) -> String {
+        let fixed = self.committed(now);
+        let Some(step) = self.plan.steps[fixed..].iter().find(|s| s.track == t) else {
+            return "planned".into();
+        };
+        let src = self
+            .compiled
+            .timeline
+            .clips
+            .get(fixed)
+            .and_then(|c| c.warp.source_at(now + self.lead))
+            .map_or(step.transition.outgoing_s, |f| f / self.sr);
+        describe(step, src)
+    }
+
+    /// The host takes `t` from the shortlist (HU-06): it is mixed in next, as `play_next`,
+    /// and its transition is a nudge.
+    fn take(&mut self, t: TrackId, now: u64, id: &str) -> Ack {
+        let before = self.next_step(now).map(|(i, s)| {
+            let rank = self
+                .shortlist(i)
+                .and_then(|l| l.entries.iter().position(|e| e.step.track == t));
+            (s.track, rank)
+        });
+        let ack = self.play_next(t, now, id);
+        if !ack.accepted {
+            return ack;
+        }
+        self.requested.retain(|q| *q != t);
+        if !self.taken.contains(&t) {
+            self.taken.push(t);
+        }
+        self.last_steer = before;
+        self.replan(now);
+        let what = self.next_message(t, now);
+        self.accept(id, Some(t), &format!("next: {what}"))
+    }
+
+    /// Not `t` (default: the planned next song): left out of the DJ's own choices for
+    /// `planner.requests.veto_songs` songs (HU-06).
+    fn veto(&mut self, t: Option<TrackId>, now: u64, id: &str) -> Ack {
+        let next = self.next_step(now).map(|(_, s)| s.track);
+        let Some(t) = t.or(next) else {
+            return Self::reject(id, "nothing planned to veto");
+        };
+        if !self.known(t) {
+            return Self::reject(id, "unknown track");
+        }
+        if self.committed_tracks(now).contains(&t) {
+            return Self::reject(id, "already mixing or played; use Skip");
+        }
+        self.last_steer = next.map(|n| (n, None));
+        let fixed = self.committed(now);
+        let until = self.prior.len() + fixed + 1 + self.config.planner.requests.veto_songs as usize;
+        self.vetoes.retain(|(v, _)| *v != t);
+        self.vetoes.push((t, until));
+        self.taken.retain(|q| *q != t);
+        if self.forced.is_some_and(|(f, _)| f == t) {
+            self.forced = None;
+        }
+        // The DJ's own bridge picks of it go; a request for it stays.
+        if !self.requested.contains(&t) {
+            self.queue.retain(|q| *q != t);
+        }
+        let repin =
+            self.pinned.as_ref().is_some_and(|(p, _)| p.track == t) && !self.requested.contains(&t);
+        if let Some((_, window)) = self.pinned.take_if(|_| repin) {
+            let sooner = self.skip_sooner;
+            self.skip_sooner = false;
+            // Skip again into another song, within the same window.
+            let fixed = self.committed(now);
+            let mut base = self.plan.clone();
+            base.steps.truncate(fixed);
+            let state = self.state_from(&base);
+            let avoided: Vec<TrackId> = self.vetoes.iter().map(|(v, _)| *v).collect();
+            self.planner.set_avoided(&avoided);
+            if let Ok(step) = self.planner.skip(&state, window, &[], sooner) {
+                self.pinned = Some((step, window));
+                self.skip_sooner = sooner;
+            }
+        }
+        self.replan(now);
+        if self.requested.contains(&t) {
+            return self.accept(
+                id,
+                None,
+                "vetoed for the DJ's own choices; it was requested, so it still plays",
+            );
+        }
+        match self.next_step(now) {
+            Some((_, s)) => {
+                let n = s.track;
+                let what = self.next_message(n, now);
+                let mut ack = self.accept(id, Some(n), &format!("instead: {what}"));
+                ack.message = format!("instead: {what}");
+                ack
+            }
+            None => self.accept(id, None, "vetoed"),
+        }
+    }
+
+    /// The next transition uses `template`, if the pair allows it (HU-06).
+    fn technique(&mut self, template: TemplateKind, now: u64, id: &str) -> Ack {
+        let Some((i, step)) = self.next_step(now) else {
+            return Self::reject(id, "nothing planned");
+        };
+        let to = step.track;
+        let mut base = self.plan.clone();
+        base.steps.truncate(i);
+        let state = self.state_from(&base);
+        let allowed = self.planner.techniques(&state, to).unwrap_or_default();
+        if !allowed.iter().any(|s| s.transition.template == template) {
+            let names: Vec<String> = allowed
+                .iter()
+                .map(|s| template_name(s.transition.template))
+                .collect();
+            return Self::reject(
+                id,
+                format!(
+                    "{} is not possible into this song; it allows {}",
+                    template_name(template),
+                    names.join(", ")
+                ),
+            );
+        }
+        self.forced = Some((to, template));
+        self.dirty = true;
+        self.replan(now);
+        let what = self.next_message(to, now);
+        self.accept(id, Some(to), &format!("next: {what}"))
     }
 
     /// Records that someone asked for `t`.
@@ -1248,6 +1485,14 @@ impl Session {
             .validate(&limits)
             .map_err(|e| e.to_string())
     }
+}
+
+/// A technique's wire name (`echo_out`).
+fn template_name(t: TemplateKind) -> String {
+    serde_json::to_value(t)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{t:?}"))
 }
 
 /// What a pending skip will do, for the operator: the technique and when it starts, counted

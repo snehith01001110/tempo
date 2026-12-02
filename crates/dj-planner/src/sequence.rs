@@ -124,6 +124,8 @@ pub struct Planner {
     cache: RefCell<HashMap<PairKey, Choice>>,
     /// Tracks that can no longer be played (their file went away): never chosen again.
     excluded: BTreeSet<usize>,
+    /// Tracks the host vetoed (HU-06): not the planner's own choice while vetoed.
+    avoided: BTreeSet<usize>,
     /// Tracks shorter than this (seconds of audio) are never chosen, only requested.
     min_track_s: f64,
 }
@@ -175,6 +177,7 @@ impl Planner {
             index,
             cache: RefCell::new(HashMap::new()),
             excluded: BTreeSet::new(),
+            avoided: BTreeSet::new(),
         }
     }
 
@@ -208,6 +211,15 @@ impl Planner {
             }
             None => false,
         }
+    }
+
+    /// Tracks the planner must not choose on its own (vetoed by the host); a request or a
+    /// forced step may still name them. Replaces the previous set.
+    pub fn set_avoided(&mut self, ids: &[TrackId]) {
+        self.avoided = ids
+            .iter()
+            .filter_map(|id| self.index.get(id).copied())
+            .collect();
     }
 
     /// Whether `id` was excluded.
@@ -543,6 +555,20 @@ impl Planner {
             .collect())
     }
 
+    /// The best option of technique `template` from the current track into `to`, if the pair
+    /// allows it (HU-06).
+    pub fn transition_with(
+        &self,
+        state: &SetState,
+        to: TrackId,
+        template: dj_core::transition::TemplateKind,
+    ) -> Result<Option<Step>, PlanError> {
+        Ok(self
+            .techniques(state, to)?
+            .into_iter()
+            .find(|s| s.transition.template == template))
+    }
+
     /// The best transition from the current track straight into `to`.
     pub fn transition(
         &self,
@@ -749,7 +775,12 @@ impl Planner {
     ) -> Vec<usize> {
         let min_s = self.min_track_s;
         let free: Vec<usize> = (0..self.tracks.len())
-            .filter(|i| !used.contains(i) && !path.contains(i) && !self.excluded.contains(i))
+            .filter(|i| {
+                !used.contains(i)
+                    && !path.contains(i)
+                    && !self.excluded.contains(i)
+                    && !self.avoided.contains(i)
+            })
             .filter(|&i| {
                 let (start, end) = self.tracks[i].audible();
                 end - start >= min_s

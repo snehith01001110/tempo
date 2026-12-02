@@ -190,7 +190,8 @@
           "skip_compress_min_beats": 4,
           "skip_max_wait_beats": 8,
           "skip_max_wait_s": 60.0,
-          "skip_min_stay_s": 20.0
+          "skip_min_stay_s": 20.0,
+          "veto_songs": 8
         },
         "selection": {
           "body_overlap_penalty": 0.4,
@@ -1175,7 +1176,8 @@
             "skip_compress_min_beats": 4,
             "skip_max_wait_beats": 8,
             "skip_max_wait_s": 60.0,
-            "skip_min_stay_s": 20.0
+            "skip_min_stay_s": 20.0,
+            "veto_songs": 8
           }
         },
         "selection": {
@@ -1350,6 +1352,13 @@
           "type": "number",
           "format": "double",
           "default": 20.0
+        },
+        "veto_songs": {
+          "description": "A song the host vetoes is left out of the DJ's own choices for this many songs; a\nrequest for it still plays it (HU-06).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
         }
       },
       "additionalProperties": false

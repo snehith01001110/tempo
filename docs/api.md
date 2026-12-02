@@ -28,8 +28,9 @@ Both answer `403` with a reason.
 | `caller` | string | Who sends it (operator, booth tablet, later a guest). Recorded in the command log. |
 | `request_id` | string | Chosen by the caller, echoed in the acknowledgement. |
 | `idempotency_key` | string, optional | Commands with the same key are applied once; a repeat gets the first acknowledgement. The `Idempotency-Key` header fills it when the body leaves it out. |
-| `kind` | `play_next`, `play_soon`, `skip`, `status` | What is asked. |
-| `track` | string | For `play_next` and `play_soon`: a track id (64 hex digits) or file name (or an unambiguous start of it). |
+| `kind` | `play_next`, `play_soon`, `skip`, `take`, `veto`, `technique`, `status` | What is asked. |
+| `track` | string | For `play_next`, `play_soon` and `take` (and optionally `veto`): a track id (64 hex digits) or file name (or an unambiguous start of it). |
+| `template` | string | For `technique`: one of the planner's techniques (`echo_out`, …). |
 | `within` | integer, optional | For `play_soon`: the deadline in tracks (default `planner.requests.play_soon_default_within`). |
 
 ```sh
@@ -67,6 +68,14 @@ Semantics (ADR 0015):
   technique; the message says what and when ("skipping: blend_bass_swap in 6 s, at bar 25").
   Pressed again while pending: sooner, within `skip_max_wait_beats` with a short technique,
   never a cut. A third press changes nothing (ADR 0026).
+- **`take`:** the host takes a song from the DJ's shortlist: it is mixed in next, as
+  `play_next`, and its transition is recorded as a nudge. "next: echo_out in 72 s, at bar
+  81" (ADR 0029).
+- **`veto`:** not this song (without `track`, the planned next one): the DJ leaves it out of
+  its own choices for `planner.requests.veto_songs` songs and says what comes instead. A
+  request for it still plays it. Refused once its transition has started (use Skip).
+- **`technique`:** the next transition uses this technique, if the pair allows it, until it
+  starts or the next song changes; otherwise refused with the techniques it allows.
 - **`status`:** changes nothing.
 
 ## Feedback
@@ -318,8 +327,8 @@ In `--state-dir` (default `$DJ_HOME`):
 
 - `session.json` is written atomically every `engine.output.persist_interval_ms` and on exit.
   It holds the sounding track and its position, the tracks played before it, the forced queue,
-  the `play_soon` deadlines, and which queued tracks were requested (rather than added by the
-  planner as bridges).
+  the `play_soon` deadlines, which queued tracks were requested (rather than added by the
+  planner as bridges) or taken from the shortlist, the vetoes and a forced technique.
 - `commands.jsonl` gets one line per command: arrival time, the command with its caller,
   request id and idempotency key, and the acknowledgement.
 - `transitions.jsonl` gets one line per transition when it starts sounding (ADR 0027), with

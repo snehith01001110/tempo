@@ -129,7 +129,18 @@ mod tests {
             .iter()
             .map(|c| c["properties"]["kind"]["const"].as_str().unwrap())
             .collect();
-        assert_eq!(kinds, ["play_next", "play_soon", "skip", "status"]);
+        assert_eq!(
+            kinds,
+            [
+                "play_next",
+                "play_soon",
+                "skip",
+                "status",
+                "take",
+                "veto",
+                "technique"
+            ]
+        );
     }
 
     #[test]

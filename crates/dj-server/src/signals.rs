@@ -140,11 +140,28 @@ pub fn signal_for_command(
         }
         CommandKind::PlayNext(t) => (SignalKind::PlayNext, Some(t.to_string())),
         CommandKind::PlaySoon { track, .. } => (SignalKind::PlaySoon, Some(track.to_string())),
+        CommandKind::Take(t) => (SignalKind::Take, Some(t.to_string())),
+        CommandKind::Veto(t) => (SignalKind::Veto, t.map(|t| t.to_string())),
+        CommandKind::Technique(_) => (SignalKind::Technique, None),
         CommandKind::Status => return None,
     };
     let mut line = signal(session, session_id, now, sample_rate_hz, kind, at_unix_ms);
     line.target = target;
     line.accepted = entry.ack.accepted;
+    if let CommandKind::Technique(t) = &entry.command.kind {
+        line.template = serde_json::to_value(t)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned));
+    }
+    if matches!(kind, SignalKind::Take | SignalKind::Veto)
+        && let Some((pick, rank)) = session.last_steer()
+    {
+        line.dj_pick = Some(pick.to_string());
+        line.rank = rank.map(|r| r as u32);
+        if kind == SignalKind::Veto && line.target.is_none() {
+            line.target = line.dj_pick.clone();
+        }
+    }
     if matches!(kind, SignalKind::Skip | SignalKind::Sooner) {
         line.causes = session
             .pending_skip_index()

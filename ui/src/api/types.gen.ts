@@ -72,6 +72,54 @@ export type ApiCommand =
     /** Caller-chosen id, echoed in the acknowledgement. */
     request_id: string;
     kind: "status";
+  }
+  /** Take this song from the DJ's shortlist: it is mixed in next (HU-06). */
+  | {
+    /** Who sends it. */
+    caller: string;
+    /**
+     * Applied once per key; repeats get the first acknowledgement. The `Idempotency-Key`
+     * header fills it when the body leaves it out.
+     */
+    idempotency_key?: string | null;
+    /** Caller-chosen id, echoed in the acknowledgement. */
+    request_id: string;
+    kind: "take";
+    /** Track id or name. */
+    track: string;
+  }
+  /**
+   * Not this song (default: the planned next one): the DJ leaves it out of its own choices
+   * for `planner.requests.veto_songs` songs.
+   */
+  | {
+    /** Who sends it. */
+    caller: string;
+    /**
+     * Applied once per key; repeats get the first acknowledgement. The `Idempotency-Key`
+     * header fills it when the body leaves it out.
+     */
+    idempotency_key?: string | null;
+    /** Caller-chosen id, echoed in the acknowledgement. */
+    request_id: string;
+    kind: "veto";
+    /** Track id or name; omitted means the planned next song. */
+    track?: string | null;
+  }
+  /** The next transition uses this technique, if the pair allows it. */
+  | {
+    /** Who sends it. */
+    caller: string;
+    /**
+     * Applied once per key; repeats get the first acknowledgement. The `Idempotency-Key`
+     * header fills it when the body leaves it out.
+     */
+    idempotency_key?: string | null;
+    /** Caller-chosen id, echoed in the acknowledgement. */
+    request_id: string;
+    kind: "technique";
+    /** The technique. */
+    template: TemplateKind;
   };
 
 /** A bar and when it starts. */

@@ -744,6 +744,9 @@ pub struct RequestConfig {
     pub skip_compress_min_beats: u32,
     /// A running transition compressed by `skip` finishes in at most this many beats.
     pub skip_compress_max_beats: u32,
+    /// A song the host vetoes is left out of the DJ's own choices for this many songs; a
+    /// request for it still plays it (HU-06).
+    pub veto_songs: u32,
 }
 
 impl Default for RequestConfig {
@@ -757,6 +760,7 @@ impl Default for RequestConfig {
             skip_max_wait_beats: 8,
             skip_compress_min_beats: 4,
             skip_compress_max_beats: 8,
+            veto_songs: 8,
         }
     }
 }
