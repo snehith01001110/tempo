@@ -19,7 +19,10 @@ mod track;
 
 pub use compile::{Compiled, PlacedTrack, PlacedTransition, compile};
 pub use dj_core::transition::TransitionSpec;
-pub use sequence::{CutShort, Planner, Request, SetPlan, SetState, Step};
+pub use sequence::{
+    CutShort, Planner, Request, SetPlan, SetState, Shortlist, ShortlistEntry, Step,
+};
+pub use templates::CostParts;
 pub use track::PlanTrack;
 
 use dj_core::ids::TrackId;

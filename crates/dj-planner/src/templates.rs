@@ -53,10 +53,60 @@ pub(crate) struct Choice {
     pub(crate) spec: TransitionSpec,
     /// Transition cost (template, key, cues, overlap).
     pub(crate) cost: f64,
+    /// `cost` by part (tempo and energy are zero here: they belong to the sequence).
+    pub(crate) parts: CostParts,
     /// B's time from which B is free.
     pub(crate) b_free_from_s: f64,
     /// Relative tempo gap after half/double matching (`None` without both grids).
     pub(crate) tempo_gap: Option<f64>,
+}
+
+/// A step's cost by part, so a screen or a report can say why the DJ chose it (HU-04). The
+/// parts sum to the step's cost.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct CostParts {
+    /// The technique's own cost, its length preference and any pitch-shift penalty.
+    pub technique: f64,
+    /// How well the keys go together over the overlap.
+    pub key: f64,
+    /// How good the exit and entry moments are (phrase starts, cues).
+    pub moment: f64,
+    /// Two bodies (or two vocals) playing over each other.
+    pub overlap: f64,
+    /// Each song's level just before it changes and just after it is alone, below its body.
+    pub level: f64,
+    /// The predicted hole beyond its tolerance.
+    pub predicted_hole: f64,
+    /// The predicted jump beyond its tolerance.
+    pub predicted_jump: f64,
+    /// The tempo gap between the songs.
+    pub tempo: f64,
+    /// Distance from the set's energy arc, and any drop it does not ask for.
+    pub energy: f64,
+}
+
+impl CostParts {
+    /// The parts added up.
+    pub fn total(&self) -> f64 {
+        self.technique
+            + self.key
+            + self.moment
+            + self.overlap
+            + self.level
+            + self.predicted_hole
+            + self.predicted_jump
+            + self.tempo
+            + self.energy
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,7 +118,36 @@ struct Point {
 
 /// The cheapest feasible transition from A to B.
 pub(crate) fn best(p: &PairInput<'_>, cfg: &PlannerConfig) -> Choice {
-    let mut out = Best::default();
+    search(p, cfg, Best::default())
+}
+
+/// The cheapest feasible option of each technique from A to B, cheapest first (HU-04). Slower
+/// than [`best`]: options are pruned per technique, not against the best overall.
+pub(crate) fn per_technique(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Choice> {
+    let out = Best {
+        per_technique: Some(Vec::new()),
+        ..Best::default()
+    };
+    let mut all = search_all(p, cfg, out);
+    all.sort_by(|x, y| x.cost.total_cmp(&y.cost));
+    all
+}
+
+fn search(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Choice {
+    let (choice, _) = run(p, cfg, out);
+    choice
+}
+
+fn search_all(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Vec<Choice> {
+    let (fallback, per) = run(p, cfg, out);
+    let mut per = per.unwrap_or_default();
+    if per.is_empty() {
+        per.push(fallback);
+    }
+    per
+}
+
+fn run(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, Option<Vec<Choice>>) {
     let exits = exits(p, cfg);
     let entries = entries(p.b, cfg);
     let plain_only = p.a.capability == MixCapability::PlainCrossfadeOnly
@@ -87,24 +166,54 @@ pub(crate) fn best(p: &PairInput<'_>, cfg: &PlannerConfig) -> Choice {
         unsynced(p, cfg, &exits, &entries, &mut out);
     }
     plain(p, cfg, &exits, &entries, &mut out);
+    let gap = tempo.map(|t| t.gap);
     let mut choice = out.choice.unwrap_or_else(|| fallback(p, cfg, &entries));
-    choice.tempo_gap = tempo.map(|t| t.gap);
-    choice
+    choice.tempo_gap = gap;
+    let per = out.per_technique.map(|mut v| {
+        for c in &mut v {
+            c.tempo_gap = gap;
+        }
+        v
+    });
+    (choice, per)
 }
 
 #[derive(Default)]
 struct Best {
     choice: Option<Choice>,
+    /// When set, also the cheapest option of each technique.
+    per_technique: Option<Vec<Choice>>,
 }
 
 impl Best {
     fn offer(&mut self, choice: Choice) {
+        if let Some(per) = self.per_technique.as_mut() {
+            match per
+                .iter_mut()
+                .find(|c| c.spec.template == choice.spec.template)
+            {
+                Some(c) if choice.cost < c.cost - 1e-12 => *c = choice.clone(),
+                Some(_) => {}
+                None => per.push(choice.clone()),
+            }
+        }
         if self
             .choice
             .as_ref()
             .is_none_or(|c| choice.cost < c.cost - 1e-12)
         {
             self.choice = Some(choice);
+        }
+    }
+
+    /// What an option must beat to matter.
+    fn bound(&self, template: TemplateKind) -> Option<f64> {
+        match &self.per_technique {
+            Some(per) => per
+                .iter()
+                .find(|c| c.spec.template == template)
+                .map(|c| c.cost),
+            None => self.choice.as_ref().map(|c| c.cost),
         }
     }
 }
@@ -267,9 +376,9 @@ fn level_cost(cfg: &PlannerConfig, p: &PairInput<'_>, a_changes_s: f64, b_alone_
 }
 
 /// The cost of the predicted hole and jump (TR-09), beyond their tolerances.
-fn predicted_cost(cfg: &PlannerConfig, p: &PairInput<'_>, spec: &TransitionSpec) -> f64 {
+fn predicted_cost(cfg: &PlannerConfig, p: &PairInput<'_>, spec: &TransitionSpec) -> (f64, f64) {
     let Some(pr) = predict(p.a, p.b, spec, cfg) else {
-        return 0.0;
+        return (0.0, 0.0);
     };
     let sel = &cfg.selection;
     let jump_tolerance = if spec.template == TemplateKind::CutOnOne {
@@ -277,21 +386,25 @@ fn predicted_cost(cfg: &PlannerConfig, p: &PairInput<'_>, spec: &TransitionSpec)
     } else {
         sel.jump_tolerance_db
     };
-    sel.hole_weight * (pr.hole_lu - sel.hole_tolerance_lu).max(0.0)
-        + sel.jump_weight * (pr.jump_db - jump_tolerance).max(0.0)
+    (
+        sel.hole_weight * (pr.hole_lu - sel.hole_tolerance_lu).max(0.0),
+        sel.jump_weight * (pr.jump_db - jump_tolerance).max(0.0),
+    )
 }
 
 /// Offers `choice` with the cost of its predicted hole and jump added. A prediction only adds
 /// cost, so an option already dearer than the best so far is not predicted at all.
 fn offer(out: &mut Best, cfg: &PlannerConfig, p: &PairInput<'_>, mut choice: Choice) {
     if out
-        .choice
-        .as_ref()
-        .is_some_and(|best| choice.cost >= best.cost - 1e-12)
+        .bound(choice.spec.template)
+        .is_some_and(|best| choice.cost >= best - 1e-12)
     {
         return;
     }
-    choice.cost += predicted_cost(cfg, p, &choice.spec);
+    let (hole, jump) = predicted_cost(cfg, p, &choice.spec);
+    choice.cost += hole + jump;
+    choice.parts.predicted_hole = hole;
+    choice.parts.predicted_jump = jump;
     out.offer(choice);
 }
 
@@ -423,15 +536,46 @@ fn body_cost(cfg: &PlannerConfig, p: &PairInput<'_>, exit: &Point, entry: &Point
 }
 
 fn harmony(cfg: &PlannerConfig, p: &PairInput<'_>, template: TemplateKind, pitch: i8) -> f64 {
+    let (key, pitch) = harmony_parts(cfg, p, template, pitch);
+    if pitch != 0.0 { key + pitch } else { key }
+}
+
+/// The key cost and the pitch-shift penalty of [`harmony`], apart.
+fn harmony_parts(
+    cfg: &PlannerConfig,
+    p: &PairInput<'_>,
+    template: TemplateKind,
+    pitch: i8,
+) -> (f64, f64) {
     let a_key = shifted(p.a.key(), p.a_pitch);
     let b_key = shifted(p.b.key(), pitch);
-    let mut cost = cfg.selection.key_weight
+    let key = cfg.selection.key_weight
         * key_cost(a_key, b_key, &cfg.key)
         * cfg.templates.get(template).tonal_overlap;
-    if pitch != 0 {
-        cost += cfg.key.pitch_shift_penalty;
+    let penalty = if pitch != 0 {
+        cfg.key.pitch_shift_penalty
+    } else {
+        0.0
+    };
+    (key, penalty)
+}
+
+/// Parts for a choice whose cost is `base + cue + body + level + extra` then `+ harmony`.
+fn parts(
+    technique: f64,
+    moment: f64,
+    overlap: f64,
+    level: f64,
+    (key, pitch): (f64, f64),
+) -> CostParts {
+    CostParts {
+        technique: technique + pitch,
+        key,
+        moment,
+        overlap,
+        level,
+        ..CostParts::default()
     }
-    cost
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -522,18 +666,26 @@ fn synced(
                 {
                     continue;
                 }
-                let base = cfg.templates.get(template).base
-                    + cue_cost(cfg, exit, entry)
-                    + body_cost(cfg, p, exit, entry)
-                    + level_cost(cfg, p, a_start.min(exit.time), b_free)
-                    + if template == TemplateKind::QuickBlend {
-                        0.0
-                    } else {
-                        LENGTH_PREFERENCE_COST
-                            * (f64::from(length) / PREFERRED_BLEND_BEATS).log2().abs()
-                    };
+                let t_base = cfg.templates.get(template).base;
+                let moment = cue_cost(cfg, exit, entry);
+                let overlap = body_cost(cfg, p, exit, entry);
+                let level = level_cost(cfg, p, a_start.min(exit.time), b_free);
+                let length_pref = if template == TemplateKind::QuickBlend {
+                    0.0
+                } else {
+                    LENGTH_PREFERENCE_COST
+                        * (f64::from(length) / PREFERRED_BLEND_BEATS).log2().abs()
+                };
+                let base = t_base + moment + overlap + level + length_pref;
                 for pitch in pitch_options(p, max_pitch) {
                     let cost = base + harmony(cfg, p, template, pitch);
+                    let parts = parts(
+                        t_base + length_pref,
+                        moment,
+                        overlap,
+                        level,
+                        harmony_parts(cfg, p, template, pitch),
+                    );
                     let period = p.a.beat_period().unwrap_or(0.5);
                     offer(
                         out,
@@ -559,6 +711,7 @@ fn synced(
                                 pitch_shift_semitones: pitch,
                             },
                             cost,
+                            parts,
                             b_free_from_s: b_free,
                             tempo_gap: None,
                         },
@@ -632,16 +785,16 @@ fn unsynced(
             };
             if exit.time - f64::from(build) * period >= free - EPS_S {
                 let t = TemplateKind::EchoOut;
+                let (base, moment) = (cfg.templates.get(t).base, cue_cost(cfg, exit, entry));
+                let level = level_cost(cfg, p, exit.time - f64::from(build) * period, entry.time);
                 offer(
                     out,
                     cfg,
                     p,
                     Choice {
                         spec: common(t, build, f64::from(build) * period),
-                        cost: cfg.templates.get(t).base
-                            + cue_cost(cfg, exit, entry)
-                            + level_cost(cfg, p, exit.time - f64::from(build) * period, entry.time)
-                            + harmony(cfg, p, t, 0),
+                        cost: base + moment + level + harmony(cfg, p, t, 0),
+                        parts: parts(base, moment, 0.0, level, harmony_parts(cfg, p, t, 0)),
                         b_free_from_s: entry.time,
                         tempo_gap: None,
                     },
@@ -661,16 +814,16 @@ fn unsynced(
                 && exit.time - xf >= free - EPS_S
             {
                 let t = TemplateKind::CutOnOne;
+                let (base, moment) = (cfg.templates.get(t).base, cue_cost(cfg, exit, entry));
+                let level = level_cost(cfg, p, exit.time, entry.time);
                 offer(
                     out,
                     cfg,
                     p,
                     Choice {
                         spec: common(t, 0, xf),
-                        cost: cfg.templates.get(t).base
-                            + cue_cost(cfg, exit, entry)
-                            + level_cost(cfg, p, exit.time, entry.time)
-                            + harmony(cfg, p, t, 0),
+                        cost: base + moment + level + harmony(cfg, p, t, 0),
+                        parts: parts(base, moment, 0.0, level, harmony_parts(cfg, p, t, 0)),
                         b_free_from_s: entry.time,
                         tempo_gap: None,
                     },
@@ -713,17 +866,18 @@ fn unsynced(
                         spec.incoming_s = b_in;
                         spec.incoming_bar = None;
                     }
+                    let base = cfg.templates.get(t).base;
+                    let moment = cue_cost(cfg, exit, entry);
+                    let overlap = body_cost(cfg, p, exit, entry);
+                    let level = level_cost(cfg, p, exit.time, b_in + length_s);
                     offer(
                         out,
                         cfg,
                         p,
                         Choice {
                             spec,
-                            cost: cfg.templates.get(t).base
-                                + cue_cost(cfg, exit, entry)
-                                + body_cost(cfg, p, exit, entry)
-                                + level_cost(cfg, p, exit.time, b_in + length_s)
-                                + harmony(cfg, p, t, 0),
+                            cost: base + moment + overlap + level + harmony(cfg, p, t, 0),
+                            parts: parts(base, moment, overlap, level, harmony_parts(cfg, p, t, 0)),
                             b_free_from_s: b_in + length_s,
                             tempo_gap: None,
                         },
@@ -750,17 +904,18 @@ fn plain(
             continue;
         }
         for entry in entries {
+            let base = cfg.templates.get(t).base;
+            let moment = cue_cost(cfg, exit, entry);
+            let overlap = body_cost(cfg, p, exit, entry);
+            let level = level_cost(cfg, p, exit.time, entry.time + len);
             offer(
                 out,
                 cfg,
                 p,
                 Choice {
                     spec: plain_spec(p, exit.bar, exit.time, entry, len),
-                    cost: cfg.templates.get(t).base
-                        + cue_cost(cfg, exit, entry)
-                        + body_cost(cfg, p, exit, entry)
-                        + level_cost(cfg, p, exit.time, entry.time + len)
-                        + harmony(cfg, p, t, 0),
+                    cost: base + moment + overlap + level + harmony(cfg, p, t, 0),
+                    parts: parts(base, moment, overlap, level, harmony_parts(cfg, p, t, 0)),
                     b_free_from_s: entry.time + len,
                     tempo_gap: None,
                 },
@@ -822,9 +977,17 @@ fn fallback(p: &PairInput<'_>, cfg: &PlannerConfig, entries: &[Point]) -> Choice
         score: 0.0,
     });
     let t = TemplateKind::PlainCrossfade;
+    let base = cfg.templates.get(t).base;
     Choice {
         spec: plain_spec(p, None, at, &entry, len),
-        cost: cfg.templates.get(t).base + cfg.selection.cue_weight + harmony(cfg, p, t, 0),
+        cost: base + cfg.selection.cue_weight + harmony(cfg, p, t, 0),
+        parts: parts(
+            base,
+            cfg.selection.cue_weight,
+            0.0,
+            0.0,
+            harmony_parts(cfg, p, t, 0),
+        ),
         b_free_from_s: entry.time + len,
         tempo_gap: None,
     }

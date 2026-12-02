@@ -10,7 +10,7 @@ use dj_core::transition::TransitionSpec;
 
 use crate::PlanError;
 use crate::harmony::{key_cost, shifted};
-use crate::templates::{self, Choice, PairInput};
+use crate::templates::{self, Choice, CostParts, PairInput};
 use crate::tempo::match_tempo;
 use crate::track::{PlanTrack, Prepared};
 
@@ -23,10 +23,33 @@ pub struct Step {
     pub transition: TransitionSpec,
     /// Pair cost of the step (lower is better).
     pub cost: f64,
+    /// `cost` by part: why this step costs what it does (HU-04).
+    pub parts: CostParts,
     /// The incoming track's time from which it is free (its entry is over).
     pub free_from_s: f64,
     /// Set when `skip` arrived while this transition was running: it finishes early.
     pub cut_short: Option<CutShort>,
+}
+
+/// The songs the planner compared for the next slot, best first by step cost (HU-04).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shortlist {
+    /// The candidates, best step cost first, at most `planner.sequencing.shortlist`.
+    pub entries: Vec<ShortlistEntry>,
+    /// Rank (from 0) of the chosen song by step cost among all compared; 0 when the cheapest
+    /// step was chosen, more when what follows decided.
+    pub chosen_rank: usize,
+}
+
+/// One song compared for the next slot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShortlistEntry {
+    /// The step into it.
+    pub step: Step,
+    /// Cost of the cheapest look-ahead path through it that survived the beam, if any.
+    pub path_cost: Option<f64>,
+    /// It is the one chosen.
+    pub chosen: bool,
 }
 
 /// A running transition shortened by `skip`.
@@ -345,6 +368,11 @@ impl Planner {
 
     /// The best next step by beam search, or `None` when every track has played.
     pub fn next(&self, state: &SetState) -> Option<Step> {
+        self.next_traced(state).map(|(step, _)| step)
+    }
+
+    /// [`Planner::next`], with the songs it compared for the slot.
+    pub fn next_traced(&self, state: &SetState) -> Option<(Step, Shortlist)> {
         let current = *self.index.get(state.history.last()?)?;
         let used: BTreeSet<usize> = state
             .history
@@ -360,6 +388,8 @@ impl Planner {
         };
         let mut beams = vec![root];
         let mut best_complete: Option<Node> = None;
+        // Depth 0: every song compared for the next slot, with its step.
+        let mut first: Vec<(usize, Step)> = Vec::new();
         for depth in 0..self.cfg.sequencing.lookahead_tracks as usize {
             let mut next = Vec::new();
             for node in &beams {
@@ -374,6 +404,12 @@ impl Planner {
                         position,
                         state.set_length,
                     );
+                    if depth == 0 {
+                        first.push((
+                            cand,
+                            self.step(cand, &choice, cost, node.last, position, state.set_length),
+                        ));
+                    }
                     let mut child = node.clone();
                     child.last = cand;
                     child.pitch = choice.spec.pitch_shift_semitones;
@@ -399,13 +435,94 @@ impl Planner {
         }
         let node = best_complete?;
         let (idx, choice, cost) = node.path.into_iter().next()?;
-        Some(Step {
-            track: self.tracks[idx].id(),
+        let position = state.history.len();
+        let step = self.step(idx, &choice, cost, current, position, state.set_length);
+        // The shortlist: compared songs by step cost (ties by index), with the cheapest
+        // surviving path through each.
+        first.sort_by(|x, y| x.1.cost.total_cmp(&y.1.cost).then(x.0.cmp(&y.0)));
+        let chosen_rank = first.iter().position(|(i, _)| *i == idx).unwrap_or(0);
+        let path_cost = |i: usize| {
+            beams
+                .iter()
+                .filter(|b| b.path.first().is_some_and(|p| p.0 == i))
+                .map(|b| b.cost)
+                .min_by(f64::total_cmp)
+        };
+        let keep = self.cfg.sequencing.shortlist as usize;
+        let mut entries: Vec<ShortlistEntry> = first
+            .iter()
+            .take(keep)
+            .map(|(i, s)| ShortlistEntry {
+                step: s.clone(),
+                path_cost: path_cost(*i),
+                chosen: *i == idx,
+            })
+            .collect();
+        if chosen_rank >= keep {
+            entries.push(ShortlistEntry {
+                step: step.clone(),
+                path_cost: path_cost(idx),
+                chosen: true,
+            });
+        }
+        Some((
+            step,
+            Shortlist {
+                entries,
+                chosen_rank,
+            },
+        ))
+    }
+
+    /// The step from track `a` into track `b` by `choice` at total `cost`, with its parts.
+    fn step(
+        &self,
+        b: usize,
+        choice: &Choice,
+        cost: f64,
+        a: usize,
+        position: usize,
+        set_length: usize,
+    ) -> Step {
+        let (tempo, energy) = self.context_parts(a, b, choice, position, set_length);
+        Step {
+            track: self.tracks[b].id(),
             free_from_s: choice.b_free_from_s,
-            transition: choice.spec,
+            transition: choice.spec.clone(),
             cost,
+            parts: CostParts {
+                tempo,
+                energy,
+                ..choice.parts
+            },
             cut_short: None,
-        })
+        }
+    }
+
+    /// For the next transition only (never inside the search): the cheapest feasible option of
+    /// each technique from the current track into `to`, cheapest first, each with its parts.
+    pub fn techniques(&self, state: &SetState, to: TrackId) -> Result<Vec<Step>, PlanError> {
+        let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
+        let b = self.idx(to)?;
+        let position = state.history.len();
+        let choices = templates::per_technique(
+            &PairInput {
+                a: &self.tracks[current],
+                a_pitch: state.current_pitch,
+                a_free_from_s: state.current_free_from_s,
+                b: &self.tracks[b],
+                express: false,
+                window: None,
+            },
+            &self.cfg,
+        );
+        Ok(choices
+            .iter()
+            .map(|c| {
+                let cost = c.cost + self.context_cost(current, b, c, position, state.set_length);
+                self.step(b, c, cost, current, position, state.set_length)
+            })
+            .collect())
     }
 
     /// The best transition from the current track straight into `to`.
@@ -428,13 +545,19 @@ impl Planner {
             },
             &self.cfg,
         );
-        let cost = choice.cost
-            + self.context_cost(current, b, &choice, state.history.len(), state.set_length);
+        let position = state.history.len();
+        let cost = choice.cost + self.context_cost(current, b, &choice, position, state.set_length);
+        let (tempo, energy) = self.context_parts(current, b, &choice, position, state.set_length);
         Ok(Step {
             track: to,
             free_from_s: choice.b_free_from_s,
-            transition: choice.spec,
+            transition: choice.spec.clone(),
             cost,
+            parts: CostParts {
+                tempo,
+                energy,
+                ..choice.parts
+            },
             cut_short: None,
         })
     }
@@ -485,14 +608,22 @@ impl Planner {
                 },
                 &self.cfg,
             );
-            let cost = choice.cost
-                + self.context_cost(current, b, &choice, state.history.len(), state.set_length);
+            let position = state.history.len();
+            let cost =
+                choice.cost + self.context_cost(current, b, &choice, position, state.set_length);
             if best.as_ref().is_none_or(|s| cost < s.cost) {
+                let (tempo, energy) =
+                    self.context_parts(current, b, &choice, position, state.set_length);
                 best = Some(Step {
                     track: self.tracks[b].id(),
                     free_from_s: choice.b_free_from_s,
-                    transition: choice.spec,
+                    transition: choice.spec.clone(),
                     cost,
+                    parts: CostParts {
+                        tempo,
+                        energy,
+                        ..choice.parts
+                    },
                     cut_short: None,
                 });
             }
@@ -693,6 +824,23 @@ impl Planner {
         let sel = &self.cfg.selection;
         let tempo = choice.tempo_gap.map_or(0.5, |g| self.tempo_cost(g));
         sel.tempo_weight * tempo + sel.energy_weight * self.energy_cost(a, b, position, set_length)
+    }
+
+    /// The tempo and energy parts of [`Planner::context_cost`].
+    fn context_parts(
+        &self,
+        a: usize,
+        b: usize,
+        choice: &Choice,
+        position: usize,
+        set_length: usize,
+    ) -> (f64, f64) {
+        let sel = &self.cfg.selection;
+        let tempo = choice.tempo_gap.map_or(0.5, |g| self.tempo_cost(g));
+        (
+            sel.tempo_weight * tempo,
+            sel.energy_weight * self.energy_cost(a, b, position, set_length),
+        )
     }
 
     /// Transition and total cost of `a → b` at set `position`.

@@ -107,6 +107,17 @@ fn three_transitions_give_three_records_whose_ids_match() {
     }
     assert!(records.iter().any(|r| r.cause == Cause::Skip));
     assert!(records.iter().any(|r| r.cause == Cause::Planned));
+    // The DJ's own choices carry their shortlist and the cost by part.
+    for r in &records {
+        assert!((r.cost_parts.total() - r.cost).abs() < 1e-9, "{r:?}");
+        if r.cause == Cause::Planned {
+            assert!(!r.shortlist.is_empty());
+            assert_eq!(r.shortlist.iter().filter(|c| c.chosen).count(), 1);
+            assert!(r.chosen_rank.is_some());
+        } else {
+            assert!(r.shortlist.is_empty());
+        }
+    }
 }
 
 #[test]

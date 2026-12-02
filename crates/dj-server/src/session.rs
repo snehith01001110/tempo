@@ -15,10 +15,13 @@ use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::Timeline;
 use dj_core::transition::TemplateKind;
-use dj_planner::{Compiled, CutShort, PlanError, Planner, SetPlan, SetState, Step, compile};
+use dj_planner::{
+    Compiled, CutShort, PlanError, Planner, SetPlan, SetState, Shortlist, Step, compile,
+};
 
 use crate::record::{
-    BuildInfo, Cause, Predicted, RecordContext, Situation, TransitionRecord, recipe, transition_id,
+    BuildInfo, Candidate, Cause, Predicted, RecordContext, Situation, TransitionRecord, recipe,
+    transition_id,
 };
 
 /// How far ahead of the rendered position changes may take effect, in seconds. Covers the
@@ -165,6 +168,8 @@ pub struct Session {
     pinned_dead_air: bool,
     /// Why each step of the plan happens, parallel to `plan.steps`.
     causes: Vec<Cause>,
+    /// The songs compared for each step the DJ chose itself, parallel to `plan.steps`.
+    shortlists: Vec<Option<Shortlist>>,
     /// Tracks someone asked for that have not been committed yet. `queue` also holds bridge
     /// tracks the planner routed in; those are not here.
     requested: Vec<TrackId>,
@@ -199,6 +204,7 @@ impl Session {
             skip_sooner: false,
             pinned_dead_air: false,
             causes: Vec::new(),
+            shortlists: Vec::new(),
             requested: Vec::new(),
             log: Vec::new(),
             idempotent: HashMap::new(),
@@ -244,6 +250,8 @@ impl Session {
         let fixed = self.committed(now);
         let mut steps: Vec<Step> = self.plan.steps[..fixed].to_vec();
         let mut causes: Vec<Cause> = (0..fixed).map(|i| self.cause(i)).collect();
+        let mut shortlists: Vec<Option<Shortlist>> =
+            (0..fixed).map(|i| self.shortlist(i).cloned()).collect();
         // Requests are kept until their track is committed.
         let done: BTreeSet<TrackId> = std::iter::once(self.plan.first)
             .chain(steps.iter().map(|s| s.track))
@@ -267,6 +275,7 @@ impl Session {
         while steps.len() < fixed + PLAN_AHEAD {
             candidate.steps = steps.clone();
             let state = self.state_from(&candidate);
+            let mut shortlist = None;
             let (step, cause) = if let Some(p) = pinned.take() {
                 let cause = if self.pinned_dead_air {
                     Cause::DeadAir
@@ -288,12 +297,19 @@ impl Session {
                 };
                 (self.planner.transition(&state, next, false).ok(), cause)
             } else {
-                (self.planner.next(&state), Cause::Planned)
+                match self.planner.next_traced(&state) {
+                    Some((step, list)) => {
+                        shortlist = Some(list);
+                        (Some(step), Cause::Planned)
+                    }
+                    None => (None, Cause::Planned),
+                }
             };
             match step {
                 Some(s) => {
                     steps.push(s);
                     causes.push(cause);
+                    shortlists.push(shortlist);
                 }
                 None => break,
             }
@@ -307,6 +323,7 @@ impl Session {
                 self.plan = candidate;
                 self.compiled = compiled;
                 self.causes = causes;
+                self.shortlists = shortlists;
             }
             Err(_) => self.errors += 1,
         }
@@ -469,6 +486,7 @@ impl Session {
             skip_sooner: false,
             pinned_dead_air: false,
             causes: Vec::new(),
+            shortlists: Vec::new(),
             requested: snapshot
                 .requested
                 .iter()
@@ -814,6 +832,11 @@ impl Session {
             .position(|s| s.transition == p.transition)
     }
 
+    /// The songs the DJ compared for the plan's `i`-th step, when it chose the song itself.
+    pub fn shortlist(&self, i: usize) -> Option<&Shortlist> {
+        self.shortlists.get(i).and_then(Option::as_ref)
+    }
+
     /// Why the `i`-th transition of the plan happens.
     pub fn cause(&self, i: usize) -> Cause {
         self.causes.get(i).copied().unwrap_or_default()
@@ -892,6 +915,24 @@ impl Session {
             exit_share: share(from, spec.outgoing_s),
             entry_share: share(to, spec.incoming_s),
             cost: step.cost,
+            cost_parts: step.parts,
+            shortlist: self
+                .shortlist(i)
+                .map(|list| {
+                    list.entries
+                        .iter()
+                        .map(|e| Candidate {
+                            track: e.step.track,
+                            template: e.step.transition.template,
+                            cost: e.step.cost,
+                            parts: e.step.parts,
+                            path_cost: e.path_cost,
+                            chosen: e.chosen,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            chosen_rank: self.shortlist(i).map(|l| l.chosen_rank),
             predicted: placed
                 .predicted
                 .map(|(hole_lu, jump_db)| Predicted { hole_lu, jump_db }),

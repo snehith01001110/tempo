@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 dj-core.workspace = true
+schemars.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -700,6 +700,9 @@ pub struct SequencingConfig {
     pub min_track_fraction: f64,
     /// See `min_track_fraction`: a track at least this long is never left out, in seconds.
     pub min_track_max_s: f64,
+    /// How many of the songs compared for the next slot are kept, best first, to show why the
+    /// DJ chose (the decision trace, HU-04). Changes nothing that is played.
+    pub shortlist: u32,
 }
 
 impl Default for SequencingConfig {
@@ -711,6 +714,7 @@ impl Default for SequencingConfig {
             candidate_pool: 24,
             min_track_fraction: 0.35,
             min_track_max_s: 60.0,
+            shortlist: 6,
         }
     }
 }

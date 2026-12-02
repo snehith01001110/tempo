@@ -216,7 +216,8 @@
           "candidate_pool": 24,
           "lookahead_tracks": 3,
           "min_track_fraction": 0.35,
-          "min_track_max_s": 60.0
+          "min_track_max_s": 60.0,
+          "shortlist": 6
         },
         "templates": {
           "blend_bass_swap": {
@@ -1199,7 +1200,8 @@
             "candidate_pool": 24,
             "lookahead_tracks": 3,
             "min_track_fraction": 0.35,
-            "min_track_max_s": 60.0
+            "min_track_max_s": 60.0,
+            "shortlist": 6
           }
         },
         "templates": {
@@ -1489,6 +1491,13 @@
           "type": "number",
           "format": "double",
           "default": 60.0
+        },
+        "shortlist": {
+          "description": "How many of the songs compared for the next slot are kept, best first, to show why the\nDJ chose (the decision trace, HU-04). Changes nothing that is played.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 6,
+          "minimum": 0
         }
       },
       "additionalProperties": false

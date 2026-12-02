@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use dj_core::analysis::MixPoint;
 use dj_core::ids::TrackId;
 use dj_core::timeline::Timeline;
-use dj_core::transition::TransitionSpec;
+use dj_core::transition::{TemplateKind, TransitionSpec};
+use dj_planner::CostParts;
 
 /// File in the state directory that holds the records, one JSON object a line.
 pub const TRANSITIONS_FILE: &str = "transitions.jsonl";
@@ -105,6 +106,23 @@ pub struct Situation {
     pub outgoing_free_from_s: f64,
 }
 
+/// A song the DJ compared for a slot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    /// The song.
+    pub track: TrackId,
+    /// The technique it would have been mixed in with.
+    pub template: TemplateKind,
+    /// Its step cost.
+    pub cost: f64,
+    /// The cost by part.
+    pub parts: CostParts,
+    /// The cheapest look-ahead path through it, if one survived.
+    pub path_cost: Option<f64>,
+    /// It is the one chosen.
+    pub chosen: bool,
+}
+
 /// The planner's prediction of the mix (TR-09).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Predicted {
@@ -151,6 +169,16 @@ pub struct TransitionRecord {
     pub entry_share: f64,
     /// Pair cost of the step (lower is better).
     pub cost: f64,
+    /// `cost` by part (HU-04).
+    #[serde(default)]
+    pub cost_parts: CostParts,
+    /// The songs the DJ compared for this slot, best step cost first (empty when the song was
+    /// not its own choice: a request, a skip target).
+    #[serde(default)]
+    pub shortlist: Vec<Candidate>,
+    /// Rank (from 0) of the chosen song by step cost among all compared.
+    #[serde(default)]
+    pub chosen_rank: Option<usize>,
     /// The planner's prediction of the mix.
     pub predicted: Option<Predicted>,
     /// Why it happened.
