@@ -239,6 +239,11 @@ impl Planner {
         })
     }
 
+    /// A track as it was given to the planner.
+    pub fn track(&self, id: TrackId) -> Option<&PlanTrack> {
+        self.prepared(id).map(|p| &p.track)
+    }
+
     pub(crate) fn prepared(&self, id: TrackId) -> Option<&Prepared> {
         self.index.get(&id).map(|&i| &self.tracks[i])
     }

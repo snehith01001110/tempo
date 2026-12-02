@@ -149,6 +149,12 @@ pub struct RequestView {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransitionView {
+    /// `"<session_id>:<n>"`: the set's `n`-th transition, counting from 1 (ADR 0027). A
+    /// planned transition keeps its id while its recipe may change.
+    pub id: String,
+    /// Hash of what the DJ will do (technique, mix points, lengths, tempo): `(id, recipe)`
+    /// names exactly what was shown or rated.
+    pub recipe: String,
     /// The transition technique.
     pub template: TemplateKind,
     /// Outgoing track.
@@ -157,8 +163,12 @@ pub struct TransitionView {
     pub to: TrackView,
     /// Output time it starts (or started), in seconds.
     pub start_s: f64,
+    /// Output time of its pivot (where the outgoing track hands over), in seconds.
+    pub pivot_s: f64,
     /// Output time the outgoing track is out, in seconds.
     pub outgoing_end_s: f64,
+    /// Output time it is over (the incoming track plays alone), in seconds.
+    pub end_s: f64,
 }
 
 /// A skip waiting to start.
@@ -212,6 +222,9 @@ pub struct StatusView {
     pub playing: Option<PlayingView>,
     /// The transition in progress.
     pub transition: Option<TransitionView>,
+    /// The transition that finished most recently, until the next one starts.
+    #[serde(default)]
+    pub last_transition: Option<TransitionView>,
     /// The next transitions.
     pub upcoming: Vec<TransitionView>,
     /// Pending operator requests, in the order they will play.

@@ -83,8 +83,11 @@ Semantics (ADR 0015):
     "position_s": 38.42,
     "duration_s": 372.0
   },
-  "transition": {"template": "blend_bass_swap", "from": {…}, "to": {…}, "start_s": 398.1, "outgoing_end_s": 413.6},
-  "upcoming": [{"template": "echo_out", "from": {…}, "to": {…}, "start_s": 560.2, "outgoing_end_s": 562.4}],
+  "transition": {"id": "19ad7c3e2f1-1a2b:3", "recipe": "8c1f0e2a9b7d4c11", "template": "blend_bass_swap",
+                 "from": {…}, "to": {…}, "start_s": 398.1, "pivot_s": 405.8, "outgoing_end_s": 413.6, "end_s": 413.6},
+  "last_transition": null,
+  "upcoming": [{"id": "19ad7c3e2f1-1a2b:4", "recipe": "…", "template": "echo_out", "from": {…}, "to": {…},
+                "start_s": 560.2, "pivot_s": 562.4, "outgoing_end_s": 562.4, "end_s": 562.4}],
   "requests": [{"track": {…}, "within": null}, {"track": {…}, "within": 2}],
   "metrics": {"xruns": 0, "ring_low_frames": 9216, "ring_capacity_frames": 9600, "render_p99_us": 256,
               "render_max_us": 610, "block_budget_us": 2666, "limiter_reduction_db": 0.4,
@@ -107,6 +110,13 @@ Semantics (ADR 0015):
   file has none.
 - `template` is one of the planner's techniques in snake case (`blend_bass_swap`,
   `quick_blend`, `tempo_ramp_blend`, `echo_out`, …); the schema lists them all.
+- Every transition has an `id`, `"<session_id>:<n>"` for the set's `n`-th transition counting
+  from 1 (a resumed set continues the count), and a `recipe`, a hash of what the DJ will do.
+  A planned transition keeps its id while its recipe may change; `(id, recipe)` names
+  exactly what was shown or rated (ADR 0027). `pivot_s` is where the outgoing track hands
+  over; `end_s` is when the incoming track plays alone.
+- `last_transition` is the transition that finished most recently, until the next one
+  starts; `null` before the first.
 - `upcoming` holds the planned transitions that have not started, never the running one. The set beyond them is replanned on every
   event, so there is no fixed set list to show.
 - `library` says where the music stands: `state` is `empty` (no folder yet), `analysing`
@@ -234,6 +244,16 @@ In `--state-dir` (default `$DJ_HOME`):
   planner as bridges).
 - `commands.jsonl` gets one line per command: arrival time, the command with its caller,
   request id and idempotency key, and the acknowledgement.
+- `transitions.jsonl` gets one line per transition when it starts sounding (ADR 0027), with
+  `"kind": "transition"`: its `id` and `recipe`, the time (`at_unix_ms`), the two tracks
+  (`from`, `to`: id, name, tags, BPM, key and confidence, length), the planner's `spec`, the
+  placed times, the exit and entry mix points (`exit_point`, `entry_point`) and where they
+  fall as a share of each song (`exit_share`, `entry_share`), the `cost`, the `predicted`
+  hole and jump, the `cause` (`planned`, `skip`, `sooner`, `request`, `nudge`, `dead_air`),
+  `cut_short`, `style` (null for now), the `situation` the planner saw (tracks played before,
+  position, pitch and free time of the outgoing track), the `build` (commit, planner
+  version, analysis provenance, planner settings digest) and the `timeline` excerpt (the two
+  clips and the master lanes). It names your music: it is never committed.
 
 `dj play --resume` or `dj serve --resume` starts from `session.json`. The track fades in over
 2 s at its saved position, with history, queue and deadlines kept.

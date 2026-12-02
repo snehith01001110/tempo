@@ -28,11 +28,15 @@ export const transition = (
   to: string,
   over: Partial<TransitionView> = {},
 ): TransitionView => ({
+  id: `s-1:${from}-${to}`,
+  recipe: "0000000000000000",
   template: "blend_bass_swap",
   from: track(from),
   to: track(to),
   start_s: 100,
+  pivot_s: 115,
   outgoing_end_s: 130,
+  end_s: 130,
   ...over,
 });
 
@@ -42,6 +46,7 @@ export const status = (over: Partial<StatusView> = {}): StatusView => ({
   revision: 1,
   playing: { track: track("house_124_am"), position_s: 10, duration_s: 171 },
   transition: null,
+  last_transition: null,
   upcoming: [],
   requests: [],
   pending_skip: null,

@@ -18,9 +18,21 @@ mod render;
 mod report;
 mod soak;
 
+/// The git commit this binary was built from (`-dirty` with local changes), from `build.rs`.
+pub(crate) const BUILD_COMMIT: &str = env!("DJ_BUILD_COMMIT");
+
+/// What `dj --version` prints: the crate version, the commit, and the planner version
+/// (`dj_planner::PLANNER_VERSION`; a test keeps the two equal).
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (commit ",
+    env!("DJ_BUILD_COMMIT"),
+    ", planner 1)"
+);
+
 /// Automatic DJ engine.
 #[derive(Debug, Parser)]
-#[command(name = "dj", version, about)]
+#[command(name = "dj", version = VERSION, about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -78,4 +90,13 @@ fn init_tracing() {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_version_names_the_planner_version() {
+        let planner = format!("planner {})", dj_planner::PLANNER_VERSION);
+        assert!(super::VERSION.ends_with(&planner), "{}", super::VERSION);
+    }
 }

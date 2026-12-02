@@ -8,6 +8,7 @@ pub mod folder;
 mod golden;
 mod guard;
 pub mod library;
+pub mod record;
 pub mod schema;
 pub mod session;
 pub mod ui;
@@ -22,6 +23,7 @@ pub use folder::{
     pick_folder,
 };
 pub use library::{LibraryTrack, LibraryView, library_tracks};
+pub use record::{Cause, RecordContext, TransitionRecord};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};
 pub use ui::UiFiles;

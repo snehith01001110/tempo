@@ -17,6 +17,10 @@ use dj_core::timeline::Timeline;
 use dj_core::transition::TemplateKind;
 use dj_planner::{Compiled, CutShort, PlanError, Planner, SetPlan, SetState, Step, compile};
 
+use crate::record::{
+    BuildInfo, Cause, Predicted, RecordContext, Situation, TransitionRecord, recipe, transition_id,
+};
+
 /// How far ahead of the rendered position changes may take effect, in seconds. Covers the
 /// render look-ahead and the control loop's own latency.
 const LEAD_S: f64 = 0.5;
@@ -26,6 +30,8 @@ const PLAN_AHEAD: usize = 2;
 const KEEP_BEHIND_S: f64 = 12.0;
 /// A resumed set fades in over this long.
 const RESUME_FADE_S: f64 = 2.0;
+/// The request id the dead-air guard skips with.
+const DEAD_AIR_CALLER: &str = "dead-air-guard";
 /// Snapshot format version.
 const SNAPSHOT_VERSION: u32 = 1;
 
@@ -155,6 +161,10 @@ pub struct Session {
     pinned: Option<(Step, (f64, f64))>,
     /// The pending skip was already moved sooner by a second `skip`: a third does nothing new.
     skip_sooner: bool,
+    /// The pending skip came from the dead-air guard, not the host.
+    pinned_dead_air: bool,
+    /// Why each step of the plan happens, parallel to `plan.steps`.
+    causes: Vec<Cause>,
     /// Tracks someone asked for that have not been committed yet. `queue` also holds bridge
     /// tracks the planner routed in; those are not here.
     requested: Vec<TrackId>,
@@ -187,6 +197,8 @@ impl Session {
             deadlines: Vec::new(),
             pinned: None,
             skip_sooner: false,
+            pinned_dead_air: false,
+            causes: Vec::new(),
             requested: Vec::new(),
             log: Vec::new(),
             idempotent: HashMap::new(),
@@ -231,6 +243,7 @@ impl Session {
     fn replan(&mut self, now: u64) {
         let fixed = self.committed(now);
         let mut steps: Vec<Step> = self.plan.steps[..fixed].to_vec();
+        let mut causes: Vec<Cause> = (0..fixed).map(|i| self.cause(i)).collect();
         // Requests are kept until their track is committed.
         let done: BTreeSet<TrackId> = std::iter::once(self.plan.first)
             .chain(steps.iter().map(|s| s.track))
@@ -254,19 +267,34 @@ impl Session {
         while steps.len() < fixed + PLAN_AHEAD {
             candidate.steps = steps.clone();
             let state = self.state_from(&candidate);
-            let step = if let Some(p) = pinned.take() {
-                Some(p)
+            let (step, cause) = if let Some(p) = pinned.take() {
+                let cause = if self.pinned_dead_air {
+                    Cause::DeadAir
+                } else if self.skip_sooner {
+                    Cause::Sooner
+                } else {
+                    Cause::Skip
+                };
+                (Some(p), cause)
             } else if let Some(next) = queue.first().copied() {
                 queue.remove(0);
                 if state.history.contains(&next) {
                     continue;
                 }
-                self.planner.transition(&state, next, false).ok()
+                let cause = if self.requested.contains(&next) {
+                    Cause::Request
+                } else {
+                    Cause::Planned
+                };
+                (self.planner.transition(&state, next, false).ok(), cause)
             } else {
-                self.planner.next(&state)
+                (self.planner.next(&state), Cause::Planned)
             };
             match step {
-                Some(s) => steps.push(s),
+                Some(s) => {
+                    steps.push(s);
+                    causes.push(cause);
+                }
                 None => break,
             }
         }
@@ -278,6 +306,7 @@ impl Session {
                 }
                 self.plan = candidate;
                 self.compiled = compiled;
+                self.causes = causes;
             }
             Err(_) => self.errors += 1,
         }
@@ -438,6 +467,8 @@ impl Session {
                 .collect(),
             pinned: None,
             skip_sooner: false,
+            pinned_dead_air: false,
+            causes: Vec::new(),
             requested: snapshot
                 .requested
                 .iter()
@@ -684,6 +715,7 @@ impl Session {
                 self.queue.retain(|q| *q != next);
                 self.pinned = Some((step, window));
                 self.skip_sooner = false;
+                self.pinned_dead_air = id == DEAD_AIR_CALLER;
                 self.replan(now);
                 self.accept(id, Some(next), &format!("skipping: {what}"))
             }
@@ -719,7 +751,7 @@ impl Session {
             && self.running(now).is_none()
         {
             self.errors += 1;
-            let _ = self.skip(now, "dead-air-guard");
+            let _ = self.skip(now, DEAD_AIR_CALLER);
         }
         let planned_after = self.plan.steps.len().saturating_sub(self.committed(now));
         if planned_after < PLAN_AHEAD || self.dirty {
@@ -766,6 +798,112 @@ impl Session {
             .map(|c| c.media.track_id)
             .collect();
         set.into_iter().collect()
+    }
+
+    /// Why the `i`-th transition of the plan happens.
+    pub fn cause(&self, i: usize) -> Cause {
+        self.causes.get(i).copied().unwrap_or_default()
+    }
+
+    /// The set-wide number of the plan's `i`-th transition, counting from 1 (a resumed set
+    /// continues the count of the set it resumes).
+    pub fn transition_number(&self, i: usize) -> u64 {
+        (self.prior.len() + i + 1) as u64
+    }
+
+    /// How many of the plan's transitions have started sounding by output sample `now`.
+    pub fn transitions_started(&self, now: u64) -> usize {
+        let now_s = self.s(now);
+        self.compiled
+            .transitions
+            .iter()
+            .take_while(|t| t.start_s <= now_s)
+            .count()
+    }
+
+    /// The record of the plan's `i`-th transition (ADR 0027), or `None` past the plan.
+    pub fn record(&self, i: usize, ctx: &RecordContext<'_>) -> Option<TransitionRecord> {
+        let step = self.plan.steps.get(i)?;
+        let placed = self.compiled.transitions.get(i)?;
+        let spec = &step.transition;
+        let order = self.plan.order();
+        let from = self.planner.track(spec.outgoing);
+        let to = self.planner.track(spec.incoming);
+        let point = |t: Option<&dj_planner::PlanTrack>, bar: Option<i32>| {
+            let map = t?.analysis.as_ref()?.mix_map.as_ref()?;
+            let bar = bar?;
+            map.points.iter().find(|p| p.bar == bar).cloned()
+        };
+        let share = |t: Option<&dj_planner::PlanTrack>, at: f64| {
+            t.map(|t| t.duration_s)
+                .filter(|d| *d > 0.0)
+                .map_or(0.0, |d| at / d)
+        };
+        let provenance = from
+            .and_then(|t| t.analysis.as_ref())
+            .map(|a| a.provenance.clone());
+        let (outgoing_pitch, outgoing_free_from_s) = match i.checked_sub(1) {
+            Some(k) => (
+                self.plan.steps[k].transition.pitch_shift_semitones,
+                self.plan.steps[k].free_from_s,
+            ),
+            None => (0, self.plan.first_start_s),
+        };
+        let mut played = self.prior.clone();
+        played.extend(order[..i].iter().copied());
+        let clips = &self.compiled.timeline.clips;
+        let timeline = Timeline {
+            clips: clips.iter().skip(i).take(2).cloned().collect(),
+            ..self.compiled.timeline.clone()
+        };
+        let planner_config = serde_json::to_vec(self.planner.config())
+            .map(|b| dj_core::ids::Digest::of_bytes(&b).to_string())
+            .unwrap_or_default();
+        let number = self.transition_number(i);
+        Some(TransitionRecord {
+            kind: "transition".into(),
+            id: transition_id(ctx.session_id, number),
+            recipe: recipe(spec),
+            at_unix_ms: ctx.at_unix_ms,
+            session_id: ctx.session_id.to_owned(),
+            from: (ctx.track)(spec.outgoing),
+            to: (ctx.track)(spec.incoming),
+            spec: spec.clone(),
+            start_s: placed.start_s,
+            pivot_s: placed.pivot_s,
+            outgoing_end_s: placed.outgoing_end_s,
+            end_s: placed.end_s,
+            exit_point: point(from, spec.outgoing_bar),
+            entry_point: point(to, spec.incoming_bar),
+            exit_share: share(from, spec.outgoing_s),
+            entry_share: share(to, spec.incoming_s),
+            cost: step.cost,
+            predicted: placed
+                .predicted
+                .map(|(hole_lu, jump_db)| Predicted { hole_lu, jump_db }),
+            cause: self.cause(i),
+            cut_short: step.cut_short.is_some(),
+            style: None,
+            situation: Situation {
+                played,
+                position: self.prior.len() + i + 1,
+                set_length: self.planner.len(),
+                outgoing_pitch,
+                outgoing_free_from_s,
+            },
+            build: BuildInfo {
+                commit: ctx.commit.to_owned(),
+                planner_version: dj_planner::PLANNER_VERSION,
+                analyzer_version: provenance.as_ref().map(|p| p.analyzer_version),
+                beat_tracker: provenance.as_ref().map(|p| p.beat_tracker.clone()),
+                key_detector: provenance.as_ref().map(|p| p.key_detector.clone()),
+                analysis_fingerprint: provenance
+                    .as_ref()
+                    .map(|p| p.config_fingerprint.to_string()),
+                planner_config,
+            },
+            timeline,
+        })
     }
 
     /// A snapshot for operators.

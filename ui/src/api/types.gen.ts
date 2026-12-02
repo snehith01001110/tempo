@@ -219,6 +219,8 @@ export type RequestView = {
 
 /** What the control loop publishes. */
 export type StatusView = {
+  /** The transition that finished most recently, until the next one starts. */
+  last_transition: TransitionView | null;
   /** The music folder: none yet, being analysed, playing, or failed. */
   library: LibraryStatus;
   /** Health counters. */
@@ -267,10 +269,24 @@ export type TrackView = {
 
 /** A transition as the API shows it. */
 export type TransitionView = {
+  /** Output time it is over (the incoming track plays alone), in seconds. */
+  end_s: number;
   /** Outgoing track. */
   from: TrackView;
+  /**
+   * `"<session_id>:<n>"`: the set's `n`-th transition, counting from 1 (ADR 0027). A
+   * planned transition keeps its id while its recipe may change.
+   */
+  id: string;
   /** Output time the outgoing track is out, in seconds. */
   outgoing_end_s: number;
+  /** Output time of its pivot (where the outgoing track hands over), in seconds. */
+  pivot_s: number;
+  /**
+   * Hash of what the DJ will do (technique, mix points, lengths, tempo): `(id, recipe)`
+   * names exactly what was shown or rated.
+   */
+  recipe: string;
   /** Output time it starts (or started), in seconds. */
   start_s: number;
   /** The transition technique. */

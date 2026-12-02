@@ -27,8 +27,8 @@ use dj_planner::Planner;
 use dj_server::{
     Ack, ApiCommand, ApiKind, ApiOptions, Command, CommandKind, ControlLink, FolderAck,
     LibraryState, LibraryStatus, LibraryTrack, MetricsView, MusicAction, PendingSkipView,
-    PlayingView, RequestView, Session, Snapshot, StatusView, TrackView, TransitionView, UiFiles,
-    status_sample,
+    PlayingView, RecordContext, RequestView, Session, Snapshot, StatusView, TrackView,
+    TransitionView, UiFiles, status_sample,
 };
 
 use crate::analyze::{Common, load_config};
@@ -467,7 +467,7 @@ impl Supervisor<'_> {
                 return Ok(());
             }
         };
-        link.set_session_id(session_id());
+        link.set_session_id(set.session_id.clone());
         link.set_library(Some(folder.clone()), set.listed.clone());
         if let Err(e) = std::fs::write(self.state_dir.join(FOLDER_FILE), &folder) {
             tracing::warn!("remembering the folder: {e}");
@@ -504,6 +504,14 @@ struct LiveSet {
     device: Option<CpalOutput>,
     command_log: File,
     logged: usize,
+    /// Identifies this set in statuses and transition ids.
+    session_id: String,
+    /// `transitions.jsonl` (ADR 0027).
+    transition_log: File,
+    /// Transitions of the plan already recorded.
+    recorded: usize,
+    /// Records that could not be written.
+    record_errors: u64,
     snapshot_path: PathBuf,
     persist_every: Duration,
     last_persist: Instant,
@@ -552,6 +560,11 @@ impl LiveSet {
             .append(true)
             .open(state_dir.join(COMMAND_LOG_FILE))
             .context("opening the command log")?;
+        let transition_log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(state_dir.join(dj_server::record::TRANSITIONS_FILE))
+            .context("opening the transition log")?;
         let mut cache = MediaCache::new(library.paths.clone(), sr);
         let (mut ctl, mut renderer, source) = live(&config.engine);
         if let Some(t) = session.update(0, 0) {
@@ -592,6 +605,10 @@ impl LiveSet {
             device,
             command_log,
             logged: 0,
+            session_id: session_id(),
+            transition_log,
+            recorded: 0,
+            record_errors: 0,
             snapshot_path,
             persist_every: Duration::from_millis(u64::from(
                 config.engine.output.persist_interval_ms,
@@ -662,6 +679,7 @@ impl LiveSet {
             }
         }
         self.logged = self.session.log().len();
+        self.record_transitions(status.rendered);
         if self.last_persist.elapsed() >= self.persist_every {
             self.last_persist = Instant::now();
             if let Err(e) =
@@ -693,7 +711,43 @@ impl LiveSet {
     }
 
     fn view(&self, status: &LiveStatus) -> StatusView {
-        view(&self.session, status, &self.library, self.sr)
+        view(
+            &self.session,
+            status,
+            &self.library,
+            self.sr,
+            &self.session_id,
+        )
+    }
+
+    /// Appends a record for every transition that has started sounding since the last call.
+    fn record_transitions(&mut self, now: u64) {
+        let started = self.session.transitions_started(now);
+        let library = &self.library;
+        let describe = |id: TrackId| record_track(id, library);
+        let ctx = RecordContext {
+            session_id: &self.session_id,
+            commit: crate::BUILD_COMMIT,
+            track: &describe,
+            at_unix_ms: dj_server::record::unix_ms(),
+        };
+        while self.recorded < started {
+            let i = self.recorded;
+            self.recorded += 1;
+            let Some(record) = self.session.record(i, &ctx) else {
+                continue;
+            };
+            let written = serde_json::to_string(&record)
+                .map_err(anyhow::Error::from)
+                .and_then(|line| {
+                    writeln!(self.transition_log, "{line}").map_err(anyhow::Error::from)
+                });
+            // Audio first: a record that cannot be written is logged, and the set plays on.
+            if let Err(e) = written {
+                self.record_errors += 1;
+                tracing::warn!("transition record: {e}");
+            }
+        }
     }
 
     /// A command from the API: tracks are named by id or file name.
@@ -874,6 +928,32 @@ fn session_id() -> String {
     format!("{started:x}-{:x}", std::process::id())
 }
 
+/// A track as a transition record names it.
+fn record_track(id: TrackId, library: &Tracks) -> dj_server::record::RecordTrack {
+    let meta = library.meta.get(&id);
+    let analysis = library
+        .plan
+        .iter()
+        .find(|t| t.id == id)
+        .and_then(|t| t.analysis.clone());
+    dj_server::record::RecordTrack {
+        id: id.to_string(),
+        name: library.name(id),
+        title: meta.and_then(|m| m.title.clone()),
+        artist: meta.and_then(|m| m.artist.clone()),
+        bpm: analysis
+            .as_ref()
+            .and_then(|a| a.grid.as_ref())
+            .map(|g| g.tempo.bpm),
+        key: analysis
+            .as_ref()
+            .and_then(|a| a.key.key)
+            .map(|k| k.to_string()),
+        key_confidence: analysis.as_ref().map(|a| a.key.confidence),
+        duration_s: meta.map_or(0.0, |m| m.duration_s),
+    }
+}
+
 fn track_view(id: TrackId, library: &Tracks) -> TrackView {
     let meta = library.meta.get(&id);
     TrackView {
@@ -892,35 +972,54 @@ fn round(x: f64, digits: i32) -> f64 {
 
 /// The API's view of the session and engine. Everything is computed at the rendered position
 /// rounded to the status grid, so the set clock and the track position change together.
-fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> StatusView {
+fn view(
+    session: &Session,
+    live: &LiveStatus,
+    library: &Tracks,
+    sr: u32,
+    session_id: &str,
+) -> StatusView {
     let now = status_sample(live.rendered, sr);
     let st = session.status(now);
     let transitions = &session.compiled().transitions;
     let now_s = now as f64 / f64::from(sr);
-    let transition = st.transition.map(|(template, from, to, out)| {
-        let start = transitions
-            .iter()
-            .find(|t| t.from == from && t.to == to)
-            .map_or(0.0, |t| t.start_s);
+    let transition_view = |i: usize| {
+        let t = &transitions[i];
         TransitionView {
-            template,
-            from: track_view(from, library),
-            to: track_view(to, library),
-            start_s: start,
-            outgoing_end_s: out,
-        }
-    });
-    let running = st.transition.map(|(_, from, to, _)| (from, to));
-    let upcoming = transitions
-        .iter()
-        .filter(|t| is_upcoming(t, now_s, running))
-        .map(|t| TransitionView {
+            id: dj_server::record::transition_id(session_id, session.transition_number(i)),
+            recipe: session
+                .plan()
+                .steps
+                .get(i)
+                .map(|s| dj_server::record::recipe(&s.transition))
+                .unwrap_or_default(),
             template: t.template,
             from: track_view(t.from, library),
             to: track_view(t.to, library),
             start_s: t.start_s,
+            pivot_s: t.pivot_s,
             outgoing_end_s: t.outgoing_end_s,
-        })
+            end_s: t.end_s,
+        }
+    };
+    let running_index = st.transition.and_then(|(_, from, to, _)| {
+        transitions
+            .iter()
+            .position(|t| t.from == from && t.to == to)
+    });
+    let transition = running_index.map(transition_view);
+    // The latest transition already over, until another one starts.
+    let started = session.transitions_started(now);
+    let last_transition = started
+        .checked_sub(1)
+        .filter(|&i| running_index != Some(i) && transitions[i].outgoing_end_s <= now_s)
+        .map(transition_view);
+    let running = st.transition.map(|(_, from, to, _)| (from, to));
+    let upcoming = transitions
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| is_upcoming(t, now_s, running))
+        .map(|(i, _)| transition_view(i))
         .collect();
     let requests = st
         .requests
@@ -944,20 +1043,18 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
                 .map(|m| round(m.duration_s, 2)),
         }),
         transition,
+        last_transition,
         upcoming,
         requests,
-        pending_skip: st
-            .pending_skip
-            .map(|(template, to, start_s, out, sooner)| PendingSkipView {
-                transition: TransitionView {
-                    template,
-                    from: track_view(st.current, library),
-                    to: track_view(to, library),
-                    start_s,
-                    outgoing_end_s: out,
-                },
-                sooner,
-            }),
+        pending_skip: st.pending_skip.and_then(|(_, to, start_s, _, sooner)| {
+            transitions
+                .iter()
+                .position(|t| t.to == to && (t.start_s - start_s).abs() < 1e-9)
+                .map(|i| PendingSkipView {
+                    transition: transition_view(i),
+                    sooner,
+                })
+        }),
         // Filled in by the supervisor.
         library: LibraryStatus::default(),
         metrics: MetricsView {

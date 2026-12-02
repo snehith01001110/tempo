@@ -552,6 +552,18 @@
       "additionalProperties": false,
       "description": "What the control loop publishes.",
       "properties": {
+        "last_transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransitionView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The transition that finished most recently, until the next one starts."
+        },
         "library": {
           "$ref": "#/$defs/LibraryStatus",
           "description": "The music folder: none yet, being analysed, playing, or failed."
@@ -630,6 +642,7 @@
         "revision",
         "playing",
         "transition",
+        "last_transition",
         "upcoming",
         "requests",
         "pending_skip",
@@ -717,14 +730,32 @@
       "additionalProperties": false,
       "description": "A transition as the API shows it.",
       "properties": {
+        "end_s": {
+          "description": "Output time it is over (the incoming track plays alone), in seconds.",
+          "format": "double",
+          "type": "number"
+        },
         "from": {
           "$ref": "#/$defs/TrackView",
           "description": "Outgoing track."
+        },
+        "id": {
+          "description": "`\"<session_id>:<n>\"`: the set's `n`-th transition, counting from 1 (ADR 0027). A\nplanned transition keeps its id while its recipe may change.",
+          "type": "string"
         },
         "outgoing_end_s": {
           "description": "Output time the outgoing track is out, in seconds.",
           "format": "double",
           "type": "number"
+        },
+        "pivot_s": {
+          "description": "Output time of its pivot (where the outgoing track hands over), in seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "recipe": {
+          "description": "Hash of what the DJ will do (technique, mix points, lengths, tempo): `(id, recipe)`\nnames exactly what was shown or rated.",
+          "type": "string"
         },
         "start_s": {
           "description": "Output time it starts (or started), in seconds.",
@@ -741,11 +772,15 @@
         }
       },
       "required": [
+        "id",
+        "recipe",
         "template",
         "from",
         "to",
         "start_s",
-        "outgoing_end_s"
+        "pivot_s",
+        "outgoing_end_s",
+        "end_s"
       ],
       "type": "object"
     }
