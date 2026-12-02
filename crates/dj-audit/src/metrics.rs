@@ -114,6 +114,10 @@ pub struct Scorecard {
     pub beat_median_ms: Option<f32>,
     /// S7: worst bar, ms.
     pub beat_worst_ms: Option<f32>,
+    /// S7: rise of the weaker song's typical hit at the beat, dB. Below `MIN_HIT_RISE_DB`
+    /// there are no hits to align, and S7 is not judged.
+    #[serde(default)]
+    pub beat_hits_db: Option<f32>,
     /// S8: the incoming song's downbeats land on the outgoing song's (synced techniques).
     pub downbeats_match: Option<bool>,
     /// S9: time clashing keys are both audible, seconds (`None` when a key is unknown).
@@ -287,11 +291,27 @@ fn attack_near(c: &Curves, t: f64) -> Option<(f64, f32)> {
 /// A hit's time and height.
 type Hit = Option<(f64, f32)>;
 
+/// S7 judges only songs with hits to align: the typical hit at the beat must rise at least
+/// this much over the 10 ms before it, in dB. Soft or sparse percussion (a few dB) leaves
+/// nothing to line up, and comparing it reads noise as offset.
+pub const MIN_HIT_RISE_DB: f32 = 6.0;
+
+/// S7's result.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BeatOffset {
+    /// Median offset over beats, ms.
+    pub median_ms: f32,
+    /// Worst bar's median, ms.
+    pub worst_ms: f32,
+    /// Rise of the weaker song's typical hit at the beat, dB.
+    pub hits_db: f32,
+}
+
 /// S7: how far apart the two songs' drum hits land, measured at each of the outgoing song's
 /// beats (`beats`, output time) inside `from..to` where both songs are clearly audible: each
 /// song's strongest attack near the beat, compared. Returns the median over all beats and the
-/// worst bar's median (bars of `beats_per_bar` beats), in ms, or `None` when fewer than four
-/// beats have a clear attack in both songs.
+/// worst bar's median (bars of `beats_per_bar` beats), in ms, and how strong the weaker
+/// song's hits are, or `None` when fewer than four beats have a clear attack in both songs.
 #[allow(clippy::too_many_arguments)]
 pub fn beat_offset_ms(
     a: &Curves,
@@ -302,7 +322,7 @@ pub fn beat_offset_ms(
     beats_per_bar: usize,
     from: f64,
     to: f64,
-) -> Option<(f32, f32)> {
+) -> Option<BeatOffset> {
     let inside: Vec<(usize, f64)> = beats
         .iter()
         .copied()
@@ -351,7 +371,11 @@ pub fn beat_offset_ms(
         .filter(|v| v.len() >= 2)
         .map(median)
         .fold(overall, f32::max);
-    Some((overall, worst))
+    Some(BeatOffset {
+        median_ms: overall,
+        worst_ms: worst,
+        hits_db: 10.0 * ta.min(tb),
+    })
 }
 
 /// S8: every incoming downbeat inside `from..=to` lands within an eighth of a beat of an
@@ -414,7 +438,7 @@ pub fn score(
     let beat = m.beat_s.max(1e-3);
     let bass_clash_beats =
         bass_clash_s(a, b, bass_a, bass_b, m.start_s, m.outgoing_end_s) / beat as f32;
-    let (beat_median_ms, beat_worst_ms) = if m.synced {
+    let (beat_median_ms, beat_worst_ms, beat_hits_db) = if m.synced {
         match beat_offset_ms(
             a,
             b,
@@ -425,11 +449,14 @@ pub fn score(
             m.start_s,
             m.outgoing_end_s,
         ) {
-            Some((md, w)) => (Some(md), Some(w)),
-            None => (None, None),
+            Some(o) if o.hits_db >= MIN_HIT_RISE_DB => {
+                (Some(o.median_ms), Some(o.worst_ms), Some(o.hits_db))
+            }
+            Some(o) => (None, None, Some(o.hits_db)),
+            None => (None, None, None),
         }
     } else {
-        (None, None)
+        (None, None, None)
     };
     let downbeats_match = if m.synced {
         downbeats_match(
@@ -509,6 +536,7 @@ pub fn score(
         vocal_clash_bars: None,
         beat_median_ms,
         beat_worst_ms,
+        beat_hits_db,
         downbeats_match,
         key_clash_s,
         on_phrase,
@@ -623,18 +651,19 @@ mod tests {
             b.onset[i + 15] = 1.0;
         }
         let beats: Vec<f64> = (0..40).map(|k| k as f64 * 0.5 + 0.1).collect();
-        let (median, worst) = beat_offset_ms(&a, &b, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
-        assert!((median - 15.0).abs() < 0.01 && (worst - 15.0).abs() < 0.01);
+        let o = beat_offset_ms(&a, &b, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
+        assert!((o.median_ms - 15.0).abs() < 0.01 && (o.worst_ms - 15.0).abs() < 0.01);
+        assert!((o.hits_db - 10.0).abs() < 0.01);
         // Aligned: zero.
-        let (m0, _) = beat_offset_ms(&a, &a, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
-        assert_eq!(m0, 0.0);
+        let o = beat_offset_ms(&a, &a, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
+        assert_eq!(o.median_ms, 0.0);
         // Hats between the beats in B do not count: only the attack near each beat does.
         for k in 0..40 {
             let i = (k as f64 * 0.5 / ONSET_STEP_S) as usize + 100 + 250;
             b.onset[i] = 0.6;
         }
-        let (median, _) = beat_offset_ms(&a, &b, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
-        assert!((median - 15.0).abs() < 0.01);
+        let o = beat_offset_ms(&a, &b, -14.0, -14.0, &beats, 4, 1.0, 18.0).unwrap();
+        assert!((o.median_ms - 15.0).abs() < 0.01);
         // A beat where B has two similar hits 30 ms apart is ambiguous and skipped, not
         // guessed: with every beat like that there is nothing to measure.
         for k in 0..40 {

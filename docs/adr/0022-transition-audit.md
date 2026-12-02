@@ -30,7 +30,9 @@ measured, and measured the same way every time.
   - S7 beat offset in synced techniques: at each of the outgoing song's beats where both
     songs are audible, each song's hit near the beat (within 50 ms; peaks within 5 ms are
     one hit; it must be 1.6 times stronger than anything else near the beat, or the beat is
-    skipped), compared; the median over beats ≤ 12 ms and the worst bar's median ≤ 25 ms;
+    skipped), compared; the median over beats ≤ 12 ms and the worst bar's median ≤ 25 ms.
+    Judged only when both songs' typical hit at the beat rises at least 6 dB over the 10 ms
+    before it (`beat_hits_db` records it): soft or sparse percussion has nothing to align;
   - S8 downbeats in synced techniques;
   - S9 clashing keys audible ≤ 2 s;
   - S10 on the phrase;
@@ -51,6 +53,11 @@ measured, and measured the same way every time.
   envelope, the best lag matched unrelated events. It now compares each song's own hit at
   each beat, and skips beats where no single hit stands out. The real-music baseline in
   `docs/acceptance/m8.md` was taken with the old S7; its beat-offset count is too high.
+- **S7 needs hits (TR-04).** On real music, half the synced transitions failed S7 by 30 to
+  45 ms. In the worst, rendering each song alone showed the outgoing song's hits on its beats
+  within 4 ms and the incoming song with no clear hits at all, during the blend or after it
+  (rises of 3 to 8 dB, scattered by 50 ms): S7 compared a kick with noise. S7 now requires
+  6 dB hits in both songs.
 
 ## Consequences
 
