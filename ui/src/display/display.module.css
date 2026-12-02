@@ -246,3 +246,22 @@
 .miss {
   color: var(--color-warn);
 }
+.hint {
+  position: absolute;
+  top: 1.5vmin;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.4em 1em;
+  border-radius: 8px;
+  background: var(--color-surface-raised);
+  font-size: var(--display-label);
+}
+.identify {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  font-family: var(--font-mono);
+  font-size: 20vh;
+  background: rgb(7 9 13 / 0.85);
+}

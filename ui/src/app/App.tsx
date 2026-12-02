@@ -3,6 +3,7 @@
 import type { Client } from "../api/client.ts";
 import { StatusProvider } from "../api/hooks.tsx";
 import type { StatusStore } from "../api/status.ts";
+import { Display } from "../display/Display.tsx";
 import { Health } from "../screens/health/Health.tsx";
 import { Library } from "../screens/library/Library.tsx";
 import { NowPlaying } from "../screens/now/NowPlaying.tsx";
@@ -14,6 +15,14 @@ import { ToastProvider } from "./toasts.tsx";
 
 function View() {
   const route = useRoute();
+  // The room display (HU-09): its own window, no control shell.
+  if (route === "display") {
+    return (
+      <ErrorBoundary key={route}>
+        <Display />
+      </ErrorBoundary>
+    );
+  }
   return (
     <Shell route={route}>
       <ErrorBoundary key={route}>

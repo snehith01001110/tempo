@@ -1,4 +1,5 @@
-// Three views, switched on the URL hash. No router library: three views do not need one.
+// Three views, and the room display (its own window), switched on the URL hash. No router
+// library: four routes do not need one.
 
 import { useSyncExternalStore } from "react";
 
@@ -8,10 +9,11 @@ export const ROUTES = [
   { id: "health", label: "Health" },
 ] as const;
 
-export type Route = (typeof ROUTES)[number]["id"];
+export type Route = (typeof ROUTES)[number]["id"] | "display";
 
 function routeOf(hash: string): Route {
   const id = hash.replace(/^#\/?/, "");
+  if (id === "display") return "display";
   return ROUTES.find((r) => r.id === id)?.id ?? "now";
 }
 

@@ -43,7 +43,8 @@ test("every mock-up renders at both sizes", async ({ page }) => {
         await page.waitForTimeout(600);
         const path = join(SHOTS, `${scene}-${w}x${h}.png`);
         await page.screenshot({ path });
-        if (w === 1920) await test.info().attach(`${scene}-${w}`, { path, contentType: "image/png" });
+        if (w === 1920)
+          await test.info().attach(`${scene}-${w}`, { path, contentType: "image/png" });
       }
     }
   } finally {

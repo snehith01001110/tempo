@@ -6,6 +6,7 @@ import { useClock, useStatus } from "../api/hooks.tsx";
 import type { Connection } from "../api/status.ts";
 import { clock } from "../design/format.ts";
 import { Badge, type Tone } from "../design/primitives.tsx";
+import { DisplayButton } from "../host/DisplayButton.tsx";
 import { ConnectionBanner } from "./ConnectionBanner.tsx";
 import { HealthStrip } from "./HealthStrip.tsx";
 import { FolderButton, LibraryBanner, StopButton } from "./music.tsx";
@@ -63,6 +64,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
         </nav>
         <FolderButton />
         <StopButton />
+        <DisplayButton />
         <div className={s.clock}>
           <SetClock />
           <Badge tone={c.tone}>
