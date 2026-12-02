@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Audits real music: several automatic sets through the folder in DJ_EVAL_MUSIC, each scored
+# on the transition scorecard (ADR 0022), with one aggregate summary.
+#
+#   DJ_EVAL_MUSIC=~/path/to/music scripts/eval-real [seeds, default 1,2,3] [extra dj audit args]
+#
+# Everything goes under target/eval/<date>/: per-seed reports (they name your files, so they
+# stay out of the repository) and summary.json (aggregate numbers only, safe to record).
+# The analysis cache is kept in target/eval/library.sqlite, so later runs are quick.
+# Uses the beat model from models/ (fetched if missing).
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+music="${DJ_EVAL_MUSIC:?set DJ_EVAL_MUSIC to a folder of music (it is read, never copied)}"
+seeds="${1:-1,2,3}"
+shift || true
+[ -d "$music" ] || {
+  echo "eval-real: no such folder: $music" >&2
+  exit 1
+}
+if ! compgen -G "$root/models/*.onnx" >/dev/null; then
+  "$root/scripts/fetch-models"
+fi
+cargo build --quiet --release -p dj-cli
+out="$root/target/eval/$(date +%Y-%m-%d-%H%M%S)"
+mkdir -p "$out"
+DJ_HOME="$root/target/eval" "$root/target/release/dj" audit "$music" \
+  --db "$root/target/eval/library.sqlite" \
+  --models "$root/models" \
+  --out "$out" \
+  --seeds "$seeds" \
+  --summary "$out/summary.json" \
+  "$@"
+echo "eval-real: reports and summary in $out"

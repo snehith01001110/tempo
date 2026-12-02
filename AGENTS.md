@@ -28,6 +28,8 @@ M6 stem interfaces, M7 UI groundwork.
 | M1 acceptance | `cargo test -p dj-analysis --test acceptance_m1 -- --nocapture` (add models for the model path) |
 | Per-fixture analysis metrics | `PROBE_MODE=small cargo test --release -p dj-analysis --test probe_all -- --ignored --nocapture` |
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
+| M8 acceptance (transition scorecard on fixture sets) | `cargo test --release -p dj-cli --test acceptance_m8 -- --nocapture` (add `DJ_MODELS_DIR=$PWD/models` for the small-model record) |
+| Audit real music (aggregate only is recorded) | `DJ_EVAL_MUSIC=<folder> scripts/eval-real 1,2,3` |
 | Audit transitions (scorecard, report, clips) | `cargo run --release -p dj-cli -- audit <dir> --out target/eval/<name>` (`--seed N` for another set; open `report.html`) |
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
 | Play live (silent virtual device) | `cargo run --release -p dj-cli -- play <dir> --mock` (drop `--mock` for the sound card) |
@@ -120,7 +122,7 @@ config/             generated default configuration
 schemas/            generated JSON schemas (config, timeline, API) and example timeline
 models/             MANIFEST.toml (model files are fetched, not committed)
 fixtures/mp3/       small committed MP3 fixtures
-scripts/            fetch-models, make-mp3-fixtures, check-unsafe, console, record-ui-fixtures
+scripts/            fetch-models, make-mp3-fixtures, check-unsafe, console, record-ui-fixtures, eval-real
 ui/                 the operator console: React + TypeScript on Vite (ADR 0018); not a crate
 docs/               architecture, ADRs, listening and visual checklists, backlog, API
 ```

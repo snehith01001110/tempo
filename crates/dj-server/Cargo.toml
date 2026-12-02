@@ -18,6 +18,7 @@ dj-planner.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+ebur128.workspace = true
 futures-util.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true

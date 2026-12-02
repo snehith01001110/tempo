@@ -154,6 +154,9 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
             left[at + j] += (0.35 * env * (2.0 * std::f64::consts::PI * 55.0 * x).sin()) as f32;
         }
     }
+    // Loudness measured from the audio itself (EBU R128), as analysis does.
+    let mut analysis = analysis;
+    analysis.loudness = measure_loudness(&left, analysis.loudness.short_term_hop_s);
     let audio = TrackBuffer {
         right: left.clone(),
         left,
@@ -167,6 +170,24 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
         },
         audio,
     )
+}
+
+/// Integrated and short-term loudness of mono audio played on both channels.
+fn measure_loudness(x: &[f32], hop_s: f64) -> Loudness {
+    let mut m = ebur128::EbuR128::new(2, SR, ebur128::Mode::S | ebur128::Mode::I).unwrap();
+    let hop = (hop_s * f64::from(SR)) as usize;
+    let mut short_term_lufs = Vec::new();
+    for chunk in x.chunks(hop) {
+        m.add_frames_planar_f32(&[chunk, chunk]).unwrap();
+        let v = m.loudness_shortterm().unwrap_or(f64::NEG_INFINITY);
+        short_term_lufs.push(if v.is_finite() { v as f32 } else { -70.0 });
+    }
+    Loudness {
+        integrated_lufs: m.loudness_global().unwrap_or(-14.0),
+        true_peak_dbtp: -3.0,
+        short_term_lufs,
+        short_term_hop_s: hop_s,
+    }
 }
 
 /// Eight tracks within sync range and neighbouring keys, plus two far tempos.

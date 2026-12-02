@@ -30,6 +30,10 @@ pub(crate) struct AuditArgs {
     /// a different song, so one library gives many different transitions.
     #[arg(long, default_value_t = 0)]
     pub(crate) seed: u64,
+    /// Several sets, one per seed (comma-separated), each in `<out>/seed-<n>/`, with one
+    /// summary over all of them. Overrides `--seed`.
+    #[arg(long, value_delimiter = ',')]
+    pub(crate) seeds: Vec<u64>,
     /// Style, 0 (regular) to 1 (funky). Recorded with the audit; it steers the planner once
     /// the planner has a style (TR-13).
     #[arg(long)]
@@ -55,17 +59,6 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     let config = load_config(args.common.config.as_deref())?;
     let library = crate::library::tracks(&args.dir, &args.common, args.workers, &config)?;
     let planner = Planner::new(library.plan.clone(), &config);
-    let first = if args.seed == 0 {
-        None
-    } else {
-        let mut ids: Vec<TrackId> = library.plan.iter().map(|t| t.id).collect();
-        ids.sort();
-        ids.get((args.seed as usize - 1) % ids.len().max(1))
-            .copied()
-    };
-    let started = Instant::now();
-    let plan = planner.plan_set(first, &[])?;
-    let compiled = compile(&planner, &plan, &config)?;
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()
@@ -85,31 +78,61 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
             .ok_or_else(|| EngineError::Load(format!("no file for track {id}")))?;
         TrackBuffer::load(&decoder, path, sr)
     };
-    std::fs::create_dir_all(&args.out)
-        .with_context(|| format!("creating {}", args.out.display()))?;
-    let clips = (!args.no_clips).then_some(args.out.as_path());
-    let audit = dj_audit::audit(&config, &compiled, &analyses, &names, &mut load, clips)?;
-    let title = format!(
-        "Transition audit: {} songs, seed {}{}",
-        audit.tracks.len(),
-        args.seed,
-        args.style
-            .map(|s| format!(", style {s:.2}"))
-            .unwrap_or_default()
-    );
-    dj_audit::report::write(&audit, &args.out, &title)?;
-    let summary = dj_audit::report::summarize(&audit);
+    let mut ids: Vec<TrackId> = library.plan.iter().map(|t| t.id).collect();
+    ids.sort();
+    let (seeds, nested) = if args.seeds.is_empty() {
+        (vec![args.seed], false)
+    } else {
+        (args.seeds.clone(), true)
+    };
+    let started = Instant::now();
+    let mut all = Vec::new();
+    let mut set_s = 0.0;
+    for seed in &seeds {
+        let first = if *seed == 0 {
+            None
+        } else {
+            ids.get((*seed as usize - 1) % ids.len().max(1)).copied()
+        };
+        let plan = planner.plan_set(first, &[])?;
+        let compiled = compile(&planner, &plan, &config)?;
+        let out = if nested {
+            args.out.join(format!("seed-{seed}"))
+        } else {
+            args.out.clone()
+        };
+        std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+        let clips = (!args.no_clips).then_some(out.as_path());
+        let audit = dj_audit::audit(&config, &compiled, &analyses, &names, &mut load, clips)?;
+        let title = format!(
+            "Transition audit: {} songs, seed {seed}{}",
+            audit.tracks.len(),
+            args.style
+                .map(|s| format!(", style {s:.2}"))
+                .unwrap_or_default()
+        );
+        dj_audit::report::write(&audit, &out, &title)?;
+        set_s += audit.mix.momentary.len() as f64 * dj_audit::meter::STEP_S;
+        if nested {
+            println!("seed {seed}: {}", out.join("report.html").display());
+        }
+        all.extend(audit.transitions);
+    }
+    let summary = dj_audit::report::summarize_transitions(&all);
     if let Some(path) = &args.summary {
         std::fs::write(path, serde_json::to_string_pretty(&summary)?)
             .with_context(|| format!("writing {}", path.display()))?;
     }
-    let set_s = audit.mix.momentary.len() as f64 * dj_audit::meter::STEP_S;
     print!("{}", dj_audit::report::summary_text(&summary));
     println!(
-        "audited {:.0} min of set in {:.1} s; report: {}",
+        "audited {:.0} min of set in {:.1} s{}",
         set_s / 60.0,
         started.elapsed().as_secs_f64(),
-        args.out.join("report.html").display()
+        if nested {
+            String::new()
+        } else {
+            format!("; report: {}", args.out.join("report.html").display())
+        }
     );
     Ok(ExitCode::SUCCESS)
 }

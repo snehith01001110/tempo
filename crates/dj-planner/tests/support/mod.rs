@@ -177,7 +177,21 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
         loudness: Loudness {
             integrated_lufs: -10.0 - f64::from(s.energy) * 2.0,
             true_peak_dbtp: -0.5,
-            short_term_lufs: Vec::new(),
+            // Louder sections are louder: the level follows each section's energy, silence
+            // outside the audible span.
+            short_term_lufs: {
+                let hop = 0.1;
+                let n = ((end_s + 0.5) / hop).ceil() as usize;
+                (0..n)
+                    .map(|k| {
+                        let t = k as f64 * hop;
+                        sections
+                            .iter()
+                            .find(|sec| sec.start_s <= t && t < sec.end_s)
+                            .map_or(-70.0, |sec| -18.0 + 10.0 * sec.energy)
+                    })
+                    .collect()
+            },
             short_term_hop_s: 0.1,
         },
         grid: Some(BeatGrid {

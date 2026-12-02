@@ -29,9 +29,6 @@ const LIBRARY: &[&str] = &[
     "atonal_percussion_118",
 ];
 
-/// Short-term loudness may move at most this far beyond the levels on either side of a
-/// transition, in LU.
-const TRANSITION_LU: f64 = 3.0;
 /// Highest allowed sample peak (the limiter's ceiling is −1 dBTP), in dBFS.
 const MAX_PEAK_DBFS: f64 = -0.9;
 /// A 1-second window quieter than this counts as silence, in dBFS RMS.
@@ -89,62 +86,21 @@ fn read_wav(path: &Path) -> (u32, Vec<f32>, Vec<f32>) {
     (sr, l, rr)
 }
 
-/// Short-term (3 s) loudness every 100 ms; entry `i` covers `[0.1 i − 3, 0.1 i]` seconds.
-fn short_term(sr: u32, l: &[f32], r: &[f32]) -> Vec<f64> {
-    let mut meter = ebur128::EbuR128::new(2, sr, ebur128::Mode::S).unwrap();
-    let hop = (sr / 10) as usize;
-    let mut out = Vec::with_capacity(l.len() / hop + 1);
-    let mut i = 0;
-    while i < l.len() {
-        let end = (i + hop).min(l.len());
-        meter
-            .add_frames_planar_f32(&[&l[i..end], &r[i..end]])
-            .unwrap();
-        out.push(meter.loudness_shortterm().unwrap_or(f64::NEG_INFINITY));
-        i = end;
-    }
-    out
-}
-
 fn evaluate(wav: &Path, set: &Path) {
     let (sr, l, r) = read_wav(wav);
     let (transitions, set_end) = read_set(set);
-    let st = short_term(sr, &l, &r);
-    let at = |t: f64| st[((t * 10.0).round().max(0.0) as usize).min(st.len() - 1)];
-    let mut failures = Vec::new();
 
-    // Loudness across each transition: from 3 s before it starts (A alone) to 3 s after it
-    // ends (B alone), every short-term value stays within the band the two sides define.
-    println!("transition loudness (LUFS short-term; band = sides ± {TRANSITION_LU} LU):");
+    // Loudness through each transition is judged by the M8 scorecard (acceptance_m8.rs, on
+    // this same library): the band this test used to apply was taken from the level at the
+    // transition's own start, so starting inside a fade-out counted as in range.
+    println!("transitions:");
     for t in &transitions {
-        let before = at(t.start_s);
-        let after = at(t.end_s + 3.0);
-        let (lo, hi) = (
-            before.min(after) - TRANSITION_LU,
-            before.max(after) + TRANSITION_LU,
-        );
-        let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
-        let mut k = (t.start_s * 10.0).round() as usize;
-        while (k as f64) / 10.0 <= t.end_s + 3.0 && k < st.len() {
-            min = min.min(st[k]);
-            max = max.max(st[k]);
-            k += 1;
-        }
-        let ok = min >= lo && max <= hi;
         println!(
-            "  {:>15} {:>24} -> {:<24} before {before:6.1} after {after:6.1} range {min:6.1} .. {max:6.1} {}",
-            t.template,
-            t.from,
-            t.to,
-            if ok { "ok" } else { "OUT OF BAND" }
+            "  {:>15} {:>24} -> {:<24} {:.1}..{:.1} s",
+            t.template, t.from, t.to, t.start_s, t.end_s
         );
-        if !ok {
-            failures.push(format!(
-                "{} {} -> {}: {min:.1}..{max:.1} outside {lo:.1}..{hi:.1}",
-                t.template, t.from, t.to
-            ));
-        }
     }
+    let mut failures: Vec<String> = Vec::new();
 
     // No clipping.
     let peak = l.iter().chain(&r).fold(0.0f32, |m, v| m.max(v.abs()));

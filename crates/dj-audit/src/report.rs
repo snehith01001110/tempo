@@ -51,17 +51,30 @@ fn template_name(t: &AuditTransition) -> String {
 
 /// Aggregates an audit.
 pub fn summarize(a: &Audit) -> Summary {
-    let t = &a.transitions;
+    summarize_transitions(&a.transitions)
+}
+
+/// Aggregates transitions from one or several audits.
+pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
     let col = |f: &dyn Fn(&AuditTransition) -> f32| t.iter().map(f).collect::<Vec<_>>();
     let mut failing: Vec<(String, usize)> = Vec::new();
     for tr in t {
-        for f in &tr.scorecard.failures {
-            let name = f
-                .split(|c: char| c.is_ascii_digit() || c == '(')
-                .next()
-                .unwrap_or(f)
-                .trim()
-                .to_owned();
+        // Each gate counts once per transition (beat offset has two parts).
+        let mut gates: Vec<String> = tr
+            .scorecard
+            .failures
+            .iter()
+            .map(|f| {
+                f.split(|c: char| c.is_ascii_digit() || c == '(')
+                    .next()
+                    .unwrap_or(f)
+                    .trim()
+                    .to_owned()
+            })
+            .collect();
+        gates.sort();
+        gates.dedup();
+        for name in gates {
             match failing.iter_mut().find(|(n, _)| *n == name) {
                 Some((_, c)) => *c += 1,
                 None => failing.push((name, 1)),
