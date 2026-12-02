@@ -13,7 +13,7 @@ use crate::meter::{Curves, FLOOR_DB, ONSET_STEP_S, STEP_S, power_mean, quantile}
 pub struct Gates {
     /// S1: deepest dip below the quieter song's body level, LU.
     pub hole_lu: f32,
-    /// S2: largest rise over half a second, dB.
+    /// S2: largest rise over half a second beyond the songs' own, dB.
     pub jump_db: f32,
     /// S2 where the technique declares a drop (a cut or a drop on the one), dB.
     pub drop_jump_db: f32,
@@ -100,8 +100,15 @@ pub struct TransitionMeasure {
 pub struct Scorecard {
     /// S1: dip below the quieter song's body level, LU (positive is a hole).
     pub hole_lu: f32,
-    /// S2: largest rise in momentary loudness over half a second, dB.
+    /// S2: the mix's largest rise in momentary loudness over half a second around the
+    /// transition, beyond the larger of the two songs' own largest rises nearby, dB.
     pub jump_db: f32,
+    /// The mix's largest rise around the transition, before that comparison, dB.
+    #[serde(default)]
+    pub mix_jump_db: f32,
+    /// The larger of the songs' own largest rises next to the transition, dB.
+    #[serde(default)]
+    pub own_jump_db: f32,
     /// S3: outgoing song's body level minus its level over the 8 s before the transition, LU.
     pub exit_lu: f32,
     /// S4: incoming song's body level minus its level over the 8 s after, LU.
@@ -179,7 +186,7 @@ pub fn hole(mix: &Curves, body_a: f32, body_b: f32, from: f64, to: f64) -> f32 {
     body_a.min(body_b) - lowest
 }
 
-/// S2: the largest rise in momentary loudness over half a second.
+/// The largest rise in momentary loudness over half a second within `from..=to`.
 pub fn jump(mix: &Curves, from: f64, to: f64) -> f32 {
     let lag = (0.5 / STEP_S).round() as usize;
     let m = span(&mix.momentary, mix, from, to);
@@ -432,7 +439,14 @@ pub fn score(
     let body_b = body_level(b);
     let (bass_a, bass_b) = (body_bass(a), body_bass(b));
     let hole_lu = hole(mix, body_a, body_b, m.start_s, m.end_s);
-    let jump_db = jump(mix, m.start_s - 1.0, m.end_s + 2.0);
+    // S2: the mix's largest rise around the transition beyond what the songs do on their own:
+    // each song's largest rise over an equally long stretch just outside it (A before, B
+    // after). Songs swing several dB from beat to beat; that is not the transition's doing.
+    let (from, to) = (m.start_s - 1.0, m.end_s + 2.0);
+    let span = to - from;
+    let mix_jump_db = jump(mix, from, to);
+    let own_jump_db = jump(a, from - span, from).max(jump(b, to, to + span));
+    let jump_db = (mix_jump_db - own_jump_db).max(0.0);
     let exit_lu = below_body(a, body_a, m.start_s - 8.0, m.start_s);
     let entry_lu = below_body(b, body_b, m.end_s, m.end_s + 8.0);
     let beat = m.beat_s.max(1e-3);
@@ -530,6 +544,8 @@ pub fn score(
     Scorecard {
         hole_lu,
         jump_db,
+        mix_jump_db,
+        own_jump_db,
         exit_lu,
         entry_lu,
         bass_clash_beats,

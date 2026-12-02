@@ -50,10 +50,9 @@ fn record(transitions: usize, passing: usize, failing: &[(&str, usize)]) -> Reco
 /// The recorded state of each set, with the DSP fallback (no model files).
 fn expected_dsp(set: &str) -> Record {
     match set {
-        // TR-04: S7 measures each song's hit at each beat (ADR 0022); grids follow drifting
-        // tempo closely enough that the last beat-offset failure is gone. TR-05: key
-        // confidence from agreement across the track; one entry fewer below body level.
-        "club" => record(14, 6, &[("entry below body", 4), ("hole", 6), ("jump", 4)]),
+        // TR-10: S2 counts the rise beyond the songs' own (ADR 0022); most jumps were the
+        // songs' own dynamics.
+        "club" => record(14, 6, &[("entry below body", 4), ("hole", 6), ("jump", 1)]),
         "songs" => record(
             7,
             0,
@@ -61,7 +60,7 @@ fn expected_dsp(set: &str) -> Record {
                 ("entry below body", 2),
                 ("exit below body", 1),
                 ("hole", 7),
-                ("jump", 6),
+                ("jump", 1),
             ],
         ),
         _ => unreachable!(),
@@ -71,11 +70,8 @@ fn expected_dsp(set: &str) -> Record {
 /// The recorded state of each set, with the small Beat This! model.
 fn expected_small_model(set: &str) -> Record {
     match set {
-        // TR-05: with key confidence from agreement across the track, and unsure keys costing
-        // a prior, the planner picks other pairs: the key clash and the stretch are gone.
-        "club" => record(14, 7, &[("entry below body", 3), ("hole", 2), ("jump", 5)]),
-        // TR-04: S7 measures each song's hit at each beat (ADR 0022). With the new grids the
-        // planner picks another entry, below body level (TR-10 owns loudness).
+        // TR-10: S2 counts the rise beyond the songs' own (ADR 0022).
+        "club" => record(14, 8, &[("entry below body", 3), ("hole", 2), ("jump", 3)]),
         "songs" => record(
             7,
             0,
@@ -84,7 +80,6 @@ fn expected_small_model(set: &str) -> Record {
                 ("entry below body", 2),
                 ("exit below body", 1),
                 ("hole", 7),
-                ("jump", 6),
             ],
         ),
         _ => unreachable!(),

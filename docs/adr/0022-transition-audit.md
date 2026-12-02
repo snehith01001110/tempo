@@ -23,7 +23,10 @@ measured, and measured the same way every time.
   ripple does not read as attacks). The scorecard and its gates are the plan's section 4:
   - S1 hole ≤ 3 LU below the quieter song's body level (70th percentile of its short-term
     loudness);
-  - S2 jump ≤ 4 dB over 0.5 s (8 dB for a declared drop);
+  - S2 jump ≤ 4 dB (8 dB for a declared drop): the mix's largest rise in momentary
+    loudness over 0.5 s, from 1 s before the transition to 2 s after it, beyond the larger
+    of the two songs' own largest rises over an equally long stretch just outside it (the
+    outgoing song before, the incoming one after);
   - S3 and S4: the outgoing song left, and the incoming one arrived, within 4 LU of body
     level;
   - S5 two basslines at full level ≤ 1 beat;
@@ -58,6 +61,13 @@ measured, and measured the same way every time.
   within 4 ms and the incoming song with no clear hits at all, during the blend or after it
   (rises of 3 to 8 dB, scattered by 50 ms): S7 compared a kick with noise. S7 now requires
   6 dB hits in both songs.
+- **S2 counts what the transition adds (TR-10).** S2 was the mix's largest rise, judged
+  against 4 dB. Songs swing more than that on their own: the M8 song fixtures by 14 dB within
+  11 s (median), real songs by 5 to 7 dB, from beat to beat. On the real set 54 of the 89
+  transitions with a jump over 4 dB rose no more than one of the songs did alone next to it,
+  and on the songs all 6. The plan's concern was jumps the transition makes (a 22 dB jump back
+  after a hole), so S2 is now the rise beyond the songs' own, with the same gate. The
+  scorecard keeps the mix's rise and the songs' own (`mix_jump_db`, `own_jump_db`).
 
 ## Consequences
 
