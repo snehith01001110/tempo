@@ -45,6 +45,16 @@
           "min_bar_confidence": 0.20000000298023224,
           "min_vote_margin": 0.30000001192092896
         },
+        "mix_map": {
+          "drums_min_strong_share": 0.6000000238418579,
+          "fade_min_drop_db": 20.0,
+          "fade_min_fit": 0.75,
+          "fade_min_s": 4.0,
+          "fade_min_slope_db_per_s": 0.5,
+          "pitched_min_harmonic_share": 0.3499999940395355,
+          "point_every_bars": 4,
+          "quiet_outro_lu": 6.0
+        },
         "sample_rate_hz": 44100,
         "silence": {
           "threshold_dbfs": -60.0,
@@ -320,6 +330,20 @@
             "beats_per_bar": 4,
             "min_bar_confidence": 0.20000000298023224,
             "min_vote_margin": 0.30000001192092896
+          }
+        },
+        "mix_map": {
+          "description": "The mix map: level beat by beat, how a track opens and ends, mix points (M8, TR-08).",
+          "$ref": "#/$defs/MixMapConfig",
+          "default": {
+            "drums_min_strong_share": 0.6000000238418579,
+            "fade_min_drop_db": 20.0,
+            "fade_min_fit": 0.75,
+            "fade_min_s": 4.0,
+            "fade_min_slope_db_per_s": 0.5,
+            "pitched_min_harmonic_share": 0.3499999940395355,
+            "point_every_bars": 4,
+            "quiet_outro_lu": 6.0
           }
         },
         "sample_rate_hz": {
@@ -939,6 +963,62 @@
           "type": "number",
           "format": "float",
           "default": 0.30000001192092896
+        }
+      },
+      "additionalProperties": false
+    },
+    "MixMapConfig": {
+      "description": "The mix map (TR-08): what the planner reads to choose where and how to mix.",
+      "type": "object",
+      "properties": {
+        "drums_min_strong_share": {
+          "description": "Drums play where at least this share of the grid's beats land on a strong attack.",
+          "type": "number",
+          "format": "float",
+          "default": 0.6000000238418579
+        },
+        "fade_min_drop_db": {
+          "description": "A fade-out takes the music close to silence: from the level held before it to the last\nsecond before the audible end it falls at least this far, in dB (a cold ending's last\nhit and its reverb fall less before the file ends).",
+          "type": "number",
+          "format": "float",
+          "default": 20.0
+        },
+        "fade_min_fit": {
+          "description": "A fade-out is a ramp: a straight line in dB explains at least this share of the\nlevel's variance over it (a step down to a quiet outro does not).",
+          "type": "number",
+          "format": "float",
+          "default": 0.75
+        },
+        "fade_min_s": {
+          "description": "A recorded fade-out lasts at least this long, in seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
+        },
+        "fade_min_slope_db_per_s": {
+          "description": "A fade-out falls at least this fast on average, in dB per second.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "pitched_min_harmonic_share": {
+          "description": "Something pitched plays (bass, chords, voice) where the harmonic share of the energy is\nat least this (drums alone are mostly percussive).",
+          "type": "number",
+          "format": "float",
+          "default": 0.3499999940395355
+        },
+        "point_every_bars": {
+          "description": "Bars between candidate mix points inside a section (pop and hip-hop phrases are often\nfour bars).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "quiet_outro_lu": {
+          "description": "A last section this far below body level, without a fade, is a quiet outro, in LU.",
+          "type": "number",
+          "format": "float",
+          "default": 6.0
         }
       },
       "additionalProperties": false

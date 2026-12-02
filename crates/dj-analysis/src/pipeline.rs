@@ -13,10 +13,10 @@ use crate::models::ModelStore;
 use crate::onset::{AttackEnvelopes, OnsetEnvelope};
 use crate::tracker::DspBeatTracker;
 use crate::traits::{AnalysisError, BeatTracker, MonoSignal, RawBeats};
-use crate::{describe, key, loudness, signal, structure};
+use crate::{describe, key, loudness, mixmap, signal, structure};
 
 /// Version of the analysis code. Bump when results change for the same inputs and config.
-pub const ANALYZER_VERSION: u32 = 4;
+pub const ANALYZER_VERSION: u32 = 5;
 
 /// Shortest track worth analyzing, in seconds.
 const MIN_DURATION_S: f64 = 4.0;
@@ -194,6 +194,17 @@ impl Analyzer {
             None => (Vec::new(), Vec::new()),
         };
         let energy = describe::track_energy(grid.as_ref(), &sections);
+        let mix_map = grid.as_ref().and_then(|g| {
+            mixmap::build(
+                g,
+                &sections,
+                &loud,
+                &onset,
+                &harmony,
+                (bounds.start_s, bounds.end_s),
+                &self.cfg.mix_map,
+            )
+        });
         let provenance = AnalysisProvenance {
             analyzer_version: ANALYZER_VERSION,
             config_fingerprint: self
@@ -218,6 +229,7 @@ impl Analyzer {
             cues,
             energy,
             tags,
+            mix_map,
         };
         Ok((
             analysis,

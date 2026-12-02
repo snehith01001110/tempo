@@ -64,6 +64,16 @@ mix_in_region_fraction = 0.4
 mix_out_region_fraction = 0.4
 max_candidates_each = 4
 
+[analysis.mix_map]
+point_every_bars = 4
+fade_min_s = 4.0
+fade_min_drop_db = 20.0
+fade_min_slope_db_per_s = 0.5
+fade_min_fit = 0.75
+quiet_outro_lu = 6.0
+drums_min_strong_share = 0.6
+pitched_min_harmonic_share = 0.35
+
 [planner.tempo]
 sync_freely_max = 0.05
 sync_with_ramp_max = 0.1

@@ -36,6 +36,8 @@ pub struct AnalysisConfig {
     pub descriptors: DescriptorConfig,
     /// Mix-in and mix-out cue candidates.
     pub cues: CueConfig,
+    /// The mix map: level beat by beat, how a track opens and ends, mix points (M8, TR-08).
+    pub mix_map: MixMapConfig,
 }
 
 impl Default for AnalysisConfig {
@@ -51,6 +53,7 @@ impl Default for AnalysisConfig {
             structure: StructureConfig::default(),
             descriptors: DescriptorConfig::default(),
             cues: CueConfig::default(),
+            mix_map: MixMapConfig::default(),
         }
     }
 }
@@ -241,6 +244,49 @@ impl AnalysisConfig {
                 && d.vocal_share_full <= 1.0,
             "analysis.descriptors.vocal_share_silent",
             "need 0 <= vocal_share_silent < vocal_share_full <= 1",
+        )?;
+        let m = &self.mix_map;
+        ensure(
+            (1..=32).contains(&m.point_every_bars),
+            "analysis.mix_map.point_every_bars",
+            "must be within 1..=32",
+        )?;
+        in_range(m.fade_min_s, 1.0, 120.0, "analysis.mix_map.fade_min_s")?;
+        in_range(
+            f64::from(m.fade_min_drop_db),
+            3.0,
+            80.0,
+            "analysis.mix_map.fade_min_drop_db",
+        )?;
+        in_range(
+            f64::from(m.fade_min_slope_db_per_s),
+            0.05,
+            20.0,
+            "analysis.mix_map.fade_min_slope_db_per_s",
+        )?;
+        in_range(
+            f64::from(m.fade_min_fit),
+            0.0,
+            1.0,
+            "analysis.mix_map.fade_min_fit",
+        )?;
+        in_range(
+            f64::from(m.quiet_outro_lu),
+            0.0,
+            40.0,
+            "analysis.mix_map.quiet_outro_lu",
+        )?;
+        in_range(
+            f64::from(m.drums_min_strong_share),
+            0.0,
+            1.0,
+            "analysis.mix_map.drums_min_strong_share",
+        )?;
+        in_range(
+            f64::from(m.pitched_min_harmonic_share),
+            0.0,
+            1.0,
+            "analysis.mix_map.pitched_min_harmonic_share",
         )?;
         let c = &self.cues;
         in_range(
@@ -512,6 +558,48 @@ impl Default for DescriptorConfig {
             has_beat_min_periodicity: 0.3,
             vocal_share_silent: 0.02,
             vocal_share_full: 0.2,
+        }
+    }
+}
+
+/// The mix map (TR-08): what the planner reads to choose where and how to mix.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MixMapConfig {
+    /// Bars between candidate mix points inside a section (pop and hip-hop phrases are often
+    /// four bars).
+    pub point_every_bars: u32,
+    /// A recorded fade-out lasts at least this long, in seconds.
+    pub fade_min_s: f64,
+    /// A fade-out takes the music close to silence: from the level held before it to the last
+    /// second before the audible end it falls at least this far, in dB (a cold ending's last
+    /// hit and its reverb fall less before the file ends).
+    pub fade_min_drop_db: f32,
+    /// A fade-out falls at least this fast on average, in dB per second.
+    pub fade_min_slope_db_per_s: f32,
+    /// A fade-out is a ramp: a straight line in dB explains at least this share of the
+    /// level's variance over it (a step down to a quiet outro does not).
+    pub fade_min_fit: f32,
+    /// A last section this far below body level, without a fade, is a quiet outro, in LU.
+    pub quiet_outro_lu: f32,
+    /// Drums play where at least this share of the grid's beats land on a strong attack.
+    pub drums_min_strong_share: f32,
+    /// Something pitched plays (bass, chords, voice) where the harmonic share of the energy is
+    /// at least this (drums alone are mostly percussive).
+    pub pitched_min_harmonic_share: f32,
+}
+
+impl Default for MixMapConfig {
+    fn default() -> Self {
+        Self {
+            point_every_bars: 4,
+            fade_min_s: 4.0,
+            fade_min_drop_db: 20.0,
+            fade_min_slope_db_per_s: 0.5,
+            fade_min_fit: 0.75,
+            quiet_outro_lu: 6.0,
+            drums_min_strong_share: 0.6,
+            pitched_min_harmonic_share: 0.35,
         }
     }
 }

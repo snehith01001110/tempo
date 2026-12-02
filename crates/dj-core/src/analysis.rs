@@ -90,6 +90,95 @@ pub struct TrackAnalysis {
     pub energy: f32,
     /// Metadata read from file tags. Hints only: they never override analysis.
     pub tags: TrackTags,
+    /// Where and how the track can be mixed (M8). `None` in analyses made before it existed
+    /// or for a track without a beat grid.
+    #[serde(default)]
+    pub mix_map: Option<MixMap>,
+}
+
+/// Where and how a track can be mixed (M8, ADR 0023): its level beat by beat, how it opens
+/// and ends, and every phrase boundary with what is sounding around it. The planner chooses
+/// exits and entries among `points`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MixMap {
+    /// Body level: what the track sounds like when it is going (70th percentile of its
+    /// short-term loudness), LUFS, before loudness normalization.
+    pub body_lufs: f32,
+    /// Loudness of each beat of the grid (power mean of momentary loudness over the beat),
+    /// LUFS, before normalization. Same length as the grid's beats.
+    pub beat_lufs: Vec<f32>,
+    /// Level of the band below 150 Hz for each beat, relative to the track's body bass level,
+    /// dB (0 is a full bassline, -20 is none).
+    pub beat_bass_db: Vec<f32>,
+    /// What the track opens with.
+    pub intro: IntroKind,
+    /// Start of the first bar where drums play, in seconds (`None` if they never do).
+    pub drums_start_s: Option<f64>,
+    /// How it ends.
+    pub ending: Ending,
+    /// Every phrase boundary (section starts and every 4 bars inside a section).
+    pub points: Vec<MixPoint>,
+}
+
+/// What a track opens with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IntroKind {
+    /// No drums.
+    Beatless,
+    /// Drums and nothing pitched.
+    DrumsOnly,
+    /// Drums with bass or harmony.
+    FullBand,
+    /// A voice from the start (needs stems to tell).
+    VocalFirst,
+}
+
+/// How a track ends.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Ending {
+    /// The music stops at (or near) full level.
+    Cold,
+    /// A recorded fade-out: the level falls steadily from `start_s` to the end.
+    FadeOut {
+        /// Where the fall starts, in seconds.
+        start_s: f64,
+    },
+    /// The last section is much quieter than the body (a soft outro).
+    QuietOutro {
+        /// Where it starts, in seconds.
+        start_s: f64,
+    },
+}
+
+/// A phrase boundary and what is sounding around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MixPoint {
+    /// Bar it starts (its downbeat).
+    pub bar: i32,
+    /// Time of that downbeat, in seconds.
+    pub time_s: f64,
+    /// Index of its section.
+    pub section: u32,
+    /// The point starts a section.
+    pub section_start: bool,
+    /// Level over the 2 bars before, relative to body level, LU (0 at body level, negative
+    /// quieter).
+    pub before_lu: f32,
+    /// Level over the 4 bars after, relative to body level, LU.
+    pub after_lu: f32,
+    /// Drums play in the 2 bars before.
+    pub drums_before: bool,
+    /// Drums play in the 4 bars after.
+    pub drums_after: bool,
+    /// Something pitched (bass, chords, voice) plays in the 4 bars after.
+    pub pitched_after: bool,
+    /// Level of the band below 150 Hz over the 4 bars after, relative to the track's body
+    /// (kick drums count), dB.
+    pub low_after_db: f32,
+    /// The point lies inside (or within two bars of) a recorded fade-out.
+    pub in_fade_out: bool,
 }
 
 /// Audible extent after leading and trailing silence.
@@ -112,6 +201,13 @@ pub struct Loudness {
     pub short_term_lufs: Vec<f32>,
     /// Hop of `short_term_lufs`, in seconds.
     pub short_term_hop_s: f64,
+    /// Momentary (400 ms window) loudness every `momentary_hop_s`, in LUFS. Empty in analyses
+    /// made before M8.
+    #[serde(default)]
+    pub momentary_lufs: Vec<f32>,
+    /// Hop of `momentary_lufs`, in seconds.
+    #[serde(default)]
+    pub momentary_hop_s: f64,
 }
 
 /// A tempo estimate.

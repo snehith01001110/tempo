@@ -12,19 +12,26 @@ pub(crate) const SIGNAL_FLOOR_DBFS: f32 = -90.0;
 
 /// Hop of the short-term loudness series, in seconds.
 pub(crate) const SHORT_TERM_HOP_S: f64 = 0.5;
+/// Hop of the momentary loudness series, in seconds (five per short-term hop).
+pub(crate) const MOMENTARY_HOP_S: f64 = 0.1;
 
-/// Measures integrated loudness, true peak and short-term loudness every 0.5 s.
+/// Measures integrated loudness, true peak, short-term loudness every 0.5 s and momentary
+/// loudness every 0.1 s.
 pub(crate) fn measure(audio: &DecodedAudio) -> Result<Loudness, AnalysisError> {
     let channels = audio.channels.len().max(1);
     let rate = audio.sample_rate_hz;
     let err = |e: ebur128::Error| AnalysisError::Failed(format!("loudness: {e}"));
     let mut meter =
         EbuR128::new(channels as u32, rate, Mode::I | Mode::S | Mode::TRUE_PEAK).map_err(err)?;
-    let hop = ((SHORT_TERM_HOP_S * f64::from(rate)) as usize).max(1);
+    let hop = ((MOMENTARY_HOP_S * f64::from(rate)) as usize).max(1);
+    let per_short = (SHORT_TERM_HOP_S / MOMENTARY_HOP_S).round() as usize;
     let frames = audio.frames();
     let mut interleaved = Vec::with_capacity(hop * channels);
-    let mut short_term = Vec::with_capacity(frames / hop + 1);
+    let mut short_term = Vec::with_capacity(frames / (hop * per_short) + 1);
+    let mut momentary = Vec::with_capacity(frames / hop + 1);
+    let lufs = |v: f64| if v.is_finite() { v as f32 } else { -70.0 };
     let mut start = 0;
+    let mut k = 0usize;
     while start < frames {
         let end = (start + hop).min(frames);
         interleaved.clear();
@@ -34,8 +41,11 @@ pub(crate) fn measure(audio: &DecodedAudio) -> Result<Loudness, AnalysisError> {
             }
         }
         meter.add_frames_f32(&interleaved).map_err(err)?;
-        let st = meter.loudness_shortterm().map_err(err)?;
-        short_term.push(if st.is_finite() { st as f32 } else { -70.0 });
+        momentary.push(lufs(meter.loudness_momentary().map_err(err)?));
+        k += 1;
+        if k.is_multiple_of(per_short) || end == frames {
+            short_term.push(lufs(meter.loudness_shortterm().map_err(err)?));
+        }
         start = end;
     }
     let integrated = meter.loudness_global().map_err(err)?;
@@ -56,6 +66,8 @@ pub(crate) fn measure(audio: &DecodedAudio) -> Result<Loudness, AnalysisError> {
         },
         short_term_lufs: short_term,
         short_term_hop_s: SHORT_TERM_HOP_S,
+        momentary_lufs: momentary,
+        momentary_hop_s: MOMENTARY_HOP_S,
     })
 }
 

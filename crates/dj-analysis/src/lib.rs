@@ -10,6 +10,7 @@ mod describe;
 mod grid;
 pub mod key;
 mod loudness;
+mod mixmap;
 pub mod models;
 pub mod onset;
 pub mod pipeline;

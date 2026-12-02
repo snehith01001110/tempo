@@ -111,6 +111,8 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
             true_peak_dbtp: -3.0,
             short_term_lufs: Vec::new(),
             short_term_hop_s: 0.5,
+            momentary_lufs: Vec::new(),
+            momentary_hop_s: 0.1,
         },
         grid: Some(BeatGrid {
             segments: vec![GridSegment {
@@ -136,6 +138,7 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
         cues,
         energy,
         tags: TrackTags::default(),
+        mix_map: None,
     };
     // Audio: a pad on the key's tonic, a click and a low kick on every beat.
     let frames = ((end_s + 0.5) * f64::from(SR)) as usize;
@@ -172,21 +175,29 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
     )
 }
 
-/// Integrated and short-term loudness of mono audio played on both channels.
+/// Integrated, short-term (every `hop_s`) and momentary (every 0.1 s) loudness of mono audio
+/// played on both channels.
 fn measure_loudness(x: &[f32], hop_s: f64) -> Loudness {
-    let mut m = ebur128::EbuR128::new(2, SR, ebur128::Mode::S | ebur128::Mode::I).unwrap();
-    let hop = (hop_s * f64::from(SR)) as usize;
-    let mut short_term_lufs = Vec::new();
-    for chunk in x.chunks(hop) {
+    let mode = ebur128::Mode::M | ebur128::Mode::S | ebur128::Mode::I;
+    let mut m = ebur128::EbuR128::new(2, SR, mode).unwrap();
+    let step = (0.1 * f64::from(SR)) as usize;
+    let per_short = (hop_s / 0.1).round() as usize;
+    let lufs = |v: f64| if v.is_finite() { v as f32 } else { -70.0 };
+    let (mut short_term_lufs, mut momentary_lufs) = (Vec::new(), Vec::new());
+    for (k, chunk) in x.chunks(step).enumerate() {
         m.add_frames_planar_f32(&[chunk, chunk]).unwrap();
-        let v = m.loudness_shortterm().unwrap_or(f64::NEG_INFINITY);
-        short_term_lufs.push(if v.is_finite() { v as f32 } else { -70.0 });
+        momentary_lufs.push(lufs(m.loudness_momentary().unwrap_or(f64::NEG_INFINITY)));
+        if (k + 1) % per_short.max(1) == 0 {
+            short_term_lufs.push(lufs(m.loudness_shortterm().unwrap_or(f64::NEG_INFINITY)));
+        }
     }
     Loudness {
         integrated_lufs: m.loudness_global().unwrap_or(-14.0),
         true_peak_dbtp: -3.0,
         short_term_lufs,
         short_term_hop_s: hop_s,
+        momentary_lufs,
+        momentary_hop_s: 0.1,
     }
 }
 

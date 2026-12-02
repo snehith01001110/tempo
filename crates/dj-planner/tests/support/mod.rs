@@ -158,6 +158,19 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
             if minor { Mode::Minor } else { Mode::Major },
         )
     });
+    let level: Vec<f32> = {
+        let hop = 0.1;
+        let n = ((end_s + 0.5) / hop).ceil() as usize;
+        (0..n)
+            .map(|k| {
+                let t = k as f64 * hop;
+                sections
+                    .iter()
+                    .find(|sec| sec.start_s <= t && t < sec.end_s)
+                    .map_or(-70.0, |sec| -18.0 + 10.0 * sec.energy)
+            })
+            .collect()
+    };
     TrackAnalysis {
         track_id: id(&s.name),
         provenance: AnalysisProvenance {
@@ -179,20 +192,10 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
             true_peak_dbtp: -0.5,
             // Louder sections are louder: the level follows each section's energy, silence
             // outside the audible span.
-            short_term_lufs: {
-                let hop = 0.1;
-                let n = ((end_s + 0.5) / hop).ceil() as usize;
-                (0..n)
-                    .map(|k| {
-                        let t = k as f64 * hop;
-                        sections
-                            .iter()
-                            .find(|sec| sec.start_s <= t && t < sec.end_s)
-                            .map_or(-70.0, |sec| -18.0 + 10.0 * sec.energy)
-                    })
-                    .collect()
-            },
+            short_term_lufs: level.clone(),
             short_term_hop_s: 0.1,
+            momentary_lufs: level,
+            momentary_hop_s: 0.1,
         },
         grid: Some(BeatGrid {
             segments: vec![GridSegment {
@@ -224,6 +227,7 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
             artist: s.artist.clone(),
             ..TrackTags::default()
         },
+        mix_map: None,
     }
 }
 
