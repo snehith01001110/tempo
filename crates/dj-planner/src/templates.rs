@@ -281,8 +281,16 @@ fn predicted_cost(cfg: &PlannerConfig, p: &PairInput<'_>, spec: &TransitionSpec)
         + sel.jump_weight * (pr.jump_db - jump_tolerance).max(0.0)
 }
 
-/// Offers `choice` with the cost of its predicted hole and jump added.
+/// Offers `choice` with the cost of its predicted hole and jump added. A prediction only adds
+/// cost, so an option already dearer than the best so far is not predicted at all.
 fn offer(out: &mut Best, cfg: &PlannerConfig, p: &PairInput<'_>, mut choice: Choice) {
+    if out
+        .choice
+        .as_ref()
+        .is_some_and(|best| choice.cost >= best.cost - 1e-12)
+    {
+        return;
+    }
     choice.cost += predicted_cost(cfg, p, &choice.spec);
     out.offer(choice);
 }
@@ -677,13 +685,21 @@ fn unsynced(
             };
             let cap = (f64::from(max) * period).min(a_end - exit.time);
             let fade = if let Some(b_end) = p.b.beatless_until(entry.time) {
-                // B enters late enough in its beatless stretch that the stretch ends exactly
-                // when the fade does: no gap opens before B's beat. Where A has filtered away,
-                // B's intro carries the mix alone, so it must be loud enough to.
-                let length_s = (b_end - entry.time).min(cap);
+                // B starts in its beatless stretch on one of its phrase starts (S10): the
+                // latest one that leaves room for the shortest fade. The fade lasts at most
+                // `cap`; where A has filtered away, B's intro carries the mix alone until its
+                // beat, so it must be loud enough to.
+                let min_s = f64::from(tr.filter_fade_min_beats) * period;
+                let b_in =
+                    p.b.phrase_starts
+                        .iter()
+                        .rev()
+                        .filter_map(|&bar| p.b.bar_time(bar))
+                        .find(|&t| t >= entry.time - EPS_S && t + min_s <= b_end + EPS_S);
                 let floor = p.a.level_db(exit.time - 1.5).min(p.b.level_db(b_end + 3.0))
                     - tr.filter_fade_max_dip_lu;
-                (p.b.level_db(b_end - 1.5) >= floor).then_some((b_end - length_s, length_s))
+                b_in.filter(|_| p.b.level_db(b_end - 1.5) >= floor)
+                    .map(|b_in| (b_in, (b_end - b_in).min(cap)))
             } else {
                 p.a.beatless_until(exit.time)
                     .map(|a_beatless_end| (entry.time, (a_beatless_end - exit.time).min(cap)))

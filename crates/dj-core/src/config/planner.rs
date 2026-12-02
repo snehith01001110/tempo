@@ -254,9 +254,13 @@ impl PlannerConfig {
         )?;
         let s = &self.sequencing;
         ensure(
-            s.beam_width >= 1 && s.lookahead_tracks >= 1 && s.candidate_pool >= 1,
+            s.beam_width >= 1
+                && s.lookahead_tracks >= 1
+                && s.candidate_pool >= 1
+                && (0.0..=1.0).contains(&s.min_track_fraction)
+                && s.min_track_max_s >= 0.0,
             "planner.sequencing.beam_width",
-            "beam_width, lookahead_tracks and candidate_pool must be at least 1",
+            "beam_width, lookahead_tracks and candidate_pool at least 1, min_track_fraction within 0..=1",
         )?;
         let r = &self.requests;
         ensure(
@@ -690,6 +694,12 @@ pub struct SequencingConfig {
     /// Candidates per step, chosen by a cheap pre-score (tempo, key, energy) before full
     /// transition planning. Bounds planning time on large libraries.
     pub candidate_pool: u32,
+    /// The planner never chooses a track whose audible span is shorter than this share of the
+    /// library's median (interludes and skits, far shorter than the songs around them), nor
+    /// than `min_track_max_s`, whichever is less; an operator may still request one.
+    pub min_track_fraction: f64,
+    /// See `min_track_fraction`: a track at least this long is never left out, in seconds.
+    pub min_track_max_s: f64,
 }
 
 impl Default for SequencingConfig {
@@ -699,6 +709,8 @@ impl Default for SequencingConfig {
             lookahead_tracks: 3,
             artist_separation_tracks: 3,
             candidate_pool: 24,
+            min_track_fraction: 0.35,
+            min_track_max_s: 60.0,
         }
     }
 }

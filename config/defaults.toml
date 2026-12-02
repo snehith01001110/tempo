@@ -193,6 +193,8 @@ beam_width = 8
 lookahead_tracks = 3
 artist_separation_tracks = 3
 candidate_pool = 24
+min_track_fraction = 0.35
+min_track_max_s = 60.0
 
 [planner.requests]
 play_next_min_dwell_beats = 32

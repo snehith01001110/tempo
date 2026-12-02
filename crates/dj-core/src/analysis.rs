@@ -209,6 +209,11 @@ pub struct Loudness {
     /// Hop of `momentary_lufs`, in seconds.
     #[serde(default)]
     pub momentary_hop_s: f64,
+    /// Loudness of each `momentary_hop_s` block on its own (K-weighted, ungated), in LUFS:
+    /// block k covers `k` to `k + 1` hops. Fine enough to see a half-second break before a
+    /// section; the momentary series smooths it over 400 ms. Empty in analyses made before.
+    #[serde(default)]
+    pub block_lufs: Vec<f32>,
 }
 
 /// A tempo estimate.

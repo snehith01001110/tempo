@@ -101,6 +101,8 @@ pub struct Planner {
     cache: RefCell<HashMap<PairKey, Choice>>,
     /// Tracks that can no longer be played (their file went away): never chosen again.
     excluded: BTreeSet<usize>,
+    /// Tracks shorter than this (seconds of audio) are never chosen, only requested.
+    min_track_s: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -133,7 +135,18 @@ impl Planner {
             .enumerate()
             .map(|(i, p)| (p.id(), i))
             .collect();
+        let mut spans: Vec<f64> = prepared
+            .iter()
+            .map(|p| {
+                let (start, end) = p.audible();
+                end - start
+            })
+            .collect();
+        spans.sort_by(f64::total_cmp);
+        let median = spans.get(spans.len() / 2).copied().unwrap_or(0.0);
         Self {
+            min_track_s: (config.planner.sequencing.min_track_fraction * median)
+                .min(config.planner.sequencing.min_track_max_s),
             cfg: config.planner.clone(),
             tracks: prepared,
             index,
@@ -580,8 +593,13 @@ impl Planner {
         path: &[usize],
         node: &Node,
     ) -> Vec<usize> {
+        let min_s = self.min_track_s;
         let free: Vec<usize> = (0..self.tracks.len())
             .filter(|i| !used.contains(i) && !path.contains(i) && !self.excluded.contains(i))
+            .filter(|&i| {
+                let (start, end) = self.tracks[i].audible();
+                end - start >= min_s
+            })
             .collect();
         let sep = self.cfg.sequencing.artist_separation_tracks as usize;
         let recent: Vec<&str> = state

@@ -618,6 +618,20 @@ fn unsynced(
                 .gain
                 .at(at(pivot_s), 0.0, CurveShape::EqualPower);
             b_clip.lanes.gain.at(at(mid), 1.0, CurveShape::Hold);
+            // One bassline at a time: A's low end hands over to B's at the midpoint (a
+            // low-pass keeps A's bass, so the filter alone would leave both).
+            let swap = (tr.bass_swap_beats * a.beat_period().unwrap_or(0.5)).min(len_s / 4.0);
+            b_clip.lanes.eq_low.at(at(pivot_s), 0.0, CurveShape::Hold);
+            b_clip
+                .lanes
+                .eq_low
+                .at(at(mid - swap), 0.0, CurveShape::Linear);
+            b_clip.lanes.eq_low.at(at(mid), 1.0, CurveShape::Hold);
+            a_clip
+                .lanes
+                .eq_low
+                .at(at(mid - swap), 1.0, CurveShape::Linear);
+            a_clip.lanes.eq_low.at(at(mid), 0.0, CurveShape::Hold);
             unsynced_fade_out(a_clip, a, b, spec, pivot_s, mid, end, |_| 1.0, sr);
             (pivot_s, end, end)
         }

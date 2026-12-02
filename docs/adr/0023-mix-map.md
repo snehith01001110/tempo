@@ -57,6 +57,15 @@ this with stems; stems wait on the owner (TR-07), and level, drums and endings d
 - **Cost.** Each option pays for its predicted hole beyond 2.5 LU and jump beyond 3.5 dB
   (7 dB for a cut), and for leaving the outgoing song, or landing on the incoming one, more
   than 3 LU below body level over 8 s (`planner.selection`).
+- **Resolution.** The analysis keeps the loudness of every 100 ms block as well as the 400 ms
+  momentary series, and the prediction builds the mix from the blocks actually played: a
+  half-second break just before a cut, or the near-silence at the head of an entry, would
+  otherwise be smeared over by audio that never plays (analyzer version 7).
+- **Filter fades** start the incoming song on one of its phrase starts, and hand the low end
+  over at their midpoint (a low-pass keeps the outgoing bassline; without the swap both
+  basslines played to the end).
+- **Interludes.** The planner never chooses a track shorter than 35 % of the library's median
+  (`planner.sequencing.min_track_fraction`); requests may still name one.
 - **Checked.** Compile records each transition's prediction; the audit compares it with what it
   measures (S15, p90 error at most 1.5 LU and 1.5 dB), and the M8 acceptance test asserts it.
 

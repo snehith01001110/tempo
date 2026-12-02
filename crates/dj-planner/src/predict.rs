@@ -50,6 +50,28 @@ impl Part<'_> {
     /// level (normalized) there, times its fader's mean power over the window.
     fn power(&self, u: f64) -> f64 {
         let end = u + STEP_S;
+        // From 100 ms blocks when the analysis has them: each block of what is actually
+        // played, with the fader at that block (a break just before a cut, or the silence at
+        // the head of an entry, shows; the 400 ms series would smear the unplayed audio in).
+        let n = (MOMENTARY_S / STEP_S).round() as usize;
+        let blocks: Option<Vec<f64>> = (0..n)
+            .map(|k| {
+                let t = end - (k as f64 + 0.5) * STEP_S;
+                let g = (self.gain)(t);
+                if g <= 0.0 {
+                    return Some(0.0);
+                }
+                let src = (self.src)(t)?;
+                self.track
+                    .block_db(src)
+                    .map(|l| g * g * 10f64.powf(l / 10.0))
+            })
+            .collect();
+        if self.track.has_blocks()
+            && let Some(b) = blocks
+        {
+            return b.iter().sum::<f64>() / n as f64;
+        }
         let Some(src) = (self.src)(end) else {
             return 0.0;
         };

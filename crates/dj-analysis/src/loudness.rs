@@ -23,12 +23,15 @@ pub(crate) fn measure(audio: &DecodedAudio) -> Result<Loudness, AnalysisError> {
     let err = |e: ebur128::Error| AnalysisError::Failed(format!("loudness: {e}"));
     let mut meter =
         EbuR128::new(channels as u32, rate, Mode::I | Mode::S | Mode::TRUE_PEAK).map_err(err)?;
+    let block_ms = (MOMENTARY_HOP_S * 1e3).round() as u32;
+    meter.set_max_window(block_ms.max(400)).map_err(err)?;
     let hop = ((MOMENTARY_HOP_S * f64::from(rate)) as usize).max(1);
     let per_short = (SHORT_TERM_HOP_S / MOMENTARY_HOP_S).round() as usize;
     let frames = audio.frames();
     let mut interleaved = Vec::with_capacity(hop * channels);
     let mut short_term = Vec::with_capacity(frames / (hop * per_short) + 1);
     let mut momentary = Vec::with_capacity(frames / hop + 1);
+    let mut blocks = Vec::with_capacity(frames / hop + 1);
     let lufs = |v: f64| if v.is_finite() { v as f32 } else { -70.0 };
     let mut start = 0;
     let mut k = 0usize;
@@ -42,6 +45,7 @@ pub(crate) fn measure(audio: &DecodedAudio) -> Result<Loudness, AnalysisError> {
         }
         meter.add_frames_f32(&interleaved).map_err(err)?;
         momentary.push(lufs(meter.loudness_momentary().map_err(err)?));
+        blocks.push(lufs(meter.loudness_window(block_ms).map_err(err)?));
         k += 1;
         if k.is_multiple_of(per_short) || end == frames {
             short_term.push(lufs(meter.loudness_shortterm().map_err(err)?));
@@ -68,6 +72,7 @@ pub(crate) fn measure(audio: &DecodedAudio) -> Result<Loudness, AnalysisError> {
         short_term_hop_s: SHORT_TERM_HOP_S,
         momentary_lufs: momentary,
         momentary_hop_s: MOMENTARY_HOP_S,
+        block_lufs: blocks,
     })
 }
 

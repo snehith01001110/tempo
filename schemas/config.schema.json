@@ -206,7 +206,9 @@
           "artist_separation_tracks": 3,
           "beam_width": 8,
           "candidate_pool": 24,
-          "lookahead_tracks": 3
+          "lookahead_tracks": 3,
+          "min_track_fraction": 0.35,
+          "min_track_max_s": 60.0
         },
         "templates": {
           "blend_bass_swap": {
@@ -1167,7 +1169,9 @@
             "artist_separation_tracks": 3,
             "beam_width": 8,
             "candidate_pool": 24,
-            "lookahead_tracks": 3
+            "lookahead_tracks": 3,
+            "min_track_fraction": 0.35,
+            "min_track_max_s": 60.0
           }
         },
         "templates": {
@@ -1445,6 +1449,18 @@
           "format": "uint32",
           "default": 3,
           "minimum": 0
+        },
+        "min_track_fraction": {
+          "description": "The planner never chooses a track whose audible span is shorter than this share of the\nlibrary's median (interludes and skits, far shorter than the songs around them), nor\nthan `min_track_max_s`, whichever is less; an operator may still request one.",
+          "type": "number",
+          "format": "double",
+          "default": 0.35
+        },
+        "min_track_max_s": {
+          "description": "See `min_track_fraction`: a track at least this long is never left out, in seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 60.0
         }
       },
       "additionalProperties": false

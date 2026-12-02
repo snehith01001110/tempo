@@ -158,6 +158,24 @@ impl Prepared {
         Some(f64::from(*v) + f64::from(self.trim_db))
     }
 
+    /// Loudness of the 100 ms block containing `t`, after loudness normalization, LUFS.
+    /// `None` without block loudness or outside the track.
+    pub(crate) fn block_db(&self, t: f64) -> Option<f64> {
+        let l = &self.analysis()?.loudness;
+        if l.block_lufs.is_empty() || l.momentary_hop_s <= 0.0 || t < 0.0 {
+            return None;
+        }
+        let k = (t / l.momentary_hop_s).floor() as usize;
+        let v = l.block_lufs.get(k)?;
+        Some(f64::from(*v) + f64::from(self.trim_db))
+    }
+
+    /// Whether the analysis has 100 ms block loudness.
+    pub(crate) fn has_blocks(&self) -> bool {
+        self.analysis()
+            .is_some_and(|a| !a.loudness.block_lufs.is_empty())
+    }
+
     /// Body level after loudness normalization, LUFS (from the mix map).
     pub(crate) fn body_db(&self) -> Option<f64> {
         self.mix_map()

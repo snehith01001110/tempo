@@ -52,7 +52,10 @@ fn expected_dsp(set: &str) -> Record {
     match set {
         // TR-09, TR-10: mix points from the mix map, chosen by the predicted hole and jump.
         "club" => record(14, 13, &[("hole", 1)]),
-        "songs" => record(7, 6, &[("hole", 1)]),
+        // Filter fades on phrase starts, 100 ms prediction and no interludes improved the real
+        // set (86 of 94 pass), and cost one more echo-out hole here (predicted 4.5 LU; the
+        // planner had nothing better at its weights).
+        "songs" => record(7, 5, &[("hole", 2)]),
         _ => unreachable!(),
     }
 }

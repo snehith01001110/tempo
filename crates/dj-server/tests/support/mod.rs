@@ -113,6 +113,7 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
             short_term_hop_s: 0.5,
             momentary_lufs: Vec::new(),
             momentary_hop_s: 0.1,
+            block_lufs: Vec::new(),
         },
         grid: Some(BeatGrid {
             segments: vec![GridSegment {
@@ -198,6 +199,7 @@ fn measure_loudness(x: &[f32], hop_s: f64) -> Loudness {
         short_term_hop_s: hop_s,
         momentary_lufs,
         momentary_hop_s: 0.1,
+        block_lufs: Vec::new(),
     }
 }
 

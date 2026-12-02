@@ -196,6 +196,7 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
             short_term_hop_s: 0.1,
             momentary_lufs: level,
             momentary_hop_s: 0.1,
+            block_lufs: Vec::new(),
         },
         grid: Some(BeatGrid {
             segments: vec![GridSegment {
