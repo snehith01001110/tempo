@@ -50,7 +50,9 @@ test("loads from dj serve, skips, survives a crash and resumes", async ({ page }
 
     // 3. A crash: the page says so and keeps the last state, dimmed.
     await engine.stop("SIGKILL");
-    await expect(page.getByRole("alert")).toContainText("Connection to the engine lost");
+    // Other alerts may be showing (tracks analysed without the beat model, in CI).
+    const lost = page.getByRole("alert").filter({ hasText: "Connection to the engine lost" });
+    await expect(lost).toBeVisible();
     await expect(page.getByRole("main")).toHaveAttribute("data-dimmed", "true");
     await expect(heading(page)).toHaveText(playing);
     await shot(page, "5-engine-down");
@@ -59,7 +61,7 @@ test("loads from dj serve, skips, survives a crash and resumes", async ({ page }
     // session, and shows the resumed track.
     engine = await startEngine({ ...ws, port: PORT, ui: DIST, resume: true });
     await expect(page.getByText("Engine connection: live")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(lost).toHaveCount(0);
     const resumed = await page.locator("[data-session]").getAttribute("data-session");
     expect(resumed).toBeTruthy();
     expect(resumed).not.toBe(session);
