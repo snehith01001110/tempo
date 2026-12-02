@@ -38,6 +38,8 @@ measured, and measured the same way every time.
   S6 and S11 (vocals) wait for stems.
 - **Song "alone" renders**, not the mix, decide S3 to S9: they say what each song
   contributed, which the mix cannot.
+- **The summary also describes the library's analysis**, in aggregate: tracks with steady
+  drums, how many of them the planner may beat-sync and why not, and the spread of tempos.
 - **Real music stays private.** The report names files; it is written under `target/`.
   Only the aggregate summary (`--summary`, no names) may be recorded in the repository.
 

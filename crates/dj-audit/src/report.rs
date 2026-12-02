@@ -32,6 +32,9 @@ pub struct Summary {
     pub failing: Vec<(String, usize)>,
     /// Transitions per technique.
     pub techniques: Vec<(String, usize)>,
+    /// How well the library is analysed for mixing, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<crate::library::AnalysisSummary>,
 }
 
 fn median_worst(mut v: Vec<f32>) -> (f32, f32) {
@@ -102,6 +105,7 @@ pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
         bass_clash_beats: median_worst(col(&|x| x.scorecard.bass_clash_beats)),
         failing,
         techniques,
+        analysis: None,
     }
 }
 
@@ -143,6 +147,9 @@ pub fn summary_text(s: &Summary) -> String {
         .map(|(n, c)| format!("{n} {c}"))
         .collect();
     let _ = writeln!(o, "  techniques: {}", techniques.join(", "));
+    if let Some(a) = &s.analysis {
+        o.push_str(&crate::library::analysis_text(a));
+    }
     o
 }
 

@@ -123,7 +123,11 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         }
         all.extend(audit.transitions);
     }
-    let summary = dj_audit::report::summarize_transitions(&all);
+    let mut summary = dj_audit::report::summarize_transitions(&all);
+    summary.analysis = Some(dj_audit::library::summarize_analyses(
+        analyses.values().map(AsRef::as_ref),
+        &config.planner.confidence,
+    ));
     if let Some(path) = &args.summary {
         std::fs::write(path, serde_json::to_string_pretty(&summary)?)
             .with_context(|| format!("writing {}", path.display()))?;
