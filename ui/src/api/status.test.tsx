@@ -183,7 +183,7 @@ test("a component re-renders only when its slice changes", () => {
     for (let i = 2; i < 12; i++) socket.send(status({ now_s: i }));
   });
   expect(renders.count).toBe(afterFirst);
-  const next = { track: track("next"), position_s: 0, duration_s: 60 };
+  const next = { track: track("next"), position_s: 0, duration_s: 60, rate: 1 };
   act(() => socket.send(status({ now_s: 13, playing: next })));
   expect(renders.count).toBe(afterFirst + 1);
   expect(view.container.textContent).toBe("next");
@@ -206,6 +206,7 @@ describe("clock", () => {
         track: track(over.id ?? "a"),
         position_s,
         duration_s: over.duration_s ?? 30,
+        rate: 1,
       },
     }),
     receivedAt: over.receivedAt ?? 1000,

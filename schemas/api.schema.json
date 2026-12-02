@@ -1043,6 +1043,18 @@
           "format": "float",
           "type": "number"
         },
+        "output_lufs": {
+          "default": 0.0,
+          "description": "Momentary loudness of the output (400 ms, K-weighted), LUFS, as heard at `heard_s`\ngive or take 0.1 s.",
+          "format": "float",
+          "type": "number"
+        },
+        "output_peak_db": {
+          "default": 0.0,
+          "description": "Sample peak of the output's last 100 ms, dBFS.",
+          "format": "float",
+          "type": "number"
+        },
         "plan_errors": {
           "description": "Plans that failed to compile, and dead-air interventions.",
           "format": "uint64",
@@ -1094,6 +1106,8 @@
         "render_max_us",
         "block_budget_us",
         "limiter_reduction_db",
+        "output_lufs",
+        "output_peak_db",
         "resyncs",
         "plan_errors",
         "dropped_timelines"
@@ -1320,6 +1334,15 @@
             "null"
           ]
         },
+        "rate": {
+          "default": null,
+          "description": "Seconds of the track's audio per output second now (1 at its own speed); `null` when\nits audio has not started.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "track": {
           "$ref": "#/$defs/TrackView",
           "description": "The track."
@@ -1328,7 +1351,8 @@
       "required": [
         "track",
         "position_s",
-        "duration_s"
+        "duration_s",
+        "rate"
       ],
       "type": "object"
     },
@@ -1656,6 +1680,12 @@
           },
           "description": "Transitions played and rated, this set and in all (FB-08)."
         },
+        "heard_s": {
+          "default": 0.0,
+          "description": "The output time leaving for the device now, seconds: what is heard (less the device's\nown small latency). It trails `now_s` by the render look-ahead.",
+          "format": "double",
+          "type": "number"
+        },
         "last_transition": {
           "anyOf": [
             {
@@ -1677,7 +1707,7 @@
           "description": "Health counters."
         },
         "now_s": {
-          "description": "Output position, in seconds since the set (or the resumed set) started.",
+          "description": "Output position, in seconds since the set (or the resumed set) started. Everything in\nthe status is computed at this rendered time, up to 0.2 s before it is heard.",
           "format": "double",
           "type": "number"
         },
@@ -1743,6 +1773,7 @@
       "required": [
         "session_id",
         "now_s",
+        "heard_s",
         "revision",
         "playing",
         "transition",

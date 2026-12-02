@@ -380,6 +380,13 @@ export type MetricsView = {
   dropped_timelines: number;
   /** Deepest limiter gain reduction over the last second, in dB. */
   limiter_reduction_db: number;
+  /**
+   * Momentary loudness of the output (400 ms, K-weighted), LUFS, as heard at `heard_s`
+   * give or take 0.1 s.
+   */
+  output_lufs: number;
+  /** Sample peak of the output's last 100 ms, dBFS. */
+  output_peak_db: number;
   /** Plans that failed to compile, and dead-air interventions. */
   plan_errors: number;
   /** Longest block render time, in µs. */
@@ -486,6 +493,11 @@ export type PlayingView = {
    * has begun but its audio has not (a tempo ramp or an echo build comes first).
    */
   position_s: number | null;
+  /**
+   * Seconds of the track's audio per output second now (1 at its own speed); `null` when
+   * its audio has not started.
+   */
+  rate: number | null;
   /** The track. */
   track: TrackView;
 };
@@ -561,13 +573,21 @@ export type SectionView = {
 export type StatusView = {
   /** Transitions played and rated, this set and in all (FB-08). */
   feedback: FeedbackCounts;
+  /**
+   * The output time leaving for the device now, seconds: what is heard (less the device's
+   * own small latency). It trails `now_s` by the render look-ahead.
+   */
+  heard_s: number;
   /** The transition that finished most recently, until the next one starts. */
   last_transition: TransitionView | null;
   /** The music folder: none yet, being analysed, playing, or failed. */
   library: LibraryStatus;
   /** Health counters. */
   metrics: MetricsView;
-  /** Output position, in seconds since the set (or the resumed set) started. */
+  /**
+   * Output position, in seconds since the set (or the resumed set) started. Everything in
+   * the status is computed at this rendered time, up to 0.2 s before it is heard.
+   */
   now_s: number;
   /** A skip waiting to start: what the DJ will do (ADR 0026). */
   pending_skip: PendingSkipView | null;

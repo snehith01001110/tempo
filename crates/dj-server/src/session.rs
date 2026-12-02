@@ -159,6 +159,8 @@ pub struct SessionStatus {
     /// A skip waiting to start (ADR 0026): its transition (template, into, start, when the
     /// outgoing track is out), and whether it was already made sooner.
     pub pending_skip: Option<(TemplateKind, TrackId, f64, f64, bool)>,
+    /// Seconds of the current track's audio per output second now (1 at its own speed).
+    pub rate: Option<f64>,
 }
 
 /// The session.
@@ -1376,14 +1378,16 @@ impl Session {
             .collect();
         // Clips are in play order: the current track's clip is the `index`-th. Before its
         // audio starts (an entry's tempo ramp or echo build), there is no position yet.
-        let position_s = self
+        let clip = self
             .compiled
             .timeline
             .clips
             .get(index)
-            .filter(|c| c.media.track_id == current)
+            .filter(|c| c.media.track_id == current);
+        let position_s = clip
             .and_then(|c| c.warp.source_at(now))
             .map(|src| src / self.sr);
+        let rate = clip.and_then(|c| c.warp.ratio_at(now));
         SessionStatus {
             now_s: self.s(now),
             current,
@@ -1392,6 +1396,7 @@ impl Session {
             revision: self.revision,
             errors: self.errors,
             position_s,
+            rate,
             requests: self.requests(fixed),
             pending_skip: self.pinned.as_ref().and_then(|(p, _)| {
                 self.compiled

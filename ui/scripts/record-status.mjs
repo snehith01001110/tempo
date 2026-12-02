@@ -34,8 +34,13 @@ function shape(s) {
   return JSON.stringify({
     ...s,
     now_s: 0,
+    heard_s: 0,
     metrics: null,
-    playing: s.playing && { ...s.playing, position_s: s.playing.position_s === null },
+    playing: s.playing && {
+      ...s.playing,
+      position_s: s.playing.position_s === null,
+      rate: s.playing.rate === null ? null : Math.round(s.playing.rate * 100),
+    },
   });
 }
 

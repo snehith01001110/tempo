@@ -49,6 +49,11 @@ impl Coefficients {
     pub fn allpass(hz: f64, q: f64, sample_rate: f64) -> Self {
         Self::rbj(Kind::Allpass, hz, q, sample_rate)
     }
+
+    /// Coefficients given directly (`b0 b1 b2` over `1 a1 a2`).
+    pub fn raw(b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) -> Self {
+        Self { b0, b1, b2, a1, a2 }
+    }
 }
 
 #[derive(Clone, Copy)]

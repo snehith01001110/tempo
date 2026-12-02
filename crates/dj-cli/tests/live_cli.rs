@@ -774,6 +774,24 @@ fn a_track_has_its_detail_and_waveform() {
     );
     let s = wait_ready(&addr);
     let id = s["playing"]["track"]["id"].as_str().unwrap().to_owned();
+    // What is heard trails what is rendered by at most the ring (HU-07); the output is metered.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let s2 = status(&addr);
+    let (now, heard) = (
+        s2["now_s"].as_f64().unwrap(),
+        s2["heard_s"].as_f64().unwrap(),
+    );
+    let ring_s = s2["metrics"]["ring_capacity_frames"].as_f64().unwrap() / 48_000.0;
+    assert!(
+        heard <= now && now - heard <= ring_s + 0.15,
+        "now {now}, heard {heard}, ring {ring_s}"
+    );
+    let lufs = s2["metrics"]["output_lufs"].as_f64().unwrap();
+    assert!(lufs > -40.0 && lufs < 0.0, "output {lufs} LUFS");
+    assert!(
+        (s2["playing"]["rate"].as_f64().unwrap() - 1.0).abs() < 0.1,
+        "{s2}"
+    );
     let (code, body) = http(&addr, "GET", &format!("/v1/tracks/{id}"), "");
     assert_eq!(code, 200, "{body}");
     let d: serde_json::Value = serde_json::from_str(&body).unwrap();

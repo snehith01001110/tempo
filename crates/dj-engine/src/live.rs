@@ -59,6 +59,12 @@ struct Shared {
     ring_low_now: AtomicU64,
     /// Deepest limiter gain reduction over the last second, in dB (f32 bits).
     limiter_db: AtomicU32,
+    /// Momentary loudness of the output over the last 400 ms, LUFS (f32 bits).
+    out_lufs: AtomicU32,
+    /// Sample peak of the output's last 100 ms, dBFS (f32 bits).
+    out_peak: AtomicU32,
+    /// Output sample at which those two were measured.
+    out_at: AtomicU64,
 }
 
 /// A snapshot of the live engine.
@@ -93,6 +99,13 @@ pub struct LiveStatus {
     pub block_budget_us: u64,
     /// Deepest limiter gain reduction over the last second of output, in dB (0 = none).
     pub limiter_reduction_db: f32,
+    /// Momentary loudness of the output (400 ms, K-weighted, BS.1770), LUFS, measured at
+    /// `output_at` (rendered time; it is heard when `played` reaches it).
+    pub output_lufs: f32,
+    /// Sample peak of the output's last 100 ms before `output_at`, dBFS.
+    pub output_peak_db: f32,
+    /// Output sample the loudness and peak describe.
+    pub output_at: u64,
 }
 
 /// Control-thread handle.
@@ -143,6 +156,9 @@ impl Controller {
             render_max_us: s.render_max_us.load(Ordering::Acquire),
             block_budget_us: self.block_budget_us,
             limiter_reduction_db: f32::from_bits(s.limiter_db.load(Ordering::Acquire)),
+            output_lufs: f32::from_bits(s.out_lufs.load(Ordering::Acquire)),
+            output_peak_db: f32::from_bits(s.out_peak.load(Ordering::Acquire)),
+            output_at: s.out_at.load(Ordering::Acquire),
         }
     }
 }
@@ -163,6 +179,8 @@ pub struct Renderer {
     window: u64,
     window_end: u64,
     limiter_min: f32,
+    /// The output's momentary loudness (HU-07).
+    meter: dj_dsp::MomentaryMeter,
 }
 
 impl Renderer {
@@ -183,6 +201,11 @@ impl Renderer {
             s.render_hist[bucket].fetch_add(1, Ordering::Relaxed);
             s.render_max_us.fetch_max(us, Ordering::Relaxed);
             self.limiter_min = self.limiter_min.min(self.engine.take_limiter_min_gain());
+            if let Some(r) = self.meter.push(&self.left, &self.right) {
+                s.out_lufs.store(r.lufs.to_bits(), Ordering::Release);
+                s.out_peak.store(r.peak_db.to_bits(), Ordering::Release);
+                s.out_at.store(self.engine.position(), Ordering::Release);
+            }
             if self.engine.position() >= self.window_end {
                 let db = -20.0 * self.limiter_min.max(1e-6).log10();
                 s.limiter_db.store(db.max(0.0).to_bits(), Ordering::Release);
@@ -321,6 +344,9 @@ pub fn live(cfg: &EngineConfig) -> (Controller, Renderer, RingSource) {
     let shared = Arc::new(Shared {
         ring_low_now: AtomicU64::new(u64::MAX),
         limiter_db: AtomicU32::new(0f32.to_bits()),
+        out_lufs: AtomicU32::new((-70f32).to_bits()),
+        out_peak: AtomicU32::new((-180f32).to_bits()),
+        out_at: AtomicU64::new(0),
         ..Shared::default()
     });
     let silence = 10f32.powf(cfg.output.dead_air_threshold_dbfs as f32 / 20.0);
@@ -346,6 +372,7 @@ pub fn live(cfg: &EngineConfig) -> (Controller, Renderer, RingSource) {
         window: sr as u64,
         window_end: sr as u64,
         limiter_min: 1.0,
+        meter: dj_dsp::MomentaryMeter::new(cfg.sample_rate_hz),
     };
     let source = RingSource {
         ring: ring_rx,

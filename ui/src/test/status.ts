@@ -20,6 +20,8 @@ export const metrics = (over: Partial<MetricsView> = {}): MetricsView => ({
   resyncs: 0,
   plan_errors: 0,
   dropped_timelines: 0,
+  output_lufs: -14,
+  output_peak_db: -1,
   ...over,
 });
 
@@ -45,8 +47,9 @@ export const transition = (
 export const status = (over: Partial<StatusView> = {}): StatusView => ({
   session_id: "s-1",
   now_s: 10,
+  heard_s: 9.8,
   revision: 1,
-  playing: { track: track("house_124_am"), position_s: 10, duration_s: 171 },
+  playing: { track: track("house_124_am"), position_s: 10, duration_s: 171, rate: 1 },
   transition: null,
   last_transition: null,
   upcoming: [],

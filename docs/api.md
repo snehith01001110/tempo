@@ -136,6 +136,13 @@ rated by the host: `set_played`, `set_rated`, `set_up`, `set_down` for this set,
   (including with `--resume`), another folder, or play after stop; `now_s` and `revision`
   then start again from zero. A client that sees a new
   id should drop what it derived from the old one.
+- `heard_s` is the output time leaving for the device now (HU-07): what is heard, less the
+  device's own small latency. `now_s` and everything computed at it run up to the render
+  look-ahead (0.2 s) ahead of it, so a screen that must match the sound (a scrolling
+  waveform) follows `heard_s`. `playing.rate` is the current track's seconds of audio per
+  output second (1 at its own speed). `metrics.output_lufs` is the output's momentary
+  loudness (400 ms, K-weighted, the analysis' and audit's definition) and
+  `metrics.output_peak_db` its last 100 ms's sample peak.
 - `now_s` is output time since the set (or the resumed set) started, on a 0.1 s grid.
   Everything in a status is computed at that time, so a status changes at most ten times a
   second while a set plays.
@@ -306,6 +313,8 @@ either file is stale.
 | `dj_plan_errors_total` | Plans not applied, and dead-air interventions. |
 | `dj_dropped_timelines_total` | Timelines dropped by the renderer. |
 | `dj_position_seconds`, `dj_timeline_revision` | Where the set is. |
+| `dj_heard_seconds` | Output time leaving for the device. |
+| `dj_output_lufs`, `dj_output_peak_dbfs` | Momentary loudness and recent sample peak of the output. |
 
 ## Serving the UI
 

@@ -66,6 +66,7 @@ fn view(revision: u64) -> StatusView {
             },
             position_s: Some(12.0),
             duration_s: Some(300.0),
+            rate: Some(1.0),
         }),
         metrics: MetricsView {
             xruns: 3,

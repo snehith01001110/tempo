@@ -159,6 +159,10 @@ pub struct PlayingView {
     pub position_s: Option<f64>,
     /// Length of the track's audio, in seconds, when known.
     pub duration_s: Option<f64>,
+    /// Seconds of the track's audio per output second now (1 at its own speed); `null` when
+    /// its audio has not started.
+    #[serde(default)]
+    pub rate: Option<f64>,
 }
 
 /// A pending operator request.
@@ -232,6 +236,13 @@ pub struct MetricsView {
     pub block_budget_us: u64,
     /// Deepest limiter gain reduction over the last second, in dB.
     pub limiter_reduction_db: f32,
+    /// Momentary loudness of the output (400 ms, K-weighted), LUFS, as heard at `heard_s`
+    /// give or take 0.1 s.
+    #[serde(default)]
+    pub output_lufs: f32,
+    /// Sample peak of the output's last 100 ms, dBFS.
+    #[serde(default)]
+    pub output_peak_db: f32,
     /// Stretcher re-seeks (planner bugs).
     pub resyncs: u64,
     /// Plans that failed to compile, and dead-air interventions.
@@ -247,8 +258,13 @@ pub struct StatusView {
     /// Identifies the server process. It changes when `dj serve` restarts (including
     /// `--resume`), when output time and `revision` start again from zero.
     pub session_id: String,
-    /// Output position, in seconds since the set (or the resumed set) started.
+    /// Output position, in seconds since the set (or the resumed set) started. Everything in
+    /// the status is computed at this rendered time, up to 0.2 s before it is heard.
     pub now_s: f64,
+    /// The output time leaving for the device now, seconds: what is heard (less the device's
+    /// own small latency). It trails `now_s` by the render look-ahead.
+    #[serde(default)]
+    pub heard_s: f64,
     /// Timeline revision.
     pub revision: u64,
     /// The track playing. `null` before the control loop first publishes.
@@ -803,6 +819,21 @@ async fn metrics(State(state): State<AppState>) -> Response {
             "dj_limiter_reduction_db",
             "Deepest limiter gain reduction over the last second.",
             f64::from(m.limiter_reduction_db),
+        ),
+        (
+            "dj_output_lufs",
+            "Momentary loudness of the output, LUFS.",
+            f64::from(m.output_lufs),
+        ),
+        (
+            "dj_output_peak_dbfs",
+            "Sample peak of the output's last 100 ms.",
+            f64::from(m.output_peak_db),
+        ),
+        (
+            "dj_heard_seconds",
+            "Output time leaving for the device.",
+            v.heard_s,
         ),
         (
             "dj_stretcher_resyncs_total",

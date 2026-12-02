@@ -1357,6 +1357,7 @@ fn view(
         // Set by the API from its options.
         session_id: String::new(),
         now_s: round(now_s, 1),
+        heard_s: round((live.played as f64 / f64::from(sr)).min(now_s), 3),
         revision: st.revision,
         playing: Some(PlayingView {
             track: track_view(st.current, library),
@@ -1365,6 +1366,7 @@ fn view(
                 .meta
                 .get(&st.current)
                 .map(|m| round(m.duration_s, 2)),
+            rate: st.position_s.and(st.rate).map(|r| round(r, 4)),
         }),
         transition,
         last_transition,
@@ -1391,6 +1393,8 @@ fn view(
             render_max_us: live.render_max_us,
             block_budget_us: live.block_budget_us,
             limiter_reduction_db: live.limiter_reduction_db,
+            output_lufs: (live.output_lufs * 10.0).round() / 10.0,
+            output_peak_db: (live.output_peak_db * 10.0).round() / 10.0,
             resyncs: live.resyncs,
             plan_errors: st.errors,
             dropped_timelines: live.dropped_timelines,

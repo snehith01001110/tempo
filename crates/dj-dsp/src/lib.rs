@@ -7,10 +7,12 @@
 
 pub mod dynamics;
 pub mod filters;
+pub mod loudness;
 pub mod stretch;
 
 pub use dynamics::{Echo, Limiter, Smoother};
 pub use filters::{Biquad, Coefficients, Isolator, Svf};
+pub use loudness::{MomentaryMeter, Reading};
 pub use stretch::SignalsmithStretcher;
 
 /// Time-stretching with pitch preservation, plus independent pitch shifting.
