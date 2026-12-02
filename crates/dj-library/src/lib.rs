@@ -215,7 +215,12 @@ impl Library {
                  track_id TEXT NOT NULL REFERENCES tracks(track_id),
                  model TEXT NOT NULL,
                  output TEXT NOT NULL,
-                 PRIMARY KEY (track_id, model));",
+                 PRIMARY KEY (track_id, model));
+             CREATE TABLE IF NOT EXISTS waveforms (
+                 track_id TEXT NOT NULL REFERENCES tracks(track_id),
+                 key TEXT NOT NULL,
+                 data BLOB NOT NULL,
+                 PRIMARY KEY (track_id, key));",
         )?;
         let stored: Option<String> = conn
             .query_row(
@@ -379,6 +384,29 @@ impl Library {
             "INSERT INTO model_outputs (track_id, model, output) VALUES (?1, ?2, ?3)
              ON CONFLICT(track_id, model) DO UPDATE SET output = ?3",
             params![track.to_string(), model, output],
+        )?;
+        Ok(())
+    }
+
+    /// A track's stored waveform (its byte layout, `dj_core::visuals::Waveform::to_bytes`)
+    /// under `key` (version, points and crossovers), ADR 0028.
+    pub fn waveform(&self, track: TrackId, key: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT data FROM waveforms WHERE track_id = ?1 AND key = ?2",
+                params![track.to_string(), key],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Stores a track's waveform (see [`Library::waveform`]).
+    pub fn store_waveform(&mut self, track: TrackId, key: &str, data: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO waveforms (track_id, key, data) VALUES (?1, ?2, ?3)
+             ON CONFLICT(track_id, key) DO UPDATE SET data = ?3",
+            params![track.to_string(), key, data],
         )?;
         Ok(())
     }

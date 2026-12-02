@@ -730,3 +730,81 @@ fn write_the_live_library() {
     let dir = std::env::var("DJ_WRITE_LIBRARY").expect("set DJ_WRITE_LIBRARY");
     library(Path::new(&dir));
 }
+
+fn http_bytes(addr: &str, path: &str) -> (u16, String, Vec<u8>) {
+    use std::io::Read;
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).unwrap();
+    let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&out[..split]).into_owned();
+    let code = head[9..12].parse().unwrap();
+    (code, head, out[split + 4..].to_vec())
+}
+
+#[test]
+fn a_track_has_its_detail_and_waveform() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let (mut child, addr) = spawn_serve(
+        &[
+            music.as_os_str(),
+            "--db".as_ref(),
+            tmp.path().join("lib.sqlite").as_os_str(),
+            "--models".as_ref(),
+            tmp.path().join("no-models").as_os_str(),
+            "--state-dir".as_ref(),
+            tmp.path().join("state").as_os_str(),
+            "--mock".as_ref(),
+            "--first".as_ref(),
+            "house_124_am".as_ref(),
+        ],
+        &[],
+    );
+    let s = wait_ready(&addr);
+    let id = s["playing"]["track"]["id"].as_str().unwrap().to_owned();
+    let (code, body) = http(&addr, "GET", &format!("/v1/tracks/{id}"), "");
+    assert_eq!(code, 200, "{body}");
+    let d: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(d["track"]["name"], "house_124_am");
+    // 124 BPM: beats about 0.484 s apart, bars of four.
+    let beats: Vec<f64> = d["beats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b.as_f64().unwrap())
+        .collect();
+    assert!(beats.len() > 100, "{} beats", beats.len());
+    let gap = (beats[60] - beats[20]) / 40.0;
+    assert!((gap - 60.0 / 124.0).abs() < 0.005, "beat gap {gap}");
+    assert_eq!(d["beats_per_bar"], 4);
+    assert!(d["bars"].as_array().unwrap().len() > 25);
+    assert!(!d["sections"].as_array().unwrap().is_empty());
+    assert!(!d["phrase_starts"].as_array().unwrap().is_empty());
+    assert!(d["overview"]["values"].as_array().unwrap().len() > 1000);
+    let key = d["waveform"]["key"].as_str().unwrap().to_owned();
+    // The playing track was loaded, so its waveform was made.
+    let (code, head, bytes) = http_bytes(&addr, &format!("/v1/tracks/{id}/waveform?v={key}"));
+    assert_eq!(code, 200, "{head}");
+    assert!(head.contains("immutable"), "{head}");
+    assert_eq!(&bytes[..4], b"DJWF");
+    let points = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    assert_eq!(bytes[20], 3, "three lanes");
+    assert_eq!(bytes.len(), 21 + 3 + 3 * points);
+    let duration = d["track"]["duration_s"].as_f64().unwrap();
+    assert!(
+        (points as f64 - duration * 48_000.0 / 256.0).abs() < 2.0,
+        "{points}"
+    );
+    let (code, _) = http(&addr, "GET", &format!("/v1/tracks/{}", "0".repeat(64)), "");
+    assert_eq!(code, 404);
+    let (code, _, _) = http_bytes(&addr, &format!("/v1/tracks/{id}/art"));
+    assert_eq!(code, 404, "no artwork in the fixtures");
+    child.kill().unwrap();
+    let _ = child.wait();
+}

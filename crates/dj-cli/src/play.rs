@@ -4,6 +4,7 @@
 //! `dj serve` may start without music: a client chooses a folder through the API, which is
 //! analysed in the background and then played, replacing any set already playing (ADR 0021).
 
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
@@ -103,6 +104,11 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
     let config = load_config(args.common.config.as_deref())?;
     let library = tracks(&dir, &args.common, args.workers, &config)?;
     let state_dir = state_dir(&args)?;
+    let db = args
+        .common
+        .db
+        .clone()
+        .unwrap_or_else(crate::paths::default_db);
     let mut set = LiveSet::start(
         &config,
         library,
@@ -110,6 +116,7 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
         args.first.as_deref(),
         &state_dir,
         args.resume,
+        &db,
     )?;
     let lines = console_lines();
     let started = Instant::now();
@@ -467,6 +474,7 @@ impl Supervisor<'_> {
             a.first.as_deref(),
             &self.state_dir,
             a.resume,
+            &a.db,
         ) {
             Ok(set) => set,
             Err(e) => {
@@ -483,6 +491,7 @@ impl Supervisor<'_> {
             }
         };
         link.set_session_id(set.session_id.clone());
+        link.set_assets(set.assets());
         link.set_library(Some(folder.clone()), set.listed.clone());
         if let Err(e) = std::fs::write(self.state_dir.join(FOLDER_FILE), &folder) {
             tracing::warn!("remembering the folder: {e}");
@@ -544,6 +553,10 @@ struct LiveSet {
     sr: u32,
     /// A timeline waiting for its tracks to load before it goes to the engine.
     waiting: Option<dj_core::timeline::Timeline>,
+    /// Where waveforms are kept (ADR 0028).
+    waveforms: crate::library::WaveformStore,
+    /// Every track's detail, for the API.
+    details: HashMap<TrackId, Arc<dj_server::TrackDetailView>>,
 }
 
 impl LiveSet {
@@ -556,12 +569,44 @@ impl LiveSet {
         first: Option<&str>,
         state_dir: &Path,
         resume: bool,
+        db: &Path,
     ) -> anyhow::Result<Self> {
         let snapshot_path = state_dir.join(SNAPSHOT_FILE);
+        let waveforms = crate::library::WaveformStore {
+            db: db.to_path_buf(),
+            engine: config.engine.clone(),
+            frames_per_point: config.visuals.frames_per_point,
+        };
         let sr = config.engine.sample_rate_hz;
         let planner = Planner::new(library.plan.clone(), config);
         // Read before the planner moves into the session.
         let listed = dj_server::library_tracks(&library.plan, &planner, |id| library.name(id));
+        let lanes = vec![
+            dj_core::visuals::LaneKind::Low,
+            dj_core::visuals::LaneKind::Mid,
+            dj_core::visuals::LaneKind::High,
+        ];
+        let details: HashMap<TrackId, Arc<dj_server::TrackDetailView>> = library
+            .plan
+            .iter()
+            .filter_map(|t| {
+                let entry = listed.iter().find(|l| l.id == t.id.to_string())?.clone();
+                let info = dj_server::WaveformInfo {
+                    key: waveforms.key(),
+                    lanes: lanes.clone(),
+                };
+                Some((
+                    t.id,
+                    Arc::new(dj_server::track_detail(
+                        t,
+                        &planner,
+                        entry,
+                        Some(info),
+                        false,
+                    )),
+                ))
+            })
+            .collect();
         let mut session = if resume && snapshot_path.exists() {
             let text = std::fs::read_to_string(&snapshot_path)?;
             let snapshot: Snapshot = serde_json::from_str(&text)
@@ -600,7 +645,7 @@ impl LiveSet {
             .append(true)
             .open(state_dir.join(dj_server::signals::SIGNALS_FILE))
             .context("opening the signal log")?;
-        let mut cache = MediaCache::new(library.paths.clone(), sr);
+        let mut cache = MediaCache::new(library.paths.clone(), sr, Some(waveforms.clone()));
         let (mut ctl, mut renderer, source) = live(&config.engine);
         if let Some(t) = session.update(0, 0) {
             let t = load_window(&mut session, &mut cache, t, 0, 0);
@@ -657,6 +702,8 @@ impl LiveSet {
             playing: None,
             sr,
             waiting: None,
+            waveforms,
+            details,
         })
     }
 
@@ -831,6 +878,28 @@ impl LiveSet {
             accepted,
             effective_at_s: None,
             message,
+        }
+    }
+
+    /// How the API serves this set's tracks (ADR 0028).
+    fn assets(&self) -> dj_server::TrackAssets {
+        let store = self.waveforms.clone();
+        let lib: Arc<std::sync::Mutex<Option<dj_library::Library>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let key = store.key();
+        let read_key = key.clone();
+        let waveform: dj_server::Fetch = Arc::new(move |id| {
+            let mut guard = lib.lock().ok()?;
+            if guard.is_none() {
+                *guard = dj_library::Library::open(&store.db).ok();
+            }
+            guard.as_ref()?.waveform(id, &read_key).ok().flatten()
+        });
+        dj_server::TrackAssets {
+            waveform_key: key,
+            waveform: Some(waveform),
+            art: None,
+            details: self.details.clone(),
         }
     }
 

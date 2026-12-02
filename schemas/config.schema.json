@@ -286,6 +286,15 @@
           "quick_blend_min_beats": 8
         }
       }
+    },
+    "visuals": {
+      "description": "Waveforms and artwork for screens.",
+      "$ref": "#/$defs/VisualsConfig",
+      "default": {
+        "art_cache_bytes": 67108864,
+        "frames_per_point": 256,
+        "max_art_bytes": 8388608
+      }
     }
   },
   "additionalProperties": false,
@@ -1913,6 +1922,34 @@
           "type": "integer",
           "format": "uint32",
           "default": 8,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VisualsConfig": {
+      "description": "Waveforms and artwork.",
+      "type": "object",
+      "properties": {
+        "art_cache_bytes": {
+          "description": "Artwork kept in memory by the API, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 67108864,
+          "minimum": 0
+        },
+        "frames_per_point": {
+          "description": "Audio frames per waveform point: 256 is about 188 points a second at 48 kHz (a\nfour-minute song is about 45 000 points a lane, 135 KB for three lanes). Part of a\nwaveform's key.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 256,
+          "minimum": 0
+        },
+        "max_art_bytes": {
+          "description": "Embedded or folder artwork larger than this is not served, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 8388608,
           "minimum": 0
         }
       },

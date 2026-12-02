@@ -161,15 +161,62 @@ pub(crate) struct MediaCache {
     from_loader: std::sync::mpsc::Receiver<Loaded>,
 }
 
+/// Where the loader keeps the waveforms it makes (ADR 0028).
+#[derive(Clone, Debug)]
+pub(crate) struct WaveformStore {
+    /// The library database.
+    pub(crate) db: PathBuf,
+    /// The engine settings the waveform's bands follow.
+    pub(crate) engine: dj_core::config::EngineConfig,
+    /// Frames per point.
+    pub(crate) frames_per_point: u32,
+}
+
+impl WaveformStore {
+    /// The key waveforms are stored under.
+    pub(crate) fn key(&self) -> String {
+        dj_engine::waveform::waveform_key(&self.engine, self.frames_per_point)
+    }
+
+    /// Makes and stores `track`'s waveform unless it is stored already. Errors are logged:
+    /// a waveform is never worth failing a load for.
+    fn ensure(&self, lib: &mut Option<dj_library::Library>, id: TrackId, track: &TrackBuffer) {
+        if lib.is_none() {
+            *lib = dj_library::Library::open(&self.db)
+                .map_err(|e| tracing::warn!("waveforms: {e}"))
+                .ok();
+        }
+        let Some(lib) = lib.as_mut() else { return };
+        let key = self.key();
+        if matches!(lib.waveform(id, &key), Ok(Some(_))) {
+            return;
+        }
+        let w = dj_engine::waveform::waveform(track, &self.engine, self.frames_per_point);
+        if let Err(e) = lib.store_waveform(id, &key, &w.to_bytes()) {
+            tracing::warn!("storing a waveform: {e}");
+        }
+    }
+}
+
 impl MediaCache {
-    pub(crate) fn new(paths: HashMap<TrackId, PathBuf>, sample_rate_hz: u32) -> Self {
+    pub(crate) fn new(
+        paths: HashMap<TrackId, PathBuf>,
+        sample_rate_hz: u32,
+        waveforms: Option<WaveformStore>,
+    ) -> Self {
         let (to_loader, requests) = std::sync::mpsc::channel::<(TrackId, PathBuf)>();
         let (results, from_loader) = std::sync::mpsc::channel::<Loaded>();
         // Ends when the cache (the request sender) is dropped.
         std::thread::spawn(move || {
+            let mut lib = None;
             while let Ok((id, path)) = requests.recv() {
                 let loaded = TrackBuffer::load(&SymphoniaDecoder, &path, sample_rate_hz)
                     .map_err(|e| format!("{}: {e}", path.display()));
+                // Made once per track (the first time it is ever loaded), before it is handed
+                // over: about a fifth of a second for a four-minute song, well ahead of need.
+                if let (Ok(track), Some(store)) = (&loaded, &waveforms) {
+                    store.ensure(&mut lib, id, track);
+                }
                 if results.send((id, loaded)).is_err() {
                     break;
                 }

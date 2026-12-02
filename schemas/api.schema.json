@@ -132,6 +132,124 @@
       ],
       "type": "object"
     },
+    "BarView": {
+      "additionalProperties": false,
+      "description": "A bar and when it starts.",
+      "properties": {
+        "bar": {
+          "description": "Bar number (bar 1 is the first full bar).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "time_s": {
+          "description": "Time of its first beat, seconds of the track.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bar",
+        "time_s"
+      ],
+      "type": "object"
+    },
+    "CueKind": {
+      "description": "Mix-in or mix-out.",
+      "oneOf": [
+        {
+          "const": "mix_in",
+          "description": "A point where the track can enter: a phrase start early in the track.",
+          "type": "string"
+        },
+        {
+          "const": "mix_out",
+          "description": "A point where the track can start leaving: a phrase start late in the track.",
+          "type": "string"
+        }
+      ]
+    },
+    "CueView": {
+      "additionalProperties": false,
+      "description": "A cue: a place the DJ may mix at.",
+      "properties": {
+        "bar": {
+          "description": "Its bar.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/CueKind",
+          "description": "Mix-in or mix-out."
+        },
+        "time_s": {
+          "description": "Its time, seconds.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "bar",
+        "time_s"
+      ],
+      "type": "object"
+    },
+    "Ending": {
+      "description": "How a track ends.",
+      "oneOf": [
+        {
+          "description": "The music stops at (or near) full level.",
+          "properties": {
+            "kind": {
+              "const": "cold",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A recorded fade-out: the level falls steadily from `start_s` to the end.",
+          "properties": {
+            "kind": {
+              "const": "fade_out",
+              "type": "string"
+            },
+            "start_s": {
+              "description": "Where the fall starts, in seconds.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "start_s"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The last section is much quieter than the body (a soft outro).",
+          "properties": {
+            "kind": {
+              "const": "quiet_outro",
+              "type": "string"
+            },
+            "start_s": {
+              "description": "Where it starts, in seconds.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "start_s"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FeedbackCommand": {
       "additionalProperties": false,
       "description": "A rating as it arrives over HTTP.",
@@ -296,6 +414,71 @@
         "folder"
       ],
       "type": "object"
+    },
+    "IntroKind": {
+      "description": "What a track opens with.",
+      "oneOf": [
+        {
+          "const": "beatless",
+          "description": "No drums.",
+          "type": "string"
+        },
+        {
+          "const": "drums_only",
+          "description": "Drums and nothing pitched.",
+          "type": "string"
+        },
+        {
+          "const": "full_band",
+          "description": "Drums with bass or harmony.",
+          "type": "string"
+        },
+        {
+          "const": "vocal_first",
+          "description": "A voice from the start (needs stems to tell).",
+          "type": "string"
+        }
+      ]
+    },
+    "LaneKind": {
+      "description": "What a lane shows.",
+      "oneOf": [
+        {
+          "const": "low",
+          "description": "Below the EQ's low/mid crossover.",
+          "type": "string"
+        },
+        {
+          "const": "mid",
+          "description": "Between the crossovers.",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "Above the mid/high crossover.",
+          "type": "string"
+        },
+        {
+          "const": "drums",
+          "description": "The drums stem.",
+          "type": "string"
+        },
+        {
+          "const": "bass",
+          "description": "The bass stem.",
+          "type": "string"
+        },
+        {
+          "const": "vocals",
+          "description": "The vocals stem.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Everything else.",
+          "type": "string"
+        }
+      ]
     },
     "LibraryState": {
       "description": "Where the music stands.",
@@ -582,6 +765,156 @@
         }
       ]
     },
+    "MixMapView": {
+      "additionalProperties": false,
+      "description": "What the mix map says about a track (ADR 0023).",
+      "properties": {
+        "body_lufs": {
+          "description": "Body level, LUFS.",
+          "format": "float",
+          "type": "number"
+        },
+        "drums_start_s": {
+          "description": "When its drums start, seconds.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "ending": {
+          "$ref": "#/$defs/Ending",
+          "description": "How it ends."
+        },
+        "intro": {
+          "$ref": "#/$defs/IntroKind",
+          "description": "How it starts."
+        },
+        "points": {
+          "description": "Places it can be left or entered, every four bars.",
+          "items": {
+            "$ref": "#/$defs/MixPoint"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "body_lufs",
+        "intro",
+        "drums_start_s",
+        "ending",
+        "points"
+      ],
+      "type": "object"
+    },
+    "MixPoint": {
+      "description": "A phrase boundary and what is sounding around it.",
+      "properties": {
+        "after_lu": {
+          "description": "Level over the 4 bars after, relative to body level, LU.",
+          "format": "float",
+          "type": "number"
+        },
+        "bar": {
+          "description": "Bar it starts (its downbeat).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "before_lu": {
+          "description": "Level over the 2 bars before, relative to body level, LU (0 at body level, negative\nquieter).",
+          "format": "float",
+          "type": "number"
+        },
+        "drums_after": {
+          "description": "Drums play in the 4 bars after.",
+          "type": "boolean"
+        },
+        "drums_before": {
+          "description": "Drums play in the 2 bars before.",
+          "type": "boolean"
+        },
+        "in_fade_out": {
+          "description": "The point lies inside (or within two bars of) a recorded fade-out.",
+          "type": "boolean"
+        },
+        "low_after_db": {
+          "description": "Level of the band below 150 Hz over the 4 bars after, relative to the track's body\n(kick drums count), dB.",
+          "format": "float",
+          "type": "number"
+        },
+        "pitched_after": {
+          "description": "Something pitched (bass, chords, voice) plays in the 4 bars after.",
+          "type": "boolean"
+        },
+        "section": {
+          "description": "Index of its section.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "section_start": {
+          "description": "The point starts a section.",
+          "type": "boolean"
+        },
+        "time_s": {
+          "description": "Time of that downbeat, in seconds.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bar",
+        "time_s",
+        "section",
+        "section_start",
+        "before_lu",
+        "after_lu",
+        "drums_before",
+        "drums_after",
+        "pitched_after",
+        "low_after_db",
+        "in_fade_out"
+      ],
+      "type": "object"
+    },
+    "OverviewView": {
+      "additionalProperties": false,
+      "description": "The track's shape: loudness in 100 ms blocks as bytes over [`OVERVIEW_RANGE_LUFS`].",
+      "properties": {
+        "ceiling_lufs": {
+          "description": "LUFS that byte 255 stands for.",
+          "format": "float",
+          "type": "number"
+        },
+        "floor_lufs": {
+          "description": "LUFS that byte 0 stands for.",
+          "format": "float",
+          "type": "number"
+        },
+        "hop_s": {
+          "description": "Seconds per value.",
+          "format": "double",
+          "type": "number"
+        },
+        "values": {
+          "description": "One byte per block; empty when the analysis has none.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hop_s",
+        "floor_lufs",
+        "ceiling_lufs",
+        "values"
+      ],
+      "type": "object"
+    },
     "PendingSkipView": {
       "additionalProperties": false,
       "description": "A skip waiting to start.",
@@ -814,6 +1147,70 @@
       ],
       "type": "object"
     },
+    "SectionRole": {
+      "description": "The musical role of a section, for transition planning.",
+      "oneOf": [
+        {
+          "const": "intro",
+          "description": "Opening material meant for mixing in: usually sparse, often drums only.",
+          "type": "string"
+        },
+        {
+          "const": "low",
+          "description": "Lower-energy body material (verse, breakdown).",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "Higher-energy body material (chorus, drop).",
+          "type": "string"
+        },
+        {
+          "const": "outro",
+          "description": "Closing material meant for mixing out.",
+          "type": "string"
+        }
+      ]
+    },
+    "SectionView": {
+      "additionalProperties": false,
+      "description": "A section of the track.",
+      "properties": {
+        "bars": {
+          "description": "Length in bars.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end_s": {
+          "description": "End, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "role": {
+          "$ref": "#/$defs/SectionRole",
+          "description": "What the section is (intro, body, …)."
+        },
+        "start_bar": {
+          "description": "First bar.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "start_s": {
+          "description": "Start, seconds.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start_s",
+        "end_s",
+        "role",
+        "start_bar",
+        "bars"
+      ],
+      "type": "object"
+    },
     "StatusView": {
       "additionalProperties": false,
       "description": "What the control loop publishes.",
@@ -972,6 +1369,150 @@
         }
       ]
     },
+    "TrackDetailView": {
+      "additionalProperties": false,
+      "description": "`GET /v1/tracks/{id}`.",
+      "properties": {
+        "art": {
+          "description": "Whether artwork can be fetched from `/v1/tracks/{id}/art`.",
+          "type": "boolean"
+        },
+        "audible_end_s": {
+          "description": "Last audible time, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "audible_start_s": {
+          "description": "First audible time, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "bars": {
+          "description": "Every bar and its first beat.",
+          "items": {
+            "$ref": "#/$defs/BarView"
+          },
+          "type": "array"
+        },
+        "beats": {
+          "description": "Beat times, seconds.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "beats_per_bar": {
+          "description": "Beats in a bar.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cues": {
+          "description": "Cues.",
+          "items": {
+            "$ref": "#/$defs/CueView"
+          },
+          "type": "array"
+        },
+        "integrated_lufs": {
+          "description": "Integrated loudness, LUFS.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "key_confidence": {
+          "description": "How sure the key detector was, 0 to 1; `null` without a key.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "limited_because": {
+          "description": "Why it cannot be beat-matched, in plain words; `null` when it can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mix_map": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MixMapView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mix map, when the analysis has one."
+        },
+        "overview": {
+          "$ref": "#/$defs/OverviewView",
+          "description": "Loudness overview."
+        },
+        "phrase_starts": {
+          "description": "Bars where a phrase starts.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "description": "Sections.",
+          "items": {
+            "$ref": "#/$defs/SectionView"
+          },
+          "type": "array"
+        },
+        "stems": {
+          "description": "Whether separated stems exist (not yet).",
+          "type": "boolean"
+        },
+        "track": {
+          "$ref": "#/$defs/LibraryTrack",
+          "description": "What `/v1/library` says about it."
+        },
+        "waveform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaveformInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stored waveform (`null` until the track has been loaded once)."
+        }
+      },
+      "required": [
+        "track",
+        "audible_start_s",
+        "audible_end_s",
+        "key_confidence",
+        "limited_because",
+        "integrated_lufs",
+        "beats",
+        "beats_per_bar",
+        "bars",
+        "phrase_starts",
+        "sections",
+        "cues",
+        "mix_map",
+        "overview",
+        "waveform",
+        "art",
+        "stems"
+      ],
+      "type": "object"
+    },
     "TrackView": {
       "additionalProperties": false,
       "description": "A track as the API shows it.",
@@ -1102,6 +1643,28 @@
           "type": "string"
         }
       ]
+    },
+    "WaveformInfo": {
+      "additionalProperties": false,
+      "description": "The track's waveform, if one is stored.",
+      "properties": {
+        "key": {
+          "description": "Its key: fetch `/v1/tracks/{id}/waveform?v=<key>` to cache it for good.",
+          "type": "string"
+        },
+        "lanes": {
+          "description": "Its lanes, in order.",
+          "items": {
+            "$ref": "#/$defs/LaneKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "lanes"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

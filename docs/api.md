@@ -223,6 +223,27 @@ control loop. It is not paginated.
   beat-synced blends), `unsynced_only` (the grid or meter is not trusted), or
   `plain_crossfade_only` (analysis failed).
 
+## Tracks
+
+What a screen draws a song with (ADR 0028). Answered without the control loop.
+
+- `GET /v1/tracks/{id}`: the track's detail: `track` (as in `/v1/library`), `audible_start_s`
+  and `audible_end_s`, `key_confidence`, `limited_because` (why it cannot be beat-matched, in
+  plain words, or `null`), `integrated_lufs`, `beats` (seconds), `beats_per_bar`, `bars`
+  (`bar`, `time_s` of its first beat), `phrase_starts` (bars), `sections` (`start_s`,
+  `end_s`, `role`, `start_bar`, `bars`), `cues` (`kind`, `bar`, `time_s`), `mix_map` (body
+  level, intro, drums start, ending, and every mix point), `overview` (loudness every
+  `hop_s` as bytes from `floor_lufs` to `ceiling_lufs`), `waveform` (`key` and `lanes`),
+  `art` and `stems`. `404` for a track not in the set.
+- `GET /v1/tracks/{id}/waveform`: the waveform, `application/octet-stream`, little-endian:
+  magic `DJWF`, version `u32` (1), sample rate `u32`, frames per point `u32`, points `u32`,
+  lanes `u8`, one lane code `u8` per lane (`0` low, `1` mid, `2` high, `3` drums, `4` bass,
+  `5` vocals, `6` other), then each lane's points, one byte each: `round(255 · sqrt(peak))`.
+  The bands are the mixer EQ's own. Made the first time the track is loaded; `404` before.
+  With `?v=<key>` (the detail's `waveform.key`) it is cached for good.
+- `GET /v1/tracks/{id}/art`: the cover, JPEG or PNG (checked by its bytes), `404` without
+  one.
+
 ## Schema
 
 `schemas/api.schema.json` describes every type above, one definition each under `$defs`:

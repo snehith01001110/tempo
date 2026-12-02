@@ -223,3 +223,17 @@ fn model_outputs_are_kept_per_track_and_model() {
     assert_eq!(lib.model_output(id, "m:1").unwrap().as_deref(), Some("[2]"));
     assert_eq!(lib.model_output(id, "m:2").unwrap(), None);
 }
+
+#[test]
+fn waveforms_are_kept_per_track_and_key() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(dir.path(), &audio).unwrap();
+    let id = lib.tracks().unwrap()[0].track_id;
+    assert_eq!(lib.waveform(id, "v1").unwrap(), None);
+    lib.store_waveform(id, "v1", &[1, 2]).unwrap();
+    lib.store_waveform(id, "v1", &[3]).unwrap();
+    assert_eq!(lib.waveform(id, "v1").unwrap(), Some(vec![3]));
+    assert_eq!(lib.waveform(id, "v2").unwrap(), None);
+}

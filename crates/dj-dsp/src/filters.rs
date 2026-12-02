@@ -166,6 +166,20 @@ impl Isolator {
         Self { channels: [ch; 2] }
     }
 
+    /// Splits one channel into its three bands, exactly as [`Isolator::process`] weighs them
+    /// (the left channel's filters; for offline use, such as waveforms).
+    pub fn split(&mut self, x: f32) -> (f32, f32, f32) {
+        let ch = &mut self.channels[0];
+        let x = f64::from(x);
+        let lo = ch.low_ap.tick(ch.low_lp.tick(x));
+        let rest = ch.rest_hp.tick(x);
+        (
+            lo as f32,
+            ch.mid_lp.tick(rest) as f32,
+            ch.high_hp.tick(rest) as f32,
+        )
+    }
+
     /// Filters `left` and `right` in place with per-sample band gains.
     pub fn process(
         &mut self,

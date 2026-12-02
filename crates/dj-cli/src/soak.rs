@@ -61,7 +61,7 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     let sr = config.engine.sample_rate_hz;
     let planner = Planner::new(library.plan.clone(), &config);
     let mut session = Session::new(planner, &config, None).context("starting the session")?;
-    let mut cache = MediaCache::new(library.paths.clone(), sr);
+    let mut cache = MediaCache::new(library.paths.clone(), sr, None);
     let (mut ctl, mut renderer, source) = live(&config.engine);
     let mut device = MockOutput::new(sr, CALLBACK_FRAMES);
     device

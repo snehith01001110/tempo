@@ -10,6 +10,9 @@
 //! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
 //! - `POST /v1/feedback`: a rating of a transition ([`FeedbackCommand`]), the [`Ack`] out.
 //! - `GET /v1/feedback/summary`: transitions played and rated ([`FeedbackCounts`]).
+//! - `GET /v1/tracks/{id}`: a track's detail ([`crate::TrackDetailView`]), from memory.
+//! - `GET /v1/tracks/{id}/waveform`: its waveform bytes (ADR 0028), read on the blocking pool.
+//! - `GET /v1/tracks/{id}/art`: its artwork (JPEG or PNG), read on the blocking pool.
 //! - `POST /v1/library/folder`: play the music in a folder ([`FolderCommand`]).
 //! - `POST /v1/library/pick`: open the folder picker on the engine's machine, then the same.
 //! - `POST /v1/stop`, `POST /v1/play`: stop the music, and play it again or resume it.
@@ -35,6 +38,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::assets::TrackAssets;
 use crate::feedback::{FeedbackCommand, FeedbackCounts, FeedbackRequest, RatingView};
 use crate::folder::{
     FolderAck, FolderCommand, LibraryStatus, MusicAction, MusicRequest, PlayCommand,
@@ -275,10 +279,16 @@ pub struct ControlLink {
     music: mpsc::Receiver<MusicRequest>,
     status: watch::Sender<StatusView>,
     library: watch::Sender<Arc<LibraryView>>,
+    assets: watch::Sender<Arc<TrackAssets>>,
     session_id: String,
 }
 
 impl ControlLink {
+    /// Replaces how the API serves the tracks of the set now playing (detail, waveform, art).
+    pub fn set_assets(&self, assets: TrackAssets) {
+        self.assets.send_replace(Arc::new(assets));
+    }
+
     /// The next waiting command, if any. Never blocks.
     pub fn try_recv(&mut self) -> Option<ApiRequest> {
         self.requests.try_recv().ok()
@@ -361,6 +371,7 @@ struct AppState {
     music: mpsc::Sender<MusicRequest>,
     status: watch::Receiver<StatusView>,
     library: watch::Receiver<Arc<LibraryView>>,
+    assets: watch::Receiver<Arc<TrackAssets>>,
     ui: Option<Arc<UiFiles>>,
     /// A folder picker is open; a second one is refused.
     picking: Arc<AtomicBool>,
@@ -376,6 +387,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let (req_tx, req_rx) = mpsc::channel(QUEUE);
     let (music_tx, music_rx) = mpsc::channel(4);
     let (feedback_tx, feedback_rx) = mpsc::channel(QUEUE);
+    let (assets_tx, assets_rx) = watch::channel(Arc::new(TrackAssets::default()));
     let (library_tx, library_rx) = watch::channel(Arc::new(LibraryView {
         session_id: options.session_id.clone(),
         folder: None,
@@ -393,6 +405,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         music: music_tx,
         status: status_rx,
         library: library_rx,
+        assets: assets_rx,
         ui: options.ui.map(Arc::new),
         picking: Arc::new(AtomicBool::new(false)),
     };
@@ -410,6 +423,9 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/commands", post(command))
                     .route("/v1/feedback", post(feedback))
                     .route("/v1/feedback/summary", get(feedback_summary))
+                    .route("/v1/tracks/{id}", get(track_detail))
+                    .route("/v1/tracks/{id}/waveform", get(track_waveform))
+                    .route("/v1/tracks/{id}/art", get(track_art))
                     .route("/v1/status", get(status))
                     .route("/v1/metrics", get(metrics))
                     .route("/v1/events", get(events))
@@ -440,6 +456,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
             music: music_rx,
             status: status_tx,
             library: library_tx,
+            assets: assets_tx,
             session_id: options.session_id,
         },
     ))
@@ -499,6 +516,103 @@ async fn feedback(
             "control loop did not answer",
         )
             .into_response(),
+    }
+}
+
+fn parse_track(id: &str) -> Option<dj_core::ids::TrackId> {
+    use std::str::FromStr;
+    dj_core::ids::Digest::from_str(id)
+        .ok()
+        .map(dj_core::ids::TrackId)
+}
+
+async fn track_detail(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let assets = state.assets.borrow().clone();
+    match parse_track(&id).and_then(|t| assets.details.get(&t).cloned()) {
+        Some(d) => axum::Json(d.as_ref().clone()).into_response(),
+        None => (StatusCode::NOT_FOUND, "no such track in the set").into_response(),
+    }
+}
+
+/// Query of `/v1/tracks/{id}/waveform`.
+#[derive(Debug, Default, Deserialize)]
+struct WaveformQuery {
+    v: Option<String>,
+}
+
+async fn track_waveform(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<WaveformQuery>,
+) -> Response {
+    let assets = state.assets.borrow().clone();
+    let (Some(track), Some(fetch)) = (parse_track(&id), assets.waveform.clone()) else {
+        return (StatusCode::NOT_FOUND, "no waveform").into_response();
+    };
+    let bytes = tokio::task::spawn_blocking(move || fetch(track)).await;
+    match bytes {
+        Ok(Some(b)) => {
+            let cache = if q.v.as_deref() == Some(assets.waveform_key.as_str()) {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream"),
+                    (header::CACHE_CONTROL, cache),
+                ],
+                b,
+            )
+                .into_response()
+        }
+        _ => (
+            StatusCode::NOT_FOUND,
+            "no waveform yet: it is made the first time the track is loaded",
+        )
+            .into_response(),
+    }
+}
+
+/// What image an artwork's bytes are, by their own signature.
+pub fn image_type(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else {
+        None
+    }
+}
+
+async fn track_art(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let assets = state.assets.borrow().clone();
+    let (Some(track), Some(fetch)) = (parse_track(&id), assets.art.clone()) else {
+        return (StatusCode::NOT_FOUND, "no artwork").into_response();
+    };
+    match tokio::task::spawn_blocking(move || fetch(track)).await {
+        Ok(Some(b)) => match image_type(&b) {
+            Some(kind) => (
+                [
+                    (header::CONTENT_TYPE, kind),
+                    (header::CACHE_CONTROL, "public, max-age=3600"),
+                    (
+                        header::HeaderName::from_static("x-content-type-options"),
+                        "nosniff",
+                    ),
+                ],
+                b,
+            )
+                .into_response(),
+            None => (StatusCode::NOT_FOUND, "no artwork").into_response(),
+        },
+        _ => (StatusCode::NOT_FOUND, "no artwork").into_response(),
     }
 }
 

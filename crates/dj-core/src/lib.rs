@@ -13,6 +13,7 @@ pub mod music;
 pub mod stems;
 pub mod timeline;
 pub mod transition;
+pub mod visuals;
 
 #[cfg(test)]
 pub(crate) mod golden;

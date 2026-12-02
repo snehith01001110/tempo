@@ -252,3 +252,8 @@ max_attempts = 3
 [feedback]
 window_s = 180.0
 rateable = 2
+
+[visuals]
+frames_per_point = 256
+max_art_bytes = 8388608
+art_cache_bytes = 67108864

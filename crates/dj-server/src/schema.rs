@@ -39,6 +39,7 @@ pub fn api_schema() -> Result<Value, String> {
     add::<LibraryView>(&mut responses);
     add::<FolderAck>(&mut responses);
     add::<crate::feedback::FeedbackCounts>(&mut responses);
+    add::<crate::detail::TrackDetailView>(&mut responses);
     merge(&mut defs, responses.take_definitions(true))?;
 
     let mut doc = Map::new();

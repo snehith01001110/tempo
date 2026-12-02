@@ -16,6 +16,7 @@ pub mod live;
 pub mod media;
 pub mod offline;
 pub mod output;
+pub mod waveform;
 
 pub use device::CpalOutput;
 pub use engine::{Engine, PreparedTimeline, prepare};

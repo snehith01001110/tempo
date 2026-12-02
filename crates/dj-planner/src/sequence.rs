@@ -262,6 +262,12 @@ impl Planner {
         })
     }
 
+    /// A track's phrase starts (bars) as the planner uses them: every section start and every
+    /// `phrase_bars` bars inside a section.
+    pub fn phrase_starts(&self, id: TrackId) -> Option<&[i32]> {
+        self.prepared(id).map(|p| p.phrase_starts.as_slice())
+    }
+
     /// A track as it was given to the planner.
     pub fn track(&self, id: TrackId) -> Option<&PlanTrack> {
         self.prepared(id).map(|p| &p.track)

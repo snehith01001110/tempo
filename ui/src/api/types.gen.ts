@@ -74,6 +74,40 @@ export type ApiCommand =
     kind: "status";
   };
 
+/** A bar and when it starts. */
+export type BarView = {
+  /** Bar number (bar 1 is the first full bar). */
+  bar: number;
+  /** Time of its first beat, seconds of the track. */
+  time_s: number;
+};
+
+/** Mix-in or mix-out. */
+export type CueKind = "mix_in" | "mix_out";
+
+/** A cue: a place the DJ may mix at. */
+export type CueView = {
+  /** Its bar. */
+  bar: number;
+  /** Mix-in or mix-out. */
+  kind: CueKind;
+  /** Its time, seconds. */
+  time_s: number;
+};
+
+/** How a track ends. */
+export type Ending = {
+  kind: "cold";
+} | {
+  kind: "fade_out";
+  /** Where the fall starts, in seconds. */
+  start_s: number;
+} | {
+  kind: "quiet_outro";
+  /** Where it starts, in seconds. */
+  start_s: number;
+};
+
 /** A rating as it arrives over HTTP. */
 export type FeedbackCommand = {
   /** Who sends it (recorded). */
@@ -129,6 +163,12 @@ export type FolderCommand = {
   /** Absolute path of a folder on the engine's machine. */
   folder: string;
 };
+
+/** What a track opens with. */
+export type IntroKind = "beatless" | "drums_only" | "full_band" | "vocal_first";
+
+/** What a lane shows. */
+export type LaneKind = "low" | "mid" | "high" | "drums" | "bass" | "vocals" | "other";
 
 /** Where the music stands. */
 export type LibraryState = "empty" | "analysing" | "ready" | "failed" | "stopped";
@@ -217,6 +257,64 @@ export type MetricsView = {
  */
 export type MixCapability = "full" | "unsynced_only" | "plain_crossfade_only";
 
+/** What the mix map says about a track (ADR 0023). */
+export type MixMapView = {
+  /** Body level, LUFS. */
+  body_lufs: number;
+  /** When its drums start, seconds. */
+  drums_start_s: number | null;
+  /** How it ends. */
+  ending: Ending;
+  /** How it starts. */
+  intro: IntroKind;
+  /** Places it can be left or entered, every four bars. */
+  points: MixPoint[];
+};
+
+/** A phrase boundary and what is sounding around it. */
+export type MixPoint = {
+  /** Level over the 4 bars after, relative to body level, LU. */
+  after_lu: number;
+  /** Bar it starts (its downbeat). */
+  bar: number;
+  /**
+   * Level over the 2 bars before, relative to body level, LU (0 at body level, negative
+   * quieter).
+   */
+  before_lu: number;
+  /** Drums play in the 4 bars after. */
+  drums_after: boolean;
+  /** Drums play in the 2 bars before. */
+  drums_before: boolean;
+  /** The point lies inside (or within two bars of) a recorded fade-out. */
+  in_fade_out: boolean;
+  /**
+   * Level of the band below 150 Hz over the 4 bars after, relative to the track's body
+   * (kick drums count), dB.
+   */
+  low_after_db: number;
+  /** Something pitched (bass, chords, voice) plays in the 4 bars after. */
+  pitched_after: boolean;
+  /** Index of its section. */
+  section: number;
+  /** The point starts a section. */
+  section_start: boolean;
+  /** Time of that downbeat, in seconds. */
+  time_s: number;
+};
+
+/** The track's shape: loudness in 100 ms blocks as bytes over [`OVERVIEW_RANGE_LUFS`]. */
+export type OverviewView = {
+  /** LUFS that byte 255 stands for. */
+  ceiling_lufs: number;
+  /** LUFS that byte 0 stands for. */
+  floor_lufs: number;
+  /** Seconds per value. */
+  hop_s: number;
+  /** One byte per block; empty when the analysis has none. */
+  values: number[];
+};
+
 /** A skip waiting to start. */
 export type PendingSkipView = {
   /** Skip was pressed again: it was moved sooner, and another press changes nothing. */
@@ -275,6 +373,23 @@ export type RequestView = {
   within: number | null;
 };
 
+/** The musical role of a section, for transition planning. */
+export type SectionRole = "intro" | "low" | "high" | "outro";
+
+/** A section of the track. */
+export type SectionView = {
+  /** Length in bars. */
+  bars: number;
+  /** End, seconds. */
+  end_s: number;
+  /** What the section is (intro, body, …). */
+  role: SectionRole;
+  /** First bar. */
+  start_bar: number;
+  /** Start, seconds. */
+  start_s: number;
+};
+
 /** What the control loop publishes. */
 export type StatusView = {
   /** Transitions played and rated, this set and in all (FB-08). */
@@ -314,6 +429,44 @@ export type StatusView = {
  * that `skip` uses to leave a track quickly without a hard cut.
  */
 export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade";
+
+/** `GET /v1/tracks/{id}`. */
+export type TrackDetailView = {
+  /** Whether artwork can be fetched from `/v1/tracks/{id}/art`. */
+  art: boolean;
+  /** Last audible time, seconds. */
+  audible_end_s: number;
+  /** First audible time, seconds. */
+  audible_start_s: number;
+  /** Every bar and its first beat. */
+  bars: BarView[];
+  /** Beat times, seconds. */
+  beats: number[];
+  /** Beats in a bar. */
+  beats_per_bar: number | null;
+  /** Cues. */
+  cues: CueView[];
+  /** Integrated loudness, LUFS. */
+  integrated_lufs: number | null;
+  /** How sure the key detector was, 0 to 1; `null` without a key. */
+  key_confidence: number | null;
+  /** Why it cannot be beat-matched, in plain words; `null` when it can. */
+  limited_because: string | null;
+  /** The mix map, when the analysis has one. */
+  mix_map: MixMapView | null;
+  /** Loudness overview. */
+  overview: OverviewView;
+  /** Bars where a phrase starts. */
+  phrase_starts: number[];
+  /** Sections. */
+  sections: SectionView[];
+  /** Whether separated stems exist (not yet). */
+  stems: boolean;
+  /** What `/v1/library` says about it. */
+  track: LibraryTrack;
+  /** The stored waveform (`null` until the track has been loaded once). */
+  waveform: WaveformInfo | null;
+};
 
 /** A track as the API shows it. */
 export type TrackView = {
@@ -364,3 +517,11 @@ export type TransitionView = {
 
 /** Thumbs up or down. */
 export type Verdict = "up" | "down";
+
+/** The track's waveform, if one is stored. */
+export type WaveformInfo = {
+  /** Its key: fetch `/v1/tracks/{id}/waveform?v=<key>` to cache it for good. */
+  key: string;
+  /** Its lanes, in order. */
+  lanes: LaneKind[];
+};

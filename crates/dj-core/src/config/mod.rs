@@ -18,12 +18,14 @@ mod engine;
 mod feedback;
 mod library;
 mod planner;
+mod visuals;
 
 pub use analysis::*;
 pub use engine::*;
 pub use feedback::*;
 pub use library::*;
 pub use planner::*;
+pub use visuals::*;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,8 @@ pub struct Config {
     pub library: LibraryConfig,
     /// Rating transitions.
     pub feedback: FeedbackConfig,
+    /// Waveforms and artwork for screens.
+    pub visuals: VisualsConfig,
 }
 
 impl Default for Config {
@@ -59,6 +63,7 @@ impl Default for Config {
             engine: EngineConfig::default(),
             library: LibraryConfig::default(),
             feedback: FeedbackConfig::default(),
+            visuals: VisualsConfig::default(),
         }
     }
 }
@@ -110,6 +115,7 @@ impl Config {
         self.engine.validate()?;
         self.library.validate()?;
         self.feedback.validate()?;
+        self.visuals.validate()?;
         Ok(())
     }
 }

@@ -31,3 +31,4 @@ Superseded records stay, with their status updated.
 | [0023](0023-mix-map.md) | The mix map | Accepted |
 | [0026](0026-skip-as-a-request.md) | Skip asks; the DJ answers | Accepted |
 | [0027](0027-transition-records-and-feedback.md) | Transition ids, records and feedback | Accepted |
+| [0028](0028-track-visuals.md) | Track visuals: waveform, detail, artwork | Accepted |
