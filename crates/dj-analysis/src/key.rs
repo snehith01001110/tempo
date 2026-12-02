@@ -218,6 +218,97 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
 mod tests {
     use super::*;
 
+    /// Developer probe (TR-05): key agreement with a reference key finder on real music, for
+    /// profile and bass-weight variants. `DJ_EVAL_MUSIC` is the folder, `KEY_REF` a JSON map
+    /// from file path to `[tonic, minor]`. Prints aggregates only.
+    #[test]
+    #[ignore]
+    #[allow(clippy::print_stdout, clippy::unwrap_used)]
+    fn key_reference_probe() {
+        let (Some(dir), Some(reference)) = (
+            std::env::var_os("DJ_EVAL_MUSIC"),
+            std::env::var_os("KEY_REF"),
+        ) else {
+            return;
+        };
+        let refs: std::collections::HashMap<String, (i32, bool)> =
+            serde_json::from_str(&std::fs::read_to_string(reference).unwrap()).unwrap();
+        const TEMPERLEY_MAJOR: [f32; 12] =
+            [5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0];
+        const TEMPERLEY_MINOR: [f32; 12] =
+            [5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 1.5, 4.0];
+        let variants: [(&str, [f32; 12], [f32; 12], f32); 4] = [
+            ("kk, bass x1", KK_MAJOR, KK_MINOR, 1.0),
+            ("kk, no bass", KK_MAJOR, KK_MINOR, 0.0),
+            ("temperley, bass x1", TEMPERLEY_MAJOR, TEMPERLEY_MINOR, 1.0),
+            ("temperley, no bass", TEMPERLEY_MAJOR, TEMPERLEY_MINOR, 0.0),
+        ];
+        let camelot =
+            |t: i32, minor: bool| (((t - if minor { 9 } else { 0 }) * 7).rem_euclid(12), minor);
+        let relation = |a: (i32, bool), b: (i32, bool)| {
+            let ((na, ma), (nb, mb)) = (camelot(a.0, a.1), camelot(b.0, b.1));
+            if (na, ma) == (nb, mb) {
+                0
+            } else if na == nb {
+                1
+            } else if ma == mb && ((na - nb).rem_euclid(12) == 1 || (na - nb).rem_euclid(12) == 11)
+            {
+                2
+            } else {
+                3
+            }
+        };
+        let cfg = KeyConfig::default();
+        let rate = dj_core::config::AnalysisConfig::default().sample_rate_hz;
+        let decoder = crate::decode::SymphoniaDecoder;
+        let mut tally = vec![[0usize; 4]; variants.len()];
+        for (path, &truth) in &refs {
+            let Ok(audio) = dj_core::decode::Decoder::decode(&decoder, std::path::Path::new(path))
+            else {
+                continue;
+            };
+            let Ok(mono) = crate::signal::resample(&audio.to_mono(), audio.sample_rate_hz, rate)
+            else {
+                continue;
+            };
+            let h = Harmony::new(&mono, rate, &cfg);
+            for (v, (_, major, minor, bass)) in variants.iter().enumerate() {
+                let mut chroma = [0.0f32; 12];
+                for (frame, low) in h.chroma.iter().zip(&h.bass_chroma) {
+                    for i in 0..12 {
+                        chroma[i] += frame[i] + bass * low[i];
+                    }
+                }
+                let mut best = (f32::MIN, (0, false));
+                for tonic in 0..12 {
+                    for (profile, is_minor) in [(major, false), (minor, true)] {
+                        let mut rotated = [0.0f32; 12];
+                        for i in 0..12 {
+                            rotated[(i + tonic) % 12] = profile[i];
+                        }
+                        let r = pearson(&chroma, &rotated);
+                        if r > best.0 {
+                            best = (r, (tonic as i32, is_minor));
+                        }
+                    }
+                }
+                let key = best.1;
+                tally[v][relation(key, truth)] += 1;
+            }
+        }
+        for ((name, ..), t) in variants.iter().zip(&tally) {
+            let n = t.iter().sum::<usize>().max(1) as f64;
+            println!(
+                "{name:20} exact {:.0}%, relative {:.0}%, fifth {:.0}%, other {:.0}% of {}",
+                100.0 * t[0] as f64 / n,
+                100.0 * t[1] as f64 / n,
+                100.0 * t[2] as f64 / n,
+                100.0 * t[3] as f64 / n,
+                n
+            );
+        }
+    }
+
     #[test]
     #[ignore]
     #[allow(clippy::print_stdout)]
