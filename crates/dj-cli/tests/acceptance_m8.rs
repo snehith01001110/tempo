@@ -50,19 +50,9 @@ fn record(transitions: usize, passing: usize, failing: &[(&str, usize)]) -> Reco
 /// The recorded state of each set, with the DSP fallback (no model files).
 fn expected_dsp(set: &str) -> Record {
     match set {
-        // TR-10: S2 counts the rise beyond the songs' own (ADR 0022); most jumps were the
-        // songs' own dynamics.
-        "club" => record(14, 6, &[("entry below body", 4), ("hole", 6), ("jump", 1)]),
-        "songs" => record(
-            7,
-            0,
-            &[
-                ("entry below body", 2),
-                ("exit below body", 1),
-                ("hole", 7),
-                ("jump", 1),
-            ],
-        ),
+        // TR-09, TR-10: mix points from the mix map, chosen by the predicted hole and jump.
+        "club" => record(14, 13, &[("hole", 1)]),
+        "songs" => record(7, 6, &[("hole", 1)]),
         _ => unreachable!(),
     }
 }
@@ -70,21 +60,15 @@ fn expected_dsp(set: &str) -> Record {
 /// The recorded state of each set, with the small Beat This! model.
 fn expected_small_model(set: &str) -> Record {
     match set {
-        // TR-10: S2 counts the rise beyond the songs' own (ADR 0022).
-        "club" => record(14, 8, &[("entry below body", 3), ("hole", 2), ("jump", 3)]),
-        "songs" => record(
-            7,
-            0,
-            &[
-                ("downbeats do not line up", 1),
-                ("entry below body", 2),
-                ("exit below body", 1),
-                ("hole", 7),
-            ],
-        ),
+        // TR-09, TR-10: as with the fallback.
+        "club" => record(14, 13, &[("hole", 1)]),
+        "songs" => record(7, 6, &[("hole", 1)]),
         _ => unreachable!(),
     }
 }
+
+/// S15: the planner's predicted hole and jump against the audit's, p90 of the error.
+const PREDICTION_P90: (f64, f64) = (1.5, 1.5);
 
 fn models() -> Option<PathBuf> {
     std::env::var_os("DJ_MODELS_DIR").map(PathBuf::from)
@@ -140,6 +124,12 @@ fn audit(tmp: &Path, set: &str, names: &[String], models: Option<&Path>) -> Reco
     );
     let s: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&summary).unwrap()).unwrap();
+    let p90 = &s["prediction_p90"];
+    let (hole, jump) = (p90[0].as_f64().unwrap(), p90[1].as_f64().unwrap());
+    assert!(
+        hole <= PREDICTION_P90.0 && jump <= PREDICTION_P90.1,
+        "{set}: prediction error p90 {hole:.1} LU / {jump:.1} dB (S15)"
+    );
     Record {
         transitions: s["transitions"].as_u64().unwrap() as usize,
         passing: s["passing"].as_u64().unwrap() as usize,

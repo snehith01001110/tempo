@@ -114,7 +114,7 @@ impl PlannerConfig {
             "must be at least 1",
         )?;
         ensure(
-            tr.cue_candidates >= 1,
+            tr.cue_candidates >= 1 && tr.mix_point_candidates >= 1,
             "planner.transitions.cue_candidates",
             "must be at least 1",
         )?;
@@ -206,8 +206,33 @@ impl PlannerConfig {
                 sel.vocal_overlap_penalty,
                 "planner.selection.vocal_overlap_penalty",
             ),
+            (sel.level_weight, "planner.selection.level_weight"),
+            (
+                sel.level_tolerance_lu,
+                "planner.selection.level_tolerance_lu",
+            ),
+            (sel.hole_weight, "planner.selection.hole_weight"),
+            (sel.hole_tolerance_lu, "planner.selection.hole_tolerance_lu"),
+            (sel.jump_weight, "planner.selection.jump_weight"),
+            (sel.jump_tolerance_db, "planner.selection.jump_tolerance_db"),
+            (
+                sel.drop_jump_tolerance_db,
+                "planner.selection.drop_jump_tolerance_db",
+            ),
         ] {
             in_range(value, 0.0, 10.0, field)?;
+        }
+        for (value, field) in [
+            (
+                sel.exit_from_fraction,
+                "planner.selection.exit_from_fraction",
+            ),
+            (
+                sel.entry_until_fraction,
+                "planner.selection.entry_until_fraction",
+            ),
+        ] {
+            in_range(value, 0.0, 1.0, field)?;
         }
         in_range(
             f64::from(sel.vocal_activity_threshold),
@@ -407,6 +432,9 @@ pub struct TransitionConfig {
     pub phrase_bars: u32,
     /// How many of each track's best mix-in and mix-out cues are tried per pair.
     pub cue_candidates: u32,
+    /// How many of each track's best mix-map points are tried per pair, as exits and as
+    /// entries (the predicted hole and jump then choose among them).
+    pub mix_point_candidates: u32,
     /// B's fader level during the first half of a blend, while A still plays at full level
     /// (keeps the sum within the loudness of one track plus about 2 dB).
     pub blend_incoming_level: f32,
@@ -453,6 +481,7 @@ impl Default for TransitionConfig {
             cut_crossfade_max_ms: 10.0,
             phrase_bars: 8,
             cue_candidates: 3,
+            mix_point_candidates: 8,
             blend_incoming_level: 0.71,
             echo_delay_beats: 0.75,
             echo_feedback: 0.5,
@@ -572,6 +601,31 @@ pub struct SelectionConfig {
     pub vocal_overlap_penalty: f64,
     /// Vocal activity (0..1) from which a section counts as singing.
     pub vocal_activity_threshold: f32,
+    /// Cost per LU by which the outgoing song, before the transition starts changing it, or
+    /// the incoming song, once the outgoing one is gone, sits further below its body level
+    /// than `level_tolerance_lu` (8 s each; the scorecard's S3 and S4). Leaving from a quiet
+    /// stretch or landing on one is what opens a hole in the mix.
+    pub level_weight: f64,
+    /// How far below body level a song may sit around a transition at no cost, LU (inside the
+    /// scorecard's 4 LU gate).
+    pub level_tolerance_lu: f64,
+    /// Exits are looked for from this share of the outgoing song's audible span on (a DJ
+    /// plays most of a song; the style value will move this, TR-13).
+    pub exit_from_fraction: f64,
+    /// Entries are looked for up to this share of the incoming song's audible span.
+    pub entry_until_fraction: f64,
+    /// Cost per LU by which the predicted hole (the scorecard's S1) exceeds
+    /// `hole_tolerance_lu`.
+    pub hole_weight: f64,
+    /// Predicted hole allowed at no cost, LU (inside the scorecard's 3 LU gate).
+    pub hole_tolerance_lu: f64,
+    /// Cost per dB by which the predicted jump (S2) exceeds `jump_tolerance_db`, or
+    /// `drop_jump_tolerance_db` for a technique that lands on the one.
+    pub jump_weight: f64,
+    /// Predicted jump allowed at no cost, dB (inside the scorecard's 4 dB gate).
+    pub jump_tolerance_db: f64,
+    /// Predicted jump allowed at no cost for a cut on the one, dB (inside its 8 dB gate).
+    pub drop_jump_tolerance_db: f64,
 }
 
 impl Default for SelectionConfig {
@@ -584,6 +638,15 @@ impl Default for SelectionConfig {
             body_overlap_penalty: 0.4,
             vocal_overlap_penalty: 1.0,
             vocal_activity_threshold: 0.5,
+            level_weight: 0.15,
+            level_tolerance_lu: 3.0,
+            exit_from_fraction: 0.5,
+            entry_until_fraction: 0.4,
+            hole_weight: 0.2,
+            hole_tolerance_lu: 2.5,
+            jump_weight: 0.15,
+            jump_tolerance_db: 3.5,
+            drop_jump_tolerance_db: 7.0,
         }
     }
 }

@@ -11,6 +11,7 @@
 mod clock;
 mod compile;
 mod harmony;
+mod predict;
 mod sequence;
 mod templates;
 mod tempo;

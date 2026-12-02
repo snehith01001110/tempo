@@ -121,6 +121,7 @@ cut_crossfade_min_ms = 5.0
 cut_crossfade_max_ms = 10.0
 phrase_bars = 8
 cue_candidates = 3
+mix_point_candidates = 8
 blend_incoming_level = 0.71
 echo_delay_beats = 0.75
 echo_feedback = 0.5
@@ -173,6 +174,15 @@ cue_weight = 0.2
 body_overlap_penalty = 0.4
 vocal_overlap_penalty = 1.0
 vocal_activity_threshold = 0.5
+level_weight = 0.15
+level_tolerance_lu = 3.0
+exit_from_fraction = 0.5
+entry_until_fraction = 0.4
+hole_weight = 0.2
+hole_tolerance_lu = 2.5
+jump_weight = 0.15
+jump_tolerance_db = 3.5
+drop_jump_tolerance_db = 7.0
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7

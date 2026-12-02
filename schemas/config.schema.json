@@ -185,8 +185,17 @@
         "selection": {
           "body_overlap_penalty": 0.4,
           "cue_weight": 0.2,
+          "drop_jump_tolerance_db": 7.0,
           "energy_weight": 0.4,
+          "entry_until_fraction": 0.4,
+          "exit_from_fraction": 0.5,
+          "hole_tolerance_lu": 2.5,
+          "hole_weight": 0.2,
+          "jump_tolerance_db": 3.5,
+          "jump_weight": 0.15,
           "key_weight": 0.6,
+          "level_tolerance_lu": 3.0,
+          "level_weight": 0.15,
           "tempo_weight": 0.3,
           "vocal_activity_threshold": 0.5,
           "vocal_overlap_penalty": 1.0
@@ -256,6 +265,7 @@
           "filter_fade_max_beats": 32,
           "filter_fade_max_dip_lu": 2.0,
           "filter_fade_min_beats": 8,
+          "mix_point_candidates": 8,
           "phrase_bars": 8,
           "plain_crossfade_s": 6.0,
           "quick_blend_hpf_hz": 1000.0,
@@ -1130,8 +1140,17 @@
           "default": {
             "body_overlap_penalty": 0.4,
             "cue_weight": 0.2,
+            "drop_jump_tolerance_db": 7.0,
             "energy_weight": 0.4,
+            "entry_until_fraction": 0.4,
+            "exit_from_fraction": 0.5,
+            "hole_tolerance_lu": 2.5,
+            "hole_weight": 0.2,
+            "jump_tolerance_db": 3.5,
+            "jump_weight": 0.15,
             "key_weight": 0.6,
+            "level_tolerance_lu": 3.0,
+            "level_weight": 0.15,
             "tempo_weight": 0.3,
             "vocal_activity_threshold": 0.5,
             "vocal_overlap_penalty": 1.0
@@ -1217,6 +1236,7 @@
             "filter_fade_max_beats": 32,
             "filter_fade_max_dip_lu": 2.0,
             "filter_fade_min_beats": 8,
+            "mix_point_candidates": 8,
             "phrase_bars": 8,
             "plain_crossfade_s": 6.0,
             "quick_blend_hpf_hz": 1000.0,
@@ -1291,17 +1311,71 @@
           "format": "double",
           "default": 0.2
         },
+        "drop_jump_tolerance_db": {
+          "description": "Predicted jump allowed at no cost for a cut on the one, dB (inside its 8 dB gate).",
+          "type": "number",
+          "format": "double",
+          "default": 7.0
+        },
         "energy_weight": {
           "description": "Weight of the energy-arc cost.",
           "type": "number",
           "format": "double",
           "default": 0.4
         },
+        "entry_until_fraction": {
+          "description": "Entries are looked for up to this share of the incoming song's audible span.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        },
+        "exit_from_fraction": {
+          "description": "Exits are looked for from this share of the outgoing song's audible span on (a DJ\nplays most of a song; the style value will move this, TR-13).",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "hole_tolerance_lu": {
+          "description": "Predicted hole allowed at no cost, LU (inside the scorecard's 3 LU gate).",
+          "type": "number",
+          "format": "double",
+          "default": 2.5
+        },
+        "hole_weight": {
+          "description": "Cost per LU by which the predicted hole (the scorecard's S1) exceeds\n`hole_tolerance_lu`.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "jump_tolerance_db": {
+          "description": "Predicted jump allowed at no cost, dB (inside the scorecard's 4 dB gate).",
+          "type": "number",
+          "format": "double",
+          "default": 3.5
+        },
+        "jump_weight": {
+          "description": "Cost per dB by which the predicted jump (S2) exceeds `jump_tolerance_db`, or\n`drop_jump_tolerance_db` for a technique that lands on the one.",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
         "key_weight": {
           "description": "Weight of the key-clash cost.",
           "type": "number",
           "format": "double",
           "default": 0.6
+        },
+        "level_tolerance_lu": {
+          "description": "How far below body level a song may sit around a transition at no cost, LU (inside the\nscorecard's 4 LU gate).",
+          "type": "number",
+          "format": "double",
+          "default": 3.0
+        },
+        "level_weight": {
+          "description": "Cost per LU by which the outgoing song, before the transition starts changing it, or\nthe incoming song, once the outgoing one is gone, sits further below its body level\nthan `level_tolerance_lu` (8 s each; the scorecard's S3 and S4). Leaving from a quiet\nstretch or landing on one is what opens a hole in the mix.",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
         },
         "tempo_weight": {
           "description": "Weight of the relative tempo gap (after half/double matching).",
@@ -1727,6 +1801,13 @@
         },
         "filter_fade_min_beats": {
           "description": "Shortest filter fade, in beats of A.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "mix_point_candidates": {
+          "description": "How many of each track's best mix-map points are tried per pair, as exits and as\nentries (the predicted hole and jump then choose among them).",
           "type": "integer",
           "format": "uint32",
           "default": 8,

@@ -32,6 +32,10 @@ pub struct Summary {
     pub failing: Vec<(String, usize)>,
     /// Transitions per technique.
     pub techniques: Vec<(String, usize)>,
+    /// S15: the 90th percentile of the planner's prediction error for the hole (LU) and the
+    /// jump (dB), over transitions with a prediction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prediction_p90: Option<(f32, f32)>,
     /// How well the library is analysed for mixing, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analysis: Option<crate::library::AnalysisSummary>,
@@ -105,8 +109,31 @@ pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
         bass_clash_beats: median_worst(col(&|x| x.scorecard.bass_clash_beats)),
         failing,
         techniques,
+        prediction_p90: prediction_p90(t),
         analysis: None,
     }
+}
+
+/// S15: the 90th percentile of |predicted - measured| for the hole and the jump.
+fn prediction_p90(t: &[AuditTransition]) -> Option<(f32, f32)> {
+    let mut holes = Vec::new();
+    let mut jumps = Vec::new();
+    for tr in t {
+        let s = &tr.scorecard;
+        if let (Some(h), Some(j)) = (s.predicted_hole_lu, s.predicted_jump_db) {
+            // Negative holes (the mix above both bodies) are no hole: compare from zero.
+            holes.push((h.max(0.0) - s.hole_lu.max(0.0)).abs());
+            jumps.push((j - s.jump_db).abs());
+        }
+    }
+    if holes.is_empty() {
+        return None;
+    }
+    let p90 = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v[((v.len() - 1) as f64 * 0.9).round() as usize]
+    };
+    Some((p90(holes), p90(jumps)))
 }
 
 /// The summary as a few lines of text.
@@ -147,6 +174,12 @@ pub fn summary_text(s: &Summary) -> String {
         .map(|(n, c)| format!("{n} {c}"))
         .collect();
     let _ = writeln!(o, "  techniques: {}", techniques.join(", "));
+    if let Some((h, j)) = s.prediction_p90 {
+        let _ = writeln!(
+            o,
+            "  prediction error (S15, p90): hole {h:.1} LU, jump {j:.1} dB"
+        );
+    }
     if let Some(a) = &s.analysis {
         o.push_str(&crate::library::analysis_text(a));
     }

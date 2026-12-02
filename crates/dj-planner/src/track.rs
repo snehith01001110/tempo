@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use dj_core::analysis::{BeatGrid, MixCapability, Section, SectionRole, TrackAnalysis};
+use dj_core::analysis::{BeatGrid, MixCapability, MixMap, Section, SectionRole, TrackAnalysis};
 use dj_core::config::{ConfidenceConfig, EngineConfig, GainConfig};
 use dj_core::ids::TrackId;
 use dj_core::music::Key;
@@ -123,6 +123,62 @@ impl Prepared {
         // Entry i covers the 3 s ending at (i + 1) × hop.
         let i = (((t + 1.5) / l.short_term_hop_s).round() as i64 - 1).clamp(0, n as i64 - 1);
         f64::from(l.short_term_lufs[i as usize]) + f64::from(self.trim_db)
+    }
+
+    /// The mix map, when analysis made one.
+    pub(crate) fn mix_map(&self) -> Option<&MixMap> {
+        self.analysis()?.mix_map.as_ref()
+    }
+
+    /// Level over `[t0, t1)` relative to the track's body level, LU (power mean of the beats
+    /// there; 0 is body level, negative quieter). `None` without a mix map or beats there.
+    pub(crate) fn level_lu(&self, t0: f64, t1: f64) -> Option<f64> {
+        let map = self.mix_map()?;
+        let grid = self.grid()?;
+        let (mut sum, mut n) = (0.0f64, 0usize);
+        for (b, l) in grid.beats.iter().zip(&map.beat_lufs) {
+            if b.time_s >= t0 && b.time_s < t1 {
+                sum += 10f64.powf(f64::from(*l) / 10.0);
+                n += 1;
+            }
+        }
+        (n > 0).then(|| 10.0 * (sum / n as f64).max(1e-7).log10() - f64::from(map.body_lufs))
+    }
+
+    /// Momentary loudness (the 400 ms ending at `t`) after loudness normalization, LUFS.
+    /// `None` without momentary loudness or outside the track.
+    pub(crate) fn momentary_db(&self, t: f64) -> Option<f64> {
+        let l = &self.analysis()?.loudness;
+        if l.momentary_lufs.is_empty() || l.momentary_hop_s <= 0.0 || t < 0.0 {
+            return None;
+        }
+        // Value k covers the 400 ms ending at (k + 1) hops.
+        let k = (t / l.momentary_hop_s).round() as i64 - 1;
+        let v = l.momentary_lufs.get(usize::try_from(k).ok()?)?;
+        Some(f64::from(*v) + f64::from(self.trim_db))
+    }
+
+    /// Body level after loudness normalization, LUFS (from the mix map).
+    pub(crate) fn body_db(&self) -> Option<f64> {
+        self.mix_map()
+            .map(|m| f64::from(m.body_lufs) + f64::from(self.trim_db))
+    }
+
+    /// The (fractional) beat index at time `t`: the inverse of [`Self::beat_time`].
+    pub(crate) fn beat_index_at(&self, t: f64) -> Option<f64> {
+        let grid = self.grid()?;
+        let beats = &grid.beats;
+        let period = self.beat_period()?;
+        let last = beats.len().checked_sub(1)?;
+        if t <= beats[0].time_s {
+            return Some((t - beats[0].time_s) / period);
+        }
+        if t >= beats[last].time_s {
+            return Some(last as f64 + (t - beats[last].time_s) / period);
+        }
+        let i = beats.partition_point(|b| b.time_s <= t).saturating_sub(1);
+        let span = (beats[i + 1].time_s - beats[i].time_s).max(1e-9);
+        Some(i as f64 + (t - beats[i].time_s) / span)
     }
 
     /// Track energy, 0..1 (0.5 when unknown).

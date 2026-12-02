@@ -428,6 +428,7 @@ pub fn audit(
             keys_clash,
             max_stretch,
             max_pitch,
+            predicted: t.predicted,
         };
         let scorecard = metrics::score(
             &measure,

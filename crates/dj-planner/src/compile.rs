@@ -20,10 +20,10 @@ use crate::track::Prepared;
 /// Pre-roll before an unsynced entry point, so B's first attack is never cut, in seconds.
 const ENTRY_PREROLL_S: f64 = 0.02;
 /// How long A's dry signal takes to stop at an echo-out pivot, in seconds.
-const ECHO_DRY_STOP_S: f64 = 0.01;
+pub(crate) const ECHO_DRY_STOP_S: f64 = 0.01;
 /// The outgoing track's fader is held up where the predicted mix would otherwise sag more
 /// than this below the target level, in LU.
-const FILL_TOLERANCE_LU: f64 = 1.5;
+pub(crate) const FILL_TOLERANCE_LU: f64 = 1.5;
 /// Spacing of fader points in unsynced fades, in seconds.
 const FADE_STEP_S: f64 = 0.5;
 
@@ -63,6 +63,10 @@ pub struct PlacedTransition {
     pub outgoing_end_s: f64,
     /// Output time the transition is over (including an echo tail), in seconds.
     pub end_s: f64,
+    /// The planner's prediction of the scorecard's S1 (hole, LU) and S2 (jump, dB) for this
+    /// transition (TR-09), when both songs had what the prediction needs. The audit checks
+    /// it against what it measures (S15).
+    pub predicted: Option<(f64, f64)>,
 }
 
 /// A compiled set.
@@ -308,6 +312,10 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
         if let Some(cut) = step.cut_short {
             cut_short(a_clip, &mut b_clip, &mut placed, cut, sr);
         }
+        if step.cut_short.is_none() {
+            placed.predicted =
+                crate::predict::predict(a, b, spec, cfg).map(|p| (p.hole_lu, p.jump_db));
+        }
         placed_transitions.push(placed);
         clips.push(b_clip);
     }
@@ -508,6 +516,7 @@ fn synced(
         pivot_s: tau(0.0) / sr,
         outgoing_end_s: tau(len) / sr,
         end_s: tau(last_m) / sr,
+        predicted: None,
     };
     Ok((b_clip, placed))
 }
@@ -633,6 +642,7 @@ fn unsynced(
         pivot_s,
         outgoing_end_s: a_stop_s,
         end_s,
+        predicted: None,
     };
     (b_clip, placed)
 }
@@ -650,7 +660,7 @@ struct Levels<FA: Fn(f64) -> f64, FB: Fn(f64) -> f64> {
 
 /// Fader level for the outgoing track that keeps the predicted mix no more than
 /// [`FILL_TOLERANCE_LU`] below `target_db`, given the incoming track at fader `gb`.
-fn fill_gain(a_db: f64, b_db: f64, gb: f64, target_db: f64) -> f64 {
+pub(crate) fn fill_gain(a_db: f64, b_db: f64, gb: f64, target_db: f64) -> f64 {
     let power = |db: f64| 10f64.powf(db / 10.0);
     let need = power(target_db - FILL_TOLERANCE_LU) - gb * gb * power(b_db);
     if need <= 0.0 || !a_db.is_finite() {

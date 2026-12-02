@@ -41,6 +41,25 @@ this with stems; stems wait on the owner (TR-07), and level, drums and endings d
 - **Stems add to it, they do not replace it**: per-beat stem levels, vocal lines and the
   vocal-first intro arrive with TR-07.
 
+## How the planner uses it (TR-09, TR-10)
+
+- **Mix points.** Exits are the mix map's phrase starts from halfway through the outgoing
+  song (`planner.selection.exit_from_fraction`), never inside a fade-out; entries are its
+  phrase starts in the first 40 % of the incoming song. The best eight of each
+  (`planner.transitions.mix_point_candidates`, ranked by level and position) are tried with
+  every technique. Songs without a mix map keep the cues.
+- **Prediction.** For every option the planner predicts the mix's momentary loudness through
+  the transition from the two songs' momentary loudness and the technique's gain automation
+  (`dj-planner/src/predict.rs`: the cut, the echo and its repeats, equal-power fades, the
+  blend's rise, swap and fade, and compile's rule that holds the outgoing song up while the
+  incoming one is too quiet), and from it S1 and S2 with the audit's definitions. Filters and
+  EQ are not modelled.
+- **Cost.** Each option pays for its predicted hole beyond 2.5 LU and jump beyond 3.5 dB
+  (7 dB for a cut), and for leaving the outgoing song, or landing on the incoming one, more
+  than 3 LU below body level over 8 s (`planner.selection`).
+- **Checked.** Compile records each transition's prediction; the audit compares it with what it
+  measures (S15, p90 error at most 1.5 LU and 1.5 dB), and the M8 acceptance test asserts it.
+
 ## Consequences
 
 - On the fixtures every fade-out starts within a bar of the truth, and endings and intros are

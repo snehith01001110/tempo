@@ -1011,6 +1011,7 @@ mod tests {
             pivot_s: start_s + 4.0,
             outgoing_end_s: start_s + 8.0,
             end_s: start_s + 12.0,
+            predicted: None,
         }
     }
 

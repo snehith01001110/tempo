@@ -93,6 +93,8 @@ pub struct TransitionMeasure {
     pub max_stretch: f64,
     /// Largest pitch shift applied, semitones.
     pub max_pitch: f64,
+    /// The planner's predicted S1 and S2 (LU, dB), checked against these measurements (S15).
+    pub predicted: Option<(f64, f64)>,
 }
 
 /// A transition's measurements, and what failed.
@@ -137,6 +139,12 @@ pub struct Scorecard {
     pub max_stretch: f64,
     /// S12: largest pitch shift, semitones.
     pub max_pitch: f64,
+    /// S15: the planner's predicted hole, LU.
+    #[serde(default)]
+    pub predicted_hole_lu: Option<f32>,
+    /// S15: the planner's predicted jump, dB.
+    #[serde(default)]
+    pub predicted_jump_db: Option<f32>,
     /// Gates not met, in words.
     pub failures: Vec<String>,
     /// 0 to 100 for ranking: 100 meets every gate with room to spare.
@@ -559,6 +567,8 @@ pub fn score(
         vocal_cut: None,
         max_stretch: m.max_stretch,
         max_pitch: m.max_pitch,
+        predicted_hole_lu: m.predicted.map(|p| p.0 as f32),
+        predicted_jump_db: m.predicted.map(|p| p.1 as f32),
         failures,
         score: (100.0 - penalty).clamp(0.0, 100.0),
     }

@@ -1,7 +1,9 @@
 //! Transition templates: which techniques a pair allows, with what parameters, at what cost.
 //!
-//! Every template is tried at the best few exit points of A (mix-out cues, else late phrase
-//! starts) and entry points of B (mix-in cues, else early phrase starts). The cheapest
+//! Every template is tried at the best few exit points of A and entry points of B: from the mix
+//! map when analysis made one (phrase starts, never in a fade-out, ranked by level and
+//! position), else from the cues. Each option pays for leaving A, or landing on B, below body
+//! level (`level_cost`). The cheapest
 //! feasible option wins; `PlainCrossfade` is always feasible, so a pair always has a plan.
 
 use dj_core::analysis::{CueKind, MixCapability};
@@ -10,6 +12,7 @@ use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
 
 use crate::clock::SyncClock;
 use crate::harmony::{key_cost, shifted};
+use crate::predict::predict;
 use crate::tempo::{SyncClass, match_tempo};
 use crate::track::Prepared;
 
@@ -17,6 +20,8 @@ use crate::track::Prepared;
 const EPS_S: f64 = 1e-6;
 /// Cue score given to a phrase start that is not one of the track's cues.
 const PLAIN_PHRASE_SCORE: f64 = 0.3;
+/// Span over which a song's level before and after a transition is judged, seconds (S3, S4).
+const LEVEL_SPAN_S: f64 = 8.0;
 /// Preferred synced blend length; others cost a little more per octave of difference.
 const PREFERRED_BLEND_BEATS: f64 = 32.0;
 const LENGTH_PREFERENCE_COST: f64 = 0.05;
@@ -141,6 +146,9 @@ fn exits(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Point> {
         }
         return pts;
     }
+    if let Some(points) = map_exits(p, cfg, lo, hi) {
+        return points;
+    }
     let mut cues: Vec<Point> = analysis
         .cues
         .iter()
@@ -196,6 +204,9 @@ fn entries(b: &Prepared, cfg: &PlannerConfig) -> Vec<Point> {
     let (Some(analysis), Some(_)) = (b.analysis(), b.grid()) else {
         return vec![fallback];
     };
+    if let Some(points) = map_entries(b, cfg) {
+        return points;
+    }
     let mut cues: Vec<Point> = analysis
         .cues
         .iter()
@@ -226,6 +237,110 @@ fn entries(b: &Prepared, cfg: &PlannerConfig) -> Vec<Point> {
         return vec![fallback];
     }
     cues
+}
+
+/// How far a song sits below its body level over 8 s from `t0` towards `t1`, beyond the
+/// tolerance, LU (0 without a mix map).
+fn deficit(t: &Prepared, t0: f64, t1: f64, cfg: &PlannerConfig) -> f64 {
+    let (lo, hi) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
+    t.level_lu(lo, hi)
+        .map_or(0.0, |l| (-l - cfg.selection.level_tolerance_lu).max(0.0))
+}
+
+/// The level cost of a transition: the outgoing song over the 8 s before `a_changes_s` (its
+/// time when the transition starts changing it) and the incoming one over the 8 s from
+/// `b_alone_s` (its time when the outgoing song is gone), each below body level beyond the
+/// tolerance (the scorecard's S3 and S4).
+fn level_cost(cfg: &PlannerConfig, p: &PairInput<'_>, a_changes_s: f64, b_alone_s: f64) -> f64 {
+    cfg.selection.level_weight
+        * (deficit(p.a, a_changes_s - LEVEL_SPAN_S, a_changes_s, cfg)
+            + deficit(p.b, b_alone_s, b_alone_s + LEVEL_SPAN_S, cfg))
+}
+
+/// The cost of the predicted hole and jump (TR-09), beyond their tolerances.
+fn predicted_cost(cfg: &PlannerConfig, p: &PairInput<'_>, spec: &TransitionSpec) -> f64 {
+    let Some(pr) = predict(p.a, p.b, spec, cfg) else {
+        return 0.0;
+    };
+    let sel = &cfg.selection;
+    let jump_tolerance = if spec.template == TemplateKind::CutOnOne {
+        sel.drop_jump_tolerance_db
+    } else {
+        sel.jump_tolerance_db
+    };
+    sel.hole_weight * (pr.hole_lu - sel.hole_tolerance_lu).max(0.0)
+        + sel.jump_weight * (pr.jump_db - jump_tolerance).max(0.0)
+}
+
+/// Offers `choice` with the cost of its predicted hole and jump added.
+fn offer(out: &mut Best, cfg: &PlannerConfig, p: &PairInput<'_>, mut choice: Choice) {
+    choice.cost += predicted_cost(cfg, p, &choice.spec);
+    out.offer(choice);
+}
+
+/// Exit candidates from A's mix map: phrase starts in the later part of A (from
+/// `exit_from_fraction` of its span, and after `lo`), never inside a fade-out, best first by
+/// level before them and lateness.
+fn map_exits(p: &PairInput<'_>, cfg: &PlannerConfig, lo: f64, hi: f64) -> Option<Vec<Point>> {
+    let a = p.a;
+    let map = a.mix_map()?;
+    let (start, end) = a.audible();
+    let from = (start + cfg.selection.exit_from_fraction * (end - start)).max(lo);
+    let bar_s = a.beat_period().unwrap_or(0.5) * 4.0;
+    let mut pts: Vec<Point> = map
+        .points
+        .iter()
+        .filter(|m| !m.in_fade_out && a.is_phrase_start(m.bar))
+        .filter(|m| m.time_s >= from - EPS_S && m.time_s + bar_s <= hi)
+        .map(|m| {
+            let lateness = ((m.time_s - from) / (end - from).max(1e-6)).clamp(0.0, 1.0);
+            let level = 1.0
+                - (f64::from(-m.before_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0)
+                    / 10.0;
+            Point {
+                bar: Some(m.bar),
+                time: m.time_s,
+                score: 0.5 * lateness + 0.5 * level,
+            }
+        })
+        .collect();
+    if pts.is_empty() {
+        return None;
+    }
+    pts.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
+    pts.truncate(cfg.transitions.mix_point_candidates as usize);
+    Some(pts)
+}
+
+/// Entry candidates from B's mix map: phrase starts in the early part of B (up to
+/// `entry_until_fraction` of its span), best first by the level after them and earliness.
+fn map_entries(b: &Prepared, cfg: &PlannerConfig) -> Option<Vec<Point>> {
+    let map = b.mix_map()?;
+    let (start, end) = b.audible();
+    let until = start + cfg.selection.entry_until_fraction * (end - start);
+    let mut pts: Vec<Point> = map
+        .points
+        .iter()
+        .filter(|m| !m.in_fade_out && b.is_phrase_start(m.bar))
+        .filter(|m| m.time_s >= start - EPS_S && m.time_s <= until)
+        .map(|m| {
+            let earliness = 1.0 - ((m.time_s - start) / (until - start).max(1e-6)).clamp(0.0, 1.0);
+            let level = 1.0
+                - (f64::from(-m.after_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0)
+                    / 10.0;
+            Point {
+                bar: Some(m.bar),
+                time: m.time_s,
+                score: 0.5 * earliness + 0.5 * level,
+            }
+        })
+        .collect();
+    if pts.is_empty() {
+        return None;
+    }
+    pts.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
+    pts.truncate(cfg.transitions.mix_point_candidates as usize);
+    Some(pts)
 }
 
 fn cue_cost(cfg: &PlannerConfig, exit: &Point, entry: &Point) -> f64 {
@@ -358,6 +473,7 @@ fn synced(
                 let base = cfg.templates.get(template).base
                     + cue_cost(cfg, exit, entry)
                     + body_cost(cfg, p, exit, entry)
+                    + level_cost(cfg, p, a_start.min(exit.time), b_free)
                     + if template == TemplateKind::QuickBlend {
                         0.0
                     } else {
@@ -367,29 +483,34 @@ fn synced(
                 for pitch in pitch_options(p, max_pitch) {
                     let cost = base + harmony(cfg, p, template, pitch);
                     let period = p.a.beat_period().unwrap_or(0.5);
-                    out.offer(Choice {
-                        spec: TransitionSpec {
-                            template,
-                            express: p.express,
-                            outgoing: p.a.id(),
-                            incoming: p.b.id(),
-                            outgoing_bar: Some(exit_bar),
-                            outgoing_s: exit.time,
-                            incoming_bar: Some(entry_bar),
-                            incoming_s: entry.time,
-                            length_beats: length,
-                            length_s: f64::from(length) * period,
-                            tempo: TempoPlan::Synced {
-                                beats_ratio: ratio,
-                                ramp_before_beats: clock.before,
-                                ramp_after_beats: clock.after,
+                    offer(
+                        out,
+                        cfg,
+                        p,
+                        Choice {
+                            spec: TransitionSpec {
+                                template,
+                                express: p.express,
+                                outgoing: p.a.id(),
+                                incoming: p.b.id(),
+                                outgoing_bar: Some(exit_bar),
+                                outgoing_s: exit.time,
+                                incoming_bar: Some(entry_bar),
+                                incoming_s: entry.time,
+                                length_beats: length,
+                                length_s: f64::from(length) * period,
+                                tempo: TempoPlan::Synced {
+                                    beats_ratio: ratio,
+                                    ramp_before_beats: clock.before,
+                                    ramp_after_beats: clock.after,
+                                },
+                                pitch_shift_semitones: pitch,
                             },
-                            pitch_shift_semitones: pitch,
+                            cost,
+                            b_free_from_s: b_free,
+                            tempo_gap: None,
                         },
-                        cost,
-                        b_free_from_s: b_free,
-                        tempo_gap: None,
-                    });
+                    );
                 }
             }
         }
@@ -459,14 +580,20 @@ fn unsynced(
             };
             if exit.time - f64::from(build) * period >= free - EPS_S {
                 let t = TemplateKind::EchoOut;
-                out.offer(Choice {
-                    spec: common(t, build, f64::from(build) * period),
-                    cost: cfg.templates.get(t).base
-                        + cue_cost(cfg, exit, entry)
-                        + harmony(cfg, p, t, 0),
-                    b_free_from_s: entry.time,
-                    tempo_gap: None,
-                });
+                offer(
+                    out,
+                    cfg,
+                    p,
+                    Choice {
+                        spec: common(t, build, f64::from(build) * period),
+                        cost: cfg.templates.get(t).base
+                            + cue_cost(cfg, exit, entry)
+                            + level_cost(cfg, p, exit.time - f64::from(build) * period, entry.time)
+                            + harmony(cfg, p, t, 0),
+                        b_free_from_s: entry.time,
+                        tempo_gap: None,
+                    },
+                );
             }
             // Cut on the one: both downbeats must be trusted.
             let xf = if p.express {
@@ -482,14 +609,20 @@ fn unsynced(
                 && exit.time - xf >= free - EPS_S
             {
                 let t = TemplateKind::CutOnOne;
-                out.offer(Choice {
-                    spec: common(t, 0, xf),
-                    cost: cfg.templates.get(t).base
-                        + cue_cost(cfg, exit, entry)
-                        + harmony(cfg, p, t, 0),
-                    b_free_from_s: entry.time,
-                    tempo_gap: None,
-                });
+                offer(
+                    out,
+                    cfg,
+                    p,
+                    Choice {
+                        spec: common(t, 0, xf),
+                        cost: cfg.templates.get(t).base
+                            + cue_cost(cfg, exit, entry)
+                            + level_cost(cfg, p, exit.time, entry.time)
+                            + harmony(cfg, p, t, 0),
+                        b_free_from_s: entry.time,
+                        tempo_gap: None,
+                    },
+                );
             }
             // Filter fade across a beatless stretch of B (B's beat arrives as A leaves) or of
             // A (from the pivot), so mismatched beats never play together.
@@ -520,15 +653,21 @@ fn unsynced(
                         spec.incoming_s = b_in;
                         spec.incoming_bar = None;
                     }
-                    out.offer(Choice {
-                        spec,
-                        cost: cfg.templates.get(t).base
-                            + cue_cost(cfg, exit, entry)
-                            + body_cost(cfg, p, exit, entry)
-                            + harmony(cfg, p, t, 0),
-                        b_free_from_s: b_in + length_s,
-                        tempo_gap: None,
-                    });
+                    offer(
+                        out,
+                        cfg,
+                        p,
+                        Choice {
+                            spec,
+                            cost: cfg.templates.get(t).base
+                                + cue_cost(cfg, exit, entry)
+                                + body_cost(cfg, p, exit, entry)
+                                + level_cost(cfg, p, exit.time, b_in + length_s)
+                                + harmony(cfg, p, t, 0),
+                            b_free_from_s: b_in + length_s,
+                            tempo_gap: None,
+                        },
+                    );
                 }
             }
         }
@@ -551,15 +690,21 @@ fn plain(
             continue;
         }
         for entry in entries {
-            out.offer(Choice {
-                spec: plain_spec(p, exit.bar, exit.time, entry, len),
-                cost: cfg.templates.get(t).base
-                    + cue_cost(cfg, exit, entry)
-                    + body_cost(cfg, p, exit, entry)
-                    + harmony(cfg, p, t, 0),
-                b_free_from_s: entry.time + len,
-                tempo_gap: None,
-            });
+            offer(
+                out,
+                cfg,
+                p,
+                Choice {
+                    spec: plain_spec(p, exit.bar, exit.time, entry, len),
+                    cost: cfg.templates.get(t).base
+                        + cue_cost(cfg, exit, entry)
+                        + body_cost(cfg, p, exit, entry)
+                        + level_cost(cfg, p, exit.time, entry.time + len)
+                        + harmony(cfg, p, t, 0),
+                    b_free_from_s: entry.time + len,
+                    tempo_gap: None,
+                },
+            );
         }
     }
 }
