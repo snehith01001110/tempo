@@ -310,28 +310,35 @@ impl Library {
         Ok(report)
     }
 
-    /// Queues every track whose stored analysis is missing or was made under a different cache
-    /// key. Tracks already queued or running under the same key are left alone. Returns the
-    /// number of jobs created or reset.
-    pub fn enqueue_stale(&mut self, key: &CacheKeyParts) -> Result<usize> {
+    /// Queues every track under `root` whose stored analysis is missing or was made under a
+    /// different cache key, analysed from its file under `root`. Tracks already queued or
+    /// running under the same key are left alone. A stored failure that only says the file
+    /// was not found (a stale path from a folder that moved) is retried: it says nothing about
+    /// the audio. Jobs still queued for files outside `root` are dropped (a track also under
+    /// `root` is queued again from its file there); choosing their folder queues them again. Returns the number of jobs created or reset.
+    pub fn enqueue_stale(&mut self, key: &CacheKeyParts, root: &Path) -> Result<usize> {
         let cache_key = key.key();
+        let prefix = root_prefix(root);
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM jobs WHERE state = 'queued' AND substr(path, 1, length(?1)) != ?1",
+            params![prefix],
+        )?;
         let stale: Vec<(String, String)> = {
-            // Only tracks some current file still points to, analyzed from that file.
-            let mut stmt = self.conn.prepare(
+            // Only tracks a current file under `root` points to, analysed from that file.
+            let mut stmt = tx.prepare(
                 "SELECT f.track_id, MIN(f.path) FROM files f
                  LEFT JOIN analyses a ON a.track_id = f.track_id
                  LEFT JOIN jobs j ON j.track_id = f.track_id
-                 WHERE (a.cache_key IS NULL OR a.cache_key != ?1)
-                   AND (j.cache_key IS NULL OR j.cache_key != ?1)
+                 WHERE substr(f.path, 1, length(?2)) = ?2
+                   AND (a.cache_key IS NULL OR a.cache_key != ?1
+                        OR a.outcome LIKE '%No such file or directory%')
+                   AND (j.cache_key IS NULL OR j.cache_key != ?1 OR j.state = 'failed')
                  GROUP BY f.track_id",
             )?;
-            stmt.query_map(params![cache_key], |r| Ok((r.get(0)?, r.get(1)?)))?
+            stmt.query_map(params![cache_key, prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<std::result::Result<_, _>>()?
         };
-        if stale.is_empty() {
-            return Ok(0);
-        }
-        let tx = self.conn.transaction()?;
         for (id, path) in &stale {
             tx.execute(
                 "INSERT INTO jobs (track_id, path, cache_key, state, attempts)
@@ -594,6 +601,15 @@ pub fn hash_file(path: &Path) -> Result<TrackId> {
         hasher.update(&buf[..n]);
     }
     Ok(TrackId(Digest::from_bytes(*hasher.finalize().as_bytes())))
+}
+
+/// `root` as a path prefix that matches only paths inside it (`/a/b/`, not `/a/bc`).
+fn root_prefix(root: &Path) -> String {
+    let mut p = root.to_string_lossy().into_owned();
+    if !p.ends_with('/') {
+        p.push('/');
+    }
+    p
 }
 
 #[cfg(test)]

@@ -69,8 +69,8 @@ fn stale_tracks_are_queued_once_and_requeued_when_the_key_changes() {
     std::fs::write(dir.path().join("b.mp3"), b"bbbb").unwrap();
     let mut lib = Library::in_memory().unwrap();
     lib.scan(dir.path(), &audio).unwrap();
-    assert_eq!(lib.enqueue_stale(&key("dsp:1")).unwrap(), 2);
-    assert_eq!(lib.enqueue_stale(&key("dsp:1")).unwrap(), 0);
+    assert_eq!(lib.enqueue_stale(&key("dsp:1"), dir.path()).unwrap(), 2);
+    assert_eq!(lib.enqueue_stale(&key("dsp:1"), dir.path()).unwrap(), 0);
 
     // Finish both.
     while let Some(job) = lib.claim_job(1).unwrap() {
@@ -78,12 +78,13 @@ fn stale_tracks_are_queued_once_and_requeued_when_the_key_changes() {
     }
     assert_eq!(lib.job_counts().unwrap(), JobCounts::default());
     let before = lib.total_changes();
-    assert_eq!(lib.enqueue_stale(&key("dsp:1")).unwrap(), 0);
+    assert_eq!(lib.enqueue_stale(&key("dsp:1"), dir.path()).unwrap(), 0);
     assert_eq!(lib.total_changes(), before, "nothing stale: no writes");
 
     // A different beat tracker makes every analysis stale.
     assert_eq!(
-        lib.enqueue_stale(&key("beat_this_full:5f810deb")).unwrap(),
+        lib.enqueue_stale(&key("beat_this_full:5f810deb"), dir.path())
+            .unwrap(),
         2
     );
 }
@@ -95,7 +96,7 @@ fn failures_retry_then_become_permanent_and_playable() {
     let mut lib = Library::in_memory().unwrap();
     lib.scan(dir.path(), &audio).unwrap();
     let k = key("dsp:1");
-    lib.enqueue_stale(&k).unwrap();
+    lib.enqueue_stale(&k, dir.path()).unwrap();
     for attempt in 1..=3 {
         let job = lib.claim_job(7).unwrap().expect("job");
         assert_eq!(job.attempts, attempt);
@@ -113,7 +114,7 @@ fn failures_retry_then_become_permanent_and_playable() {
         other => panic!("expected a stored failure, got {other:?}"),
     }
     // A permanent failure under the same key is not retried on the next run.
-    assert_eq!(lib.enqueue_stale(&k).unwrap(), 0);
+    assert_eq!(lib.enqueue_stale(&k, dir.path()).unwrap(), 0);
     // The planner treats it as PlainCrossfadeOnly (capability is derived, not stored).
     let _ = MixCapability::PlainCrossfadeOnly;
 }
@@ -125,7 +126,7 @@ fn jobs_of_dead_workers_are_recovered() {
     let mut lib = Library::in_memory().unwrap();
     lib.scan(dir.path(), &audio).unwrap();
     let k = key("dsp:1");
-    lib.enqueue_stale(&k).unwrap();
+    lib.enqueue_stale(&k, dir.path()).unwrap();
     let job = lib.claim_job(42).unwrap().unwrap();
     assert_eq!(lib.job_counts().unwrap().running, 1);
     // Worker 42 is still alive: nothing happens.
@@ -183,4 +184,28 @@ fn a_moved_folder_keeps_its_analyses_and_is_found_at_its_new_place() {
             .iter()
             .all(|r| r.path.starts_with(&new))
     );
+}
+
+#[test]
+fn only_the_chosen_folders_tracks_are_queued_from_their_files_there() {
+    let base = tempfile::tempdir().unwrap();
+    let old = base.path().join("old");
+    let music = base.path().join("Music");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    // The same song in an old folder (scanned once, since moved away) and in Music, plus a
+    // song only the old folder had.
+    std::fs::write(old.join("a.mp3"), b"aaaa").unwrap();
+    std::fs::write(old.join("gone.mp3"), b"gggg").unwrap();
+    std::fs::write(music.join("a.mp3"), b"aaaa").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(&old, &audio).unwrap();
+    lib.enqueue_stale(&key("dsp:1"), &old).unwrap();
+    std::fs::remove_dir_all(&old).unwrap();
+    lib.scan(&music, &audio).unwrap();
+    // Only Music's song, from its file in Music; the old folder's queued jobs are dropped.
+    assert_eq!(lib.enqueue_stale(&key("dsp:1"), &music).unwrap(), 1);
+    let job = lib.claim_job(1).unwrap().expect("a job");
+    assert!(job.path.starts_with(&music), "{}", job.path.display());
+    assert!(lib.claim_job(1).unwrap().is_none());
 }
