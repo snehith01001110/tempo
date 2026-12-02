@@ -85,6 +85,20 @@ build:kit`, then `npx playwright test e2e/mockups.spec.ts` in `ui/`), or open
       is limited when it is (`8-library-song.png`).
 - [ ] With a few thousand songs, scrolling stays smooth.
 
+## The room display on the TV (M9, HU-09 to HU-16, HU-21)
+
+- [ ] Open display from the header, drag it to the TV, press F: it fills the screen; the
+      pointer hides after 3 s; Identify shows "DISPLAY" on the TV.
+- [ ] The waveform scrolls smoothly at 60 fps on the TV (the measured budget is headless; this
+      is the real one), and stays in time with the sound. If the picture runs ahead or behind,
+      the sync offset needs setting.
+- [ ] Before each mix the reveal plays: the candidates with their scores, the pick, the two
+      songs lining up on one grid, the plan, a countdown in bars.
+- [ ] With the display window covered by another window (not minimised), the console and the
+      audio stay smooth (`curl -s localhost:7878/v1/metrics | grep xruns` stays 0).
+- [ ] With macOS Reduce Motion on, scenes change without sliding and the reveal shows final
+      frames.
+
 ## Audio first
 
 The end-to-end audio check runs on a silent virtual device; it is a smoke test. On the real

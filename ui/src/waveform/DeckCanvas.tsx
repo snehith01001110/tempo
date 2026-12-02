@@ -3,6 +3,7 @@
 // the page is hidden. Lane labels are DOM, beside the canvas.
 
 import { useEffect, useRef } from "react";
+import { recordDraw, recordFrame } from "../host/perf.ts";
 import { palette } from "./palette.ts";
 import { type DeckInput, drawDecks } from "./render.ts";
 import s from "./waveform.module.css";
@@ -55,14 +56,23 @@ export function DeckCanvas({
       if (size.w === 0) return;
       const started = performance.now();
       drawDecks(ctx, decks, { width: size.w, height: size.h, seconds, playhead }, t, colours);
-      onDraw?.(performance.now() - started);
+      const ms = performance.now() - started;
+      recordDraw(ms);
+      onDraw?.(ms);
     };
     if (time !== undefined || !clock) {
       draw(time ?? 0);
       return;
     }
-    const loop = () => {
-      if (!document.hidden) draw(clock());
+    let last = 0;
+    const loop = (now: number) => {
+      if (!document.hidden) {
+        draw(clock());
+        if (last > 0) recordFrame(now - last);
+        last = now;
+      } else {
+        last = 0;
+      }
       frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);

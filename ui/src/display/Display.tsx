@@ -8,6 +8,7 @@ import type { TrackView, TransitionView } from "../api/types.gen.ts";
 import { useLibrary } from "../app/library.tsx";
 import { channel, type HostMessage, loadSettings } from "../host/channel.ts";
 import { HeardClock } from "../host/clock.ts";
+import { setPerfScene } from "../host/perf.ts";
 import { useTransitionDetail, useVisuals } from "../host/visuals.tsx";
 import { type Direction, direct } from "./director.ts";
 import s from "./display.module.css";
@@ -197,6 +198,7 @@ export function Display() {
     };
   }, [playing]);
 
+  setPerfScene(direction.scene);
   const t = clock();
   let scene: React.ReactNode = null;
   switch (direction.scene) {

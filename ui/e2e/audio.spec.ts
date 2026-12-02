@@ -13,7 +13,10 @@ import { metrics, startEngine, workspace } from "./engine.ts";
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
 const SECONDS = Number(process.env.AUDIO_CHECK_S ?? 60);
 
-test(`an open console does not disturb the engine (${SECONDS} s each)`, async ({ page }) => {
+test(`an open console and display do not disturb the engine (${SECONDS} s each)`, async ({
+  page,
+  context,
+}) => {
   test.setTimeout((SECONDS * 2 + 120) * 1000);
 
   const quiet = await startEngine({ ...workspace(), port: 7983, ui: DIST });
@@ -24,6 +27,12 @@ test(`an open console does not disturb the engine (${SECONDS} s each)`, async ({
   const watched = await startEngine({ ...workspace(), port: 7984, ui: DIST });
   await page.goto(`${watched.url}/`);
   await expect(page.getByText("Engine connection: live")).toBeVisible();
+  // The room display too, drawing its waveform every frame (HU-21).
+  const [display] = await Promise.all([
+    context.waitForEvent("page"),
+    page.getByRole("button", { name: "Open display" }).click(),
+  ]);
+  await display.setViewportSize({ width: 1920, height: 1080 });
   await page.waitForTimeout(SECONDS * 1000);
   const open = await metrics(watched.url);
   await watched.stop();
