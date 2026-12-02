@@ -82,6 +82,13 @@ test("the display stays within its frame budget", async ({ page, context }) => {
   writeFileSync(join(OUT, "perf.json"), `${JSON.stringify(results, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(results)}\n`);
   const hd = (results["1920x1080"] as { all: { draw_ms_p95: number; frame_ms_p95: number } }).all;
+  // Shared CI machines cannot hold real time (see audio.spec.ts): there the numbers are a report.
+  if (process.env.AUDIO_CHECK_ENFORCE === "0") {
+    test
+      .info()
+      .annotations.push({ type: "frame budget (report only)", description: JSON.stringify(hd) });
+    return;
+  }
   expect(hd.draw_ms_p95).toBeLessThanOrEqual(4);
   expect(hd.frame_ms_p95).toBeLessThanOrEqual(20);
 });
