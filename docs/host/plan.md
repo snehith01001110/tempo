@@ -1,6 +1,7 @@
 # Feedback loop and host UI: plan (M9)
 
-Status: planned 2026-12-02, not started. Written to be executed ticket by ticket by a coding
+Status: executed 2026-12-02 except HU-22's engine half, which waits for stem separation
+(TR-07). Results: `docs/acceptance/m9.md`. Written to be executed ticket by ticket by a coding
 agent. Read `AGENTS.md`, `docs/architecture.md`, `docs/transitions/plan.md` (M8) and ADRs 0016,
 0018 to 0023 and 0026 first.
 
