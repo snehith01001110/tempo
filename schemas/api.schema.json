@@ -462,6 +462,25 @@
         }
       ]
     },
+    "PendingSkipView": {
+      "additionalProperties": false,
+      "description": "A skip waiting to start.",
+      "properties": {
+        "sooner": {
+          "description": "Skip was pressed again: it was moved sooner, and another press changes nothing.",
+          "type": "boolean"
+        },
+        "transition": {
+          "$ref": "#/$defs/TransitionView",
+          "description": "The transition the DJ chose."
+        }
+      },
+      "required": [
+        "transition",
+        "sooner"
+      ],
+      "type": "object"
+    },
     "PlayCommand": {
       "description": "`POST /v1/play`: play the current folder again.",
       "properties": {
@@ -546,6 +565,18 @@
           "format": "double",
           "type": "number"
         },
+        "pending_skip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PendingSkipView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A skip waiting to start: what the DJ will do (ADR 0026)."
+        },
         "playing": {
           "anyOf": [
             {
@@ -601,6 +632,7 @@
         "transition",
         "upcoming",
         "requests",
+        "pending_skip",
         "library",
         "metrics"
       ],

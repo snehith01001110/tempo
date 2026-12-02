@@ -131,6 +131,9 @@ pub struct SessionStatus {
     /// Pending requests in the order they will play: the track, and for `play_soon` how many
     /// tracks it may still take (`None` for `play_next`). Bridge tracks are not listed.
     pub requests: Vec<(TrackId, Option<u32>)>,
+    /// A skip waiting to start (ADR 0026): its transition (template, into, start, when the
+    /// outgoing track is out), and whether it was already made sooner.
+    pub pending_skip: Option<(TemplateKind, TrackId, f64, f64, bool)>,
 }
 
 /// The session.
@@ -800,6 +803,21 @@ impl Session {
             errors: self.errors,
             position_s,
             requests: self.requests(fixed),
+            pending_skip: self.pinned.as_ref().and_then(|(p, _)| {
+                self.compiled
+                    .transitions
+                    .iter()
+                    .find(|t| t.to == p.track && t.start_s >= self.s(now))
+                    .map(|t| {
+                        (
+                            t.template,
+                            t.to,
+                            t.start_s,
+                            t.outgoing_end_s,
+                            self.skip_sooner,
+                        )
+                    })
+            }),
         }
     }
 

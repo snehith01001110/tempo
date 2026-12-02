@@ -34,6 +34,22 @@ test("playing: the track, its position, what is next", () => {
   );
 });
 
+test("a pending skip: what the DJ will do, and that pressing again means sooner", () => {
+  const playing = find((s) => s.transition === null && s.upcoming.length > 0);
+  const next = playing.upcoming[0];
+  if (next === undefined) throw new Error("no upcoming transition recorded");
+  const { socket } = renderApp();
+  act(() => socket().send({ ...playing, pending_skip: { transition: next, sooner: false } }));
+  const t = panel("Transition");
+  expect(within(t).getByText("Skipping")).toBeInTheDocument();
+  expect(within(t).getByText(next.to.name)).toBeInTheDocument();
+  expect(within(t).getByText(/Press Skip again for sooner/)).toBeInTheDocument();
+  expect(within(t).getByText(new RegExp(TEMPLATE_LABELS[next.template]))).toBeInTheDocument();
+  act(() => socket().send({ ...playing, pending_skip: { transition: next, sooner: true } }));
+  expect(within(t).getByText("Skipping sooner")).toBeInTheDocument();
+  expect(within(t).queryByText(/Press Skip again/)).toBeNull();
+});
+
 test("requests: play_next and play_soon, in play order", () => {
   const withRequests = find((s) => s.requests.length >= 2);
   const { socket } = renderApp();
@@ -69,15 +85,15 @@ test("mid-transition, before the incoming audio: no position bar, the transition
 test("after the skip: the next track is playing", () => {
   const after = find(
     (s) =>
-      s.playing?.track.name === "house_48k_124" &&
+      s.playing !== null &&
+      s.playing.track.name !== "house_124_am" &&
       s.playing.position_s !== null &&
       s.transition === null,
   );
+  const name = after.playing?.track.name ?? "";
   const { socket } = renderApp();
   act(() => socket().send(after));
-  expect(
-    within(panel("Now playing")).getByRole("heading", { level: 3, name: "house_48k_124" }),
-  ).toBeInTheDocument();
+  expect(within(panel("Now playing")).getByRole("heading", { level: 3, name })).toBeInTheDocument();
   expect(within(panel("Now playing")).getByRole("progressbar")).toBeInTheDocument();
 });
 
@@ -92,7 +108,7 @@ test("Skip sends a skip and shows the acknowledgement with its countdown", async
   await userEvent.click(screen.getByRole("button", { name: "Skip" }));
   const log = screen.getByRole("log", { name: "Notifications" });
   expect(
-    await within(log).findByText(/skipping · (now|in \d+ s), at 0:00:0\d/),
+    await within(log).findByText(/^skipping: .+ · (now|in \d+ s), at \d:\d\d:\d\d$/),
   ).toBeInTheDocument();
 });
 

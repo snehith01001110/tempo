@@ -31,7 +31,7 @@ function Playing() {
           pending={pending}
           disabled={connection !== "live"}
           onClick={() => void send({ kind: "skip" })}
-          title="Leave this track early with an express transition (never a cut), or finish a running transition sooner"
+          title="Ask the DJ to leave this track at the next good moment, within a minute; press again for sooner. During a transition, finish it sooner"
         >
           Skip
         </Button>
@@ -155,10 +155,25 @@ function TrackName({ track }: { track: TrackView }) {
 
 function Transition() {
   const transition = useStatus((st) => st.status?.transition ?? null);
+  const skip = useStatus((st) => st.status?.pending_skip ?? null);
   const { now_s } = useClock();
   return (
     <Panel title="Transition">
-      {transition ? (
+      {transition === null && skip !== null ? (
+        <div className={s.transition}>
+          <Badge tone="warn">{skip.sooner ? "Skipping sooner" : "Skipping"}</Badge>
+          <div className={s.itemTrack}>
+            <span className="visually-hidden">Into </span>
+            <TrackName track={skip.transition.to} />
+          </div>
+          <div className={s.meta}>
+            {TEMPLATE_LABELS[skip.transition.template]} ·{" "}
+            {countdown(skip.transition.start_s, now_s ?? skip.transition.start_s)}, at{" "}
+            {clock(skip.transition.start_s)}
+            {skip.sooner ? "" : ". Press Skip again for sooner."}
+          </div>
+        </div>
+      ) : transition ? (
         <div className={s.transition}>
           <Badge tone="ok">{TEMPLATE_LABELS[transition.template]}</Badge>
           <div className={s.itemTrack}>

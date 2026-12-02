@@ -117,7 +117,9 @@ async function main() {
   await command({ kind: "play_next", track: "drift" });
   await command({ kind: "play_next", track: "no-such-track" }); // refused
   await sleep(2000); // requests pending
-  await command({ kind: "skip" }); // express transition
+  await command({ kind: "skip" }); // the DJ chooses a good moment within a minute
+  await sleep(2000); // a pending skip
+  await command({ kind: "skip" }); // pressed again: sooner, within two bars
   await sleep(25_000); // through the transition into the next track
 
   const library = await (await fetch(`${base}/v1/library`)).json();

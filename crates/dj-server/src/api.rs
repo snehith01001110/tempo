@@ -161,6 +161,16 @@ pub struct TransitionView {
     pub outgoing_end_s: f64,
 }
 
+/// A skip waiting to start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingSkipView {
+    /// The transition the DJ chose.
+    pub transition: TransitionView,
+    /// Skip was pressed again: it was moved sooner, and another press changes nothing.
+    pub sooner: bool,
+}
+
 /// Engine and session health.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -206,6 +216,9 @@ pub struct StatusView {
     pub upcoming: Vec<TransitionView>,
     /// Pending operator requests, in the order they will play.
     pub requests: Vec<RequestView>,
+    /// A skip waiting to start: what the DJ will do (ADR 0026).
+    #[serde(default)]
+    pub pending_skip: Option<PendingSkipView>,
     /// The music folder: none yet, being analysed, playing, or failed.
     pub library: LibraryStatus,
     /// Health counters.

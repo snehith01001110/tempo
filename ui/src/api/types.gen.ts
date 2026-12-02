@@ -179,6 +179,14 @@ export type MetricsView = {
  */
 export type MixCapability = "full" | "unsynced_only" | "plain_crossfade_only";
 
+/** A skip waiting to start. */
+export type PendingSkipView = {
+  /** Skip was pressed again: it was moved sooner, and another press changes nothing. */
+  sooner: boolean;
+  /** The transition the DJ chose. */
+  transition: TransitionView;
+};
+
 /** `POST /v1/play`: play the current folder again. */
 export type PlayCommand = {
   /**
@@ -217,6 +225,8 @@ export type StatusView = {
   metrics: MetricsView;
   /** Output position, in seconds since the set (or the resumed set) started. */
   now_s: number;
+  /** A skip waiting to start: what the DJ will do (ADR 0026). */
+  pending_skip: PendingSkipView | null;
   /** The track playing. `null` before the control loop first publishes. */
   playing: PlayingView | null;
   /** Pending operator requests, in the order they will play. */

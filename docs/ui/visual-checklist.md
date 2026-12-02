@@ -27,6 +27,14 @@ Record each check with the date, the build (commit) and who checked.
       (stalled, not offline), and clears when the device comes back.
 - [ ] A refused command (play the current track next, from curl) shows its reason in a toast.
 
+## Skip (M8, ADR 0026)
+
+- [ ] After one Skip, the Transition panel shows an amber "Skipping" badge, the song it will go
+      into, the technique and a countdown with its clock time, and "Press Skip again for
+      sooner."; after a second Skip the badge reads "Skipping sooner" and the hint is gone
+      (`ui/test-results/screens/2-skip-acknowledged.png`).
+- [ ] The Skip button's tooltip reads as an ask ("at the next good moment, within a minute").
+
 ## Audio first
 
 The end-to-end audio check runs on a silent virtual device; it is a smoke test. On the real

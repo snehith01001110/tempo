@@ -178,7 +178,8 @@ test("the shell runs on the recorded set in mock mode", () => {
   act(() => vi.advanceTimersByTime(10));
   expect(screen.getByText("house_124_am")).toBeInTheDocument();
   act(() => vi.advanceTimersByTime(8000));
-  expect(screen.getByText("house_48k_124")).toBeInTheDocument();
+  // By then the recording has asked for drift_linear next: it shows as requested and next.
+  expect(screen.getAllByText("drift_linear_122_126").length).toBeGreaterThan(0);
 });
 
 test("with nothing playing the health strip shows idle, not alarming zeros", () => {

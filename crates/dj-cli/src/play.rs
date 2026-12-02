@@ -26,8 +26,9 @@ use dj_engine::{
 use dj_planner::Planner;
 use dj_server::{
     Ack, ApiCommand, ApiKind, ApiOptions, Command, CommandKind, ControlLink, FolderAck,
-    LibraryState, LibraryStatus, LibraryTrack, MetricsView, MusicAction, PlayingView, RequestView,
-    Session, Snapshot, StatusView, TrackView, TransitionView, UiFiles, status_sample,
+    LibraryState, LibraryStatus, LibraryTrack, MetricsView, MusicAction, PendingSkipView,
+    PlayingView, RequestView, Session, Snapshot, StatusView, TrackView, TransitionView, UiFiles,
+    status_sample,
 };
 
 use crate::analyze::{Common, load_config};
@@ -915,6 +916,18 @@ fn view(session: &Session, live: &LiveStatus, library: &Tracks, sr: u32) -> Stat
         transition,
         upcoming,
         requests,
+        pending_skip: st
+            .pending_skip
+            .map(|(template, to, start_s, out, sooner)| PendingSkipView {
+                transition: TransitionView {
+                    template,
+                    from: track_view(st.current, library),
+                    to: track_view(to, library),
+                    start_s,
+                    outgoing_end_s: out,
+                },
+                sooner,
+            }),
         // Filled in by the supervisor.
         library: LibraryStatus::default(),
         metrics: MetricsView {
