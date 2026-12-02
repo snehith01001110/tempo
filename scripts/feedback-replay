@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The feedback benchmark (FB-07): replays every transition the host rated, as recorded in
+# $DJ_FEEDBACK_HOME (a state directory: transitions.jsonl, feedback.jsonl), through this build's
+# planner over the music in $DJ_EVAL_MUSIC, and prints the benchmark. Neither has a default.
+# Reports and clips name songs and stay under target/feedback/; record only the aggregate.
+#
+#   DJ_FEEDBACK_HOME=<state dir> DJ_EVAL_MUSIC=<folder> scripts/feedback-replay
+set -euo pipefail
+: "${DJ_FEEDBACK_HOME:?set DJ_FEEDBACK_HOME to the state directory with the ratings}"
+: "${DJ_EVAL_MUSIC:?set DJ_EVAL_MUSIC to the music folder the sets were played from}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+cargo build --quiet --release -p dj-cli
+home="$root/target/feedback/home"
+mkdir -p "$home"
+out="$root/target/feedback/replay-$(date +%Y-%m-%d-%H%M%S)"
+models="${DJ_MODELS_DIR:-$root/models}"
+DJ_HOME="$home" ./target/release/dj feedback replay "$DJ_EVAL_MUSIC" \
+  --state-dir "$DJ_FEEDBACK_HOME" --models "$models" --out "$out"
+DJ_HOME="$home" ./target/release/dj feedback report --state-dir "$DJ_FEEDBACK_HOME" \
+  --out "$out/report" | tail -n 2

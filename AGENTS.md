@@ -32,6 +32,8 @@ M6 stem interfaces, M7 UI groundwork.
 | Audit real music (aggregate only is recorded) | `DJ_EVAL_MUSIC=<folder> scripts/eval-real 1,2,3` |
 | Audit transitions (scorecard, report, clips) | `cargo run --release -p dj-cli -- audit <dir> --out target/eval/<name>` (`--seed N` for another set; open `report.html`) |
 | Feedback report (approval, reasons, blind spots) from the ratings in a state directory | `cargo run --release -p dj-cli -- feedback report --state-dir <dir> --out target/feedback` (open `report.html`; it names songs, never commit it) |
+| Feedback benchmark: replay every rated transition with this build | `DJ_FEEDBACK_HOME=<state dir> DJ_EVAL_MUSIC=<folder> scripts/feedback-replay` |
+| Re-record the feedback sample log (after changing records, ratings or signals) | `scripts/record-feedback-sample` |
 | Measure played transitions the live process missed | `cargo run --release -p dj-cli -- feedback measure <music dir> --state-dir <dir>` |
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
 | Play live (silent virtual device) | `cargo run --release -p dj-cli -- play <dir> --mock` (drop `--mock` for the sound card) |
@@ -74,6 +76,12 @@ templates state their musical intent.
 
 **Determinism.** The planner and analysis are deterministic: same inputs, same outputs.
 Golden files (schemas, example timeline, default fingerprint) change only deliberately.
+
+**Feedback benchmark.** A change to `dj-planner` (templates, prediction, compile, sequence)
+is committed with the benchmark's aggregate before and after (`scripts/feedback-replay`) in
+its message or in `docs/acceptance/m9.md`, when a feedback log is available
+(`DJ_FEEDBACK_HOME`, like `DJ_EVAL_MUSIC`, never a default). Bump
+`dj_planner::PLANNER_VERSION` when what is played changes.
 
 **Fixtures** describe music as it exists. Never change a fixture to make an analyzer pass; fix
 the analyzer. `dj-fixtures` shares no code with what it tests and is never a dependency of the

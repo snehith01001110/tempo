@@ -107,6 +107,9 @@ pub struct Situation {
     pub outgoing_pitch: i8,
     /// Outgoing track's time from which it was free (its own entry was over), seconds.
     pub outgoing_free_from_s: f64,
+    /// For a skip: the window of the outgoing track's time it had to leave in, seconds.
+    #[serde(default)]
+    pub skip_window: Option<(f64, f64)>,
 }
 
 /// A song the DJ compared for a slot.

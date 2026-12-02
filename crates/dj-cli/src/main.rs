@@ -17,6 +17,7 @@ mod measure;
 mod paths;
 mod play;
 mod render;
+mod replay;
 mod report;
 mod report_feedback;
 mod soak;

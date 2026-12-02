@@ -170,6 +170,8 @@ pub struct Session {
     causes: Vec<Cause>,
     /// The songs compared for each step the DJ chose itself, parallel to `plan.steps`.
     shortlists: Vec<Option<Shortlist>>,
+    /// For each skip step, the window it had to leave in, parallel to `plan.steps`.
+    windows: Vec<Option<(f64, f64)>>,
     /// Tracks someone asked for that have not been committed yet. `queue` also holds bridge
     /// tracks the planner routed in; those are not here.
     requested: Vec<TrackId>,
@@ -205,6 +207,7 @@ impl Session {
             pinned_dead_air: false,
             causes: Vec::new(),
             shortlists: Vec::new(),
+            windows: Vec::new(),
             requested: Vec::new(),
             log: Vec::new(),
             idempotent: HashMap::new(),
@@ -252,6 +255,10 @@ impl Session {
         let mut causes: Vec<Cause> = (0..fixed).map(|i| self.cause(i)).collect();
         let mut shortlists: Vec<Option<Shortlist>> =
             (0..fixed).map(|i| self.shortlist(i).cloned()).collect();
+        let mut windows: Vec<Option<(f64, f64)>> = (0..fixed)
+            .map(|i| self.windows.get(i).copied().flatten())
+            .collect();
+        let pinned_window = self.pinned.as_ref().map(|(_, w)| *w);
         // Requests are kept until their track is committed.
         let done: BTreeSet<TrackId> = std::iter::once(self.plan.first)
             .chain(steps.iter().map(|s| s.track))
@@ -276,7 +283,9 @@ impl Session {
             candidate.steps = steps.clone();
             let state = self.state_from(&candidate);
             let mut shortlist = None;
+            let mut window = None;
             let (step, cause) = if let Some(p) = pinned.take() {
+                window = pinned_window;
                 let cause = if self.pinned_dead_air {
                     Cause::DeadAir
                 } else if self.skip_sooner {
@@ -310,6 +319,7 @@ impl Session {
                     steps.push(s);
                     causes.push(cause);
                     shortlists.push(shortlist);
+                    windows.push(window);
                 }
                 None => break,
             }
@@ -324,6 +334,7 @@ impl Session {
                 self.compiled = compiled;
                 self.causes = causes;
                 self.shortlists = shortlists;
+                self.windows = windows;
             }
             Err(_) => self.errors += 1,
         }
@@ -487,6 +498,7 @@ impl Session {
             pinned_dead_air: false,
             causes: Vec::new(),
             shortlists: Vec::new(),
+            windows: Vec::new(),
             requested: snapshot
                 .requested
                 .iter()
@@ -945,6 +957,7 @@ impl Session {
                 set_length: self.planner.len(),
                 outgoing_pitch,
                 outgoing_free_from_s,
+                skip_window: self.windows.get(i).copied().flatten(),
             },
             build: BuildInfo {
                 commit: ctx.commit.to_owned(),

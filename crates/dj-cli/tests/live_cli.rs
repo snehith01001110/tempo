@@ -679,3 +679,47 @@ fn a_transition_is_recorded_and_can_be_rated() {
         "{signals}"
     );
 }
+
+#[test]
+fn replaying_the_sample_log_with_the_same_planner_keeps_every_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let sample =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/feedback-sample");
+    let out = Command::new(env!("CARGO_BIN_EXE_dj"))
+        .args(["feedback", "replay"])
+        .arg(&music)
+        .arg("--state-dir")
+        .arg(&sample)
+        .arg("--db")
+        .arg(tmp.path().join("lib.sqlite"))
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .arg("--out")
+        .arg(tmp.path().join("replay"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    println!("{stdout}");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("replayed 3 rated transitions (0 skipped)"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("down_unchanged: 2"), "{stdout}");
+    assert!(stdout.contains("up_kept: 1"), "{stdout}");
+}
+
+/// Writes the four-track live library to `$DJ_WRITE_LIBRARY` (used to record
+/// `tests/data/feedback-sample`, whose track ids are these files' hashes).
+#[test]
+#[ignore = "a tool, not a test"]
+fn write_the_live_library() {
+    let dir = std::env::var("DJ_WRITE_LIBRARY").expect("set DJ_WRITE_LIBRARY");
+    library(Path::new(&dir));
+}

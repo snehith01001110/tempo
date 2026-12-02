@@ -38,6 +38,8 @@ pub(crate) enum FeedbackCommand {
     Measure(MeasureArgs),
     /// Write the feedback report: approval, reasons, measurements against verdicts.
     Report(crate::report_feedback::ReportArgs),
+    /// Plan every rated situation again with this build and compare (the benchmark).
+    Replay(crate::replay::ReplayArgs),
 }
 
 /// `dj feedback measure`.
@@ -59,6 +61,7 @@ pub(crate) fn run(args: FeedbackArgs) -> anyhow::Result<ExitCode> {
     match args.command {
         FeedbackCommand::Measure(a) => measure(a),
         FeedbackCommand::Report(a) => crate::report_feedback::run(a),
+        FeedbackCommand::Replay(a) => crate::replay::run(a),
     }
 }
 

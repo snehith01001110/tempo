@@ -1,3 +1,3 @@
-{"kind":"rating","at_unix_ms":1796202952452,"transition":"1a23609db2f-1551c:1","recipe":"520542f7ce309fb6","verdict":"down","reasons":["level_dipped","too_abrupt"],"note":null,"rater":{"kind":"host"},"caller":null,"at_s":7.325333333333333}
-{"kind":"rating","at_unix_ms":1796202984195,"transition":"1a23609db2f-1551c:2","recipe":"a09e774a3420a7fc","verdict":"up","reasons":["smooth"],"note":null,"rater":{"kind":"host"},"caller":null,"at_s":39.06933333333333}
-{"kind":"rating","at_unix_ms":1796203015394,"transition":"1a23609db2f-1551c:3","recipe":"4f2ef82a339991d9","verdict":"down","reasons":["wrong_song"],"note":null,"rater":{"kind":"host"},"caller":null,"at_s":70.26933333333334}
+{"kind":"rating","at_unix_ms":1796203641182,"transition":"1a236146652-17625:1","recipe":"5129788488e38964","verdict":"down","reasons":["level_dipped","too_abrupt"],"note":null,"rater":{"kind":"host"},"caller":null,"at_s":5.074666666666666}
+{"kind":"rating","at_unix_ms":1796203672564,"transition":"1a236146652-17625:2","recipe":"a4df76e41bc6813f","verdict":"up","reasons":["smooth"],"note":null,"rater":{"kind":"host"},"caller":null,"at_s":36.456}
+{"kind":"rating","at_unix_ms":1796203703915,"transition":"1a236146652-17625:3","recipe":"c78b48cee787f21c","verdict":"down","reasons":["wrong_song"],"note":null,"rater":{"kind":"host"},"caller":null,"at_s":67.80533333333334}
