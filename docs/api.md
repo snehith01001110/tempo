@@ -281,6 +281,13 @@ In `--state-dir` (default `$DJ_HOME`):
   position, pitch and free time of the outgoing track), the `build` (commit, planner
   version, analysis provenance, planner settings digest) and the `timeline` excerpt (the two
   clips and the master lanes). It names your music: it is never committed.
+  About 12 s after a transition is over, a background thread renders it again (each song
+  alone over its whole clip, the mix around it) and appends a line with `"kind":
+  "measured"`: the `id`, `recipe`, the audit's `scorecard` (ADR 0022), the mix's momentary
+  loudness around it (`mix_momentary` every 0.1 s from `mix_start_s`) and whether every gate
+  was met (`passed`). It runs at background priority, reuses the loaded audio, and stops for
+  the set (a `measuring_stopped` signal) if the engine underruns while it works;
+  `dj feedback measure <dir>` measures what is left.
 - `feedback.jsonl` gets one line per accepted rating, with `"kind": "rating"`: the time
   (`at_unix_ms`, and output time `at_s`), the `transition` id and its `recipe` when rated,
   `verdict`, `reasons`, `note`, `rater` and `caller`. A restart starts a new session with new

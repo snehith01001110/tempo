@@ -49,6 +49,10 @@ pub(crate) struct AuditArgs {
     /// Also write the aggregate numbers (no names in them) as JSON to this file.
     #[arg(long)]
     pub(crate) summary: Option<PathBuf>,
+    /// Also measure every transition on its own, as the live process does (FB-05), and print
+    /// the largest difference from the whole-set audit.
+    #[arg(long, hide = true)]
+    pub(crate) check_single: bool,
 }
 
 #[allow(clippy::print_stdout)] // the summary is the command's output
@@ -117,6 +121,35 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
                 .unwrap_or_default()
         );
         dj_audit::report::write(&audit, &out, &title)?;
+        if args.check_single {
+            let mut worst = (0.0f32, 0.0f32, 0.0f32);
+            for (i, t) in compiled.transitions.iter().enumerate() {
+                let excerpt = dj_core::timeline::Timeline {
+                    clips: compiled
+                        .timeline
+                        .clips
+                        .iter()
+                        .skip(i)
+                        .take(2)
+                        .cloned()
+                        .collect(),
+                    ..compiled.timeline.clone()
+                };
+                let one = dj_audit::score_transition(&config, &excerpt, t, &analyses, &mut load)?;
+                let whole = &audit.transitions[i].scorecard;
+                let one = &one.scorecard;
+                worst.0 = worst.0.max((one.hole_lu - whole.hole_lu).abs());
+                worst.1 = worst.1.max((one.jump_db - whole.jump_db).abs());
+                worst.2 = worst
+                    .2
+                    .max((one.exit_lu - whole.exit_lu).abs())
+                    .max((one.entry_lu - whole.entry_lu).abs());
+            }
+            println!(
+                "single-transition check: hole {:.2} LU, jump {:.2} dB, exit/entry {:.2} LU",
+                worst.0, worst.1, worst.2
+            );
+        }
         set_s += audit.mix.momentary.len() as f64 * dj_audit::meter::STEP_S;
         if nested {
             println!("seed {seed}: {}", out.join("report.html").display());

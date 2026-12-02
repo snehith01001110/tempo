@@ -533,6 +533,8 @@ struct LiveSet {
     feedback_log: File,
     /// `signals.jsonl`.
     signal_log: File,
+    /// Measures each played transition in the background (FB-05).
+    measurer: crate::measure::Measurer,
     snapshot_path: PathBuf,
     persist_every: Duration,
     last_persist: Instant,
@@ -643,6 +645,7 @@ impl LiveSet {
             ratings: Ratings::new(),
             feedback_log,
             signal_log,
+            measurer: crate::measure::Measurer::start(config),
             snapshot_path,
             persist_every: Duration::from_millis(u64::from(
                 config.engine.output.persist_interval_ms,
@@ -724,6 +727,19 @@ impl LiveSet {
         }
         self.logged = self.session.log().len();
         self.record_transitions(status.rendered);
+        let (measured, stopped) = self
+            .measurer
+            .poll(status.rendered as f64 / f64::from(self.sr), status.xruns);
+        for m in measured {
+            match m {
+                Ok(line) => append_line(&mut self.transition_log, &line, "transition log"),
+                Err(e) => tracing::warn!("measuring a transition: {e}"),
+            }
+        }
+        if let Some(why) = stopped {
+            tracing::warn!("{why}");
+            self.signal(dj_server::SignalKind::MeasuringStopped);
+        }
         if self.last_persist.elapsed() >= self.persist_every {
             self.last_persist = Instant::now();
             if let Err(e) =
@@ -826,6 +842,27 @@ impl LiveSet {
             let Some(record) = self.session.record(i, &ctx) else {
                 continue;
             };
+            if let Some(placed) = self.session.compiled().transitions.get(i) {
+                let ids = [placed.from, placed.to];
+                let media = ids
+                    .iter()
+                    .filter_map(|id| self.cache.media().get(id).map(|b| (*id, b)))
+                    .collect();
+                let analyses = library
+                    .plan
+                    .iter()
+                    .filter(|t| ids.contains(&t.id))
+                    .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+                    .collect();
+                self.measurer.add(crate::measure::Job {
+                    id: record.id.clone(),
+                    recipe: record.recipe.clone(),
+                    timeline: record.timeline.clone(),
+                    placed: placed.clone(),
+                    media,
+                    analyses,
+                });
+            }
             let written = serde_json::to_string(&record)
                 .map_err(anyhow::Error::from)
                 .and_then(|line| {

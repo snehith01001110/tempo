@@ -11,7 +11,7 @@ use dj_core::music::KeyRelation;
 use dj_core::timeline::{Clip, Timeline, WarpMap};
 use dj_core::transition::TemplateKind;
 use dj_engine::{EngineError, RenderRange, TrackLoader, render_range, timeline_length};
-use dj_planner::Compiled;
+use dj_planner::{Compiled, PlacedTransition};
 use serde::{Deserialize, Serialize};
 
 use crate::meter::{Curves, Meter};
@@ -339,7 +339,6 @@ pub fn audit(
     }
 
     // 3. Each transition.
-    let phrase_bars = config.planner.transitions.phrase_bars;
     let mut transitions = Vec::with_capacity(compiled.transitions.len());
     for (i, t) in compiled.transitions.iter().enumerate() {
         let (ai, bi) = (i, i + 1);
@@ -352,89 +351,13 @@ pub fn audit(
             )));
         }
         let (ca, cb) = (&timeline.clips[clip_of[ai]], &timeline.clips[clip_of[bi]]);
-        let (aa, ab) = (analyses.get(&t.from), analyses.get(&t.to));
-        let downbeats = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Vec<f64> {
-            an.and_then(|a| a.grid.as_ref())
-                .map(|g| {
-                    g.downbeats()
-                        .filter_map(|b| output_of(&clip.warp, b.time_s, sr))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let beats = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Vec<f64> {
-            an.and_then(|a| a.grid.as_ref())
-                .map(|g| {
-                    g.beats
-                        .iter()
-                        .filter_map(|b| output_of(&clip.warp, b.time_s, sr))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let ratio_at = |clip: &Clip, at: f64| {
-            clip.warp
-                .ratio_at((at * sr).round().max(0.0) as u64)
-                .unwrap_or(1.0)
-        };
-        let beat_s = aa.and_then(|a| a.grid.as_ref()).map_or(0.5, |g| {
-            60.0 / g.tempo.bpm / ratio_at(ca, t.pivot_s).max(1e-3)
-        });
-        let tol = (beat_s / 8.0).max(0.03);
-        let on_phrase = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Option<bool> {
-            let a = an?;
-            let src = source_at(&clip.warp, t.pivot_s, sr)?;
-            Some(near(&phrase_starts(a, phrase_bars), src, tol))
-        };
-        let pitch =
-            |clip: &Clip, at: f64| lane_value(clip.lanes.pitch_semitones.as_ref(), at, sr, 0.0);
-        let keys_clash = match (aa.and_then(|a| a.key.key), ab.and_then(|b| b.key.key)) {
-            (Some(ka), Some(kb)) => {
-                let ka = ka.transpose(pitch(ca, t.pivot_s).round() as i32);
-                let kb = kb.transpose(pitch(cb, t.pivot_s).round() as i32);
-                Some(ka.camelot().relation(kb.camelot()) == KeyRelation::Clash)
-            }
-            _ => None,
-        };
-        let mut max_stretch = 0.0f64;
-        let mut max_pitch = 0.0f64;
-        let mut s = t.start_s;
-        while s <= t.outgoing_end_s {
-            for clip in [ca, cb] {
-                if clip.warp.span().is_some_and(|(a, b)| {
-                    let x = (s * sr) as u64;
-                    a <= x && x <= b
-                }) {
-                    max_stretch = max_stretch.max((ratio_at(clip, s) - 1.0).abs());
-                    max_pitch = max_pitch.max(f64::from(pitch(clip, s)).abs());
-                }
-            }
-            s += 0.25;
-        }
-        let measure = TransitionMeasure {
-            start_s: t.start_s,
-            pivot_s: t.pivot_s,
-            outgoing_end_s: t.outgoing_end_s.max(t.pivot_s),
-            end_s: t.end_s.max(t.outgoing_end_s),
-            synced: is_synced(t.template),
-            declares_drop: t.template == TemplateKind::CutOnOne,
-            declares_build: false,
-            beat_s,
-            a_beats_s: beats(aa, ca),
-            a_downbeats_s: downbeats(aa, ca),
-            b_downbeats_s: downbeats(ab, cb),
-            exit_on_phrase: on_phrase(aa, ca),
-            entry_on_phrase: on_phrase(ab, cb),
-            keys_clash,
-            max_stretch,
-            max_pitch,
-            predicted: t.predicted,
-        };
-        let scorecard = metrics::score(
-            &measure,
+        let scorecard = scorecard(
+            config,
+            t,
+            (ca, cb),
+            (analyses.get(&t.from), analyses.get(&t.to)),
             &mix,
-            &tracks[ai].curves,
-            &tracks[bi].curves,
+            (&tracks[ai].curves, &tracks[bi].curves),
             &gates,
         );
         let clip_start_s = (t.start_s - CLIP_MARGIN_S).max(0.0);
@@ -460,4 +383,194 @@ pub fn audit(
         mix,
         mix_peak_dbfs: 20.0 * peak.max(1e-9).log10(),
     })
+}
+
+/// Seconds of the mix rendered before a transition's start and after its end when one
+/// transition is measured on its own ([`score_transition`]): the scorecard looks up to one
+/// transition length plus 3 s outside it.
+const ONE_MARGIN_S: f64 = 40.0;
+
+/// One transition measured on its own (FB-05).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MeasuredTransition {
+    /// The scorecard, as `dj audit` would give it.
+    pub scorecard: Scorecard,
+    /// The mix's momentary loudness around it, LUFS, every 0.1 s.
+    pub mix_momentary: Vec<f32>,
+    /// Output time of `mix_momentary[0]`, seconds.
+    pub mix_start_s: f64,
+}
+
+/// Measures one transition `t` played by `timeline`, whose first clip plays the outgoing song
+/// and second the incoming one (the excerpt a transition record keeps, ADR 0027). Renders
+/// each song alone over its whole clip (for its body level) and the mix around the
+/// transition; gives the same scorecard as [`audit`] of the whole set, give or take the
+/// limiter's state at the start of the window.
+///
+/// # Errors
+///
+/// When rendering fails or the timeline does not have the two clips.
+pub fn score_transition(
+    config: &Config,
+    timeline: &Timeline,
+    t: &PlacedTransition,
+    analyses: &HashMap<TrackId, Arc<TrackAnalysis>>,
+    load: &mut TrackLoader<'_>,
+) -> Result<MeasuredTransition, AuditError> {
+    let sr_u = config.engine.sample_rate_hz;
+    let sr = f64::from(sr_u);
+    let find = |id: TrackId| {
+        timeline
+            .clips
+            .iter()
+            .position(|c| c.media.track_id == id)
+            .ok_or_else(|| AuditError::Inconsistent(format!("no clip plays track {id}")))
+    };
+    let (ka, kb) = (find(t.from)?, find(t.to)?);
+    let mut alone = |k: usize| -> Result<Curves, AuditError> {
+        let clip = &timeline.clips[k];
+        let (span_start, span_end) = clip
+            .warp
+            .span()
+            .ok_or_else(|| AuditError::Inconsistent("a clip without anchors".into()))?;
+        let from = span_start.saturating_sub(sr_u as u64);
+        let to = span_end + (TAIL_S * sr) as u64;
+        let mut meter = Meter::new(sr_u, from as f64 / sr, true).map_err(AuditError::Meter)?;
+        let range = RenderRange {
+            from,
+            frames: (to - from) as usize,
+            limiter: false,
+            clips: Some(vec![k]),
+        };
+        let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
+            meter.push(l, r);
+            Ok(())
+        };
+        render_range(&config.engine, timeline, &range, load, &mut sink)?;
+        Ok(meter.finish())
+    };
+    let (curves_a, curves_b) = (alone(ka)?, alone(kb)?);
+    let from_s = (t.start_s - ONE_MARGIN_S).max(0.0);
+    let to_s = t.end_s.max(t.outgoing_end_s) + ONE_MARGIN_S;
+    let from = (from_s * sr) as u64;
+    let mut meter = Meter::new(sr_u, from as f64 / sr, false).map_err(AuditError::Meter)?;
+    let range = RenderRange {
+        from,
+        frames: ((to_s - from_s) * sr) as usize,
+        limiter: true,
+        clips: Some(vec![ka, kb]),
+    };
+    let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
+        meter.push(l, r);
+        Ok(())
+    };
+    render_range(&config.engine, timeline, &range, load, &mut sink)?;
+    let mix = meter.finish();
+    let scorecard = scorecard(
+        config,
+        t,
+        (&timeline.clips[ka], &timeline.clips[kb]),
+        (analyses.get(&t.from), analyses.get(&t.to)),
+        &mix,
+        (&curves_a, &curves_b),
+        &Gates::default(),
+    );
+    Ok(MeasuredTransition {
+        scorecard,
+        mix_start_s: mix.start_s,
+        mix_momentary: mix.momentary,
+    })
+}
+
+/// The scorecard of one transition `t`, played by clips `ca` (outgoing) and `cb` (incoming),
+/// from the mix and each song alone. The one definition: [`audit`] and [`score_transition`]
+/// both use it.
+fn scorecard(
+    config: &Config,
+    t: &PlacedTransition,
+    (ca, cb): (&Clip, &Clip),
+    (aa, ab): (Option<&Arc<TrackAnalysis>>, Option<&Arc<TrackAnalysis>>),
+    mix: &Curves,
+    (curves_a, curves_b): (&Curves, &Curves),
+    gates: &Gates,
+) -> Scorecard {
+    let sr = f64::from(config.engine.sample_rate_hz);
+    let phrase_bars = config.planner.transitions.phrase_bars;
+    let downbeats = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Vec<f64> {
+        an.and_then(|a| a.grid.as_ref())
+            .map(|g| {
+                g.downbeats()
+                    .filter_map(|b| output_of(&clip.warp, b.time_s, sr))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let beats = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Vec<f64> {
+        an.and_then(|a| a.grid.as_ref())
+            .map(|g| {
+                g.beats
+                    .iter()
+                    .filter_map(|b| output_of(&clip.warp, b.time_s, sr))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let ratio_at = |clip: &Clip, at: f64| {
+        clip.warp
+            .ratio_at((at * sr).round().max(0.0) as u64)
+            .unwrap_or(1.0)
+    };
+    let beat_s = aa.and_then(|a| a.grid.as_ref()).map_or(0.5, |g| {
+        60.0 / g.tempo.bpm / ratio_at(ca, t.pivot_s).max(1e-3)
+    });
+    let tol = (beat_s / 8.0).max(0.03);
+    let on_phrase = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Option<bool> {
+        let a = an?;
+        let src = source_at(&clip.warp, t.pivot_s, sr)?;
+        Some(near(&phrase_starts(a, phrase_bars), src, tol))
+    };
+    let pitch = |clip: &Clip, at: f64| lane_value(clip.lanes.pitch_semitones.as_ref(), at, sr, 0.0);
+    let keys_clash = match (aa.and_then(|a| a.key.key), ab.and_then(|b| b.key.key)) {
+        (Some(ka), Some(kb)) => {
+            let ka = ka.transpose(pitch(ca, t.pivot_s).round() as i32);
+            let kb = kb.transpose(pitch(cb, t.pivot_s).round() as i32);
+            Some(ka.camelot().relation(kb.camelot()) == KeyRelation::Clash)
+        }
+        _ => None,
+    };
+    let mut max_stretch = 0.0f64;
+    let mut max_pitch = 0.0f64;
+    let mut s = t.start_s;
+    while s <= t.outgoing_end_s {
+        for clip in [ca, cb] {
+            if clip.warp.span().is_some_and(|(a, b)| {
+                let x = (s * sr) as u64;
+                a <= x && x <= b
+            }) {
+                max_stretch = max_stretch.max((ratio_at(clip, s) - 1.0).abs());
+                max_pitch = max_pitch.max(f64::from(pitch(clip, s)).abs());
+            }
+        }
+        s += 0.25;
+    }
+    let measure = TransitionMeasure {
+        start_s: t.start_s,
+        pivot_s: t.pivot_s,
+        outgoing_end_s: t.outgoing_end_s.max(t.pivot_s),
+        end_s: t.end_s.max(t.outgoing_end_s),
+        synced: is_synced(t.template),
+        declares_drop: t.template == TemplateKind::CutOnOne,
+        declares_build: false,
+        beat_s,
+        a_beats_s: beats(aa, ca),
+        a_downbeats_s: downbeats(aa, ca),
+        b_downbeats_s: downbeats(ab, cb),
+        exit_on_phrase: on_phrase(aa, ca),
+        entry_on_phrase: on_phrase(ab, cb),
+        keys_clash,
+        max_stretch,
+        max_pitch,
+        predicted: t.predicted,
+    };
+    metrics::score(&measure, mix, curves_a, curves_b, gates)
 }

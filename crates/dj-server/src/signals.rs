@@ -36,6 +36,8 @@ pub enum SignalKind {
     Stop,
     /// Other music was chosen while a set played.
     FolderChanged,
+    /// Measuring played transitions stopped for the set (an underrun while measuring).
+    MeasuringStopped,
 }
 
 /// One line of `signals.jsonl`.

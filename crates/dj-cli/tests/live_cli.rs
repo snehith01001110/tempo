@@ -542,6 +542,42 @@ fn skip_into_a_transition(addr: &str) -> String {
 }
 
 #[test]
+fn one_transition_measured_alone_matches_the_whole_set_audit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let out = Command::new(env!("CARGO_BIN_EXE_dj"))
+        .arg("audit")
+        .arg(&music)
+        .arg("--out")
+        .arg(tmp.path().join("audit"))
+        .arg("--db")
+        .arg(tmp.path().join("lib.sqlite"))
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .args(["--no-clips", "--check-single"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with("single-transition check"))
+        .unwrap();
+    println!("{line}");
+    let numbers: Vec<f64> = line
+        .split_whitespace()
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    assert_eq!(numbers.len(), 3, "{line}");
+    assert!(numbers.iter().all(|x| *x <= 0.2), "{line}");
+}
+
+#[test]
 fn a_transition_is_recorded_and_can_be_rated() {
     let tmp = tempfile::tempdir().unwrap();
     let music = tmp.path().join("music");
@@ -599,6 +635,29 @@ fn a_transition_is_recorded_and_can_be_rated() {
     };
     assert_eq!(shown["rating"]["verdict"], "up", "{s}");
     assert!(shown["rateable_until_s"].as_f64().is_some(), "{s}");
+    // Once over (and its tails), the transition is measured in the background (FB-05).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let measured = loop {
+        let records = std::fs::read_to_string(state.join("transitions.jsonl")).unwrap();
+        if let Some(line) = records
+            .lines()
+            .find(|l| l.contains("\"kind\":\"measured\""))
+        {
+            break serde_json::from_str::<serde_json::Value>(line).unwrap();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "not measured: {records}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    assert_eq!(measured["id"], id.as_str());
+    assert!(
+        measured["scorecard"]["hole_lu"].as_f64().is_some(),
+        "{measured}"
+    );
+    assert!(!measured["mix_momentary"].as_array().unwrap().is_empty());
+    assert!(status(&addr)["metrics"]["xruns"] == 0);
     child.kill().unwrap();
     let _ = child.wait();
     let ratings = std::fs::read_to_string(state.join("feedback.jsonl")).unwrap();

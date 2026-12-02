@@ -13,4 +13,6 @@ pub mod run;
 
 pub use meter::{Curves, Meter};
 pub use metrics::{Gates, Scorecard, TransitionMeasure};
-pub use run::{Audit, AuditError, AuditTrack, AuditTransition, audit};
+pub use run::{
+    Audit, AuditError, AuditTrack, AuditTransition, MeasuredTransition, audit, score_transition,
+};

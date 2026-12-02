@@ -18,7 +18,7 @@ pub const FEEDBACK_FILE: &str = "feedback.jsonl";
 pub const MAX_NOTE_CHARS: usize = 280;
 
 /// Who rates.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RaterKind {
     /// The host, from the console.

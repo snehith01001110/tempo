@@ -10,8 +10,10 @@ use clap::{Parser, Subcommand};
 mod analyze;
 mod audit;
 mod config_cmd;
+mod feedback;
 mod ffi;
 mod library;
+mod measure;
 mod paths;
 mod play;
 mod render;
@@ -49,6 +51,8 @@ enum Command {
     Render(render::RenderArgs),
     /// Plan a set through a folder, render it, and measure every transition.
     Audit(audit::AuditArgs),
+    /// Turn transition records, ratings and signals into numbers (ADR 0027).
+    Feedback(feedback::FeedbackArgs),
     /// Play a live set on the output device, steered with stdin commands.
     Play(play::PlayArgs),
     /// Play a live set steered through the HTTP and WebSocket API.
@@ -72,6 +76,7 @@ fn main() -> ExitCode {
         Command::Play(args) => play::run(args),
         Command::Serve(args) => play::serve(args),
         Command::Config(cmd) => config_cmd::run(cmd),
+        Command::Feedback(args) => feedback::run(args),
     };
     match result {
         Ok(code) => code,
