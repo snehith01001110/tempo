@@ -176,13 +176,15 @@
 }
 
 .toastRegion {
+  /* Bottom left, over the health strip for a few seconds: never over the rate card, the
+   * shortlist or Skip. */
   position: fixed;
-  right: var(--space-5);
-  bottom: var(--space-5);
+  left: var(--space-5);
+  bottom: var(--space-3);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  max-width: min(440px, calc(100vw - 2 * var(--space-5)));
+  max-width: min(400px, calc(100vw - 2 * var(--space-5)));
   z-index: 10;
 }
 .toast {

@@ -67,6 +67,16 @@ build:kit`, then `npx playwright test e2e/mockups.spec.ts` in `ui/`), or open
 - [ ] The control screen at 1280 × 720: nothing scrolls; Not this one, Technique and Skip are
       within reach; the shortlist reads as "what else the DJ considered".
 
+## The control screen (M9, HU-17)
+
+- [ ] At 1280 × 720 and up: the strip (song, overview, position, BPM, key, health dot, Skip),
+      Next (pick, why, Not this one, Technique, the shortlist with Take), Transition (with the
+      rate card) and Requests all fit; nothing important scrolls out of view
+      (`ui/test-results/screens/3b-rated.png`).
+- [ ] Toasts appear bottom left, over the health strip, and never cover the rate card, the
+      shortlist or Skip.
+- [ ] The why line reads as a reason ("same key · 2 BPM apart · energy up").
+
 ## Audio first
 
 The end-to-end audio check runs on a silent virtual device; it is a smoke test. On the real

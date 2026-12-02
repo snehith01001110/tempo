@@ -26,12 +26,13 @@ test("playing: the track, its position, what is next", () => {
   );
   expect(bar).toHaveAttribute("aria-valuetext", expect.stringMatching(/^0:0\d of 2:5\d$/));
   expect(within(panel("Transition")).getByText("None running.")).toBeInTheDocument();
-  const next = within(panel("Next")).getAllByRole("listitem");
-  expect(next).toHaveLength(playing.upcoming.length);
-  expect(next[0]).toHaveTextContent(playing.upcoming[0]?.to.name ?? "");
-  expect(next[0]).toHaveTextContent(
+  // The next song, its technique in plain words, and when.
+  const next = panel("Next");
+  expect(next).toHaveTextContent(playing.upcoming[0]?.to.name ?? "");
+  expect(next).toHaveTextContent(
     TEMPLATE_LABELS[playing.upcoming[0]?.template ?? "plain_crossfade"],
   );
+  expect(within(next).getByRole("button", { name: /Not this one/ })).toBeInTheDocument();
 });
 
 test("a pending skip: what the DJ will do, and that pressing again means sooner", () => {
@@ -40,7 +41,7 @@ test("a pending skip: what the DJ will do, and that pressing again means sooner"
   if (next === undefined) throw new Error("no upcoming transition recorded");
   const { socket } = renderApp();
   act(() => socket().send({ ...playing, pending_skip: { transition: next, sooner: false } }));
-  const t = panel("Transition");
+  const t = panel("Next");
   expect(within(t).getByText("Skipping")).toBeInTheDocument();
   expect(within(t).getByText(next.to.name)).toBeInTheDocument();
   expect(within(t).getByText(/Press Skip again for sooner/)).toBeInTheDocument();
@@ -59,9 +60,9 @@ test("requests: play_next and play_soon, in play order", () => {
   const soon = withRequests.requests.find((r) => r.within !== null);
   const next = withRequests.requests.find((r) => r.within === null);
   expect(
-    items.some((i) => i.textContent?.includes(`${soon?.track.name}within ${soon?.within}`)),
+    items.some((i) => i.textContent?.includes(`${soon?.track.name} within ${soon?.within}`)),
   ).toBe(true);
-  expect(items.some((i) => i.textContent?.includes(`${next?.track.name}next`))).toBe(true);
+  expect(items.some((i) => i.textContent?.includes(`${next?.track.name} next`))).toBe(true);
 });
 
 test("mid-transition: the track heard keeps its position bar, the transition named", () => {

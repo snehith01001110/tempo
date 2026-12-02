@@ -1,6 +1,6 @@
 // The control screen (HU-17, ADR 0030): on the Mac's own screen, mouse and keyboard, one page.
-// What is heard, what comes next and why, the shortlist to steer with, the rate card,
-// requests. Every press shows at once and answers in words.
+// What is heard, the transition running and its rating, what comes next and why, the
+// shortlist to steer with, requests. Every press shows at once and answers in words.
 
 import { useEffect, useMemo, useState } from "react";
 import { shallowEqual, useClock, useStatus } from "../api/hooks.tsx";
@@ -8,8 +8,8 @@ import type { TemplateKind, TrackView, TransitionView } from "../api/types.gen.t
 import { useCommand } from "../app/commands.ts";
 import { useLibrary } from "../app/library.tsx";
 import { Artwork } from "../design/Artwork.tsx";
-import { trackLabel } from "../design/format.ts";
-import { Button } from "../design/primitives.tsx";
+import { countdown, minutes, trackLabel } from "../design/format.ts";
+import { Badge, Button, ProgressBar } from "../design/primitives.tsx";
 import { technique, where } from "../display/words.ts";
 import { fixed, KeyHint, mss, PART_LABELS, PART_ORDER } from "../host/kit.tsx";
 import { useTransitionDetail, useVisuals } from "../host/visuals.tsx";
@@ -25,18 +25,39 @@ const editing = (el: Element | null) =>
   (el instanceof HTMLElement && el.isContentEditable);
 
 const sameTransition = (a: TransitionView | null, b: TransitionView | null) =>
-  a?.id === b?.id && a?.recipe === b?.recipe && a?.start_s === b?.start_s;
+  a?.id === b?.id &&
+  a?.recipe === b?.recipe &&
+  a?.start_s === b?.start_s &&
+  a?.template === b?.template &&
+  a?.to.id === b?.to.id;
+
+/** Keys: N not this one, S skip. Nothing fires while typing. */
+function useKeys(veto: () => void, skip: () => void) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || editing(document.activeElement)) return;
+      if (e.key === "n" || e.key === "N") veto();
+      else if (e.key === "s" || e.key === "S") skip();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [veto, skip]);
+}
 
 function NowStrip({ nextExit }: { nextExit: number | null }) {
   const playing = useStatus((st) => st.status?.playing ?? null, shallowEqual);
   const health = useStatus((st) => st.status?.metrics.xruns ?? 0);
   const connection = useStatus((st) => st.connection);
   const { position_s } = useClock();
+  const skip = useCommand("Skip");
   const ids = useMemo(() => (playing ? [playing.track.id] : []), [playing]);
   const visuals = useVisuals(ids);
   if (!playing) return <section className={s.strip} aria-label="Now playing" />;
   const d = visuals.details.get(playing.track.id);
   const ok = connection === "live" && health === 0;
+  const known = position_s !== null && playing.duration_s !== null;
   return (
     <section className={s.strip} aria-label="Now playing">
       <Artwork
@@ -46,7 +67,7 @@ function NowStrip({ nextExit }: { nextExit: number | null }) {
         size="44px"
       />
       <div className={s.stripTitle}>
-        <strong>{trackLabel(playing.track)}</strong>
+        <h3 className={s.stripHeading}>{trackLabel(playing.track)}</h3>
         {playing.track.artist && <span className={s.muted}>{playing.track.artist}</span>}
       </div>
       <div className={s.stripOverview}>
@@ -56,8 +77,18 @@ function NowStrip({ nextExit }: { nextExit: number | null }) {
             position={position_s}
             exitS={nextExit}
             sections={false}
-            height="36px"
+            height="32px"
           />
+        )}
+        {known ? (
+          <ProgressBar
+            label="Position in the track"
+            value={position_s}
+            max={playing.duration_s ?? 1}
+            valueText={`${minutes(position_s)} of ${minutes(playing.duration_s)}`}
+          />
+        ) : (
+          <span className={s.muted}>Starting: the transition into this track has begun.</span>
         )}
       </div>
       <span className={s.mono}>
@@ -74,16 +105,54 @@ function NowStrip({ nextExit }: { nextExit: number | null }) {
       >
         ●
       </a>
+      <Button
+        variant="primary"
+        size="large"
+        pending={skip.pending}
+        disabled={connection !== "live"}
+        onClick={() => void skip.send({ kind: "skip" })}
+        title="Ask the DJ to leave this track at the next good moment, within a minute; press again for sooner. During a transition, finish it sooner"
+      >
+        Skip
+      </Button>
+    </section>
+  );
+}
+
+function Transition() {
+  const transition = useStatus((st) => st.status?.transition ?? null, sameTransition);
+  const { now_s } = useClock();
+  return (
+    <section className={s.card} aria-label="Transition">
+      <h2 className={s.cardTitle}>Transition</h2>
+      {transition ? (
+        <div className={s.pickText}>
+          <span>
+            <Badge tone="ok">{technique(transition.template)}</Badge>
+          </span>
+          <span>
+            {trackLabel(transition.from)} <span aria-hidden="true">→</span>
+            <span className="visually-hidden"> into </span> {trackLabel(transition.to)}
+          </span>
+          <span className={s.muted}>
+            {transition.from.name} is out{" "}
+            {countdown(transition.outgoing_end_s, now_s ?? transition.outgoing_end_s)}
+          </span>
+        </div>
+      ) : (
+        <p className={s.muted}>None running.</p>
+      )}
+      <RateCard />
     </section>
   );
 }
 
 function NextCard() {
+  const pending = useStatus((st) => st.status?.pending_skip ?? null, shallowEqual);
   const next = useStatus(
     (st) => st.status?.pending_skip?.transition ?? st.status?.upcoming[0] ?? null,
     sameTransition,
   );
-  const current = useStatus((st) => st.status?.playing?.track ?? null, shallowEqual);
   const { now_s } = useClock();
   const detail = useTransitionDetail(next?.id ?? null, next?.recipe ?? null);
   const library = useLibrary();
@@ -104,33 +173,16 @@ function NextCard() {
   const veto = useCommand("Not this one");
   const tech = useCommand("Technique");
   const skip = useCommand("Skip");
-  const connection = useStatus((st) => st.connection);
-  const live = connection === "live";
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || editing(document.activeElement)) return;
-      if (e.key === "n" || e.key === "N") void veto.send({ kind: "veto" });
-      else if (e.key === "s" || e.key === "S") void skip.send({ kind: "skip" });
-      else return;
-      e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [veto, skip]);
-
+  const live = useStatus((st) => st.connection === "live");
+  useKeys(
+    () => void veto.send({ kind: "veto" }),
+    () => void skip.send({ kind: "skip" }),
+  );
   if (!next) {
     return (
       <section className={s.card} aria-label="Next">
         <h2 className={s.cardTitle}>Next</h2>
         <p className={s.muted}>Planning.</p>
-        <Button
-          onClick={() => void skip.send({ kind: "skip" })}
-          pending={skip.pending}
-          disabled={!live}
-        >
-          Skip <KeyHint k="S" />
-        </Button>
       </section>
     );
   }
@@ -142,12 +194,14 @@ function NextCard() {
   return (
     <section className={s.card} aria-label="Next">
       <h2 className={s.cardTitle}>
-        Next <span className={s.mono}>in {mss(next.start_s - (now_s ?? next.start_s))}</span>
+        {pending ? (
+          <Badge tone="warn">{pending.sooner ? "Skipping sooner" : "Skipping"}</Badge>
+        ) : (
+          "Next"
+        )}{" "}
+        <span className={s.mono}>in {mss(next.start_s - (now_s ?? next.start_s))}</span>
         {detail && (
-          <span className={s.muted}>
-            {" "}
-            · leaves {where(from, detail.spec.outgoing_s, detail.exit_point, false)}
-          </span>
+          <span> · leaves {where(from, detail.spec.outgoing_s, detail.exit_point, false)}</span>
         )}
       </h2>
       <div className={s.pick}>
@@ -164,6 +218,9 @@ function NextCard() {
             {length ? `, ${length} ${length === 1 ? "bar" : "bars"}` : ""}
           </span>
           {detail && <span className={s.muted}>why: {why(from, to, detail.parts)}</span>}
+          {pending && !pending.sooner && (
+            <span className={s.muted}>Press Skip again for sooner.</span>
+          )}
         </div>
       </div>
       <div className={s.actions}>
@@ -192,14 +249,9 @@ function NextCard() {
             ))}
           </select>
         </label>
-        <Button
-          variant="primary"
-          onClick={() => void skip.send({ kind: "skip" })}
-          pending={skip.pending}
-          disabled={!live}
-        >
+        <span className={s.muted}>
           Skip <KeyHint k="S" />
-        </Button>
+        </span>
       </div>
       {others.length > 0 && (
         <>
@@ -233,6 +285,7 @@ function NextCard() {
                     onClick={() => void take.send({ kind: "take", track: c.track })}
                     pending={take.pending}
                     disabled={!live}
+                    aria-label={`Take ${named ? trackLabel(named) : c.track.slice(0, 8)}`}
                   >
                     Take
                   </Button>
@@ -242,7 +295,6 @@ function NextCard() {
           </ol>
         </>
       )}
-      {current && <span className="visually-hidden">Now {trackLabel(current)}</span>}
     </section>
   );
 }
@@ -281,7 +333,7 @@ function Requests() {
         aria-label="Search the library"
       />
       {found.length > 0 && (
-        <ul className={s.results}>
+        <ul className={s.results} aria-label="Found">
           {found.map((t) => (
             <li key={t.id}>
               <span className={s.candidateName}>{trackLabel(t)}</span>
@@ -301,11 +353,13 @@ function Requests() {
         <p className={s.muted}>None pending.</p>
       ) : (
         <ol className={s.queue}>
-          {requests.map((r, i) => (
-            <li key={r.track.id}>
-              <span className={s.mono}>{i + 1}</span> {trackLabel(r.track)}{" "}
+          {requests.map((r) => (
+            <li key={r.track.id} className={s.item}>
+              <span>{trackLabel(r.track)}</span>{" "}
               <span className={s.muted}>
-                {r.within === null ? "next" : `within ${r.within} songs`}
+                {r.within === null
+                  ? "next"
+                  : `within ${r.within} ${r.within === 1 ? "track" : "tracks"}`}
               </span>
             </li>
           ))}
@@ -319,7 +373,9 @@ function Foot() {
   const f = useStatus((st) => st.status?.feedback ?? null, shallowEqual);
   return (
     <footer className={s.foot}>
-      <span className={s.muted}>Display: open it with the button in the header</span>
+      <span className={s.muted}>
+        Keys: S skip · N not this one · G / B rate · 1–6 reasons · / search
+      </span>
       {f && (
         <span className={s.mono}>
           rated {f.set_rated} of {f.set_played}
@@ -338,25 +394,11 @@ export function ControlScreen() {
       <div className={s.columns}>
         <NextCard />
         <div className={s.side}>
-          <section className={s.card} aria-label="Rate">
-            <RateCard />
-            <RateIdle />
-          </section>
+          <Transition />
           <Requests />
         </div>
       </div>
       <Foot />
     </div>
   );
-}
-
-/** What the rate slot says when nothing can be rated. */
-function RateIdle() {
-  const open = useStatus(
-    (st) =>
-      (st.status?.transition?.rateable_until_s ??
-        st.status?.last_transition?.rateable_until_s ??
-        null) !== null,
-  );
-  return open ? null : <p className={s.muted}>Rating opens when the next transition starts.</p>;
 }

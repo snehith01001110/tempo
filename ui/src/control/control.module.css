@@ -5,7 +5,7 @@
 }
 .strip {
   display: grid;
-  grid-template-columns: auto minmax(120px, 0.9fr) minmax(0, 2fr) auto auto auto auto;
+  grid-template-columns: auto minmax(120px, 0.9fr) minmax(0, 2fr) auto auto auto auto auto;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3) var(--space-4);
@@ -26,6 +26,21 @@
 }
 .stripOverview {
   min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.stripHeading {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .columns {
   display: grid;
