@@ -102,6 +102,11 @@ test("the library view lists the tracks", async ({ page }) => {
     await page.goto(`${engine.url}/#/library`);
     await expect(page.getByText("4 playable tracks")).toBeVisible();
     await shot(page, "7-library");
+    // Open a song: its shape, facts and why it is limited, if it is.
+    await page.getByRole("button", { name: "hiphop_85", exact: true }).click();
+    await expect(page.getByRole("region", { name: /Song: hiphop_85/ })).toBeVisible();
+    await page.waitForTimeout(500);
+    await shot(page, "8-library-song");
   } finally {
     await engine.stop();
   }

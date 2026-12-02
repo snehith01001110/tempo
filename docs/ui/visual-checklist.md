@@ -77,6 +77,14 @@ build:kit`, then `npx playwright test e2e/mockups.spec.ts` in `ui/`), or open
       shortlist or Skip.
 - [ ] The why line reads as a reason ("same key · 2 BPM apart · energy up").
 
+## Library (M9, HU-19)
+
+- [ ] Columns line up with their headings; sorting shows ▲ or ▼ on the sorted column
+      (`ui/test-results/screens/7-library.png`).
+- [ ] Opening a song shows its shape with section names, its facts, and in plain words why it
+      is limited when it is (`8-library-song.png`).
+- [ ] With a few thousand songs, scrolling stays smooth.
+
 ## Audio first
 
 The end-to-end audio check runs on a silent virtual device; it is a smoke test. On the real
