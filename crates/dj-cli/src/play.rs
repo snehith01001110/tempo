@@ -602,7 +602,7 @@ impl LiveSet {
                         &planner,
                         entry,
                         Some(info),
-                        false,
+                        library.paths.contains_key(&t.id),
                     )),
                 ))
             })
@@ -895,10 +895,35 @@ impl LiveSet {
             }
             guard.as_ref()?.waveform(id, &read_key).ok().flatten()
         });
+        let paths = self.library.paths.clone();
+        let (max, budget) = (
+            self.config.visuals.max_art_bytes,
+            self.config.visuals.art_cache_bytes,
+        );
+        type ArtCache = HashMap<TrackId, Option<Arc<Vec<u8>>>>;
+        let cache: Arc<std::sync::Mutex<(ArtCache, u64)>> = Arc::default();
+        let art: dj_server::Fetch = Arc::new(move |id| {
+            if let Some(hit) = cache.lock().ok()?.0.get(&id).cloned() {
+                return hit.map(|b| b.as_ref().clone());
+            }
+            let found = paths
+                .get(&id)
+                .and_then(|p| dj_analysis::decode::artwork(p, max))
+                .map(Arc::new);
+            let mut guard = cache.lock().ok()?;
+            let size = found.as_ref().map_or(0, |b| b.len() as u64);
+            if guard.1 + size > budget {
+                guard.0.clear();
+                guard.1 = 0;
+            }
+            guard.1 += size;
+            guard.0.insert(id, found.clone());
+            found.map(|b| b.as_ref().clone())
+        });
         dj_server::TrackAssets {
             waveform_key: key,
             waveform: Some(waveform),
-            art: None,
+            art: Some(art),
             details: self.details.clone(),
         }
     }

@@ -1,0 +1,19 @@
+.tile {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  flex: none;
+}
+.code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9em;
+  color: rgb(255 255 255 / 0.9);
+}
+.image {
+  display: block;
+  object-fit: cover;
+  border-radius: 6px;
+  flex: none;
+  background: var(--color-surface-raised);
+}

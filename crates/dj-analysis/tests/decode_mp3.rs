@@ -85,3 +85,34 @@ fn missing_and_unsupported_files_are_errors() {
     let readme = mp3("README.md");
     assert!(SymphoniaDecoder.decode(&readme).is_err());
 }
+
+#[test]
+fn artwork_is_read_from_the_file_or_its_folder() {
+    let mp3 = |name: &str| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/mp3")
+            .join(name)
+    };
+    let cover = dj_analysis::decode::artwork(&mp3("mp3_source_124.cover.mp3"), 1 << 20)
+        .expect("an embedded cover");
+    assert!(cover.starts_with(&[0x89, b'P', b'N', b'G']));
+    assert!(
+        dj_analysis::decode::artwork(&mp3("mp3_source_124.cover.mp3"), 10).is_none(),
+        "too large"
+    );
+    // No embedded cover and no cover file beside it.
+    assert!(dj_analysis::decode::artwork(&mp3("mp3_source_124.vbr4.mp3"), 1 << 20).is_none());
+    // A folder image.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(mp3("mp3_source_124.vbr4.mp3"), dir.path().join("a.mp3")).unwrap();
+    std::fs::write(
+        dir.path().join("Folder.JPG"),
+        [0xFF, 0xD8, 0xFF, 0xE0, 1, 2],
+    )
+    .unwrap();
+    let b = dj_analysis::decode::artwork(&dir.path().join("a.mp3"), 1 << 20).unwrap();
+    assert_eq!(b[..3], [0xFF, 0xD8, 0xFF]);
+    // Something named like a cover that is not an image is ignored.
+    std::fs::write(dir.path().join("Folder.JPG"), b"<script>").unwrap();
+    assert!(dj_analysis::decode::artwork(&dir.path().join("a.mp3"), 1 << 20).is_none());
+}

@@ -241,8 +241,11 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
   `5` vocals, `6` other), then each lane's points, one byte each: `round(255 · sqrt(peak))`.
   The bands are the mixer EQ's own. Made the first time the track is loaded; `404` before.
   With `?v=<key>` (the detail's `waveform.key`) it is cached for good.
-- `GET /v1/tracks/{id}/art`: the cover, JPEG or PNG (checked by its bytes), `404` without
-  one.
+- `GET /v1/tracks/{id}/art`: the cover: the picture embedded in the file (the front cover
+  first), else an image beside it named `cover`, `folder` or `front` (`.jpg`, `.jpeg`,
+  `.png`, any case). Only JPEG or PNG, judged by the bytes themselves, at most
+  `visuals.max_art_bytes`; sent with `X-Content-Type-Options: nosniff`. `404` without one.
+  The detail's `art` is true when the track has a file to look in.
 
 ## Schema
 

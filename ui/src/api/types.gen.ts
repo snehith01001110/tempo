@@ -432,7 +432,10 @@ export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend
 
 /** `GET /v1/tracks/{id}`. */
 export type TrackDetailView = {
-  /** Whether artwork can be fetched from `/v1/tracks/{id}/art`. */
+  /**
+   * Whether artwork can be asked for at `/v1/tracks/{id}/art` (the track has a file);
+   * that answers `404` when the file has no cover and none lies beside it.
+   */
   art: boolean;
   /** Last audible time, seconds. */
   audible_end_s: number;

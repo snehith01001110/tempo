@@ -751,6 +751,12 @@ fn a_track_has_its_detail_and_waveform() {
     let tmp = tempfile::tempdir().unwrap();
     let music = tmp.path().join("music");
     library(&music);
+    // One song gets a cover beside it… in its own folder, so the others have none.
+    let covered = music.join("covered");
+    std::fs::create_dir_all(&covered).unwrap();
+    std::fs::rename(music.join("hiphop_85.wav"), covered.join("hiphop_85.wav")).unwrap();
+    let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    std::fs::write(covered.join("cover.png"), png).unwrap();
     let (mut child, addr) = spawn_serve(
         &[
             music.as_os_str(),
@@ -804,7 +810,25 @@ fn a_track_has_its_detail_and_waveform() {
     let (code, _) = http(&addr, "GET", &format!("/v1/tracks/{}", "0".repeat(64)), "");
     assert_eq!(code, 404);
     let (code, _, _) = http_bytes(&addr, &format!("/v1/tracks/{id}/art"));
-    assert_eq!(code, 404, "no artwork in the fixtures");
+    assert_eq!(code, 404, "no artwork yet");
+    let (_, body) = http(&addr, "GET", "/v1/library", "");
+    let lib: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let hiphop = lib["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "hiphop_85")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (code, head, bytes) = http_bytes(&addr, &format!("/v1/tracks/{hiphop}/art"));
+    assert_eq!(code, 200, "{head}");
+    assert!(
+        head.contains("image/png") && head.contains("nosniff"),
+        "{head}"
+    );
+    assert_eq!(bytes, png);
     child.kill().unwrap();
     let _ = child.wait();
 }

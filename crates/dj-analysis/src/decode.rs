@@ -47,6 +47,62 @@ impl SymphoniaDecoder {
     }
 }
 
+/// Whether `b` starts like a JPEG or PNG image.
+fn is_image(b: &[u8]) -> bool {
+    b.starts_with(&[0xFF, 0xD8, 0xFF]) || b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A])
+}
+
+/// File names (without extension, any case) of a folder's cover image.
+const COVER_NAMES: [&str; 3] = ["cover", "folder", "front"];
+
+/// A track's artwork (ADR 0028): the picture embedded in the file (the front cover first),
+/// else an image beside it named `cover`, `folder` or `front` (`.jpg`, `.jpeg`, `.png`, any
+/// case). Only JPEG and PNG, judged by the bytes themselves; nothing over `max_bytes`.
+pub fn artwork(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let fits = |b: &[u8]| is_image(b) && b.len() as u64 <= max_bytes;
+    if let Ok(mut format) = SymphoniaDecoder::open(path) {
+        let mut metadata = format.metadata();
+        if let Some(rev) = metadata.skip_to_latest() {
+            let visuals: Vec<_> = rev
+                .media
+                .visuals
+                .iter()
+                .chain(rev.per_track.iter().flat_map(|t| t.metadata.visuals.iter()))
+                .collect();
+            let front = visuals.iter().find(|v| {
+                matches!(
+                    v.usage,
+                    Some(symphonia::core::meta::StandardVisualKey::FrontCover)
+                ) && fits(&v.data)
+            });
+            if let Some(v) = front.or_else(|| visuals.iter().find(|v| fits(&v.data))) {
+                return Some(v.data.to_vec());
+            }
+        }
+    }
+    let dir = path.parent()?;
+    let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for name in COVER_NAMES {
+        for e in &entries {
+            let p = e.path();
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or_default();
+            if stem.eq_ignore_ascii_case(name)
+                && ["jpg", "jpeg", "png"]
+                    .iter()
+                    .any(|x| ext.eq_ignore_ascii_case(x))
+                && e.metadata().is_ok_and(|m| m.len() <= max_bytes)
+                && let Ok(b) = std::fs::read(&p)
+                && fits(&b)
+            {
+                return Some(b);
+            }
+        }
+    }
+    None
+}
+
 impl Decoder for SymphoniaDecoder {
     fn id(&self) -> &str {
         Self::ID

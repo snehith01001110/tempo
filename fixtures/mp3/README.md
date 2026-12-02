@@ -9,6 +9,7 @@ encodes are byte-for-byte reproducible with the LAME version in `ENCODER.txt`.
 | `mp3_source_124.cbr128.mp3` | CBR 128 kbps | LAME tag (delay and padding) | `124` / `Am` (correct) |
 | `mp3_source_124.vbr4.mp3` | VBR `-V 4` | LAME tag | `124.00` / `8A` (correct, Camelot notation) |
 | `mp3_source_124.cbr128.nolametag.mp3` | CBR 128 kbps, `-t` | none | `248` / `C` (deliberately wrong) |
+| `mp3_source_124.cover.mp3` | VBR `-V 4` | LAME tag | none; an embedded 8 × 8 PNG front cover (artwork, ADR 0028) |
 
 `mp3_source_124.truth.json` is the ground truth of the source WAV.
 

@@ -1374,7 +1374,7 @@
       "description": "`GET /v1/tracks/{id}`.",
       "properties": {
         "art": {
-          "description": "Whether artwork can be fetched from `/v1/tracks/{id}/art`.",
+          "description": "Whether artwork can be asked for at `/v1/tracks/{id}/art` (the track has a file);\nthat answers `404` when the file has no cover and none lies beside it.",
           "type": "boolean"
         },
         "audible_end_s": {

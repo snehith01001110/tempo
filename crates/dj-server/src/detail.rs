@@ -127,7 +127,8 @@ pub struct TrackDetailView {
     pub overview: OverviewView,
     /// The stored waveform (`null` until the track has been loaded once).
     pub waveform: Option<WaveformInfo>,
-    /// Whether artwork can be fetched from `/v1/tracks/{id}/art`.
+    /// Whether artwork can be asked for at `/v1/tracks/{id}/art` (the track has a file);
+    /// that answers `404` when the file has no cover and none lies beside it.
     pub art: bool,
     /// Whether separated stems exist (not yet).
     pub stems: bool,

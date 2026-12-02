@@ -30,6 +30,11 @@ lame "${common[@]}" -V 4 --tt "mp3_source_124 vbr4" \
 lame "${common[@]}" -t -b 128 --cbr --tt "mp3_source_124 cbr128 no lame tag" \
   --tv TBPM=248 --tv TKEY=C "$src" "$out/mp3_source_124.cbr128.nolametag.mp3"
 
+# 4. VBR with an embedded front cover (an 8 x 8 PNG generated here), for artwork (ADR 0028).
+echo "89504e470d0a1a0a0000000d49484452000000080000000808020000004b6d29dc000000114944415478da63f89fe58b15310c2d0900f5be6d813f792c670000000049454e44ae426082" | xxd -r -p > "$work/cover.png"
+lame "${common[@]}" -V 4 --tt "mp3_source_124 cover" --ti "$work/cover.png" \
+  "$src" "$out/mp3_source_124.cover.mp3"
+
 cp "$work/mp3_source_124.truth.json" "$out/"
 lame --version | head -1 > "$out/ENCODER.txt"
 ls -l "$out"
