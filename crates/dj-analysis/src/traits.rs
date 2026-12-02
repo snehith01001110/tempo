@@ -34,7 +34,7 @@ pub enum AnalysisError {
 }
 
 /// Beats before grid refinement, as a tracker reports them.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RawBeats {
     /// Beat times in seconds, increasing.
     pub beats_s: Vec<f64>,

@@ -210,7 +210,12 @@ impl Library {
                  attempts INTEGER NOT NULL DEFAULT 0,
                  worker INTEGER,
                  claimed_at INTEGER,
-                 last_error TEXT);",
+                 last_error TEXT);
+             CREATE TABLE IF NOT EXISTS model_outputs (
+                 track_id TEXT NOT NULL REFERENCES tracks(track_id),
+                 model TEXT NOT NULL,
+                 output TEXT NOT NULL,
+                 PRIMARY KEY (track_id, model));",
         )?;
         let stored: Option<String> = conn
             .query_row(
@@ -351,6 +356,31 @@ impl Library {
         }
         tx.commit()?;
         Ok(stale.len())
+    }
+
+    /// A model's stored output for a track (JSON), under `model` (its identity: name, weights
+    /// hash, and whatever else its output depends on). Kept across analysis versions: the
+    /// model is most of an analysis' time, and its output depends only on the audio and the
+    /// model.
+    pub fn model_output(&self, track: TrackId, model: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT output FROM model_outputs WHERE track_id = ?1 AND model = ?2",
+                params![track.to_string(), model],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Stores a model's output for a track (see [`Library::model_output`]).
+    pub fn store_model_output(&mut self, track: TrackId, model: &str, output: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO model_outputs (track_id, model, output) VALUES (?1, ?2, ?3)
+             ON CONFLICT(track_id, model) DO UPDATE SET output = ?3",
+            params![track.to_string(), model, output],
+        )?;
+        Ok(())
     }
 
     /// Claims the next queued job for `worker`.

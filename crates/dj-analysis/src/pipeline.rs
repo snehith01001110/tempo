@@ -36,6 +36,8 @@ pub enum ResolvedTracker {
 pub struct Analyzer {
     cfg: AnalysisConfig,
     models: Option<ModelStore>,
+    /// Beat-model output to use for the next analysis instead of running the model.
+    cached_beats: Option<(String, RawBeats)>,
     #[cfg(feature = "beat-this")]
     loaded: Option<(ResolvedTracker, crate::tracker::BeatThisTracker)>,
 }
@@ -44,6 +46,10 @@ pub struct Analyzer {
 pub struct Diagnostics {
     /// Attack time snapped to each grid beat, if any.
     pub onsets: Vec<Option<f64>>,
+    /// What the beat model produced (its identity and raw beats), when a model ran or its
+    /// cached output was used; `None` when the DSP tracker supplied the beats. Callers may
+    /// keep it and give it back with [`Analyzer::use_cached_beats`].
+    pub model_beats: Option<(String, RawBeats)>,
     /// The mono analysis signal and its sample rate (for click overlays).
     pub mono: Vec<f32>,
     /// Sample rate of `mono`.
@@ -56,6 +62,7 @@ impl Analyzer {
         Self {
             cfg,
             models: models_dir.map(ModelStore::new),
+            cached_beats: None,
             #[cfg(feature = "beat-this")]
             loaded: None,
         }
@@ -122,6 +129,14 @@ impl Analyzer {
         self.analyze_decoded(&audio, tags, track_id, decoder.id())
     }
 
+    /// Uses `raw`, an earlier output of the beat model `tracker` (its provenance id) on the
+    /// same audio, for the next analysis instead of running the model: the model is most of
+    /// an analysis' time, and its output does not change when the rest of the analysis does.
+    /// Ignored unless `tracker` is the model this analyzer would run.
+    pub fn use_cached_beats(&mut self, tracker: String, raw: RawBeats) {
+        self.cached_beats = Some((tracker, raw));
+    }
+
     /// Analyzes decoded audio.
     pub fn analyze_decoded(
         &mut self,
@@ -160,6 +175,7 @@ impl Analyzer {
             samples: &mono,
         };
         let (raw, tracker_id, model_tempo) = self.track(signal)?;
+        let model_beats = model_tempo.then(|| (tracker_id.clone(), raw.clone()));
 
         let dsp_evidence = |times: &[f64]| dsp_downbeat_evidence(times, &harmony, &onset);
         let refined = refine(
@@ -235,6 +251,7 @@ impl Analyzer {
             analysis,
             Diagnostics {
                 onsets,
+                model_beats,
                 mono,
                 mono_rate: rate,
             },
@@ -244,6 +261,13 @@ impl Analyzer {
     /// Runs the resolved tracker, falling back to DSP if a model fails or finds too little.
     fn track(&mut self, signal: MonoSignal<'_>) -> Result<(RawBeats, String, bool), AnalysisError> {
         let resolved = self.resolved_tracker();
+        if let Some((id, raw)) = self.cached_beats.take()
+            && resolved != ResolvedTracker::Dsp
+            && self.beat_tracker_id() == id
+            && raw.beats_s.len() >= 8
+        {
+            return Ok((raw, id, true));
+        }
         #[cfg(feature = "beat-this")]
         if resolved != ResolvedTracker::Dsp {
             match self.run_model(resolved, signal) {

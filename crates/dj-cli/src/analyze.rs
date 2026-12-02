@@ -78,6 +78,19 @@ pub(crate) fn cache_key(
     })
 }
 
+/// Version of how raw beat-model output is produced from a file (decoding, the mono mix,
+/// resampling). Bump it when that changes, so cached outputs are not reused.
+const MODEL_OUTPUT_VERSION: u32 = 1;
+
+/// The key a beat model's cached output is stored under: the model's identity, the analysis
+/// sample rate it ran at, and [`MODEL_OUTPUT_VERSION`].
+fn model_key(tracker: &str, config: &dj_core::config::Config) -> String {
+    format!(
+        "{tracker}@{}:v{MODEL_OUTPUT_VERSION}",
+        config.analysis.sample_rate_hz
+    )
+}
+
 /// Most workers that may crash and be replaced in one run before giving up.
 const MAX_RESTARTS: usize = 16;
 
@@ -252,11 +265,25 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
             lib.fail_job(&job, "analysis setup changed while queued", 1, &key)?;
             continue;
         }
+        // The beat model's earlier output on this audio, if any: an analysis change elsewhere
+        // need not run the model again.
+        let model = model_key(&key.beat_tracker, &config);
+        if let Some(raw) = lib
+            .model_output(job.track_id, &model)?
+            .and_then(|json| serde_json::from_str(&json).ok())
+        {
+            analyzer.use_cached_beats(key.beat_tracker.clone(), raw);
+        }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             analyzer.analyze_file(&decoder, &job.path, job.track_id)
         }));
         match result {
-            Ok(Ok((analysis, _))) => {
+            Ok(Ok((analysis, diagnostics))) => {
+                if let Some((tracker, raw)) = diagnostics.model_beats
+                    && let Ok(json) = serde_json::to_string(&raw)
+                {
+                    lib.store_model_output(job.track_id, &model_key(&tracker, &config), &json)?;
+                }
                 lib.complete_job(&job, &AnalysisOutcome::Complete(Box::new(analysis)))?;
             }
             Ok(Err(e)) => {

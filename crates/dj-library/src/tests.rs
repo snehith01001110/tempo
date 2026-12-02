@@ -209,3 +209,17 @@ fn only_the_chosen_folders_tracks_are_queued_from_their_files_there() {
     assert!(job.path.starts_with(&music), "{}", job.path.display());
     assert!(lib.claim_job(1).unwrap().is_none());
 }
+
+#[test]
+fn model_outputs_are_kept_per_track_and_model() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(dir.path(), &audio).unwrap();
+    let id = lib.tracks().unwrap()[0].track_id;
+    assert_eq!(lib.model_output(id, "m:1").unwrap(), None);
+    lib.store_model_output(id, "m:1", "[1]").unwrap();
+    lib.store_model_output(id, "m:1", "[2]").unwrap();
+    assert_eq!(lib.model_output(id, "m:1").unwrap().as_deref(), Some("[2]"));
+    assert_eq!(lib.model_output(id, "m:2").unwrap(), None);
+}
