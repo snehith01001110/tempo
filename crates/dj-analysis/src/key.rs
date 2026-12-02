@@ -219,16 +219,13 @@ mod tests {
     use super::*;
 
     /// Developer probe (TR-05): key agreement with a reference key finder on real music, for
-    /// profile and bass-weight variants. `DJ_EVAL_MUSIC` is the folder, `KEY_REF` a JSON map
-    /// from file path to `[tonic, minor]`. Prints aggregates only.
+    /// profile and bass-weight variants. `KEY_REF` is a JSON map from audio file path to
+    /// `[tonic, minor]`. Prints aggregates only.
     #[test]
     #[ignore]
     #[allow(clippy::print_stdout, clippy::unwrap_used)]
     fn key_reference_probe() {
-        let (Some(dir), Some(reference)) = (
-            std::env::var_os("DJ_EVAL_MUSIC"),
-            std::env::var_os("KEY_REF"),
-        ) else {
+        let Some(reference) = std::env::var_os("KEY_REF") else {
             return;
         };
         let refs: std::collections::HashMap<String, (i32, bool)> =
