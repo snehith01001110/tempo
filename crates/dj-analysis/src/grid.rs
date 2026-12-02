@@ -132,7 +132,7 @@ pub(crate) fn refine(
             (f64::from(cfg.grid.outlier_ms) / 1e3).max(0.008)
         };
         snap(&mut grid, input.attacks, window, cfg);
-        fit(&mut grid, cfg);
+        fit(&mut grid, cfg, input.model_tempo);
     }
     extend_tail(&mut grid, input.signal_end);
 
@@ -652,7 +652,9 @@ struct Piece {
 }
 
 /// Fits the grid: straight lines where they explain the attacks, local quadratics elsewhere.
-fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
+/// `model_beats`: the beats came from a model, whose placement of a sparse stretch is trusted
+/// over a line from elsewhere in the track.
+fn fit(grid: &mut [Slot], cfg: &AnalysisConfig, model_beats: bool) {
     if grid.is_empty() {
         return;
     }
@@ -695,6 +697,31 @@ fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
             })
             .map(|(_, l)| l)
     };
+    // With a model's beats, a weakly supported stretch borrows the line only if its own
+    // attacks, imprecise as they are, roughly agree with it, or if it has almost none: an intro
+    // in its own time (rubato, another tempo) must follow its attacks. The DSP tracker's beats
+    // can sit on off-beat hats in such stretches, so with it the line always wins.
+    let weak_agrees = |p: &Piece| -> bool {
+        if !model_beats {
+            return true;
+        }
+        let Some((a, b)) = nearest_line(p.lo).or_else(|| nearest_line(p.hi)) else {
+            return false;
+        };
+        let residuals: Vec<f64> = points[p.lo..=p.hi]
+            .iter()
+            .filter(|q| q.2 > 0.0)
+            .map(|q| (q.1 - (a + b * q.0 as f64)).abs())
+            .collect();
+        if residuals.len() < MIN_LINE_SUPPORT {
+            return true;
+        }
+        let within = residuals
+            .iter()
+            .filter(|r| **r <= WEAK_AGREEMENT_FACTOR * outlier)
+            .count();
+        within as f64 >= WEAK_AGREEMENT_SHARE * residuals.len() as f64
+    };
     // A varying stretch that the neighbouring line explains anyway (its strongly supported
     // beats sit within tolerance of it) is part of that line: often the "variation" is just a
     // few bad snaps near the end of the track.
@@ -708,7 +735,7 @@ fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
             .map(|q| (q.1 - (a + b * q.0 as f64)).abs())
             .collect();
         if strong.is_empty() {
-            return true;
+            return weak_agrees(p);
         }
         let within = strong.iter().filter(|r| **r <= outlier).count();
         within * 10 >= strong.len() * 9
@@ -720,10 +747,12 @@ fn fit(grid: &mut [Slot], cfg: &AnalysisConfig) {
                 Some(Piece {
                     line: Some((a, b)), ..
                 }) => a + b * grid[i].k as f64,
-                Some(p) if weakly_supported(p) || neighbour_fits(p) => match nearest_line(i) {
-                    Some((a, b)) => a + b * grid[i].k as f64,
-                    None => local_quadratic(&points, i, outlier).unwrap_or(grid[i].t),
-                },
+                Some(p) if (weakly_supported(p) && weak_agrees(p)) || neighbour_fits(p) => {
+                    match nearest_line(i) {
+                        Some((a, b)) => a + b * grid[i].k as f64,
+                        None => local_quadratic(&points, i, outlier).unwrap_or(grid[i].t),
+                    }
+                }
                 _ => local_quadratic(&points, i, outlier).unwrap_or(grid[i].t),
             }
         })
@@ -744,6 +773,11 @@ const JITTER_MAX_RMS_S: f64 = 0.004;
 /// With jitter, scattered mis-snaps (onto hats between the beats) may leave up to this share of
 /// supported beats as outliers; a run of them still means a tempo change.
 const JITTER_MIN_INLIERS: f64 = 0.8;
+/// Weak attacks (pads, voices) agree with a line when this share of them lies within
+/// `WEAK_AGREEMENT_FACTOR` times the outlier distance of it.
+const WEAK_AGREEMENT_SHARE: f64 = 0.6;
+/// See `WEAK_AGREEMENT_SHARE`: weak attacks locate less precisely than drums.
+const WEAK_AGREEMENT_FACTOR: f64 = 2.0;
 
 /// Lag-one autocorrelation of the residuals of strongly supported inliers, in beat order.
 fn residual_autocorrelation(points: &[(i64, f64, f64)], a: f64, b: f64, inlier: &[bool]) -> f64 {
