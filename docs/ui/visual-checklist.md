@@ -35,6 +35,19 @@ Record each check with the date, the build (commit) and who checked.
       (`ui/test-results/screens/2-skip-acknowledged.png`).
 - [ ] The Skip button's tooltip reads as an ask ("at the next good moment, within a minute").
 
+## Rating a transition (M9, FB-03)
+
+- [ ] During a transition, and until three minutes after it, the Transition panel shows "How
+      was that?" with Good and Bad; after a tap the chosen one is outlined and six reason
+      chips appear, numbered 1 to 6, with "More…" (`ui/test-results/screens/3b-rated.png`).
+- [ ] A chosen chip is filled with the accent colour; the text on it is readable.
+- [ ] The card never covers the Skip button or the next track, and the toasts do not hide
+      the chips on a 1280 × 720 window.
+- [ ] Keys G, B and 1 to 6 work without clicking into the page first, and do nothing while
+      typing in a text field.
+- [ ] "Saved: it goes into the feedback report." appears within a moment of each tap; with the
+      engine stopped, "Not saved: …" and a Retry button appear instead.
+
 ## Audio first
 
 The end-to-end audio check runs on a silent virtual device; it is a smoke test. On the real

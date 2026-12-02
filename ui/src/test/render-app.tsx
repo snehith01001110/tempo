@@ -14,6 +14,15 @@ export const fakeClient = (over: Partial<Client> = {}): Client & { sent: unknown
       sent.push(kind);
       return { request_id: "r", accepted: true, effective_at_s: null, message: "ok" } satisfies Ack;
     },
+    async rate(rating) {
+      sent.push({ rate: rating });
+      return {
+        request_id: "r",
+        accepted: true,
+        effective_at_s: null,
+        message: "rated",
+      } satisfies Ack;
+    },
     async getLibrary() {
       return { session_id: "s-1", folder: null, tracks: [] } satisfies LibraryView;
     },

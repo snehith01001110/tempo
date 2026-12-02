@@ -1,5 +1,6 @@
-// The operator console served by `dj serve --ui`, end to end: load, skip, crash and resume.
-import { mkdirSync } from "node:fs";
+// The operator console served by `dj serve --ui`, end to end: load, skip, rate, crash and
+// resume.
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { startEngine, workspace } from "./engine.ts";
@@ -19,7 +20,7 @@ async function shot(page: Page, name: string) {
 const heading = (page: Page) =>
   page.getByRole("region", { name: "Now playing" }).getByRole("heading", { level: 3 });
 
-test("loads from dj serve, skips, survives a crash and resumes", async ({ page }) => {
+test("loads from dj serve, skips, rates, survives a crash and resumes", async ({ page }) => {
   const ws = workspace();
   let engine = await startEngine({ ...ws, port: PORT, ui: DIST });
   try {
@@ -45,6 +46,24 @@ test("loads from dj serve, skips, survives a crash and resumes", async ({ page }
       page.getByRole("region", { name: "Transition" }).getByText(/ is out /),
     ).toBeVisible({ timeout: 30_000 });
     await shot(page, "3-transition");
+
+    // Rating it: one tap for the verdict, then a reason; both reach feedback.jsonl.
+    const rate = page.getByRole("region", { name: "Rate the transition" });
+    await expect(rate).toBeVisible();
+    await rate.getByRole("button", { name: /Bad/ }).click();
+    await expect(rate.getByRole("status")).toHaveText(/Saved/);
+    // Key 1 toggles the first reason the card offers for this technique.
+    const first = rate.getByRole("group").getByRole("button").first();
+    await page.keyboard.press("1");
+    await expect(first).toHaveAttribute("aria-pressed", "true");
+    await expect(rate.getByRole("status")).toHaveText(/Saved/);
+    await shot(page, "3b-rated");
+    const ratings = readFileSync(join(ws.home, "feedback.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(ratings.at(-1)).toMatchObject({ verdict: "down" });
+    expect(ratings.at(-1).reasons).toHaveLength(1);
     await expect(heading(page)).not.toHaveText("house_124_am", { timeout: 60_000 });
     const playing = (await heading(page).textContent()) ?? "";
     // Let the session snapshot (written every second) catch up with the new track.

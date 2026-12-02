@@ -5,8 +5,8 @@
 //   node scripts/record-status.mjs --dj <path to dj> --music <dir> --out <dir>
 //
 // Writes:
-//   set.jsonl     one line per kept status ({"t_ms", "status"}) or command ({"t_ms",
-//                 "command", "ack"}), in order
+//   set.jsonl     one line per kept status ({"t_ms", "status"}), command ({"t_ms",
+//                 "command", "ack"}) or rating ({"t_ms", "feedback", "ack"}), in order
 //   library.json  GET /v1/library
 //
 // Statuses are thinned: one is kept when anything but the clock, position or metrics changed,
@@ -112,6 +112,35 @@ async function main() {
     records.push({ t_ms: t(), command, ack: await res.json() });
   }
 
+  let latest = null;
+  /** Waits for a running transition other than `previous`; returns its id. */
+  async function nextTransition(previous) {
+    for (let i = 0; i < 600; i++) {
+      const id = latest?.transition?.id;
+      if (id && id !== previous) return id;
+      await sleep(100);
+    }
+    throw new Error("no transition started");
+  }
+  async function rate(feedback) {
+    const res = await fetch(`${base}/v1/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        request_id: `rate-${records.length}`,
+        caller: "recorder",
+        ...feedback,
+      }),
+    });
+    if (!res.ok) throw new Error(`rating: HTTP ${res.status} ${await res.text()}`);
+    records.push({ t_ms: t(), feedback, ack: await res.json() });
+  }
+  const onStatus = ws.onmessage;
+  ws.onmessage = (ev) => {
+    latest = JSON.parse(ev.data);
+    onStatus(ev);
+  };
+
   await sleep(3000); // playing
   await command({ kind: "play_soon", track: "hiphop_85", within: 2 });
   await command({ kind: "play_next", track: "drift" });
@@ -120,7 +149,17 @@ async function main() {
   await command({ kind: "skip" }); // the DJ chooses a good moment within a minute
   await sleep(2000); // a pending skip
   await command({ kind: "skip" }); // pressed again: sooner, within two bars
+  const first = await nextTransition(null);
+  await sleep(1500);
+  // Rated down with reasons while it runs.
+  await rate({ transition: first, verdict: "down", reasons: ["off_beat", "level_dipped"] });
   await sleep(25_000); // through the transition into the next track
+  await command({ kind: "skip" });
+  await command({ kind: "skip" });
+  const second = await nextTransition(first);
+  await sleep(1500);
+  await rate({ transition: second, verdict: "up", reasons: ["smooth"] });
+  await sleep(20_000); // through it, and the rated card after it ends
 
   const library = await (await fetch(`${base}/v1/library`)).json();
   ws.close();

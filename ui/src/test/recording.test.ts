@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { replaySocket } from "../api/mock.ts";
-import { commands, recordedLibrary, recordedSet, statuses } from "./recording.ts";
+import { commands, ratings, recordedLibrary, recordedSet, statuses } from "./recording.ts";
 import { checkAgainst, strictErrors } from "./strict-schema.ts";
 
 const schema = JSON.parse(
@@ -25,6 +25,21 @@ test("every recorded command and acknowledgement matches the schema exactly", ()
       checkAgainst(command, "ApiCommand", schema).filter((e) => !e.includes("missing")),
     ).toEqual([]);
   }
+});
+
+test("every recorded rating was accepted and matches the schema", () => {
+  const all = ratings();
+  expect(all.map((r) => r.feedback.verdict)).toEqual(["down", "up"]);
+  for (const { feedback, ack } of all) {
+    expect(ack.accepted, ack.message).toBe(true);
+    expect(
+      checkAgainst(feedback, "FeedbackCommand", schema).filter((e) => !e.includes("missing")),
+    ).toEqual([]);
+  }
+  // The status shows each rating, on the running transition or the last one.
+  const shown = statuses().flatMap((s) => [s.transition?.rating, s.last_transition?.rating]);
+  expect(shown.some((r) => r?.verdict === "down")).toBe(true);
+  expect(shown.some((r) => r?.verdict === "up")).toBe(true);
 });
 
 test("the recorded library matches the schema exactly", () => {

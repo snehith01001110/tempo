@@ -7,6 +7,7 @@ import { folderName, useLibraryStatus, useMusicAction, usePickFolder } from "../
 import { clock, countdown, minutes, trackLabel } from "../../design/format.ts";
 import { Badge, Button, Panel, ProgressBar } from "../../design/primitives.tsx";
 import s from "./now.module.css";
+import { RateCard } from "./RateCard.tsx";
 import { TEMPLATE_LABELS } from "./templates.ts";
 
 function Playing() {
@@ -192,6 +193,7 @@ function Transition() {
       ) : (
         <p className={s.empty}>None running.</p>
       )}
+      <RateCard />
     </Panel>
   );
 }

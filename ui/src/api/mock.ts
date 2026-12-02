@@ -55,6 +55,10 @@ export function replayClient(
         ? { ...match.ack, request_id: `mock-${Date.now()}` }
         : { request_id: "mock", accepted: true, effective_at_s: null, message: "mock" };
     },
+    async rate() {
+      await new Promise((r) => setTimeout(r, 150));
+      return { request_id: "mock", accepted: true, effective_at_s: null, message: "rated" };
+    },
     async getLibrary() {
       return library;
     },

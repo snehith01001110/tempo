@@ -6,7 +6,7 @@
 //   server's session id has changed.
 // - A refused command (`accepted: false`) is a normal result with a reason, not an error.
 
-import type { Ack, ApiCommand, FolderAck, LibraryView } from "./types.gen.ts";
+import type { Ack, ApiCommand, FeedbackCommand, FolderAck, LibraryView } from "./types.gen.ts";
 
 /** A command without the fields the client fills in. */
 export type CommandKind = ApiCommand extends infer C
@@ -14,6 +14,11 @@ export type CommandKind = ApiCommand extends infer C
     ? Omit<C, "caller" | "request_id" | "idempotency_key">
     : never
   : never;
+
+/** A rating without the fields the client fills in. */
+export type Rating = Omit<FeedbackCommand, "request_id" | "caller" | "rater" | "note"> & {
+  note?: string | null;
+};
 
 /** Why a request failed. A refused command is not a failure; it is an `Ack`. */
 export type ApiErrorKind =
@@ -101,6 +106,8 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 export interface Client {
   /** Sends a command; resolves with the acknowledgement, accepted or refused. */
   sendCommand(kind: CommandKind): Promise<Ack>;
+  /** Rates a transition (ADR 0027); resolves with the acknowledgement, accepted or refused. */
+  rate(rating: Rating): Promise<Ack>;
   /** Every playable track. */
   getLibrary(): Promise<LibraryView>;
   /**
@@ -203,6 +210,31 @@ export function createClient(options: ClientOptions = {}): Client {
         idempotency_key: newId(),
       } as ApiCommand;
       const body = await request("/v1/commands", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(command),
+      });
+      if (!isAck(body)) {
+        throw new ApiError(
+          "malformed",
+          "The engine's acknowledgement was not understood.",
+          200,
+          JSON.stringify(body),
+        );
+      }
+      return body;
+    },
+
+    async rate(rating) {
+      const command: FeedbackCommand = {
+        ...rating,
+        note: rating.note ?? null,
+        rater: { kind: "host" },
+        caller,
+        request_id: newId(),
+      };
+      // A rating replaces the previous one, so sending it twice is harmless.
+      const body = await request("/v1/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(command),

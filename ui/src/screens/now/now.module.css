@@ -86,3 +86,65 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+.rate {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+.rateHead {
+  display: grid;
+  gap: var(--space-1);
+}
+.rateTitle {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.rateButtons {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.chosen {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.chip[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 0.75em;
+  opacity: 0.7;
+}
+.failed {
+  color: var(--color-danger);
+}
+.retry {
+  margin-left: var(--space-2);
+}
