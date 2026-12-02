@@ -40,7 +40,7 @@ M6 stem interfaces, M7 UI groundwork.
 | UI: end-to-end tests (in `ui/`; needs `target/release/dj`, `fixtures/out`, `npm run build:kit`) | `npx playwright install chromium && npm run e2e` (`AUDIO_CHECK_S=10` for a quicker audio check) |
 | UI: re-record status fixtures after changing the status or library types | `scripts/record-ui-fixtures` |
 | UI: mock mode (recorded set, no engine) | `cd ui && VITE_MOCK=1 npm run dev` |
-| Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console; the engine remembers it (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
+| Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open `http://127.0.0.1:7878/` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
 | M7 acceptance | `cargo test -p dj-server && cargo test -p dj-cli --test live_cli`, then in `ui/`: `npm test && npm run e2e` |

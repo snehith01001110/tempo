@@ -171,10 +171,12 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         analysis: None,
         library: LibraryStatus::default(),
     };
+    // The operator chooses the music at every start; only `--resume` goes back to the folder
+    // the saved set came from.
     let remembered = std::fs::read_to_string(sup.state_dir.join(FOLDER_FILE))
         .ok()
         .map(|s| PathBuf::from(s.trim()))
-        .filter(|p| p.is_dir());
+        .filter(|p| play.resume && p.is_dir());
     match play.dir.clone().or(remembered) {
         Some(dir) => {
             let ack = sup.load(dir, play.resume);

@@ -12,7 +12,9 @@ music should be chosen in it, like any application.
 ## Decision
 
 - **`dj serve` starts without music.** The API answers immediately. With no folder argument it
-  plays the folder it played last (`folder.txt` in the state directory), or nothing.
+  plays nothing until the operator chooses a folder, every time (owner's decision,
+  2026-12-02); `--resume` alone goes back to the folder of the saved set (`folder.txt` in the
+  state directory).
 - **A supervisor runs the sets.** At most one set plays and at most one folder is analysed at
   a time. Analysis runs on its own thread (and its worker processes), never on the control
   loop. When it finishes, the old set stops (saving its session) and the new one starts; until

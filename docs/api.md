@@ -149,8 +149,9 @@ Each answers with:
 
 `cancelled` is true when the picker was closed without choosing. A refusal (`accepted:
 false`) says why: no such folder, already analysing another, nothing playing, already playing.
-The folder played last is remembered in the state directory (`folder.txt`) and played again
-at the next start when no folder is given.
+The folder played last is remembered in the state directory (`folder.txt`), but only
+`--resume` plays it again at the next start: otherwise the operator chooses the music each
+time.
 
 `DJ_FOLDER_PICKER`, when set in the engine's environment, is a shell command run instead of
 the macOS picker; its output is the folder (tests use it).

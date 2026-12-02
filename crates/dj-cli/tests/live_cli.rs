@@ -251,8 +251,17 @@ fn serve_starts_without_music_and_plays_the_folder_a_client_chooses() {
     child.kill().unwrap();
     let _ = child.wait();
 
-    // 3. The next start plays the remembered folder without being told.
+    // 3. The next start asks for music again (the owner chooses it every time)...
     let (mut child, addr) = spawn_serve(&args, &[]);
+    let fresh = status(&addr);
+    assert_eq!(fresh["library"]["state"], "empty", "{fresh}");
+    assert!(fresh["playing"].is_null(), "{fresh}");
+    child.kill().unwrap();
+    let _ = child.wait();
+    // ...and only `--resume` goes back to the folder of the saved set.
+    let mut resume_args = args.clone();
+    resume_args.push(std::ffi::OsStr::new("--resume"));
+    let (mut child, addr) = spawn_serve(&resume_args, &[]);
     let again = wait_ready(&addr);
     assert!(
         again["library"]["folder"]

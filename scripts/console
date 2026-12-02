@@ -5,8 +5,8 @@
 #   scripts/console [options] [MUSIC_DIR] [-- extra dj serve arguments]
 #
 # Plays through the sound card, like the real application. Without MUSIC_DIR the console opens
-# straight away and plays the folder you chose last time; the first time, use "Choose music" in
-# the console to pick one. --test plays the synthetic test tracks (kicks and tones).
+# straight away and asks for music ("Choose music"); it does not reuse the last folder unless
+# --resume continues the last set. --test plays the synthetic test tracks (kicks and tones).
 #
 # The music comes from the engine, not the browser: closing the tab does not stop it. Use Stop
 # in the console, or Ctrl-C here to quit.
@@ -96,8 +96,7 @@ die() {
 }
 
 # --- What to play -------------------------------------------------------------------------
-# Without a folder the engine starts with none (or the one it played last), and the console
-# offers to choose one.
+# Without a folder the engine starts with none, and the console asks you to choose one.
 if [ "$test" = 1 ]; then
   music="$root/fixtures/out"
   if ! compgen -G "$music/*.wav" >/dev/null; then
