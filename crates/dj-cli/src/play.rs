@@ -507,6 +507,8 @@ struct LiveSet {
     last_persist: Instant,
     playing: Option<TrackId>,
     sr: u32,
+    /// A timeline waiting for its tracks to load before it goes to the engine.
+    waiting: Option<dj_core::timeline::Timeline>,
 }
 
 impl LiveSet {
@@ -595,6 +597,7 @@ impl LiveSet {
             last_persist: Instant::now(),
             playing: None,
             sr,
+            waiting: None,
         })
     }
 
@@ -602,22 +605,44 @@ impl LiveSet {
     #[allow(clippy::print_stdout)]
     fn tick(&mut self) -> anyhow::Result<LiveStatus> {
         let status = self.ctl.status();
-        if let Some(t) = self.session.update(status.rendered, status.quiet_samples) {
-            let t = load_window(
-                &mut self.session,
-                &mut self.cache,
-                t,
-                status.rendered,
-                status.quiet_samples,
+        let (now, quiet) = (status.rendered, status.quiet_samples);
+        let began = Instant::now();
+        if let Some(t) = self.session.update(now, quiet) {
+            self.waiting = Some(t);
+        }
+        if began.elapsed() > SLOW_PLAN {
+            tracing::warn!(
+                "planning took {} ms (the status pauses meanwhile)",
+                began.elapsed().as_millis()
             );
-            match prepare(&self.config.engine, t, self.cache.media()) {
-                Ok(prepared) => {
-                    if self.ctl.send(prepared).is_err() {
-                        tracing::warn!("timeline queue full; will retry");
+        }
+        // Tracks load on the loader thread; a new timeline waits for its tracks while the
+        // engine plays the one it has (which already reaches past the next transitions).
+        let mut failed = self.cache.request(&self.session.wanted(now));
+        failed.extend(self.cache.poll());
+        if !failed.is_empty() {
+            for (id, why) in failed {
+                println!("leaving out a track that cannot be read: {why}");
+                self.session.mark_unavailable(id, now);
+            }
+            if let Some(t) = self.session.update(now, quiet) {
+                self.waiting = Some(t);
+            }
+            let _ = self.cache.request(&self.session.wanted(now));
+        }
+        if let Some(t) = self.waiting.take() {
+            if self.cache.has_all(t.clips.iter().map(|c| c.media.track_id)) {
+                match prepare(&self.config.engine, t, self.cache.media()) {
+                    Ok(prepared) => {
+                        if self.ctl.send(prepared).is_err() {
+                            tracing::warn!("timeline queue full; will retry");
+                        }
                     }
+                    // Audio first: keep playing the timeline the engine has.
+                    Err(e) => tracing::warn!("timeline not applied: {e}"),
                 }
-                // Audio first: keep playing the timeline the engine has.
-                Err(e) => tracing::warn!("timeline not applied: {e}"),
+            } else {
+                self.waiting = Some(t);
             }
         }
         self.ctl.collect();
@@ -754,6 +779,9 @@ impl LiveSet {
         Ok(())
     }
 }
+
+/// A replan slower than this is logged: the control loop publishes no status meanwhile.
+const SLOW_PLAN: Duration = Duration::from_millis(100);
 
 /// Loads the tracks `timeline` needs. A track whose file cannot be read is taken out of the
 /// set and the plan is redone without it, so one missing file never ends a set.

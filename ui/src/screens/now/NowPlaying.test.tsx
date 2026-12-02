@@ -64,13 +64,12 @@ test("requests: play_next and play_soon, in play order", () => {
   expect(items.some((i) => i.textContent?.includes(`${next?.track.name}next`))).toBe(true);
 });
 
-test("mid-transition, before the incoming audio: no position bar, the transition named", () => {
-  const mid = find((s) => s.transition !== null && s.playing?.position_s === null);
+test("mid-transition: the track heard keeps its position bar, the transition named", () => {
+  const mid = find((s) => s.transition !== null && s.playing?.position_s != null);
   const { socket } = renderApp();
   act(() => socket().send(mid));
   const now = panel("Now playing");
-  expect(within(now).queryByRole("progressbar")).toBeNull();
-  expect(within(now).getByText(/Starting/)).toBeInTheDocument();
+  expect(within(now).getByRole("progressbar")).toBeInTheDocument();
   const t = panel("Transition");
   expect(
     within(t).getByText(TEMPLATE_LABELS[mid.transition?.template ?? "plain_crossfade"]),

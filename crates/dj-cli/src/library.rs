@@ -145,42 +145,112 @@ pub(crate) fn tracks(
     Ok(Tracks { plan, paths, meta })
 }
 
-/// Decoded tracks kept in memory: exactly those the engine's timeline needs.
+/// A decoded track, or why it could not be.
+type Loaded = (TrackId, Result<TrackBuffer, String>);
+
+/// Decoded tracks kept in memory: exactly those the engine's timeline needs. Decoding runs on
+/// a loader thread (TR-15), so a long file never stalls the control loop: it asks with
+/// [`MediaCache::request`] and collects with [`MediaCache::poll`].
 pub(crate) struct MediaCache {
     media: MediaLibrary,
     paths: HashMap<TrackId, PathBuf>,
     sample_rate_hz: u32,
+    /// Tracks asked of the loader and not back yet.
+    in_flight: BTreeSet<TrackId>,
+    to_loader: std::sync::mpsc::Sender<(TrackId, PathBuf)>,
+    from_loader: std::sync::mpsc::Receiver<Loaded>,
 }
 
 impl MediaCache {
     pub(crate) fn new(paths: HashMap<TrackId, PathBuf>, sample_rate_hz: u32) -> Self {
+        let (to_loader, requests) = std::sync::mpsc::channel::<(TrackId, PathBuf)>();
+        let (results, from_loader) = std::sync::mpsc::channel::<Loaded>();
+        // Ends when the cache (the request sender) is dropped.
+        std::thread::spawn(move || {
+            while let Ok((id, path)) = requests.recv() {
+                let loaded = TrackBuffer::load(&SymphoniaDecoder, &path, sample_rate_hz)
+                    .map_err(|e| format!("{}: {e}", path.display()));
+                if results.send((id, loaded)).is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             media: MediaLibrary::new(),
             paths,
             sample_rate_hz,
+            in_flight: BTreeSet::new(),
+            to_loader,
+            from_loader,
         }
     }
 
-    /// Loads what `wanted` lists and is missing; drops what it does not list. Returns the
-    /// tracks that could not be loaded (file gone or unreadable), with why; the caller stops
-    /// planning them. Never fails as a whole: one bad file must not end a set.
-    pub(crate) fn ensure(&mut self, wanted: &[TrackId]) -> Vec<(TrackId, String)> {
+    /// Asks the loader for what `wanted` lists and is neither loaded nor on its way; drops
+    /// what it does not list. Returns at once. A track without a file is returned as failed.
+    pub(crate) fn request(&mut self, wanted: &[TrackId]) -> Vec<(TrackId, String)> {
         let want: BTreeSet<TrackId> = wanted.iter().copied().collect();
         self.media.retain(|id| want.contains(id));
         let mut failed = Vec::new();
         for id in want {
-            if self.media.contains(&id) {
+            if self.media.contains(&id) || self.in_flight.contains(&id) {
                 continue;
             }
-            let Some(path) = self.paths.get(&id) else {
-                failed.push((id, "no file for this track".to_owned()));
-                continue;
-            };
-            match TrackBuffer::load(&SymphoniaDecoder, path, self.sample_rate_hz) {
-                Ok(track) => self.media.insert(id, track),
-                Err(e) => failed.push((id, format!("{}: {e}", path.display()))),
+            match self.paths.get(&id) {
+                Some(path) if self.to_loader.send((id, path.clone())).is_ok() => {
+                    self.in_flight.insert(id);
+                }
+                Some(path) => {
+                    // The loader is gone (it never panics on a bad file): decode here.
+                    match TrackBuffer::load(&SymphoniaDecoder, path, self.sample_rate_hz) {
+                        Ok(track) => self.media.insert(id, track),
+                        Err(e) => failed.push((id, format!("{}: {e}", path.display()))),
+                    }
+                }
+                None => failed.push((id, "no file for this track".to_owned())),
             }
         }
+        failed
+    }
+
+    /// Takes what the loader has finished. Returns the tracks that could not be loaded.
+    pub(crate) fn poll(&mut self) -> Vec<(TrackId, String)> {
+        let mut failed = Vec::new();
+        while let Ok((id, loaded)) = self.from_loader.try_recv() {
+            self.in_flight.remove(&id);
+            match loaded {
+                Ok(track) => self.media.insert(id, track),
+                Err(why) => failed.push((id, why)),
+            }
+        }
+        failed
+    }
+
+    /// Whether every track in `ids` is loaded.
+    pub(crate) fn has_all(&self, ids: impl IntoIterator<Item = TrackId>) -> bool {
+        ids.into_iter().all(|id| self.media.contains(&id))
+    }
+
+    /// Loads what `wanted` lists and is missing, waiting for it; drops what it does not list.
+    /// Returns the tracks that could not be loaded (file gone or unreadable), with why; the
+    /// caller stops planning them. Never fails as a whole: one bad file must not end a set.
+    /// For start-up and offline use; the live loop uses `request` and `poll`.
+    pub(crate) fn ensure(&mut self, wanted: &[TrackId]) -> Vec<(TrackId, String)> {
+        let mut failed = self.request(wanted);
+        while !self.in_flight.is_empty() {
+            match self.from_loader.recv() {
+                Ok((id, loaded)) => {
+                    self.in_flight.remove(&id);
+                    match loaded {
+                        Ok(track) => self.media.insert(id, track),
+                        Err(why) => failed.push((id, why)),
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        // Anything that came back for a track no longer wanted is dropped again.
+        let want: BTreeSet<TrackId> = wanted.iter().copied().collect();
+        self.media.retain(|id| want.contains(id));
         failed
     }
 

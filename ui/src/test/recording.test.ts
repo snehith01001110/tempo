@@ -36,7 +36,9 @@ test("the recording covers the states the screens need", () => {
   const all = statuses();
   expect(all.some((s) => s.requests.length >= 2)).toBe(true);
   expect(all.some((s) => s.transition !== null)).toBe(true);
-  expect(all.some((s) => s.playing?.position_s === null)).toBe(true);
+  // During a transition the track playing keeps its position: the outgoing one until the
+  // incoming one is heard, then the incoming one.
+  expect(all.some((s) => s.transition !== null && s.playing?.position_s != null)).toBe(true);
   expect(new Set(all.map((s) => s.playing?.track.name)).size).toBeGreaterThanOrEqual(2);
   expect(commands().some((c) => !c.ack.accepted)).toBe(true);
 });

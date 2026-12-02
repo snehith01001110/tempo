@@ -771,26 +771,52 @@ impl Session {
     /// A snapshot for operators.
     pub fn status(&self, now: u64) -> SessionStatus {
         let fixed = self.committed(now);
-        let current = self
-            .plan
-            .steps
-            .get(..fixed)
-            .and_then(|s| s.last())
-            .map_or(self.plan.first, |s| s.track);
-        let transition = self.running(now).map(|i| {
+        // What is heard, not what is committed: a transition counts from when it audibly
+        // starts, and the current track is the outgoing one until halfway through it (or its
+        // pivot, if later).
+        let now_s = self.s(now);
+        let order = self.plan.order();
+        let started = self
+            .compiled
+            .transitions
+            .iter()
+            .take_while(|t| t.start_s <= now_s)
+            .count();
+        let running = started
+            .checked_sub(1)
+            .filter(|&i| self.compiled.transitions[i].outgoing_end_s > now_s);
+        let index = match running {
+            Some(i) => {
+                let t = &self.compiled.transitions[i];
+                // Halfway, but never before the incoming track is heard (an echo-out builds
+                // on the outgoing track before its pivot).
+                if now_s < ((t.start_s + t.outgoing_end_s) / 2.0).max(t.pivot_s) {
+                    i
+                } else {
+                    i + 1
+                }
+            }
+            None => started,
+        };
+        let current = order
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| order.last().copied().unwrap_or(self.plan.first));
+        let transition = running.map(|i| {
             let t = &self.compiled.transitions[i];
             (t.template, t.from, t.to, t.outgoing_end_s)
         });
-        let upcoming = self.compiled.transitions[fixed..]
+        let upcoming = self.compiled.transitions[started..]
             .iter()
             .map(|t| (t.template, t.to, t.start_s))
             .collect();
-        // Clips are in play order: the current track's clip is the `fixed`-th.
+        // Clips are in play order: the current track's clip is the `index`-th. Before its
+        // audio starts (an entry's tempo ramp or echo build), there is no position yet.
         let position_s = self
             .compiled
             .timeline
             .clips
-            .get(fixed)
+            .get(index)
             .filter(|c| c.media.track_id == current)
             .and_then(|c| c.warp.source_at(now))
             .map(|src| src / self.sr);
