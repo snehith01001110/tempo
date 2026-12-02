@@ -16,7 +16,7 @@ const KK_MINOR: [f32; 12] = [
 ];
 
 /// Key detector version (part of provenance).
-pub const KEY_DETECTOR_VERSION: u32 = 2;
+pub const KEY_DETECTOR_VERSION: u32 = 3;
 
 /// Relative keys within this correlation of each other are decided by phrase-start bass.
 const RELATIVE_TIE_MARGIN: f32 = 0.1;
@@ -46,10 +46,66 @@ fn pearson(a: &[f32; 12], b: &[f32; 12]) -> f32 {
     }
 }
 
+/// Scores of all 24 keys for a chroma vector, best first.
+fn ranked(chroma: &[f32; 12], cfg: &KeyConfig) -> Vec<(f32, Key)> {
+    let (major, minor) = match cfg.profile {
+        KeyProfile::KrumhanslKessler => (KK_MAJOR, KK_MINOR),
+    };
+    let mut scores: Vec<(f32, Key)> = Vec::with_capacity(24);
+    for tonic in 0..12 {
+        for (profile, mode) in [(&major, Mode::Major), (&minor, Mode::Minor)] {
+            let mut rotated = [0.0f32; 12];
+            for i in 0..12 {
+                rotated[(i + tonic) % 12] = profile[i];
+            }
+            scores.push((
+                pearson(chroma, &rotated),
+                Key::new(PitchClass::wrapping(tonic as i32), mode),
+            ));
+        }
+    }
+    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scores
+}
+
+/// The stretches that vote: `window_bars` bars at a time along the grid, else `window_s`.
+fn windows(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>) -> Vec<(f64, f64)> {
+    let end = harmony.chroma.len() as f64 / harmony.frame_rate.max(1e-9);
+    let bars: Vec<f64> = grid
+        .map(|g| {
+            g.downbeats()
+                .filter(|b| b.bar >= 1 && (b.bar - 1) % cfg.window_bars.max(1) as i32 == 0)
+                .map(|b| b.time_s)
+                .collect()
+        })
+        .unwrap_or_default();
+    if bars.len() >= 2 {
+        let mut out: Vec<(f64, f64)> = bars.windows(2).map(|w| (w[0], w[1])).collect();
+        if let Some(&last) = bars.last()
+            && end > last
+        {
+            out.push((last, end));
+        }
+        return out;
+    }
+    let step = f64::from(cfg.window_s).max(1.0);
+    let mut out = Vec::new();
+    let mut t = 0.0;
+    while t < end {
+        out.push((t, (t + step).min(end)));
+        t += step;
+    }
+    out
+}
+
 /// Estimates the key of a track from its harmony features.
 ///
-/// Reports no key (zero confidence) when the material is percussive (little harmonic energy)
-/// or atonal (flat chroma), instead of guessing.
+/// The key is the one whose profile best fits the whole track's chroma. The confidence is the
+/// share of the track's stretches (eight bars, or fifteen seconds without a grid) that agree:
+/// a song that stays in its key scores near 1, one that modulates or wanders scores low.
+/// Reports no key (zero confidence) when the material is percussive (little harmonic energy).
+/// There is no gate on the chroma's flatness: a song's chords spread its whole-track chroma
+/// even when it is clearly in one key (TR-05).
 pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>) -> KeyEstimate {
     let total_h: f64 = harmony.harmonic_energy.iter().map(|&x| f64::from(x)).sum();
     let total_p: f64 = harmony
@@ -70,8 +126,7 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
         }
     }
     let sum: f32 = chroma.iter().sum();
-    // Tonalness: one minus the spectral flatness of the track chroma (geometric over arithmetic
-    // mean). Flat (noise-like) chroma gives 0; chroma concentrated on a scale gives more.
+    // Tonalness, reported for diagnostics: one minus the spectral flatness of the track chroma.
     let tonalness = if sum > 0.0 {
         let mean = sum / 12.0;
         let log_mean = chroma
@@ -89,28 +144,13 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
         tonalness,
         harmonic_ratio,
     };
-    if harmonic_ratio < cfg.min_harmonic_ratio || tonalness < cfg.min_tonalness || sum <= 0.0 {
+    if harmonic_ratio < cfg.min_harmonic_ratio || sum <= 0.0 {
         return no_key;
     }
-    let (major, minor) = match cfg.profile {
-        KeyProfile::KrumhanslKessler => (KK_MAJOR, KK_MINOR),
-    };
-    let mut scores: Vec<(f32, Key)> = Vec::with_capacity(24);
-    for tonic in 0..12 {
-        for (profile, mode) in [(&major, Mode::Major), (&minor, Mode::Minor)] {
-            let mut rotated = [0.0f32; 12];
-            for i in 0..12 {
-                rotated[(i + tonic) % 12] = profile[i];
-            }
-            scores.push((
-                pearson(&chroma, &rotated),
-                Key::new(PitchClass::wrapping(tonic as i32), mode),
-            ));
-        }
-    }
-    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let (mut best, mut key) = scores[0];
-    let mut runner_up = scores[1].0;
+
+    // The key: the whole track's chroma against the key profiles.
+    let scores = ranked(&chroma, cfg);
+    let (best, mut key) = scores[0];
     // Relative major and minor share their notes; templates alone barely separate them. When
     // they are the top two and close, prefer the one whose tonic the bass plays more in the
     // first bar of each phrase (every fourth bar): phrases tend to begin on the tonic chord.
@@ -136,14 +176,39 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
                 .sum()
         };
         if tonic_weight(second_key) > tonic_weight(key) {
-            (best, key, runner_up) = (second_score, second_key, best);
+            key = second_key;
         }
     }
-    // Confidence: how clearly the best key beats the runner-up, scaled by how well it fits.
-    let confidence = (((best - runner_up) / 0.1).clamp(0.0, 1.0) * best.clamp(0.0, 1.0)).sqrt();
+    // Confidence: the share of the track's stretches (weighted by how clearly each decides)
+    // whose own best key is this key or its relative, which shares its notes.
+    let mut agree = 0.0f32;
+    let mut total = 0.0f32;
+    for (a, b) in windows(harmony, cfg, grid) {
+        let (h, low) = (
+            harmony.chroma_between(a, b, false),
+            harmony.chroma_between(a, b, true),
+        );
+        let mut c = [0.0f32; 12];
+        for i in 0..12 {
+            c[i] = h[i] + low[i];
+        }
+        if c.iter().sum::<f32>() <= 0.0 {
+            continue;
+        }
+        let r = ranked(&c, cfg);
+        let weight = (r[0].0 - r[1].0).max(0.0) * r[0].0.max(0.0);
+        total += weight;
+        if matches!(
+            key.camelot().relation(r[0].1.camelot()),
+            KeyRelation::Same | KeyRelation::Relative
+        ) {
+            agree += weight;
+        }
+    }
+    let share = if total > 0.0 { agree / total } else { 0.0 };
     KeyEstimate {
         key: Some(key),
-        confidence,
+        confidence: share.clamp(0.0, 1.0),
         tonalness,
         harmonic_ratio,
     }

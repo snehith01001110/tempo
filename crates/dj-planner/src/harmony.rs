@@ -3,8 +3,10 @@
 use dj_core::config::KeyMatchConfig;
 use dj_core::music::{Key, KeyRelation};
 
-/// Cost of overlapping keys `a` and `b` (already transposed by any pitch shift), scaled by the
-/// lower of the two confidences. Unknown keys cost nothing: there is no tonal content to clash.
+/// Cost of overlapping keys `a` and `b` (already transposed by any pitch shift). The lower of
+/// the two confidences weighs the cost of their relation against `cost_unsure`: an unsure key
+/// is a risk, not a free pass. A track without a key (percussive) costs nothing: there is no
+/// tonal content to clash.
 pub(crate) fn key_cost(a: Option<(Key, f32)>, b: Option<(Key, f32)>, cfg: &KeyMatchConfig) -> f64 {
     let (Some((ka, ca)), Some((kb, cb))) = (a, b) else {
         return 0.0;
@@ -15,7 +17,8 @@ pub(crate) fn key_cost(a: Option<(Key, f32)>, b: Option<(Key, f32)>, cfg: &KeyMa
         KeyRelation::Relative => cfg.cost_relative,
         KeyRelation::Clash => cfg.cost_clash,
     };
-    base * f64::from(ca.min(cb).clamp(0.0, 1.0))
+    let c = f64::from(ca.min(cb).clamp(0.0, 1.0));
+    c * base + (1.0 - c) * cfg.cost_unsure
 }
 
 /// A key moved by `semitones`.
@@ -47,5 +50,19 @@ mod tests {
             cfg.cost_same
         );
         assert_eq!(key_cost(am, None, &cfg), 0.0);
+    }
+
+    #[test]
+    fn an_unsure_key_costs_the_unsure_prior_not_nothing() {
+        let cfg = KeyMatchConfig::default();
+        let unsure = |tonic, mode| Some((Key::new(PitchClass::wrapping(tonic), mode), 0.0));
+        assert_eq!(
+            key_cost(k(9, Mode::Minor), unsure(10, Mode::Minor), &cfg),
+            cfg.cost_unsure
+        );
+        // Half sure of a clash: halfway between the clash and the prior.
+        let half = Some((Key::new(PitchClass::wrapping(10), Mode::Minor), 0.5));
+        let cost = key_cost(k(9, Mode::Minor), half, &cfg);
+        assert!((cost - 0.5 * (cfg.cost_clash + cfg.cost_unsure)).abs() < 1e-9);
     }
 }

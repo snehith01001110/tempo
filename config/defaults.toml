@@ -38,8 +38,9 @@ hpss_freq_kernel_bins = 17
 chroma_min_hz = 55.0
 chroma_max_hz = 2000.0
 estimate_tuning = true
-min_harmonic_ratio = 0.3
-min_tonalness = 0.07
+min_harmonic_ratio = 0.2
+window_bars = 8
+window_s = 15.0
 
 [analysis.structure]
 phrase_bars = 8
@@ -74,6 +75,7 @@ cost_same = 0.0
 cost_adjacent = 0.15
 cost_relative = 0.2
 cost_clash = 1.0
+cost_unsure = 0.4
 max_pitch_shift_semitones = 1
 pitch_shift_penalty = 0.3
 

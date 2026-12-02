@@ -26,10 +26,13 @@ The detector:
 2. Tuning estimation, then chroma (configurable range, default 55 Hz to 2 kHz).
 3. Correlation with key templates (Krumhansl-Kessler by default; the profile is a config
    option).
-4. Confidence from the margin between the best and second-best keys.
-5. On percussive or atonal material (harmonic share or tonalness below configured thresholds)
-   it reports **no key** with zero confidence instead of guessing. The planner then treats key
-   as irrelevant for that track.
+4. Confidence: the share of the track's eight-bar stretches (fifteen seconds without a grid)
+   whose own best key is the track's key or its relative (key detector version 3; before, the
+   margin between the best and second-best keys).
+5. On percussive material (harmonic share below a configured threshold) it reports **no key**
+   with zero confidence instead of guessing. The planner then treats key as irrelevant for that
+   track. A low confidence is not the same: the planner weighs an unsure key's relation against
+   a fixed risk (`planner.key.cost_unsure`), so an unsure clash is not free.
 
 When relative major and minor are the top two within 0.1 correlation, the one whose tonic the
 bass plays more in the first bar of each phrase (every fourth bar) wins: templates barely
@@ -38,6 +41,12 @@ separate relative keys, and an I-vi-IV-V progression otherwise favours the relat
 
 Key and BPM from file tags are stored as hints with their source and shown next to the analysis
 in `dj analyze --report`. They never override analysis.
+
+Until key detector version 3 a tonalness gate (one minus the flatness of the whole-track
+chroma, at least 0.07) also reported no key. Real songs scored 0.02 to 0.10 (median 0.04, as
+low as the atonal fixture), because a song's chords spread its whole-track chroma; it gave 5
+of 107 real tracks a key. It was removed (TR-05); the atonal fixtures fall to the harmonic
+share.
 
 ## Consequences
 

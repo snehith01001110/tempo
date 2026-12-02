@@ -35,9 +35,10 @@
           "estimate_tuning": true,
           "hpss_freq_kernel_bins": 17,
           "hpss_time_kernel_frames": 17,
-          "min_harmonic_ratio": 0.30000001192092896,
-          "min_tonalness": 0.07000000029802322,
-          "profile": "krumhansl_kessler"
+          "min_harmonic_ratio": 0.20000000298023224,
+          "profile": "krumhansl_kessler",
+          "window_bars": 8,
+          "window_s": 15.0
         },
         "meter": {
           "beats_per_bar": 4,
@@ -159,6 +160,7 @@
           "cost_clash": 1.0,
           "cost_relative": 0.2,
           "cost_same": 0.0,
+          "cost_unsure": 0.4,
           "max_pitch_shift_semitones": 1,
           "pitch_shift_penalty": 0.3
         },
@@ -305,9 +307,10 @@
             "estimate_tuning": true,
             "hpss_freq_kernel_bins": 17,
             "hpss_time_kernel_frames": 17,
-            "min_harmonic_ratio": 0.30000001192092896,
-            "min_tonalness": 0.07000000029802322,
-            "profile": "krumhansl_kessler"
+            "min_harmonic_ratio": 0.20000000298023224,
+            "profile": "krumhansl_kessler",
+            "window_bars": 8,
+            "window_s": 15.0
           }
         },
         "meter": {
@@ -808,18 +811,25 @@
           "description": "Harmonic energy share below which the track counts as percussive: no key is reported.",
           "type": "number",
           "format": "float",
-          "default": 0.30000001192092896
-        },
-        "min_tonalness": {
-          "description": "Tonalness (one minus the spectral flatness of the track chroma) below which the track\ncounts as atonal: no key is reported.",
-          "type": "number",
-          "format": "float",
-          "default": 0.07000000029802322
+          "default": 0.20000000298023224
         },
         "profile": {
           "description": "Key templates.",
           "$ref": "#/$defs/KeyProfile",
           "default": "krumhansl_kessler"
+        },
+        "window_bars": {
+          "description": "Bars per voting stretch: each stretch votes for the key its chroma fits best.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "window_s": {
+          "description": "Seconds per voting stretch when the track has no beat grid.",
+          "type": "number",
+          "format": "float",
+          "default": 15.0
         }
       },
       "additionalProperties": false
@@ -851,6 +861,12 @@
           "type": "number",
           "format": "double",
           "default": 0.0
+        },
+        "cost_unsure": {
+          "description": "A pair whose keys are unsure, weighed against the cost of their relation by the lower\nconfidence. Below the clash cost (most unsure pairs do not clash audibly) but above an\nadjacent key: an unsure key is a risk, not a free pass.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
         },
         "max_pitch_shift_semitones": {
           "description": "Largest pitch shift used to fix a key clash, in semitones.",
@@ -1011,6 +1027,7 @@
             "cost_clash": 1.0,
             "cost_relative": 0.2,
             "cost_same": 0.0,
+            "cost_unsure": 0.4,
             "max_pitch_shift_semitones": 1,
             "pitch_shift_penalty": 0.3
           }

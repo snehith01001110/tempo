@@ -51,8 +51,9 @@ fn record(transitions: usize, passing: usize, failing: &[(&str, usize)]) -> Reco
 fn expected_dsp(set: &str) -> Record {
     match set {
         // TR-04: S7 measures each song's hit at each beat (ADR 0022); grids follow drifting
-        // tempo closely enough that the last beat-offset failure is gone.
-        "club" => record(14, 6, &[("entry below body", 5), ("hole", 6), ("jump", 4)]),
+        // tempo closely enough that the last beat-offset failure is gone. TR-05: key
+        // confidence from agreement across the track; one entry fewer below body level.
+        "club" => record(14, 6, &[("entry below body", 4), ("hole", 6), ("jump", 4)]),
         "songs" => record(
             7,
             0,
@@ -70,18 +71,9 @@ fn expected_dsp(set: &str) -> Record {
 /// The recorded state of each set, with the small Beat This! model.
 fn expected_small_model(set: &str) -> Record {
     match set {
-        // Baseline (TR-03, 2026-12-01); unchanged by the TR-04 S7 fix.
-        "club" => record(
-            14,
-            5,
-            &[
-                ("entry below body", 4),
-                ("hole", 5),
-                ("jump", 3),
-                ("key clash", 1),
-                ("stretch", 1),
-            ],
-        ),
+        // TR-05: with key confidence from agreement across the track, and unsure keys costing
+        // a prior, the planner picks other pairs: the key clash and the stretch are gone.
+        "club" => record(14, 7, &[("entry below body", 3), ("hole", 2), ("jump", 5)]),
         // TR-04: S7 measures each song's hit at each beat (ADR 0022). With the new grids the
         // planner picks another entry, below body level (TR-10 owns loudness).
         "songs" => record(

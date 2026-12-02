@@ -64,6 +64,7 @@ impl PlannerConfig {
             (k.cost_adjacent, "planner.key.cost_adjacent"),
             (k.cost_relative, "planner.key.cost_relative"),
             (k.cost_clash, "planner.key.cost_clash"),
+            (k.cost_unsure, "planner.key.cost_unsure"),
             (k.pitch_shift_penalty, "planner.key.pitch_shift_penalty"),
         ] {
             in_range(value, 0.0, 1.0, field)?;
@@ -293,6 +294,10 @@ pub struct KeyMatchConfig {
     pub cost_relative: f64,
     /// Any other pair.
     pub cost_clash: f64,
+    /// A pair whose keys are unsure, weighed against the cost of their relation by the lower
+    /// confidence. Below the clash cost (most unsure pairs do not clash audibly) but above an
+    /// adjacent key: an unsure key is a risk, not a free pass.
+    pub cost_unsure: f64,
     /// Largest pitch shift used to fix a key clash, in semitones.
     pub max_pitch_shift_semitones: u8,
     /// Extra cost of using a pitch shift at all (rare in real DJ practice).
@@ -306,6 +311,7 @@ impl Default for KeyMatchConfig {
             cost_adjacent: 0.15,
             cost_relative: 0.2,
             cost_clash: 1.0,
+            cost_unsure: 0.4,
             max_pitch_shift_semitones: 1,
             pitch_shift_penalty: 0.3,
         }

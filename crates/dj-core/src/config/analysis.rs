@@ -183,12 +183,12 @@ impl AnalysisConfig {
             1.0,
             "analysis.key.min_harmonic_ratio",
         )?;
-        in_range(
-            f64::from(k.min_tonalness),
-            0.0,
-            1.0,
-            "analysis.key.min_tonalness",
+        ensure(
+            (1..=64).contains(&k.window_bars),
+            "analysis.key.window_bars",
+            "must be within 1..=64",
         )?;
+        in_range(f64::from(k.window_s), 2.0, 120.0, "analysis.key.window_s")?;
         let s = &self.structure;
         ensure(
             s.phrase_bars >= 1,
@@ -419,9 +419,10 @@ pub struct KeyConfig {
     pub estimate_tuning: bool,
     /// Harmonic energy share below which the track counts as percussive: no key is reported.
     pub min_harmonic_ratio: f32,
-    /// Tonalness (one minus the spectral flatness of the track chroma) below which the track
-    /// counts as atonal: no key is reported.
-    pub min_tonalness: f32,
+    /// Bars per voting stretch: each stretch votes for the key its chroma fits best.
+    pub window_bars: u32,
+    /// Seconds per voting stretch when the track has no beat grid.
+    pub window_s: f32,
 }
 
 impl Default for KeyConfig {
@@ -433,8 +434,9 @@ impl Default for KeyConfig {
             chroma_min_hz: 55.0,
             chroma_max_hz: 2_000.0,
             estimate_tuning: true,
-            min_harmonic_ratio: 0.3,
-            min_tonalness: 0.07,
+            min_harmonic_ratio: 0.2,
+            window_bars: 8,
+            window_s: 15.0,
         }
     }
 }
