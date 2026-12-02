@@ -14,8 +14,10 @@ this with stems; stems wait on the owner (TR-07), and level, drums and endings d
 ## Decision
 
 - **A mix map is stored with every analysis that has a grid** (`TrackAnalysis::mix_map`):
-  - body level: the 70th percentile of short-term loudness, what the song sounds like when it
-    is going;
+  - body level: what the song sounds like when it is going: the 70th percentile of its
+    short-term loudness, or its integrated loudness if higher (integrated loudness gates
+    quiet stretches out; a DJ tool with long kick-only intro and outro and breakdowns puts its
+    70th percentile in them, 10 dB below its drops);
   - loudness and low-band level for every beat, from momentary loudness (now measured every
     0.1 s with the rest of the loudness) and the analysis low band;
   - how it opens: beatless, drums only, or full band;
@@ -43,5 +45,6 @@ this with stems; stems wait on the owner (TR-07), and level, drums and endings d
 
 - On the fixtures every fade-out starts within a bar of the truth, and endings and intros are
   right (`crates/dj-analysis/tests/mix_map.rs`).
-- Analyses made before it have no mix map (`None`) and are redone (analyzer version 5).
+- Analyses made before it have no mix map (`None`) and are redone (analyzer version 5; 6 for
+  the body level of songs with long quiet stretches).
 - The planner reads it from TR-09 on; until then it changes nothing audible.

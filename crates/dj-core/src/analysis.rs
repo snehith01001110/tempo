@@ -101,8 +101,9 @@ pub struct TrackAnalysis {
 /// exits and entries among `points`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MixMap {
-    /// Body level: what the track sounds like when it is going (70th percentile of its
-    /// short-term loudness), LUFS, before loudness normalization.
+    /// Body level: what the track sounds like when it is going (the 70th percentile of its
+    /// short-term loudness, or its integrated loudness if higher, which a song with long
+    /// quiet stretches needs), LUFS, before loudness normalization.
     pub body_lufs: f32,
     /// Loudness of each beat of the grid (power mean of momentary loudness over the beat),
     /// LUFS, before normalization. Same length as the grid's beats.

@@ -16,7 +16,7 @@ use crate::traits::{AnalysisError, BeatTracker, MonoSignal, RawBeats};
 use crate::{describe, key, loudness, mixmap, signal, structure};
 
 /// Version of the analysis code. Bump when results change for the same inputs and config.
-pub const ANALYZER_VERSION: u32 = 5;
+pub const ANALYZER_VERSION: u32 = 6;
 
 /// Shortest track worth analyzing, in seconds.
 const MIN_DURATION_S: f64 = 4.0;

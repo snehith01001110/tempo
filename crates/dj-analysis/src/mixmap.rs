@@ -108,7 +108,10 @@ pub(crate) fn build(
         })
         .map(|(_, v)| *v)
         .collect();
-    let body_lufs = quantile(&audible, 0.7);
+    // A song with long quiet stretches (a DJ tool's kick intro and outro, breakdowns) puts its
+    // 70th percentile in them; integrated loudness gates quiet parts out, so the higher of the
+    // two is the level when the song is going.
+    let body_lufs = quantile(&audible, 0.7).max(loudness.integrated_lufs as f32);
 
     // Per-beat loudness and low band.
     let times: Vec<f64> = grid.beats.iter().map(|b| b.time_s).collect();
