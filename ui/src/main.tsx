@@ -20,6 +20,19 @@ async function start(el: HTMLElement) {
     );
     return;
   }
+  // Mock-ups of the host UI on recorded data (HU-08): kit builds only.
+  if (
+    (import.meta.env.DEV || import.meta.env.VITE_KIT === "1") &&
+    window.location.hash.startsWith("#/mock")
+  ) {
+    const { Mockup, MockupIndex } = await import("./design/Mockups.tsx");
+    const name = window.location.hash.replace(/^#\/mock\/?/, "");
+    createRoot(el).render(
+      <StrictMode>{name ? <Mockup name={name} /> : <MockupIndex />}</StrictMode>,
+    );
+    window.addEventListener("hashchange", () => window.location.reload());
+    return;
+  }
 
   let store: StatusStore;
   let client: ReturnType<typeof createClient>;

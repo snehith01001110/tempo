@@ -1,0 +1,69 @@
+.readout {
+  display: grid;
+  gap: 2px;
+}
+.readoutLabel {
+  font-family: var(--font-mono);
+  font-size: 0.7em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.readoutValue {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.readoutUnit {
+  color: var(--color-text-muted);
+  font-size: 0.6em;
+}
+.readout-sm .readoutValue {
+  font-size: 1em;
+}
+.readout-md .readoutValue {
+  font-size: 1.4em;
+}
+.readout-lg .readoutValue {
+  font-size: 2em;
+}
+.readout-big .readoutValue {
+  font-size: var(--display-big);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
+.parts {
+  display: grid;
+  gap: 4px;
+}
+.partsTrack {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--color-track);
+}
+.partsSegment {
+  height: 100%;
+  background: var(--color-text);
+  border-right: 1px solid var(--color-bg);
+}
+.partsLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  font-family: var(--font-mono);
+  font-size: 0.7em;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.key {
+  font-family: var(--font-mono);
+  font-size: 0.75em;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: inherit;
+  opacity: 0.7;
+  margin-left: 6px;
+}

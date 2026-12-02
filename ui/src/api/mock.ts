@@ -62,6 +62,20 @@ export function replayClient(
     async getLibrary() {
       return library;
     },
+    async getTrack(id) {
+      const { recordedVisuals } = await import("../test/recording.ts");
+      return recordedVisuals.tracks[id]?.detail ?? null;
+    },
+    async getWaveform(id) {
+      const { recordedVisuals, fromBase64 } = await import("../test/recording.ts");
+      const b64 = recordedVisuals.tracks[id]?.waveform;
+      return b64 ? fromBase64(b64) : null;
+    },
+    async getTransition(id) {
+      const { recordedVisuals } = await import("../test/recording.ts");
+      const t = recordedVisuals.transitions;
+      return t.planned[id] ?? t.running[id] ?? null;
+    },
     async pickFolder() {
       return {
         accepted: false,

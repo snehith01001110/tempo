@@ -8,6 +8,8 @@
 //   set.jsonl     one line per kept status ({"t_ms", "status"}), command ({"t_ms",
 //                 "command", "ack"}) or rating ({"t_ms", "feedback", "ack"}), in order
 //   library.json  GET /v1/library
+//   visuals.json  each track's detail and waveform (base64), and the transition details seen
+//                 (for the host UI's scenes and mock-ups)
 //
 // Statuses are thinned: one is kept when anything but the clock, position or metrics changed,
 // and otherwise every 500 ms, so the file stays small and still shows every state.
@@ -146,7 +148,15 @@ async function main() {
     onStatus(ev);
   };
 
+  // Transition details as planned (with the shortlist and every technique) and as running.
+  const transitions = { planned: {}, running: {} };
+  async function keepTransition(id, when) {
+    const res = await fetch(`${base}/v1/transitions/${encodeURIComponent(id)}`);
+    if (res.ok) transitions[when][id] = await res.json();
+  }
   await sleep(3000); // playing
+  // The DJ's own plan for the next transition, before any request or skip changes it.
+  if (latest?.upcoming?.[0]) await keepTransition(latest.upcoming[0].id, "planned");
   await command({ kind: "play_soon", track: "hiphop_85", within: 2 });
   await command({ kind: "play_next", track: "drift" });
   await command({ kind: "play_next", track: "no-such-track" }); // refused
@@ -156,6 +166,7 @@ async function main() {
   await command({ kind: "skip" }); // pressed again: sooner, within two bars
   const first = await nextTransition(null);
   await sleep(1500);
+  await keepTransition(first, "running");
   // Rated down with reasons while it runs.
   await rate({ transition: first, verdict: "down", reasons: ["off_beat", "level_dipped"] });
   await sleep(25_000); // through the transition into the next track
@@ -167,6 +178,13 @@ async function main() {
   await sleep(20_000); // through it, and the rated card after it ends
 
   const library = await (await fetch(`${base}/v1/library`)).json();
+  const tracks = {};
+  for (const t of library.tracks) {
+    const detail = await (await fetch(`${base}/v1/tracks/${t.id}`)).json();
+    const wf = await fetch(`${base}/v1/tracks/${t.id}/waveform`);
+    const waveform = wf.ok ? Buffer.from(await wf.arrayBuffer()).toString("base64") : null;
+    tracks[t.id] = { detail, waveform };
+  }
   ws.close();
   child.kill("SIGINT");
   await new Promise((r) => child.once("exit", r));
@@ -175,6 +193,7 @@ async function main() {
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, "set.jsonl"), `${records.map((r) => JSON.stringify(r)).join("\n")}\n`);
   writeFileSync(join(out, "library.json"), `${JSON.stringify(library, null, 2)}\n`);
+  writeFileSync(join(out, "visuals.json"), `${JSON.stringify({ tracks, transitions })}\n`);
   const statuses = records.filter((r) => r.status).length;
   process.stdout.write(`recorded ${statuses} statuses and ${n} commands into ${out}\n`);
 }

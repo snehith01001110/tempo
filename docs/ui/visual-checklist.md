@@ -48,6 +48,25 @@ Record each check with the date, the build (commit) and who checked.
 - [ ] "Saved: it goes into the feedback report." appears within a moment of each tap; with the
       engine stopped, "Not saved: …" and a Retry button appear instead.
 
+## The host UI mock-ups (M9, HU-08)
+
+Screenshots: `ui/test-results/screens/mockups/<scene>-<width>x<height>.png` (`npm run
+build:kit`, then `npx playwright test e2e/mockups.spec.ts` in `ui/`), or open
+`#/mock` in a kit build.
+
+- [ ] Lane colours: bass red, other green, drums blue read as three different things at a
+      glance on the TV, and the dimmed (played) part reads as the same colour, darker.
+- [ ] From across the room: the big number, the song title and the BPM and key can be read;
+      the lane labels and bar numbers can at least be found.
+- [ ] Solo feels calm: one waveform, nothing competing with it.
+- [ ] Reveal, Candidates: the tiles and their score bars are understandable without
+      explanation; "lower is better" is enough.
+- [ ] Reveal, Align: it is visible that the two songs' bar lines meet.
+- [ ] Mix: the leaving song above, the arriving one below; the mixer chart and the level chart
+      are legible; "SKIP", "REQUEST" or "HOST PICK" shows only when it applies.
+- [ ] The control screen at 1280 × 720: nothing scrolls; Not this one, Technique and Skip are
+      within reach; the shortlist reads as "what else the DJ considered".
+
 ## Audio first
 
 The end-to-end audio check runs on a silent virtual device; it is a smoke test. On the real

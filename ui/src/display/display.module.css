@@ -1,0 +1,248 @@
+/*
+ * The room display (ADR 0030): dark only, type scaled to the screen's height, nothing in
+ * the outer 5 %. Calm by default; dense while the DJ chooses and mixes.
+ */
+.screen {
+  position: fixed;
+  inset: 0;
+  background: #07090d;
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--display-body);
+  overflow: hidden;
+}
+.safe {
+  position: absolute;
+  inset: var(--display-safe);
+  display: grid;
+  gap: 2.2vh;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.state {
+  font-family: var(--font-mono);
+  font-size: var(--display-label);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.topRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2vw;
+}
+.facts {
+  display: flex;
+  gap: 2.4vw;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--display-body);
+}
+.hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 2vw;
+}
+.song {
+  display: flex;
+  align-items: center;
+  gap: 1.6vw;
+  min-width: 0;
+}
+.title {
+  font-size: var(--display-title);
+  font-weight: 600;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 55vw;
+}
+.artist {
+  color: var(--color-text-muted);
+  font-size: var(--display-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deckArea {
+  display: grid;
+  grid-template-columns: 6vw minmax(0, 1fr);
+  min-height: 0;
+}
+.laneLabels {
+  display: grid;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: var(--display-label);
+  letter-spacing: 0.08em;
+}
+.waves {
+  position: relative;
+  min-height: 0;
+}
+.bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 2vw;
+}
+.time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.cause {
+  display: inline-block;
+  margin-left: 1vw;
+  padding: 0 0.6em;
+  border: 1px solid var(--color-text-muted);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--display-label);
+  letter-spacing: 0.1em;
+  color: var(--color-text);
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 1.6vw;
+  align-items: start;
+}
+.tile {
+  display: grid;
+  gap: 1vh;
+  padding: 1.6vh 1vw;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: #0d1118;
+  transition:
+    opacity var(--motion-scene) var(--ease-land),
+    transform var(--motion-scene) var(--ease-land),
+    border-color var(--motion-move) var(--ease-land);
+  min-width: 0;
+}
+.tileChosen {
+  border-color: var(--color-text);
+  transform: translateY(-1vh) scale(1.03);
+}
+.tileFaded {
+  opacity: 0.3;
+}
+.tileTitle {
+  font-size: var(--display-body);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tileFacts {
+  font-family: var(--font-mono);
+  font-size: var(--display-label);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.score {
+  font-family: var(--font-mono);
+  font-size: var(--display-title);
+  font-variant-numeric: tabular-nums;
+}
+.note {
+  font-size: var(--display-label);
+  color: var(--color-text-muted);
+}
+.mixGrid {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: 1.4vh;
+  min-height: 0;
+}
+.deckHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 2vw;
+  font-size: var(--display-label);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.deckHead b {
+  font-family: var(--font-sans);
+  font-size: var(--display-body);
+  font-weight: 600;
+}
+.panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2vw;
+}
+.panel {
+  display: grid;
+  gap: 0.6vh;
+  font-size: var(--display-label);
+}
+.panelTitle {
+  font-family: var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.curves {
+  width: 100%;
+  height: 12vh;
+  display: block;
+}
+.limit {
+  stroke: var(--color-warn);
+  stroke-dasharray: 4 6;
+  stroke-width: 1;
+}
+.nowLine {
+  stroke: var(--playhead);
+  stroke-width: 1;
+}
+.axis {
+  fill: var(--color-text-muted);
+  font-size: 14px;
+  font-family: var(--font-mono);
+}
+.legend {
+  display: flex;
+  gap: 1.4vw;
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.center {
+  display: grid;
+  place-content: center;
+  gap: 2vh;
+  text-align: center;
+  height: 100%;
+}
+.brand {
+  font-family: var(--font-mono);
+  font-size: var(--display-big);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
+.veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  background: rgb(7 9 13 / 0.7);
+  font-size: var(--display-title);
+}
+.result {
+  display: flex;
+  gap: 2vw;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.pass {
+  color: var(--color-ok);
+}
+.miss {
+  color: var(--color-warn);
+}

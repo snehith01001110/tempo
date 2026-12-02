@@ -91,12 +91,44 @@
   --motion-fast: 120ms;
   --motion-slow: 240ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /*
+   * The host UI (ADR 0030). One colour, one meaning, everywhere: a lane colour is a kind of
+   * sound and nothing else. Until stems exist the slots show the mixer's bands: bass is LOW,
+   * other is MID, drums is HIGH; vocals is unused until then. Lanes are always labelled.
+   */
+  --lane-bass: #ff6a4d;
+  --lane-other: #35d6a4;
+  --lane-drums: #5aa9ff;
+  --lane-vocals: #ffd166;
+  --grid-beat: rgb(238 242 247 / 0.22);
+  --grid-bar: rgb(238 242 247 / 0.5);
+  --playhead: #eef2f7;
+
+  /* Motion: a press answers, a card opens, a scene changes. Everything lands the same way. */
+  --motion-press: 100ms;
+  --motion-move: 240ms;
+  --motion-scene: 600ms;
+  --ease-land: cubic-bezier(0.2, 0, 0, 1);
+
+  /*
+   * The room display's type follows the screen's height, so a 1080p TV gets: big number
+   * 130 px, title 54 px, body 30 px, smallest label 24 px. Nothing sits in the outer 5 %.
+   */
+  --display-big: 12vh;
+  --display-title: 5vh;
+  --display-body: 2.8vh;
+  --display-label: 2.2vh;
+  --display-safe: 5vmin;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0ms;
     --motion-slow: 0ms;
+    --motion-press: 0ms;
+    --motion-move: 0ms;
+    --motion-scene: 0ms;
   }
 }
 

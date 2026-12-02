@@ -6,7 +6,15 @@
 //   server's session id has changed.
 // - A refused command (`accepted: false`) is a normal result with a reason, not an error.
 
-import type { Ack, ApiCommand, FeedbackCommand, FolderAck, LibraryView } from "./types.gen.ts";
+import type {
+  Ack,
+  ApiCommand,
+  FeedbackCommand,
+  FolderAck,
+  LibraryView,
+  TrackDetailView,
+  TransitionDetailView,
+} from "./types.gen.ts";
 
 /** A command without the fields the client fills in. */
 export type CommandKind = ApiCommand extends infer C
@@ -110,6 +118,12 @@ export interface Client {
   rate(rating: Rating): Promise<Ack>;
   /** Every playable track. */
   getLibrary(): Promise<LibraryView>;
+  /** A track's detail (ADR 0028); null when the set does not have it. */
+  getTrack(id: string): Promise<TrackDetailView | null>;
+  /** A track's waveform bytes; null before it has been made. */
+  getWaveform(id: string, key: string): Promise<ArrayBuffer | null>;
+  /** A transition's detail (HU-05); null when it is no longer kept. */
+  getTransition(id: string): Promise<TransitionDetailView | null>;
   /**
    * Opens the folder picker on the engine's Mac and waits (as long as the person needs) for a
    * folder; the engine then analyses and plays it. A closed picker is `cancelled`, not an error.
@@ -248,6 +262,29 @@ export function createClient(options: ClientOptions = {}): Client {
         );
       }
       return body;
+    },
+
+    async getTrack(id) {
+      const res = await doFetch(`${base}/v1/tracks/${encodeURIComponent(id)}`);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
+      return (await res.json()) as TrackDetailView;
+    },
+
+    async getWaveform(id, key) {
+      const res = await doFetch(
+        `${base}/v1/tracks/${encodeURIComponent(id)}/waveform?v=${encodeURIComponent(key)}`,
+      );
+      if (res.status === 404) return null;
+      if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
+      return await res.arrayBuffer();
+    },
+
+    async getTransition(id) {
+      const res = await doFetch(`${base}/v1/transitions/${encodeURIComponent(id)}`);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
+      return (await res.json()) as TransitionDetailView;
     },
 
     async pickFolder() {

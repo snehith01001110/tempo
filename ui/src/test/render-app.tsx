@@ -23,6 +23,15 @@ export const fakeClient = (over: Partial<Client> = {}): Client & { sent: unknown
         message: "rated",
       } satisfies Ack;
     },
+    async getTrack() {
+      return null;
+    },
+    async getWaveform() {
+      return null;
+    },
+    async getTransition() {
+      return null;
+    },
     async getLibrary() {
       return { session_id: "s-1", folder: null, tracks: [] } satisfies LibraryView;
     },
