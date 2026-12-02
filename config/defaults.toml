@@ -198,7 +198,9 @@ candidate_pool = 24
 play_next_min_dwell_beats = 32
 play_soon_default_within = 3
 play_soon_bridge_margin = 0.15
-skip_max_wait_beats = 16
+skip_max_wait_s = 60.0
+skip_min_stay_s = 20.0
+skip_max_wait_beats = 8
 skip_compress_min_beats = 4
 skip_compress_max_beats = 8
 

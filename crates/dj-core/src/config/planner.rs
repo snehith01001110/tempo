@@ -260,9 +260,14 @@ impl PlannerConfig {
         )?;
         let r = &self.requests;
         ensure(
-            r.skip_compress_min_beats > 0 && r.skip_compress_min_beats <= r.skip_compress_max_beats,
+            r.skip_max_wait_s > 0.0
+                && r.skip_max_wait_s <= 600.0
+                && r.skip_min_stay_s >= 0.0
+                && r.skip_compress_min_beats > 0
+                && r.skip_compress_min_beats <= r.skip_compress_max_beats,
             "planner.requests.skip_compress_min_beats",
-            "must be positive and at most skip_compress_max_beats",
+            "skip_max_wait_s within 0..=600, skip_min_stay_s at least 0, and compress beats \
+             positive with min at most max",
         )?;
         ensure(
             r.play_soon_default_within >= 1,
@@ -709,7 +714,15 @@ pub struct RequestConfig {
     pub play_soon_default_within: u32,
     /// A bridged route is used only if its cost beats the direct transition by this fraction.
     pub play_soon_bridge_margin: f64,
-    /// `skip` waits for the next phrase boundary only if it is at most this many beats away.
+    /// `skip` asks the DJ to leave the song at the next good moment: within this many seconds
+    /// (TR-14). Exit, next song and technique are chosen together, sooner only mildly
+    /// preferred.
+    pub skip_max_wait_s: f64,
+    /// A song that has just arrived plays at least this long before `skip` leaves it, in
+    /// seconds; a second `skip` overrides it.
+    pub skip_min_stay_s: f64,
+    /// A second `skip` while one is pending means "sooner": the move starts within this many
+    /// beats, with a short technique, never a hard cut.
     pub skip_max_wait_beats: u32,
     /// A running transition compressed by `skip` finishes in at least this many beats.
     pub skip_compress_min_beats: u32,
@@ -723,7 +736,9 @@ impl Default for RequestConfig {
             play_next_min_dwell_beats: 32,
             play_soon_default_within: 3,
             play_soon_bridge_margin: 0.15,
-            skip_max_wait_beats: 16,
+            skip_max_wait_s: 60.0,
+            skip_min_stay_s: 20.0,
+            skip_max_wait_beats: 8,
             skip_compress_min_beats: 4,
             skip_compress_max_beats: 8,
         }

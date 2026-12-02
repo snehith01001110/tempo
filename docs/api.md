@@ -62,8 +62,11 @@ Semantics (ADR 0015):
   `play_soon` past its deadline, it goes right after that track, and the message says so.
 - **`play_soon`:** the track comes within `within` tracks. Bridge tracks are used only when
   they make the worst transition better by the configured margin.
-- **`skip`:** a running transition finishes within 4–8 beats. Otherwise an express transition
-  (never a cut) starts within `skip_max_wait_beats`.
+- **`skip`:** a running transition finishes within 4–8 beats. Otherwise the DJ leaves the
+  song at the next good moment within `skip_max_wait_s` (60 s), choosing the next song and the
+  technique; the message says what and when ("skipping: blend_bass_swap in 6 s, at bar 25").
+  Pressed again while pending: sooner, within `skip_max_wait_beats` with a short technique,
+  never a cut. A third press changes nothing (ADR 0026).
 - **`status`:** changes nothing.
 
 ## Status

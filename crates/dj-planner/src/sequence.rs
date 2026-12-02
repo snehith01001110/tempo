@@ -421,37 +421,65 @@ impl Planner {
         })
     }
 
-    /// An express transition from the current track into `to` whose pivot falls within
-    /// `window` (seconds of the current track): what `skip` uses when no transition is running.
-    /// Never a cut.
-    pub fn skip_step(
+    /// Leaving the current track at the next good moment within `window` (seconds of the
+    /// current track), what `skip` asks for (TR-14): the cheapest transition into any of
+    /// `targets`, or, when `targets` is empty, into the songs the sequencer would consider
+    /// next, with exit, target and technique chosen together. `sooner` uses the express set
+    /// (short techniques, never a cut).
+    pub fn skip(
         &self,
         state: &SetState,
-        to: TrackId,
         window: (f64, f64),
+        targets: &[TrackId],
+        sooner: bool,
     ) -> Result<Step, PlanError> {
         let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
-        let b = self.idx(to)?;
-        let choice = templates::best(
-            &PairInput {
-                a: &self.tracks[current],
-                a_pitch: state.current_pitch,
-                a_free_from_s: state.current_free_from_s,
-                b: &self.tracks[b],
-                express: true,
-                window: Some(window),
-            },
-            &self.cfg,
-        );
-        let cost = choice.cost
-            + self.context_cost(current, b, &choice, state.history.len(), state.set_length);
-        Ok(Step {
-            track: to,
-            free_from_s: choice.b_free_from_s,
-            transition: choice.spec,
-            cost,
-            cut_short: None,
-        })
+        let pool: Vec<usize> = if targets.is_empty() {
+            let used: BTreeSet<usize> = state
+                .history
+                .iter()
+                .filter_map(|id| self.index.get(id).copied())
+                .collect();
+            let root = Node {
+                last: current,
+                pitch: state.current_pitch,
+                free_from: state.current_free_from_s,
+                cost: 0.0,
+                path: Vec::new(),
+            };
+            self.candidates(state, &used, &[], &root)
+        } else {
+            targets
+                .iter()
+                .map(|t| self.idx(*t))
+                .collect::<Result<_, _>>()?
+        };
+        let mut best: Option<Step> = None;
+        for b in pool {
+            let choice = templates::best(
+                &PairInput {
+                    a: &self.tracks[current],
+                    a_pitch: state.current_pitch,
+                    a_free_from_s: state.current_free_from_s,
+                    b: &self.tracks[b],
+                    express: sooner,
+                    window: Some(window),
+                },
+                &self.cfg,
+            );
+            let cost = choice.cost
+                + self.context_cost(current, b, &choice, state.history.len(), state.set_length);
+            if best.as_ref().is_none_or(|s| cost < s.cost) {
+                best = Some(Step {
+                    track: self.tracks[b].id(),
+                    free_from_s: choice.b_free_from_s,
+                    transition: choice.spec,
+                    cost,
+                    cut_short: None,
+                });
+            }
+        }
+        best.ok_or(PlanError::NoTracks)
     }
 
     /// The tracks to play to reach `target` within `within` tracks: `[target]` alone, or bridge

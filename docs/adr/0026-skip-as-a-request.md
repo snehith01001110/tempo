@@ -1,0 +1,35 @@
+# ADR 0026: Skip asks; the DJ answers
+
+Status: Accepted (2026-12-02). Amends ADR 0015 (Skip).
+
+## Context
+
+Skip mixed the planned next song in by an express template within 16 beats of the press, at
+the first phrase start or downbeat it found. The owner's brief: pressing skip should be like
+asking the DJ "can we please skip this song?"; the DJ decides when and into what, within
+about a minute (`docs/transitions/plan.md`, TR-14).
+
+## Decision
+
+- **No transition running:** skip asks the planner for the best way out of the song within
+  `planner.requests.skip_max_wait_s` (60 s): the exit (a phrase start from the mix map, never
+  inside a fade-out), the next song and the technique are chosen together by cost, with the
+  full technique set and the predicted loudness (ADR 0023). Sooner is only a mild preference
+  (30 % of an exit's score). A requested song (`play_next`) is the target if there is one;
+  otherwise the planner chooses among the songs it would consider next. A song that has just
+  arrived first plays `skip_min_stay_s` (20 s).
+- **Pressed again while a skip is pending: sooner.** The same next song, starting within
+  `skip_max_wait_beats` (8, two bars), with an express template: never a cut. A third press
+  changes nothing and says so.
+- **During a transition:** as before, the remainder is compressed into 4–8 beats.
+- **The acknowledgement says what will happen:** "skipping: blend_bass_swap in 6 s, at bar
+  25", "sooner: echo_out in 2 s, at bar 23", with the start time.
+- The first skip may choose a cut on the one, as a DJ would; "sooner" may not.
+
+## Consequences
+
+- A skip takes longer to start (up to a minute, typically a phrase or two), and lands on a
+  good moment instead of the nearest one; a second press gets the old urgency.
+- Still to do in TR-14: the status's pending skip with its reason for the console (TR-17),
+  the echo-tail case, logging skips as a signal about the song (TR-16), and the soak's
+  invariants for the new behaviour.

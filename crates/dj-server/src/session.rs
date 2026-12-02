@@ -150,6 +150,8 @@ pub struct Session {
     deadlines: Vec<(TrackId, usize)>,
     /// A skip transition waiting to start (with its window); kept through replans.
     pinned: Option<(Step, (f64, f64))>,
+    /// The pending skip was already moved sooner by a second `skip`: a third does nothing new.
+    skip_sooner: bool,
     /// Tracks someone asked for that have not been committed yet. `queue` also holds bridge
     /// tracks the planner routed in; those are not here.
     requested: Vec<TrackId>,
@@ -181,6 +183,7 @@ impl Session {
             queue: Vec::new(),
             deadlines: Vec::new(),
             pinned: None,
+            skip_sooner: false,
             requested: Vec::new(),
             log: Vec::new(),
             idempotent: HashMap::new(),
@@ -241,6 +244,7 @@ impl Session {
                 || p.transition.outgoing != current)
         {
             self.pinned = None;
+            self.skip_sooner = false;
         }
         let mut pinned = self.pinned.as_ref().map(|(p, _)| p.clone());
         let mut candidate = self.plan.clone();
@@ -430,6 +434,7 @@ impl Session {
                 .map(|(t, n)| (*t, *n as usize))
                 .collect(),
             pinned: None,
+            skip_sooner: false,
             requested: snapshot
                 .requested
                 .iter()
@@ -463,6 +468,7 @@ impl Session {
         self.deadlines.retain(|(q, _)| *q != t);
         if self.pinned.as_ref().is_some_and(|(p, _)| p.track == t) {
             self.pinned = None;
+            self.skip_sooner = false;
         }
         // A replan rebuilds every uncommitted step, so the track drops out of the plan.
         let committed = self.committed_tracks(now).contains(&t);
@@ -501,10 +507,11 @@ impl Session {
         if at == 0
             && let Some((_, window)) = self.pinned.clone()
         {
+            let sooner = self.skip_sooner;
             self.pinned = None;
+            self.skip_sooner = false;
             self.queue.remove(0);
-            let ack = self.skip_into(now, t, window, id);
-            if !ack.accepted {
+            if !self.skip_into(now, t, window, sooner) {
                 self.queue.insert(0, t);
             }
         }
@@ -630,26 +637,12 @@ impl Session {
                 message: format!("transition shortened to {over:.1} s"),
             };
         }
-        if let Some((p, _)) = &self.pinned {
-            return self.accept(id, Some(p.track), "skip already pending");
-        }
         let fixed = self.committed(now);
         let mut base = self.plan.clone();
         base.steps.truncate(fixed);
         let state = self.state_from(&base);
         let Some(current) = state.history.last().copied() else {
             return Self::reject(id, "nothing playing");
-        };
-        // The track to skip to: the forced or planned next one (already loaded), else the
-        // planner's choice.
-        let next = self
-            .queue
-            .first()
-            .copied()
-            .or_else(|| self.plan.steps.get(fixed).map(|s| s.track))
-            .or_else(|| self.planner.next(&state).map(|s| s.track));
-        let Some(next) = next else {
-            return Self::reject(id, "no track to skip to");
         };
         let clip = &self.compiled.timeline.clips[fixed.min(self.compiled.timeline.clips.len() - 1)];
         let at = now + self.lead;
@@ -658,28 +651,57 @@ impl Session {
         };
         let src_s = src / self.sr;
         let period = self.planner.beat_period(current).unwrap_or(0.5);
-        let window = (src_s, src_s + f64::from(req.skip_max_wait_beats) * period);
-        let ack = self.skip_into(now, next, window, id);
-        if ack.accepted {
-            self.replan(now);
-            return self.accept(id, Some(next), "skipping");
+        if let Some((p, _)) = self.pinned.clone() {
+            if self.skip_sooner {
+                return self.accept(id, Some(p.track), "skip already pending, already sooner");
+            }
+            // Pressed again: sooner. The same target, within a few beats, a short technique.
+            let window = (src_s, src_s + f64::from(req.skip_max_wait_beats) * period);
+            return match self.planner.skip(&state, window, &[p.track], true) {
+                Ok(step) => {
+                    let what = describe(&step, src_s);
+                    self.pinned = Some((step, window));
+                    self.skip_sooner = true;
+                    self.replan(now);
+                    self.accept(id, Some(p.track), &format!("sooner: {what}"))
+                }
+                Err(e) => Self::reject(id, e.to_string()),
+            };
         }
-        ack
+        // Skip asks the DJ to leave this song at the next good moment within the wait (after a
+        // minimum stay for a song that has just arrived): exit, next song and technique are
+        // chosen together. A requested song comes first; otherwise the planner chooses.
+        let from = src_s.max(state.current_free_from_s + req.skip_min_stay_s);
+        let window = (from, from + req.skip_max_wait_s);
+        let targets: Vec<TrackId> = self.queue.first().copied().into_iter().collect();
+        match self.planner.skip(&state, window, &targets, false) {
+            Ok(step) => {
+                let next = step.track;
+                let what = describe(&step, src_s);
+                self.queue.retain(|q| *q != next);
+                self.pinned = Some((step, window));
+                self.skip_sooner = false;
+                self.replan(now);
+                self.accept(id, Some(next), &format!("skipping: {what}"))
+            }
+            Err(e) => Self::reject(id, e.to_string()),
+        }
     }
 
-    /// Pins an express transition from the current track into `next` within `window`.
-    fn skip_into(&mut self, now: u64, next: TrackId, window: (f64, f64), id: &str) -> Ack {
+    /// Pins a skip from the current track into `next` within `window` (`sooner`: a short
+    /// technique). Returns whether one was found.
+    fn skip_into(&mut self, now: u64, next: TrackId, window: (f64, f64), sooner: bool) -> bool {
         let fixed = self.committed(now);
         let mut base = self.plan.clone();
         base.steps.truncate(fixed);
         let state = self.state_from(&base);
-        match self.planner.skip_step(&state, next, window) {
+        match self.planner.skip(&state, window, &[next], sooner) {
             Ok(step) => {
-                self.queue.retain(|q| *q != next);
                 self.pinned = Some((step, window));
-                self.accept(id, Some(next), "skipping")
+                self.skip_sooner = sooner;
+                true
             }
-            Err(e) => Self::reject(id, e.to_string()),
+            Err(_) => false,
         }
     }
 
@@ -854,6 +876,21 @@ impl Session {
             .timeline
             .validate(&limits)
             .map_err(|e| e.to_string())
+    }
+}
+
+/// What a pending skip will do, for the operator: the technique and when it starts, counted
+/// from `now_src_s` in the outgoing song's time.
+fn describe(step: &Step, now_src_s: f64) -> String {
+    let t = &step.transition;
+    let template = serde_json::to_value(t.template)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{:?}", t.template));
+    let wait = (t.outgoing_s - now_src_s).max(0.0);
+    match t.outgoing_bar {
+        Some(bar) => format!("{template} in {wait:.0} s, at bar {bar}"),
+        None => format!("{template} in {wait:.0} s"),
     }
 }
 

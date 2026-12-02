@@ -180,7 +180,9 @@
           "play_soon_default_within": 3,
           "skip_compress_max_beats": 8,
           "skip_compress_min_beats": 4,
-          "skip_max_wait_beats": 16
+          "skip_max_wait_beats": 8,
+          "skip_max_wait_s": 60.0,
+          "skip_min_stay_s": 20.0
         },
         "selection": {
           "body_overlap_penalty": 0.4,
@@ -1131,7 +1133,9 @@
             "play_soon_default_within": 3,
             "skip_compress_max_beats": 8,
             "skip_compress_min_beats": 4,
-            "skip_max_wait_beats": 16
+            "skip_max_wait_beats": 8,
+            "skip_max_wait_s": 60.0,
+            "skip_min_stay_s": 20.0
           }
         },
         "selection": {
@@ -1286,11 +1290,23 @@
           "minimum": 0
         },
         "skip_max_wait_beats": {
-          "description": "`skip` waits for the next phrase boundary only if it is at most this many beats away.",
+          "description": "A second `skip` while one is pending means \"sooner\": the move starts within this many\nbeats, with a short technique, never a hard cut.",
           "type": "integer",
           "format": "uint32",
-          "default": 16,
+          "default": 8,
           "minimum": 0
+        },
+        "skip_max_wait_s": {
+          "description": "`skip` asks the DJ to leave the song at the next good moment: within this many seconds\n(TR-14). Exit, next song and technique are chosen together, sooner only mildly\npreferred.",
+          "type": "number",
+          "format": "double",
+          "default": 60.0
+        },
+        "skip_min_stay_s": {
+          "description": "A song that has just arrived plays at least this long before `skip` leaves it, in\nseconds; a second `skip` overrides it.",
+          "type": "number",
+          "format": "double",
+          "default": 20.0
         }
       },
       "additionalProperties": false

@@ -14,38 +14,19 @@ fn max_step(x: &[f32]) -> f32 {
         .fold(0.0, f32::max)
 }
 
-#[test]
-fn skip_starts_an_express_transition_within_the_bound_and_never_cuts() {
-    let mut rig = Rig::new();
-    rig.run(40.0);
-    assert!(rig.session.status(rig.now()).transition.is_none());
-    let now_s = rig.now() as f64 / f64::from(SR);
-    let ack = rig.command(CommandKind::Skip);
-    assert!(ack.accepted, "{ack:?}");
-    let req = &rig.cfg.planner.requests;
-    let period = 60.0 / 124.0;
-    let bound = now_s + 0.5 + f64::from(req.skip_max_wait_beats) * period + 1e-3;
-    let at = ack.effective_at_s.unwrap();
-    println!("skip at {now_s:.2} s takes effect at {at:.2} s (bound {bound:.2} s)");
-    assert!(at <= bound, "{at} > {bound}");
-    let t = rig
-        .session
+/// The transition the session placed to start at `at`.
+fn transition_at(rig: &Rig, at: f64) -> dj_planner::PlacedTransition {
+    rig.session
         .compiled()
         .transitions
         .iter()
         .find(|t| (t.start_s - at).abs() < 1e-6)
         .unwrap()
-        .clone();
-    println!(
-        "express template {:?}, outgoing fades over {:.2} s",
-        t.template,
-        t.outgoing_end_s - t.start_s
-    );
-    assert_ne!(t.template, TemplateKind::CutOnOne);
-    assert!(
-        t.outgoing_end_s - t.start_s >= 0.25,
-        "the outgoing track must not be cut"
-    );
+        .clone()
+}
+
+/// Plays through `t` and checks it never hard-cut or went silent.
+fn plays_through_cleanly(rig: &mut Rig, t: &dj_planner::PlacedTransition, now_s: f64) {
     let from = rig.played.len();
     rig.run((t.end_s - now_s) + 5.0);
     // No hard cut: the largest sample step stays far below a pad cut mid-cycle (about 0.12).
@@ -60,6 +41,62 @@ fn skip_starts_an_express_transition_within_the_bound_and_never_cuts() {
         rig.max_quiet
     );
     rig.session.check().unwrap();
+}
+
+#[test]
+fn skip_leaves_at_a_good_moment_within_the_wait_and_never_hard_cuts() {
+    let mut rig = Rig::new();
+    rig.run(40.0);
+    assert!(rig.session.status(rig.now()).transition.is_none());
+    let now_s = rig.now() as f64 / f64::from(SR);
+    let ack = rig.command(CommandKind::Skip);
+    assert!(ack.accepted, "{ack:?}");
+    assert!(ack.message.starts_with("skipping: "), "{}", ack.message);
+    let bound = now_s + 0.5 + rig.cfg.planner.requests.skip_max_wait_s + 1e-3;
+    let at = ack.effective_at_s.unwrap();
+    println!(
+        "skip at {now_s:.2} s takes effect at {at:.2} s ({})",
+        ack.message
+    );
+    assert!(at <= bound, "{at} > {bound}");
+    let t = transition_at(&rig, at);
+    println!(
+        "template {:?}, outgoing fades over {:.2} s",
+        t.template,
+        t.outgoing_end_s - t.start_s
+    );
+    plays_through_cleanly(&mut rig, &t, now_s);
+}
+
+#[test]
+fn skipping_again_means_sooner_and_a_third_time_nothing_new() {
+    let mut rig = Rig::new();
+    rig.run(40.0);
+    let now_s = rig.now() as f64 / f64::from(SR);
+    let first = rig.command(CommandKind::Skip);
+    assert!(first.accepted, "{first:?}");
+    let second = rig.command(CommandKind::Skip);
+    assert!(second.accepted, "{second:?}");
+    assert!(second.message.starts_with("sooner: "), "{}", second.message);
+    let at = second.effective_at_s.unwrap();
+    let period = 60.0 / 124.0;
+    let bound = now_s + 0.5 + f64::from(rig.cfg.planner.requests.skip_max_wait_beats) * period;
+    println!(
+        "first: {:?} at {:?}; sooner: {} at {at:.2} s (bound {bound:.2} s)",
+        first.message, first.effective_at_s, second.message
+    );
+    assert!(at <= bound + 1e-3, "{at} > {bound}");
+    assert!(at <= first.effective_at_s.unwrap() + 1e-6);
+    let t = transition_at(&rig, at);
+    assert_ne!(t.template, TemplateKind::CutOnOne, "sooner never cuts");
+    let third = rig.command(CommandKind::Skip);
+    assert!(
+        third.message.contains("already sooner"),
+        "{}",
+        third.message
+    );
+    assert_eq!(third.effective_at_s, Some(at));
+    plays_through_cleanly(&mut rig, &t, now_s);
 }
 
 #[test]

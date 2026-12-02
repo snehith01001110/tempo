@@ -33,10 +33,13 @@ test("loads from dj serve, skips, survives a crash and resumes", async ({ page }
     await page.waitForTimeout(1500);
     await shot(page, "1-playing");
 
-    // 2. Skip: a toast, a transition, then the next track.
+    // 2. Skip asks the DJ to leave the song at a good moment (within a minute); asked again,
+    // sooner (within two bars). A toast each time, a transition, then the next track.
     await page.getByRole("button", { name: "Skip" }).click();
     const log = page.getByRole("log", { name: "Notifications" });
     await expect(log.getByText(/skipping/)).toBeVisible();
+    await page.getByRole("button", { name: "Skip" }).click();
+    await expect(log.getByText(/sooner/)).toBeVisible();
     await shot(page, "2-skip-acknowledged");
     await expect(
       page.getByRole("region", { name: "Transition" }).getByText(/ is out /),

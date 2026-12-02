@@ -35,10 +35,8 @@ afresh.
 - If a transition is running, the remainder is compressed into 4–8 beats. The outgoing track
   fades from its current gain; the incoming track's fader, low band and filters return to
   neutral. Tempo is untouched, so beats stay aligned.
-- Otherwise the next track is the forced or planned one, which is already loaded. It is mixed
-  in by an express template whose whole transition, ramp included, lies within
-  `skip_max_wait_beats` of the commit point. Phrase starts are preferred, then downbeats.
-  Never a cut.
+- Otherwise skip is a request to leave the song at the next good moment within a minute; a
+  second press means sooner. ADR 0026 replaces what this section said here.
 
 **Long sets.** After every track has played, the older half of the library may play again,
 so a 12-hour session never runs out.

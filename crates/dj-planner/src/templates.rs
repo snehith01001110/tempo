@@ -20,6 +20,9 @@ use crate::track::Prepared;
 const EPS_S: f64 = 1e-6;
 /// Cue score given to a phrase start that is not one of the track's cues.
 const PLAIN_PHRASE_SCORE: f64 = 0.3;
+/// In a skip, how much of an exit's score is earliness (the rest is the level before it):
+/// sooner is only a mild preference.
+const SKIP_SOONER_SHARE: f64 = 0.3;
 /// Span over which a song's level before and after a transition is judged, seconds (S3, S4).
 const LEVEL_SPAN_S: f64 = 8.0;
 /// Preferred synced blend length; others cost a little more per octave of difference.
@@ -118,6 +121,12 @@ fn exits(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Point> {
         return Vec::new();
     }
     let (lo, hi) = p.window.unwrap_or((p.a_free_from_s.max(start), end));
+    if p.window.is_some()
+        && !p.express
+        && let Some(points) = map_window_exits(p, cfg, lo, hi)
+    {
+        return points;
+    }
     if p.window.is_some() {
         // Skip: earliest phrase starts in the window, then plain downbeats.
         let mut pts: Vec<Point> = a
@@ -301,6 +310,41 @@ fn map_exits(p: &PairInput<'_>, cfg: &PlannerConfig, lo: f64, hi: f64) -> Option
                 bar: Some(m.bar),
                 time: m.time_s,
                 score: 0.5 * lateness + 0.5 * level,
+            }
+        })
+        .collect();
+    if pts.is_empty() {
+        return None;
+    }
+    pts.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
+    pts.truncate(cfg.transitions.mix_point_candidates as usize);
+    Some(pts)
+}
+
+/// Exit candidates for a skip (TR-14): the mix map's phrase starts in the window, never inside
+/// a fade-out, best first by the level before them, with sooner mildly preferred.
+fn map_window_exits(
+    p: &PairInput<'_>,
+    cfg: &PlannerConfig,
+    lo: f64,
+    hi: f64,
+) -> Option<Vec<Point>> {
+    let a = p.a;
+    let map = a.mix_map()?;
+    let mut pts: Vec<Point> = map
+        .points
+        .iter()
+        .filter(|m| !m.in_fade_out && a.is_phrase_start(m.bar))
+        .filter(|m| m.time_s >= lo - EPS_S && m.time_s <= hi + EPS_S)
+        .map(|m| {
+            let earliness = 1.0 - ((m.time_s - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
+            let level = 1.0
+                - (f64::from(-m.before_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0)
+                    / 10.0;
+            Point {
+                bar: Some(m.bar),
+                time: m.time_s,
+                score: SKIP_SOONER_SHARE * earliness + (1.0 - SKIP_SOONER_SHARE) * level,
             }
         })
         .collect();
