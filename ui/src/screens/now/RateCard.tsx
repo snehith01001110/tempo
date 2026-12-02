@@ -12,7 +12,7 @@ import { useClient } from "../../app/deps.tsx";
 import { trackLabel } from "../../design/format.ts";
 import { Button } from "../../design/primitives.tsx";
 import s from "./now.module.css";
-import { FIRST_REASONS, REASON_LABELS, reasonsFor } from "./reasons.ts";
+import { FIRST_REASONS, loadPicked, notePicked, REASON_LABELS, reasonsFor } from "./reasons.ts";
 import { TEMPLATE_LABELS } from "./templates.ts";
 
 interface Draft {
@@ -51,6 +51,8 @@ export function RateCard() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [save, setSave] = useState<Save>({ state: "idle" });
   const [more, setMore] = useState(false);
+  // The host's habits, read once per card (the order never shifts under a finger).
+  const [picked, setPicked] = useState(loadPicked);
 
   // A new transition starts a new card.
   const targetId = target?.id ?? null;
@@ -61,6 +63,7 @@ export function RateCard() {
       setDraft(null);
       setSave({ state: "idle" });
       setMore(false);
+      setPicked(loadPicked());
     }
   }, [targetId]);
 
@@ -104,15 +107,17 @@ export function RateCard() {
   const toggle = useCallback(
     (reason: Reason) => {
       if (!shown) return;
-      const reasons = shown.reasons.includes(reason)
-        ? shown.reasons.filter((r) => r !== reason)
-        : [...shown.reasons, reason];
+      const adding = !shown.reasons.includes(reason);
+      if (adding) notePicked(reason);
+      const reasons = adding
+        ? [...shown.reasons, reason]
+        : shown.reasons.filter((r) => r !== reason);
       void send({ ...shown, reasons });
     },
     [shown, send],
   );
 
-  const all = target && shown ? reasonsFor(shown.verdict, target.template) : [];
+  const all = target && shown ? reasonsFor(shown.verdict, target.template, picked) : [];
   const visible = more ? all : all.slice(0, FIRST_REASONS);
 
   useEffect(() => {

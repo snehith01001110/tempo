@@ -1,0 +1,30 @@
+.grid {
+  display: grid;
+  gap: var(--space-5);
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+.table th {
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
+}
+.value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bad td {
+  color: var(--color-warn);
+}
+.muted {
+  color: var(--color-text-muted);
+}

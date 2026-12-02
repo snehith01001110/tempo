@@ -105,9 +105,51 @@ const FIRST_DOWN: Record<TemplateKind, Reason[]> = {
 /** How many reasons are shown before "More". */
 export const FIRST_REASONS = 6;
 
-/** Every reason for a verdict, the most relevant to the technique first. */
-export function reasonsFor(verdict: Verdict, template: TemplateKind): Reason[] {
-  if (verdict === "up") return UP;
-  const first = FIRST_DOWN[template];
-  return [...first, ...DOWN.filter((r) => !first.includes(r))];
+/** How many of the six shown first come from the technique (the rest from the host's habits). */
+const FROM_TECHNIQUE = 4;
+
+/**
+ * Every reason for a verdict, the most relevant first: four chosen for the technique, then the
+ * ones this host picks most (`picked`: counts by reason), then the rest in their usual order.
+ */
+export function reasonsFor(
+  verdict: Verdict,
+  template: TemplateKind,
+  picked: Partial<Record<Reason, number>> = {},
+): Reason[] {
+  const all =
+    verdict === "up"
+      ? UP
+      : [...FIRST_DOWN[template], ...DOWN.filter((r) => !FIRST_DOWN[template].includes(r))];
+  if (verdict === "up") {
+    return [...all].sort(
+      (a, b) => (picked[b] ?? 0) - (picked[a] ?? 0) || all.indexOf(a) - all.indexOf(b),
+    );
+  }
+  const head = all.slice(0, FROM_TECHNIQUE);
+  const habits = all
+    .filter((r) => !head.includes(r) && (picked[r] ?? 0) > 0)
+    .sort((a, b) => (picked[b] ?? 0) - (picked[a] ?? 0) || all.indexOf(a) - all.indexOf(b));
+  return [...head, ...habits, ...all.filter((r) => !head.includes(r) && !habits.includes(r))];
+}
+
+const KEY = "dj.reasons.picked";
+
+/** The host's reason counts in this browser (a convenience; never needed). */
+export function loadPicked(): Partial<Record<Reason, number>> {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Record<Reason, number>>;
+  } catch {
+    return {};
+  }
+}
+
+export function notePicked(r: Reason) {
+  try {
+    const p = loadPicked();
+    p[r] = (p[r] ?? 0) + 1;
+    localStorage.setItem(KEY, JSON.stringify(p));
+  } catch {
+    // Ordering falls back to the technique's.
+  }
 }
