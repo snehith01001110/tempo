@@ -106,7 +106,7 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     let max_attempts = config.library.max_attempts;
     // Jobs left running by a previous run that died are recovered first.
     lib.recover_orphans(&[], max_attempts, &key)?;
-    let queued = lib.enqueue_stale(&key)?;
+    let queued = lib.enqueue_stale(&key, &args.dir)?;
     println!(
         "{} audio files, {} tracks ({} newly hashed); {} to analyze with {}",
         scan.files, scan.tracks, scan.hashed, queued, key.beat_tracker
@@ -158,8 +158,14 @@ fn supervise(
     key: &CacheKeyParts,
 ) -> anyhow::Result<()> {
     let exe = std::env::current_exe().context("locating the dj executable")?;
+    // Each worker's model runtime would start a thread pool as wide as the machine: with
+    // several workers that is several times more threads than cores, and they spend most of
+    // their time yielding to each other. Each worker gets its share of the cores.
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let threads = (cores / workers.max(1)).max(1);
     let spawn = |id: u32| -> anyhow::Result<Child> {
         let mut cmd = Command::new(&exe);
+        cmd.env("RAYON_NUM_THREADS", threads.to_string());
         cmd.arg("analyze-worker")
             .arg("--db")
             .arg(db)
