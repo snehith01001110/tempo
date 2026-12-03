@@ -296,6 +296,7 @@ pub(crate) fn build(
                     low_after_db: low(i, i + after),
                     in_fade_out: fade_start.is_some_and(|f| t >= f - 2.0 * bpb as f64 * period(i)),
                     half_phrase: !k.is_multiple_of(phrase_bars.max(1)),
+                    vocal: None,
                 });
             }
             k += cfg.point_every_bars.max(1);

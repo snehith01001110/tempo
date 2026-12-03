@@ -1,0 +1,209 @@
+//! Activity sources (AN-03): per beat, how active each of vocals, drums, bass and other is
+//! (0 to 1), with the source's id and grade, and the vocal lines that follow from it.
+//!
+//! Sources: the stored stems (the stems layer, ST-04: each stem's level against its own body
+//! level); Apple's analysis (ST-06, not built yet); our own harmonic-percussive split of the
+//! mix (drums and the low band only, never vocals). A source that does not know a stem leaves
+//! it out: vocal fields are then unknown, never guessed.
+
+use dj_core::analysis::{MixMap, PointVocal, TrackAnalysis};
+use dj_core::config::ActivityConfig;
+use dj_core::stems::{Activity, SeparatorGrade, Stem, StemLayer, VocalLine};
+
+/// The id of our own split's source (source 3).
+pub const OWN_SPLIT_SOURCE: &str = "mix:low-band:1";
+
+/// Activity from the stems layer: a beat at its stem's body level, or no more than
+/// `full_below_body_db` under it, is fully active; `silent_below_body_db` under it, or below
+/// `floor_lufs`, is silent; linear in between. The source id is `stems:<separator id>`.
+pub fn from_stem_layer(
+    layer: &StemLayer,
+    grade: SeparatorGrade,
+    beats: &[f64],
+    cfg: &ActivityConfig,
+) -> Activity {
+    let stems = layer
+        .beat_lufs
+        .iter()
+        .map(|(stem, levels)| {
+            let body = layer.body(*stem).unwrap_or(cfg.floor_lufs);
+            let values = levels
+                .iter()
+                .map(|&l| level_activity(l, body, cfg))
+                .collect();
+            (*stem, values)
+        })
+        .collect();
+    let mut a = Activity {
+        source: format!("stems:{}", layer.separator),
+        grade,
+        stems,
+        vocal_lines: None,
+    };
+    // Lines follow where the voice sounds, not its mean level: a held note's release keeps a
+    // breath's mean level up.
+    a.vocal_lines = layer
+        .share(Stem::Vocals)
+        .map(|v| vocal_lines(v, beats, cfg));
+    a
+}
+
+/// Our own split (source 3), from the mix map the beat analysis already made: the low band's
+/// level per beat against its body gives the bass. It knows no vocals (and, until the
+/// percussive part is kept per beat, no drums): those stay unknown.
+pub fn from_mix_map(map: &MixMap, cfg: &ActivityConfig) -> Activity {
+    let low: Vec<f32> = map.beat_band_lufs.iter().map(|b| b[0]).collect();
+    let mut sorted = low.clone();
+    sorted.sort_by(f32::total_cmp);
+    let body = sorted
+        .get(((sorted.len().saturating_sub(1)) as f64 * 0.9).round() as usize)
+        .copied()
+        .unwrap_or(cfg.floor_lufs);
+    Activity {
+        source: OWN_SPLIT_SOURCE.to_owned(),
+        grade: SeparatorGrade::Analysis,
+        stems: vec![(
+            Stem::Bass,
+            low.iter().map(|&l| level_activity(l, body, cfg)).collect(),
+        )],
+        vocal_lines: None,
+    }
+}
+
+/// Fills what `activity` knows into a track's analysis: each section's `vocal_activity` (its
+/// beats' mean vocal activity) and `has_beat` (its mean drums activity reaches
+/// `section_beat_on`), and each mix point's [`PointVocal`]. What the source does not know is
+/// left as the beat analysis made it.
+pub fn apply(analysis: &mut TrackAnalysis, activity: &Activity, cfg: &ActivityConfig) {
+    let Some(grid) = &analysis.grid else {
+        return;
+    };
+    let beats: Vec<f64> = grid.beats.iter().map(|b| b.time_s).collect();
+    let span = |a: f64, b: f64| {
+        (
+            beats.partition_point(|t| *t < a),
+            beats.partition_point(|t| *t < b),
+        )
+    };
+    let mean = |v: &[f32], (a, b): (usize, usize)| {
+        let v = v.get(a..b.min(v.len())).unwrap_or_default();
+        (!v.is_empty()).then(|| v.iter().sum::<f32>() / v.len() as f32)
+    };
+    for s in &mut analysis.sections {
+        let range = span(s.start_s, s.end_s);
+        if let Some(v) = activity.stem(Stem::Vocals).and_then(|v| mean(v, range)) {
+            s.vocal_activity = Some(v);
+        }
+        if let Some(d) = activity.stem(Stem::Drums).and_then(|v| mean(v, range)) {
+            s.has_beat = d >= cfg.section_beat_on;
+        }
+    }
+    let (Some(lines), Some(map)) = (&activity.vocal_lines, &mut analysis.mix_map) else {
+        return;
+    };
+    for p in &mut map.points {
+        let at = beats.partition_point(|t| *t < p.time_s - 0.05) as u32;
+        let inside_line = lines.iter().any(|l| l.start_beat <= at && at < l.end_beat);
+        let just_ended = lines
+            .iter()
+            .any(|l| l.end_beat <= at && at - l.end_beat <= cfg.just_ended_beats);
+        let starts_within_beats = lines
+            .iter()
+            .filter(|l| l.start_beat >= at)
+            .map(|l| l.start_beat - at)
+            .find(|d| *d <= cfg.starts_within_beats);
+        p.vocal = Some(PointVocal {
+            just_ended,
+            starts_within_beats,
+            inside_line,
+        });
+    }
+}
+
+/// One beat's activity from its level and its stem's body level.
+fn level_activity(level: f32, body: f32, cfg: &ActivityConfig) -> f32 {
+    if level <= cfg.floor_lufs || body <= cfg.floor_lufs {
+        return 0.0;
+    }
+    let below = body - level;
+    let span = (cfg.silent_below_body_db - cfg.full_below_body_db).max(1e-3);
+    (1.0 - (below - cfg.full_below_body_db) / span).clamp(0.0, 1.0)
+}
+
+/// Vocal lines: runs of beats whose sounding share of the vocal stem reaches `line_on`, of at least
+/// `line_min_beats` beats, snapped to the beats (a line ends where its last beat ends).
+pub fn vocal_lines(vocals: &[f32], beats: &[f64], cfg: &ActivityConfig) -> Vec<VocalLine> {
+    let n = vocals.len().min(beats.len());
+    let end_of = |i: usize| -> f64 {
+        match beats.get(i + 1) {
+            Some(&e) => e,
+            None if i > 0 => beats[i] + (beats[i] - beats[i - 1]),
+            None => beats[i] + 0.5,
+        }
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if vocals[i] < cfg.line_on {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && vocals[i] >= cfg.line_on {
+            i += 1;
+        }
+        if (i - start) as u32 >= cfg.line_min_beats {
+            out.push(VocalLine {
+                start_beat: start as u32,
+                end_beat: i as u32,
+                start_s: beats[start],
+                end_s: end_of(i - 1),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels_map_to_activity_and_runs_to_lines() {
+        let cfg = ActivityConfig::default();
+        let beats: Vec<f64> = (0..12).map(|i| 0.5 * f64::from(i)).collect();
+        // Silent, then four sung beats, one rest, then three more, a lone beat, silence.
+        let v = [
+            -70.0, -70.0, -20.0, -21.0, -20.0, -22.0, -60.0, -20.0, -20.0, -20.0, -70.0, -20.0,
+        ];
+        let layer = StemLayer {
+            separator: "sep:1".to_owned(),
+            version: dj_core::stems::STEM_LAYER_VERSION,
+            beats: dj_core::stems::beats_digest(&beats),
+            beat_lufs: vec![(Stem::Vocals, v.to_vec())],
+            body_lufs: vec![(Stem::Vocals, -20.0)],
+            beat_share: vec![(
+                Stem::Vocals,
+                v.iter()
+                    .map(|l| if *l > -30.0 { 0.9 } else { 0.0 })
+                    .collect(),
+            )],
+        };
+        let a = from_stem_layer(&layer, SeparatorGrade::Playback, &beats, &cfg);
+        assert_eq!(a.source, "stems:sep:1");
+        let act = a.stem(Stem::Vocals).unwrap();
+        assert_eq!(act[0], 0.0);
+        assert_eq!(act[2], 1.0);
+        assert_eq!(act[6], 0.0);
+        assert_eq!(
+            a.stem(Stem::Drums),
+            None,
+            "a stem the source lacks is unknown"
+        );
+        let lines = a.vocal_lines.unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!((lines[0].start_beat, lines[0].end_beat), (2, 6));
+        assert_eq!((lines[0].start_s, lines[0].end_s), (1.0, 3.0));
+        assert_eq!((lines[1].start_beat, lines[1].end_beat), (7, 10));
+    }
+}

@@ -494,6 +494,12 @@ export type MixPoint = {
   section_start: boolean;
   /** Time of that downbeat, in seconds. */
   time_s: number;
+  /**
+   * Where the voice is around the point (AN-03), when an activity source knows the vocals;
+   * `None` is unknown. Not part of the beat analysis: filled from the stems layer when a set
+   * starts.
+   */
+  vocal: PointVocal | null;
 };
 
 /** The track's shape: loudness in 100 ms blocks as bytes over [`OVERVIEW_RANGE_LUFS`]. */
@@ -541,6 +547,19 @@ export type PlayingView = {
   rate: number | null;
   /** The track. */
   track: TrackView;
+};
+
+/** Where the voice is around a mix point (AN-03). */
+export type PointVocal = {
+  /** The point falls inside a vocal line. */
+  inside_line: boolean;
+  /** A vocal line ended within `analysis.stems.activity.just_ended_beats` before the point. */
+  just_ended: boolean;
+  /**
+   * Beats from the point to the next line's start, when one starts within
+   * `analysis.stems.activity.starts_within_beats`.
+   */
+  starts_within_beats: number | null;
 };
 
 /** The planner's prediction of the mix's loudness (TR-09). */

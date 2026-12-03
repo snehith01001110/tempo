@@ -1309,6 +1309,18 @@
           "description": "Time of that downbeat, in seconds.",
           "format": "double",
           "type": "number"
+        },
+        "vocal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PointVocal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the voice is around the point (AN-03), when an activity source knows the vocals;\n`None` is unknown. Not part of the beat analysis: filled from the stems layer when a set\nstarts."
         }
       },
       "required": [
@@ -1323,7 +1335,8 @@
         "pitched_after",
         "low_after_db",
         "in_fade_out",
-        "half_phrase"
+        "half_phrase",
+        "vocal"
       ],
       "type": "object"
     },
@@ -1434,6 +1447,34 @@
         "position_s",
         "duration_s",
         "rate"
+      ],
+      "type": "object"
+    },
+    "PointVocal": {
+      "description": "Where the voice is around a mix point (AN-03).",
+      "properties": {
+        "inside_line": {
+          "description": "The point falls inside a vocal line.",
+          "type": "boolean"
+        },
+        "just_ended": {
+          "description": "A vocal line ended within `analysis.stems.activity.just_ended_beats` before the point.",
+          "type": "boolean"
+        },
+        "starts_within_beats": {
+          "description": "Beats from the point to the next line's start, when one starts within\n`analysis.stems.activity.starts_within_beats`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "just_ended",
+        "starts_within_beats",
+        "inside_line"
       ],
       "type": "object"
     },

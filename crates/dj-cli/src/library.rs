@@ -23,6 +23,8 @@ pub(crate) struct Tracks {
     pub(crate) paths: HashMap<TrackId, PathBuf>,
     /// Tags and length, for display.
     pub(crate) meta: HashMap<TrackId, TrackMeta>,
+    /// Each track's vocal lines (start, end in seconds), where its stems tell (AN-03).
+    pub(crate) vocal_lines: HashMap<TrackId, Vec<(f64, f64)>>,
 }
 
 /// What a track is shown with, besides its file name.
@@ -145,6 +147,10 @@ pub(crate) fn tracks(
     for t in &mut plan {
         t.has_stems = ready.contains(&t.id);
     }
+    // Activity from whichever source each track has (AN-03), fixed for the set: stems that
+    // arrive mid-set change `has_stems` only, so a replay sees the same analyses.
+    let vocal_lines =
+        crate::stems::Separation::fill_activity(config, &models, &db, &mut plan, &ready);
     let meta = plan
         .iter()
         .map(|t| {
@@ -157,7 +163,12 @@ pub(crate) fn tracks(
             (t.id, meta)
         })
         .collect();
-    Ok(Tracks { plan, paths, meta })
+    Ok(Tracks {
+        plan,
+        paths,
+        meta,
+        vocal_lines,
+    })
 }
 
 /// A decoded track, or why it could not be, and its stems when they were asked for and could

@@ -274,6 +274,23 @@ impl AnalysisConfig {
             "analysis.stems.separator",
             "must be htdemucs, folder or none",
         )?;
+        let act = &self.stems.activity;
+        ensure(
+            act.full_below_body_db >= 0.0 && act.full_below_body_db < act.silent_below_body_db,
+            "analysis.stems.activity.full_below_body_db",
+            "need 0 <= full_below_body_db < silent_below_body_db",
+        )?;
+        in_range(
+            f64::from(act.line_on),
+            0.01,
+            1.0,
+            "analysis.stems.activity.line_on",
+        )?;
+        ensure(
+            act.line_min_beats >= 1,
+            "analysis.stems.activity.line_min_beats",
+            "must be at least 1",
+        )?;
         ensure(
             self.stems.separator != "folder" || self.stems.folder.is_some(),
             "analysis.stems.folder",
@@ -736,6 +753,49 @@ pub struct StemsConfig {
     /// after the file without its extension with `vocals.wav`, `drums.wav` and `bass.wav` at
     /// the file's rate and length (`other` is derived, as for every separator).
     pub folder: Option<String>,
+    /// How activity is read from stems (AN-03).
+    pub activity: ActivityConfig,
+}
+
+/// How a stem's activity per beat is read from its level (AN-03), and vocal lines from the
+/// vocal activity. Not analysis parameters of the beat analysis: like all of
+/// [`StemsConfig`], outside the fingerprint (ADR 0024).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ActivityConfig {
+    /// A beat whose stem level is at most this many dB under the stem's body level is fully
+    /// active (1).
+    pub full_below_body_db: f32,
+    /// A beat this many dB or more under the stem's body level is silent (0); linear between.
+    pub silent_below_body_db: f32,
+    /// A beat quieter than this (LUFS), or a stem whose body is, is silent whatever its body.
+    pub floor_lufs: f32,
+    /// A beat whose vocal activity reaches this is inside a vocal line.
+    pub line_on: f32,
+    /// A vocal line is at least this many beats long; shorter runs are bleed or ad-libs.
+    pub line_min_beats: u32,
+    /// A mix point "follows a line" when one ended at most this many beats before it.
+    pub just_ended_beats: u32,
+    /// A mix point says when the next line starts if it starts within this many beats.
+    pub starts_within_beats: u32,
+    /// A section has a beat when its mean drums activity reaches this (sources that know the
+    /// drums only).
+    pub section_beat_on: f32,
+}
+
+impl Default for ActivityConfig {
+    fn default() -> Self {
+        Self {
+            full_below_body_db: 6.0,
+            silent_below_body_db: 24.0,
+            floor_lufs: -50.0,
+            line_on: 0.5,
+            line_min_beats: 2,
+            just_ended_beats: 4,
+            starts_within_beats: 16,
+            section_beat_on: 0.5,
+        }
+    }
 }
 
 impl Default for StemsConfig {
@@ -745,6 +805,7 @@ impl Default for StemsConfig {
             threads: 6,
             separator: "htdemucs".to_owned(),
             folder: None,
+            activity: ActivityConfig::default(),
         }
     }
 }

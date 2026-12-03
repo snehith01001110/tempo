@@ -75,6 +75,19 @@ for again in that set; the deck plays the mix and ignores its stem lanes (ADR 00
 take four times a track's buffer: acceptable only because stems exist in the personal build
 alone today. ST-05 replaces this with windows inside the 500 MB stem budget.
 
+**Activity, at a set's start (AN-03).** An activity source gives, per beat, how active each
+stem is, with its id and grade: the stems layer (each stem's level against its own body
+level), Apple's analysis (ST-06, not built), or our own split, which today is the mix map's low
+band (bass only; no vocals, no drums). The layer (version 2) also keeps each beat's sounding
+share, the part of the beat whose 10 ms windows are within 20 dB of the stem's body, less how
+far the whole mix has fallen there: a held note's release keeps a breath's mean level up, and
+a fade lowers the voice with the mix. Vocal lines are runs of beats whose vocal share reaches
+one half. When a set starts, each track's analysis takes what its source knows: sections'
+`vocal_activity` and `has_beat`, and mix points' `vocal` (just ended, starts within, inside a
+line). This is not written into the stored analysis (the beat analysis cache stays keyed by
+its own fingerprint) and is fixed for the set: stems that arrive mid-set change `has_stems`
+only, so a replay plans from the same analyses.
+
 ## Consequences
 
 - A set starts and plays exactly as before when no separator is available (the sellable

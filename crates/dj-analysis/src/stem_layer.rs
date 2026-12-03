@@ -18,6 +18,14 @@ const FLOOR_LUFS: f32 = -70.0;
 const BLOCK_S: f64 = 0.001;
 /// The body level is this percentile of a stem's beat levels.
 const BODY_PERCENTILE: f64 = 0.9;
+/// A window sounds when it is no more than this under its stem's body level, dB.
+const SOUNDS_BELOW_BODY_DB: f32 = 20.0;
+/// The window the sounding share is judged on, seconds (a few periods of a low voice).
+const SHARE_WINDOW_S: f64 = 0.01;
+/// How far either side the mix's level is judged for its fall, seconds (about a bar).
+const FALL_REACH_S: f64 = 2.0;
+/// The most the mix's fall lowers the sounding threshold, dB.
+const FALL_MAX_DB: f32 = 30.0;
 
 /// One stem's weighting and block powers.
 struct Meter {
@@ -96,9 +104,13 @@ impl StemMeter {
         let block_s = self.block_len as f64 / f64::from(self.rate.max(1));
         let mut beat_lufs = Vec::with_capacity(self.stems.len());
         let mut body_lufs = Vec::with_capacity(self.stems.len());
+        let mut beat_share = Vec::with_capacity(self.stems.len());
+        let fall = mix_fall(&self.stems, block_s, beats);
         for (stem, m) in self.stems {
             let levels = per_beat(&m.blocks, block_s, beats);
-            body_lufs.push((stem, percentile(&levels, BODY_PERCENTILE)));
+            let body = percentile(&levels, BODY_PERCENTILE);
+            beat_share.push((stem, per_beat_share(&m.blocks, block_s, beats, body, &fall)));
+            body_lufs.push((stem, body));
             beat_lufs.push((stem, levels));
         }
         StemLayer {
@@ -107,6 +119,7 @@ impl StemMeter {
             beats: beats_digest(beats),
             beat_lufs,
             body_lufs,
+            beat_share,
         }
     }
 }
@@ -142,6 +155,74 @@ fn per_beat(blocks: &[f32], block_s: f64, beats: &[f64]) -> Vec<f32> {
             }
             let sum: f64 = blocks[a..b].iter().map(|p| f64::from(*p)).sum();
             lufs(sum / (b - a) as f64)
+        })
+        .collect()
+}
+
+/// Per 10 ms window, how far the whole mix (the stems' powers summed) has fallen under its
+/// body level, dB, judged on its loudest window within [`FALL_REACH_S`] (0 to
+/// [`FALL_MAX_DB`]): a fade or a quiet passage lowers every stem with it.
+fn mix_fall(stems: &[(Stem, Meter)], block_s: f64, beats: &[f64]) -> Vec<f32> {
+    let n = stems.iter().map(|(_, m)| m.blocks.len()).max().unwrap_or(0);
+    let mut mix = vec![0f32; n];
+    for (_, m) in stems {
+        for (x, p) in mix.iter_mut().zip(&m.blocks) {
+            *x += p;
+        }
+    }
+    let body = percentile(&per_beat(&mix, block_s, beats), BODY_PERCENTILE);
+    let windows = windows(&mix, block_s);
+    let reach = (FALL_REACH_S / SHARE_WINDOW_S).round() as usize;
+    (0..windows.len())
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(reach), (i + reach + 1).min(windows.len()));
+            let local = windows[a..b].iter().copied().fold(FLOOR_LUFS, f32::max);
+            (body - local).clamp(0.0, FALL_MAX_DB)
+        })
+        .collect()
+}
+
+/// Levels of 10 ms windows of 1 ms block powers, LUFS.
+fn windows(blocks: &[f32], block_s: f64) -> Vec<f32> {
+    let per = ((SHARE_WINDOW_S / block_s).round() as usize).max(1);
+    blocks
+        .chunks(per)
+        .map(|c| lufs(c.iter().map(|p| f64::from(*p)).sum::<f64>() / c.len() as f64))
+        .collect()
+}
+
+/// The share of each beat's span whose 10 ms windows sound: no more than
+/// [`SOUNDS_BELOW_BODY_DB`] under `body`, less what the mix has fallen there (`fall`, per
+/// window); 0 for a stem whose body is silence.
+fn per_beat_share(
+    blocks: &[f32],
+    block_s: f64,
+    beats: &[f64],
+    body: f32,
+    fall: &[f32],
+) -> Vec<f32> {
+    let per = ((SHARE_WINDOW_S / block_s).round() as usize).max(1);
+    let windows = windows(blocks, block_s);
+    let window_s = block_s * per as f64;
+    let at = |t: f64| ((t / window_s).round().max(0.0) as usize).min(windows.len());
+    (0..beats.len())
+        .map(|i| {
+            let end = match beats.get(i + 1) {
+                Some(&e) => e,
+                None if i > 0 => beats[i] + (beats[i] - beats[i - 1]),
+                None => beats[i] + 0.5,
+            };
+            let (a, b) = (at(beats[i] - ATTACK_LEAD_S), at(end - ATTACK_LEAD_S));
+            if b <= a || body <= FLOOR_LUFS {
+                return 0.0;
+            }
+            let sounding = (a..b)
+                .filter(|&w| {
+                    let on = body - SOUNDS_BELOW_BODY_DB - fall.get(w).copied().unwrap_or(0.0);
+                    windows[w] >= on
+                })
+                .count();
+            sounding as f32 / (b - a) as f32
         })
         .collect()
 }

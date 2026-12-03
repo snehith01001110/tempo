@@ -235,6 +235,23 @@ pub struct MixPoint {
     /// techniques may use these; others keep to phrase starts.
     #[serde(default)]
     pub half_phrase: bool,
+    /// Where the voice is around the point (AN-03), when an activity source knows the vocals;
+    /// `None` is unknown. Not part of the beat analysis: filled from the stems layer when a set
+    /// starts.
+    #[serde(default)]
+    pub vocal: Option<PointVocal>,
+}
+
+/// Where the voice is around a mix point (AN-03).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PointVocal {
+    /// A vocal line ended within `analysis.stems.activity.just_ended_beats` before the point.
+    pub just_ended: bool,
+    /// Beats from the point to the next line's start, when one starts within
+    /// `analysis.stems.activity.starts_within_beats`.
+    pub starts_within_beats: Option<u32>,
+    /// The point falls inside a vocal line.
+    pub inside_line: bool,
 }
 
 /// Audible extent after leading and trailing silence.

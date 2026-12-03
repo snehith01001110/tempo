@@ -124,7 +124,7 @@ pub trait StemStore {
 
 /// Version of what [`StemLayer`] holds and how it is computed. Bump it when either changes:
 /// layers of another version are computed again from the stored stems (no separation).
-pub const STEM_LAYER_VERSION: u32 = 1;
+pub const STEM_LAYER_VERSION: u32 = 2;
 
 /// What is measured from a track's stems right after they are stored (ST-04), apart from the
 /// beat analysis: it is keyed by the separator, so the beat analysis cache is untouched
@@ -147,6 +147,12 @@ pub struct StemLayer {
     /// Per stem, in [`Stem::ALL`] order, its body level: the 90th percentile of its beat
     /// levels, in LUFS. A stem's activity is its level against this (AN-03).
     pub body_lufs: Vec<(Stem, f32)>,
+    /// Per stem, in [`Stem::ALL`] order, the share of each beat (0 to 1) in which it sounds:
+    /// its 10 ms windows (on the same span as `beat_lufs`) no more than 20 dB under its body
+    /// level. A note's release keeps a beat's mean level up; this tells a breath from a held
+    /// note (vocal lines, AN-03). Same length as the grid's beats.
+    #[serde(default)]
+    pub beat_share: Vec<(Stem, Vec<f32>)>,
 }
 
 /// A digest of beat times (seconds), naming the grid a [`StemLayer`] was measured on.
@@ -164,6 +170,14 @@ impl StemLayer {
             .map(|(_, v)| v.as_slice())
     }
 
+    /// The sounding share of each beat of `stem`, if measured.
+    pub fn share(&self, stem: Stem) -> Option<&[f32]> {
+        self.beat_share
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, v)| v.as_slice())
+    }
+
     /// The body level of `stem`, if measured.
     pub fn body(&self, stem: Stem) -> Option<f32> {
         self.body_lufs
@@ -171,4 +185,43 @@ impl StemLayer {
             .find(|(s, _)| *s == stem)
             .map(|(_, v)| *v)
     }
+}
+
+/// Per beat, how active each stem is (0 to 1), from one source (AN-03): the stored stems, Apple's
+/// analysis, or our own harmonic-percussive split. A stem the source cannot tell apart is left
+/// out (unknown), never guessed: our own split gives no vocals.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Activity {
+    /// Where it came from, e.g. `stems:htdemucs:abaac48b:1` (recorded as provenance).
+    pub source: String,
+    /// What it is good for.
+    pub grade: SeparatorGrade,
+    /// Per stem it knows, one value per beat of the grid.
+    pub stems: Vec<(Stem, Vec<f32>)>,
+    /// The vocal lines, when the source knows the vocals; `None` is unknown, empty is none.
+    pub vocal_lines: Option<Vec<VocalLine>>,
+}
+
+impl Activity {
+    /// The activity of `stem` per beat, if the source knows it.
+    pub fn stem(&self, stem: Stem) -> Option<&[f32]> {
+        self.stems
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, v)| v.as_slice())
+    }
+}
+
+/// A sung line, snapped to the beats: from the start of `start_beat` to the start of
+/// `end_beat` (exclusive).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct VocalLine {
+    /// Its first beat (index into the grid's beats).
+    pub start_beat: u32,
+    /// The beat after its last one.
+    pub end_beat: u32,
+    /// When it starts, seconds.
+    pub start_s: f64,
+    /// When it ends (where its last beat ends), seconds.
+    pub end_s: f64,
 }

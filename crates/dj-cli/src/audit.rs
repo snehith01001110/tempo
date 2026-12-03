@@ -170,10 +170,12 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     } else {
         (args.seeds.clone(), true)
     };
+    // Vocal lines for S6 and S11: the fixtures' truth when asked, else what the stems tell
+    // (AN-03); songs without either stay unknown.
     let vocals = if args.vocals_from_truth {
         truth_vocals(&library.paths)?
     } else {
-        HashMap::new()
+        library.vocal_lines.clone()
     };
     let started = Instant::now();
     let mut all = Vec::new();

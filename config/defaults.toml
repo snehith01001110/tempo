@@ -84,6 +84,16 @@ allow_research_models = false
 threads = 6
 separator = "htdemucs"
 
+[analysis.stems.activity]
+full_below_body_db = 6.0
+silent_below_body_db = 24.0
+floor_lufs = -50.0
+line_on = 0.5
+line_min_beats = 2
+just_ended_beats = 4
+starts_within_beats = 16
+section_beat_on = 0.5
+
 [planner.tempo]
 sync_freely_max = 0.05
 sync_with_ramp_max = 0.1

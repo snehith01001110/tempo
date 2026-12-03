@@ -265,7 +265,9 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
   plain words, or `null`), `integrated_lufs`, `beats` (seconds), `beats_per_bar`, `bars`
   (`bar`, `time_s` of its first beat), `phrase_starts` (bars), `sections` (`start_s`,
   `end_s`, `role`, `start_bar`, `bars`), `cues` (`kind`, `bar`, `time_s`), `mix_map` (body
-  level, intro, drums start, ending, and every mix point), `overview` (loudness every
+  level, intro, drums start, ending, and every mix point; a point's `vocal` says whether a
+  line just ended, how many beats until the next starts and whether it is inside one, and is
+  `null` when no source knows the vocals), `overview` (loudness every
   `hop_s` as bytes from `floor_lufs` to `ceiling_lufs`), `waveform` (`key` and `lanes`),
   `art`, `stems` (its stems are ready) and `stem_waveform` (`key` and `lanes`, once its stems
   are ready, else `null`). `404` for a track not in the set.

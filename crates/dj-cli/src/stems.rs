@@ -25,7 +25,7 @@ use dj_analysis::stem_layer::stem_layer;
 use dj_core::config::Config;
 use dj_core::decode::{DecodedAudio, Decoder};
 use dj_core::ids::TrackId;
-use dj_core::stems::{Stem, StemAudio, StemStore, beats_digest};
+use dj_core::stems::{SeparatorGrade, Stem, StemAudio, StemStore, beats_digest};
 use dj_core::visuals::{LaneKind, Waveform, peak_byte};
 use dj_library::FsStemStore;
 
@@ -441,6 +441,53 @@ impl Separation {
             .copied()
             .filter(|id| with_layer.contains(id) && store.contains(*id, &separator))
             .collect()
+    }
+
+    /// Fills each track's activity into its analysis when a set starts (AN-03): from the
+    /// stems layer for tracks in `ready` whose layer was measured on the analysis's grid,
+    /// else from our own split (which knows no vocals, so vocal fields stay unknown). Returns
+    /// the vocal lines (start, end in seconds) of the tracks that took activity from stems.
+    pub(crate) fn fill_activity(
+        config: &Config,
+        models: &Path,
+        db: &Path,
+        plan: &mut [dj_planner::PlanTrack],
+        ready: &HashSet<TrackId>,
+    ) -> std::collections::HashMap<TrackId, Vec<(f64, f64)>> {
+        use dj_analysis::activity::{apply, from_mix_map, from_stem_layer};
+        let cfg = &config.analysis.stems.activity;
+        let separator = separator_id(config, models).ok();
+        let library = dj_library::Library::open(db).ok();
+        let mut lines = std::collections::HashMap::new();
+        for t in plan.iter_mut() {
+            let Some(analysis) = t.analysis.as_mut() else {
+                continue;
+            };
+            let Some(grid) = &analysis.grid else {
+                continue;
+            };
+            let beats: Vec<f64> = grid.beats.iter().map(|b| b.time_s).collect();
+            let layer = match (&separator, &library) {
+                (Some(sep), Some(lib)) if ready.contains(&t.id) => lib
+                    .stem_layer(t.id, sep)
+                    .ok()
+                    .flatten()
+                    .filter(|l| l.beats == beats_digest(&beats)),
+                _ => None,
+            };
+            let activity = match &layer {
+                Some(l) => from_stem_layer(l, SeparatorGrade::Playback, &beats, cfg),
+                None => match &analysis.mix_map {
+                    Some(m) => from_mix_map(m, cfg),
+                    None => continue,
+                },
+            };
+            if let (Some(_), Some(found)) = (&layer, &activity.vocal_lines) {
+                lines.insert(t.id, found.iter().map(|l| (l.start_s, l.end_s)).collect());
+            }
+            apply(Arc::make_mut(analysis), &activity, cfg);
+        }
+        lines
     }
 
     /// Starts the job for `tracks` (path order); `ready` are those with stems already. With no

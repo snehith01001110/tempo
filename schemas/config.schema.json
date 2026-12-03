@@ -65,6 +65,16 @@
           "window_ms": 10.0
         },
         "stems": {
+          "activity": {
+            "floor_lufs": -50.0,
+            "full_below_body_db": 6.0,
+            "just_ended_beats": 4,
+            "line_min_beats": 2,
+            "line_on": 0.5,
+            "section_beat_on": 0.5,
+            "silent_below_body_db": 24.0,
+            "starts_within_beats": 16
+          },
           "allow_research_models": false,
           "folder": null,
           "separator": "htdemucs",
@@ -315,6 +325,64 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "ActivityConfig": {
+      "description": "How a stem's activity per beat is read from its level (AN-03), and vocal lines from the\nvocal activity. Not analysis parameters of the beat analysis: like all of\n[`StemsConfig`], outside the fingerprint (ADR 0024).",
+      "type": "object",
+      "properties": {
+        "floor_lufs": {
+          "description": "A beat quieter than this (LUFS), or a stem whose body is, is silent whatever its body.",
+          "type": "number",
+          "format": "float",
+          "default": -50.0
+        },
+        "full_below_body_db": {
+          "description": "A beat whose stem level is at most this many dB under the stem's body level is fully\nactive (1).",
+          "type": "number",
+          "format": "float",
+          "default": 6.0
+        },
+        "just_ended_beats": {
+          "description": "A mix point \"follows a line\" when one ended at most this many beats before it.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "line_min_beats": {
+          "description": "A vocal line is at least this many beats long; shorter runs are bleed or ad-libs.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "line_on": {
+          "description": "A beat whose vocal activity reaches this is inside a vocal line.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "section_beat_on": {
+          "description": "A section has a beat when its mean drums activity reaches this (sources that know the\ndrums only).",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "silent_below_body_db": {
+          "description": "A beat this many dB or more under the stem's body level is silent (0); linear between.",
+          "type": "number",
+          "format": "float",
+          "default": 24.0
+        },
+        "starts_within_beats": {
+          "description": "A mix point says when the next line starts if it starts within this many beats.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 16,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "AnalysisConfig": {
       "description": "Parameters that change analysis results.\n\n[`AnalysisConfig::fingerprint`] hashes all of them into the analysis cache key, so changing\nany value here re-analyzes the library. Parameters that only affect planning or playback do\nnot belong here.",
       "type": "object",
@@ -417,6 +485,16 @@
           "description": "Stem separation: which separator runs and whether research-only models may (ADR 0024).\nNot part of [`AnalysisConfig::fingerprint`]: stems and what is computed from them are\nkeyed by the separator's id and version, so the beat analysis is never redone because\nof a setting here.",
           "$ref": "#/$defs/StemsConfig",
           "default": {
+            "activity": {
+              "floor_lufs": -50.0,
+              "full_below_body_db": 6.0,
+              "just_ended_beats": 4,
+              "line_min_beats": 2,
+              "line_on": 0.5,
+              "section_beat_on": 0.5,
+              "silent_below_body_db": 24.0,
+              "starts_within_beats": 16
+            },
             "allow_research_models": false,
             "folder": null,
             "separator": "htdemucs",
@@ -1625,6 +1703,20 @@
       "description": "Stem separation (ADR 0024). A separator runs only in a build that has one; the research-only\nones exist only in the personal build (`--features research-models`) and run only when\n[`StemsConfig::allow_research_models`] is also on.",
       "type": "object",
       "properties": {
+        "activity": {
+          "description": "How activity is read from stems (AN-03).",
+          "$ref": "#/$defs/ActivityConfig",
+          "default": {
+            "floor_lufs": -50.0,
+            "full_below_body_db": 6.0,
+            "just_ended_beats": 4,
+            "line_min_beats": 2,
+            "line_on": 0.5,
+            "section_beat_on": 0.5,
+            "silent_below_body_db": 24.0,
+            "starts_within_beats": 16
+          }
+        },
         "allow_research_models": {
           "description": "Allow separators whose weights are research-only (trained on data whose terms forbid\ncommercial use, such as `htdemucs`). Off by default. It has an effect only in a build\nmade with the `research-models` feature, which is never distributed; a sellable build\ndoes not contain those models at all.",
           "type": "boolean",
