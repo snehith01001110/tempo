@@ -21,6 +21,19 @@
           "vocal_share_full": 0.20000000298023224,
           "vocal_share_silent": 0.019999999552965164
         },
+        "events": {
+          "bass_absent_db": 3.0,
+          "breakdown_min_bars": 4,
+          "build_min_bars": 2,
+          "build_min_fit": 0.800000011920929,
+          "build_min_rise": 0.5,
+          "drop_bass_within_db": 2.0,
+          "drop_min_rise_db": 3.0,
+          "hook_strongest_bars": 8,
+          "hook_unknown_vocal": 0.5,
+          "low_absent_db": 15.0,
+          "rising_build_min_bars": 4
+        },
         "grid": {
           "min_onset_salience": 0.15000000596046448,
           "onset_hop_ms": 1.5,
@@ -421,6 +434,23 @@
             "low_band_max_hz": 150.0,
             "vocal_share_full": 0.20000000298023224,
             "vocal_share_silent": 0.019999999552965164
+          }
+        },
+        "events": {
+          "description": "Breakdowns, builds, drops, section labels and the hook (AN-02, AN-04).",
+          "$ref": "#/$defs/EventsConfig",
+          "default": {
+            "bass_absent_db": 3.0,
+            "breakdown_min_bars": 4,
+            "build_min_bars": 2,
+            "build_min_fit": 0.800000011920929,
+            "build_min_rise": 0.5,
+            "drop_bass_within_db": 2.0,
+            "drop_min_rise_db": 3.0,
+            "hook_strongest_bars": 8,
+            "hook_unknown_vocal": 0.5,
+            "low_absent_db": 15.0,
+            "rising_build_min_bars": 4
           }
         },
         "grid": {
@@ -840,6 +870,83 @@
           "type": "number",
           "format": "double",
           "default": 4000.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "EventsConfig": {
+      "description": "Musical events, section labels and the hook (AN-02, AN-04, ADR 0032). Found from signal\nfeatures of the beat analysis (the percussive split, the low band, attack density and\nbrightness), no model.",
+      "type": "object",
+      "properties": {
+        "bass_absent_db": {
+          "description": "The bass is absent where a bar's low-band floor (the quietest fifth of its 10 ms\nframes: what sounds between the kicks) is at least this far below the body's (the\nfullest tenth of bars), dB. The kick's tail fills the floor too: on the fixtures a\nkick alone sits 5.3 dB under a kick with a bassline, no bass at all 60 dB under.",
+          "type": "number",
+          "format": "float",
+          "default": 3.0
+        },
+        "breakdown_min_bars": {
+          "description": "A breakdown is at least this many bars without drums or without the low band, inside\nthe body (between the first and the last bar with drums).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "build_min_bars": {
+          "description": "A build of drums without the bass is at least this many bars.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "build_min_fit": {
+          "description": "A rising build: attack density or brightness rises along a line over its bars that\nexplains at least this share of their variance.",
+          "type": "number",
+          "format": "float",
+          "default": 0.800000011920929
+        },
+        "build_min_rise": {
+          "description": "...and rises at least this much over the build, as a share of its starting value.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "drop_bass_within_db": {
+          "description": "At a drop the bass comes back to within this of its body level, dB, over the two bars\nafter it (fixtures: 0.0 to 0.8 dB).",
+          "type": "number",
+          "format": "float",
+          "default": 2.0
+        },
+        "drop_min_rise_db": {
+          "description": "...having risen at least this much from the two bars before, dB (fixtures: 5.3 after\na build of drums without the bass, 60 after a breakdown).",
+          "type": "number",
+          "format": "float",
+          "default": 3.0
+        },
+        "hook_strongest_bars": {
+          "description": "The strongest part of the hook (the part a tease plays) is this many bars, or the\nwhole occurrence when it is shorter (at least four bars where it can be).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "hook_unknown_vocal": {
+          "description": "Without vocal activity, every section counts as this much sung in the hook score\n(AN-04): repetition and level decide.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "low_absent_db": {
+          "description": "The low band (below 150 Hz, kicks count) is absent where a bar's level there is at\nleast this far below the body's, dB (fixtures: kick or bass at most 6 dB below, neither\n26 dB and more).",
+          "type": "number",
+          "format": "float",
+          "default": 15.0
+        },
+        "rising_build_min_bars": {
+          "description": "A rising build (the last bars of a breakdown getting denser or brighter) is at least\nthis many bars: over fewer, a vocal line's four-bar pattern rises too.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
         }
       },
       "additionalProperties": false

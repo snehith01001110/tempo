@@ -9,6 +9,7 @@ mod bands;
 mod chroma;
 pub mod decode;
 mod describe;
+pub mod events;
 mod grid;
 #[cfg(feature = "research-models")]
 pub mod htdemucs;

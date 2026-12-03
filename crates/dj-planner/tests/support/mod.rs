@@ -112,6 +112,7 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
             has_bass,
             vocal_activity: None,
             boundary_strength: 0.8,
+            label: None,
         });
         start_bar += n;
     }
@@ -230,6 +231,8 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
         },
         mix_map: None,
         repetition: None,
+        events: Vec::new(),
+        hook: None,
     }
 }
 

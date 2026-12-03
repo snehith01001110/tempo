@@ -13,10 +13,10 @@ use crate::models::ModelStore;
 use crate::onset::{AttackEnvelopes, OnsetEnvelope};
 use crate::tracker::DspBeatTracker;
 use crate::traits::{AnalysisError, BeatTracker, RawBeats};
-use crate::{bands, describe, key, loudness, mixmap, signal, structure};
+use crate::{bands, describe, events, key, loudness, mixmap, signal, structure};
 
 /// Version of the analysis code. Bump when results change for the same inputs and config.
-pub const ANALYZER_VERSION: u32 = 9;
+pub const ANALYZER_VERSION: u32 = 10;
 
 /// Shortest track worth analyzing, in seconds.
 const MIN_DURATION_S: f64 = 4.0;
@@ -260,7 +260,7 @@ impl Analyzer {
             None => (Vec::new(), Vec::new(), None),
         };
         let energy = describe::track_energy(grid.as_ref(), &sections);
-        let mix_map = grid.as_ref().and_then(|g| {
+        let built = grid.as_ref().and_then(|g| {
             let beat_times: Vec<f64> = g.beats.iter().map(|b| b.time_s).collect();
             mixmap::build(
                 g,
@@ -277,7 +277,21 @@ impl Analyzer {
                 },
                 &self.cfg.mix_map,
             )
+            .map(|(map, bar_drums)| {
+                // Breakdowns, builds and drops (AN-02), from the same evidence the mix map
+                // has, bar by bar.
+                let bars = structure::bars(g, bounds.end_s);
+                let (evidence, beat_floors) =
+                    events::evidence(&bars, &bar_drums, &beat_times, &map.beat_bass_db, &onset);
+                let beats: Vec<(f64, i32)> = g.beats.iter().map(|b| (b.time_s, b.bar)).collect();
+                let found = events::detect(&evidence, &beats, &beat_floors, &self.cfg.events);
+                (map, found)
+            })
         });
+        let (mix_map, found_events) = match built {
+            Some((m, e)) => (Some(m), e),
+            None => (None, Vec::new()),
+        };
         let provenance = AnalysisProvenance {
             analyzer_version: ANALYZER_VERSION,
             config_fingerprint: self
@@ -304,7 +318,13 @@ impl Analyzer {
             tags,
             mix_map,
             repetition,
+            events: found_events,
+            hook: None,
         };
+        let mut analysis = analysis;
+        // Section labels and the hook (AN-02, AN-04), without vocal activity: a set's start
+        // makes them again when a source knows the vocals (AN-03).
+        events::describe(&mut analysis, &self.cfg.events);
         Ok((
             analysis,
             Diagnostics {

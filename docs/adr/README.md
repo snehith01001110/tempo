@@ -37,6 +37,7 @@ Superseded records stay, with their status updated.
 | [0029](0029-steering.md) | Steering the DJ's choices: take, veto, technique | Accepted |
 | [0030](0030-host-ui.md) | The host UI: two surfaces, pure scenes, one encoding, drawing, time | Accepted; amended by 0031 |
 | [0031](0031-the-show.md) | The show: one screen, the music as a landscape, a pulse within limits, one theme (amends 0018, 0030) | Accepted |
+| [0032](0032-musical-events.md) | Musical events in the analysis: breakdowns, builds, drops, section labels, the hook (amends 0008, 0023) | Accepted |
 | [0037](0037-memory-and-background-work.md) | Memory and background work on an 8 GB Mac: analysis in pieces, workers by memory, priority by what plays, a set that starts on the first tracks (amends 0011, 0015, 0021) | Accepted |
 | [0038](0038-real-time-render-thread.md) | Real-time scheduling for the render thread: a time-constraint policy, the device's audio workgroup, an explicit device buffer (amends 0015) | Accepted |
 | [0041](0041-key-notation-and-product-vocabulary.md) | Key notation (Open Key and names; letter codes off in the sellable build), and one place for the product's name (amends 0016, 0022) | Accepted |

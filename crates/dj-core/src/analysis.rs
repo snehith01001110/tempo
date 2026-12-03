@@ -98,6 +98,13 @@ pub struct TrackAnalysis {
     /// track without a beat grid.
     #[serde(default)]
     pub repetition: Option<Repetition>,
+    /// Breakdowns, builds and drops in time order (AN-02). Empty in analyses made before it
+    /// existed and for a track without a beat grid.
+    #[serde(default)]
+    pub events: Vec<MusicalEvent>,
+    /// The hook (AN-04), when some section material repeats; `None` otherwise.
+    #[serde(default)]
+    pub hook: Option<Hook>,
 }
 
 /// Which bars repeat which (AN-01): the bar-to-bar similarity of instrumentation and rhythm
@@ -396,6 +403,109 @@ pub struct Section {
     pub vocal_activity: Option<f32>,
     /// Strength of the boundary at the section start, 0..1.
     pub boundary_strength: f32,
+    /// What the section is in song terms (AN-02), with a confidence; `None` in analyses made
+    /// before it existed. [`Section::role`] stays as the coarse energy role.
+    #[serde(default)]
+    pub label: Option<SectionLabel>,
+}
+
+/// What a section is in song terms (AN-02, ADR 0032).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SectionLabel {
+    /// The part.
+    pub kind: SectionKind,
+    /// How sure the label is, 0..1: 1 where an event or the hook decides it, lower where only
+    /// the section's place in the song does.
+    pub confidence: f32,
+}
+
+/// The parts of a song (AN-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionKind {
+    /// Opening material before the song proper: the first section, unless it is material the
+    /// body repeats.
+    Intro,
+    /// Body material that is not the hook.
+    Verse,
+    /// The hook (chorus): the section material that scores highest for repetition, singing and
+    /// loudness (AN-04).
+    Hook,
+    /// Material heard once, after the hook has come round twice.
+    Bridge,
+    /// Inside the body, at least four bars without drums or without the low band.
+    Breakdown,
+    /// The bars before a drop that raise the tension: drums without the bass, or attacks
+    /// getting denser or brighter while the low band stays out.
+    Build,
+    /// The section a drop lands on.
+    Drop,
+    /// Closing material after the song proper.
+    Outro,
+}
+
+/// A musical event found in the signal (AN-02, ADR 0032).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MusicalEvent {
+    /// Which event.
+    pub kind: EventKind,
+    /// The bar it starts on (a drop: the bar it lands on).
+    pub start_bar: i32,
+    /// Its length in bars (0 for a drop, which is a downbeat).
+    pub bars: u32,
+    /// Start time, seconds (a drop: its downbeat).
+    pub start_s: f64,
+    /// End time, seconds (a drop: its downbeat).
+    pub end_s: f64,
+    /// How strong it is: a drop's rise of the bass from the two bars before to the two after,
+    /// dB; a breakdown's depth, how far its low band sits below the body's, dB; a build's
+    /// rise of attack density over it, relative (0 for a build of drums without the bass).
+    pub strength: f32,
+}
+
+/// The kinds of musical event (AN-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    /// Inside the body, at least four bars where the drums or the low band are absent.
+    Breakdown,
+    /// At least two bars ending where a drop lands: drums without the bass, or attacks getting
+    /// steadily denser or brighter while the low band is absent or falling.
+    Build,
+    /// A downbeat where the bass returns to its body level, with drums, after a build or a
+    /// breakdown.
+    Drop,
+}
+
+/// A run of bars.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BarSpan {
+    /// First bar.
+    pub start_bar: i32,
+    /// Length in bars.
+    pub bars: u32,
+    /// Start time, seconds.
+    pub start_s: f64,
+    /// End time, seconds.
+    pub end_s: f64,
+}
+
+/// The hook (AN-04, ADR 0032): the section material a crowd knows the song by.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Hook {
+    /// Its repetition group ([`Repetition::group`]).
+    pub group: u32,
+    /// Every section of that material, in time order (the first and the last are the first
+    /// and last occurrences).
+    pub occurrences: Vec<BarSpan>,
+    /// The strongest four to eight bars inside it, phrase-aligned from an occurrence's start:
+    /// the part a tease plays.
+    pub strongest: BarSpan,
+    /// Its score: occurrences × how much of it is sung × its loudness percentile in the song.
+    pub score: f32,
+    /// Whether vocal activity was known when it was chosen (without it every section counts as
+    /// half sung, so repetition and level decide).
+    pub vocals_known: bool,
 }
 
 /// Mix-in or mix-out.

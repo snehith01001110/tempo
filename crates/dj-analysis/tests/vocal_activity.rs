@@ -18,6 +18,7 @@ fn section(start_s: f64, end_s: f64) -> Section {
         has_bass: true,
         vocal_activity: None,
         boundary_strength: 0.5,
+        label: None,
     }
 }
 

@@ -38,6 +38,8 @@ pub struct AnalysisConfig {
     pub cues: CueConfig,
     /// The mix map: level beat by beat, how a track opens and ends, mix points (M8, TR-08).
     pub mix_map: MixMapConfig,
+    /// Breakdowns, builds, drops, section labels and the hook (AN-02, AN-04).
+    pub events: EventsConfig,
     /// Stem separation: which separator runs and whether research-only models may (ADR 0024).
     /// Not part of [`AnalysisConfig::fingerprint`]: stems and what is computed from them are
     /// keyed by the separator's id and version, so the beat analysis is never redone because
@@ -59,6 +61,7 @@ impl Default for AnalysisConfig {
             descriptors: DescriptorConfig::default(),
             cues: CueConfig::default(),
             mix_map: MixMapConfig::default(),
+            events: EventsConfig::default(),
             stems: StemsConfig::default(),
         }
     }
@@ -361,6 +364,33 @@ impl AnalysisConfig {
             "analysis.mix_map.band_mid_high_hz",
             "must be below 20 kHz",
         )?;
+        let ev = &self.events;
+        ensure(
+            ev.breakdown_min_bars >= 1
+                && ev.build_min_bars >= 1
+                && ev.rising_build_min_bars >= 2
+                && ev.hook_strongest_bars >= 1,
+            "analysis.events.breakdown_min_bars",
+            "breakdown_min_bars, build_min_bars and hook_strongest_bars must be at least 1, rising_build_min_bars at least 2",
+        )?;
+        for (value, field) in [
+            (ev.low_absent_db, "analysis.events.low_absent_db"),
+            (ev.bass_absent_db, "analysis.events.bass_absent_db"),
+            (
+                ev.drop_bass_within_db,
+                "analysis.events.drop_bass_within_db",
+            ),
+            (ev.drop_min_rise_db, "analysis.events.drop_min_rise_db"),
+        ] {
+            in_range(f64::from(value), 0.0, 80.0, field)?;
+        }
+        for (value, field) in [
+            (ev.build_min_fit, "analysis.events.build_min_fit"),
+            (ev.build_min_rise, "analysis.events.build_min_rise"),
+            (ev.hook_unknown_vocal, "analysis.events.hook_unknown_vocal"),
+        ] {
+            in_range(f64::from(value), 0.0, 1.0, field)?;
+        }
         let c = &self.cues;
         in_range(
             f64::from(c.mix_in_region_fraction),
@@ -702,6 +732,66 @@ impl Default for MixMapConfig {
             pitched_min_harmonic_share: 0.35,
             band_low_mid_hz: 250.0,
             band_mid_high_hz: 4_000.0,
+        }
+    }
+}
+
+/// Musical events, section labels and the hook (AN-02, AN-04, ADR 0032). Found from signal
+/// features of the beat analysis (the percussive split, the low band, attack density and
+/// brightness), no model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct EventsConfig {
+    /// A breakdown is at least this many bars without drums or without the low band, inside
+    /// the body (between the first and the last bar with drums).
+    pub breakdown_min_bars: u32,
+    /// The low band (below 150 Hz, kicks count) is absent where a bar's level there is at
+    /// least this far below the body's, dB (fixtures: kick or bass at most 6 dB below, neither
+    /// 26 dB and more).
+    pub low_absent_db: f32,
+    /// The bass is absent where a bar's low-band floor (the quietest fifth of its 10 ms
+    /// frames: what sounds between the kicks) is at least this far below the body's (the
+    /// fullest tenth of bars), dB. The kick's tail fills the floor too: on the fixtures a
+    /// kick alone sits 5.3 dB under a kick with a bassline, no bass at all 60 dB under.
+    pub bass_absent_db: f32,
+    /// At a drop the bass comes back to within this of its body level, dB, over the two bars
+    /// after it (fixtures: 0.0 to 0.8 dB).
+    pub drop_bass_within_db: f32,
+    /// ...having risen at least this much from the two bars before, dB (fixtures: 5.3 after
+    /// a build of drums without the bass, 60 after a breakdown).
+    pub drop_min_rise_db: f32,
+    /// A build of drums without the bass is at least this many bars.
+    pub build_min_bars: u32,
+    /// A rising build (the last bars of a breakdown getting denser or brighter) is at least
+    /// this many bars: over fewer, a vocal line's four-bar pattern rises too.
+    pub rising_build_min_bars: u32,
+    /// A rising build: attack density or brightness rises along a line over its bars that
+    /// explains at least this share of their variance.
+    pub build_min_fit: f32,
+    /// ...and rises at least this much over the build, as a share of its starting value.
+    pub build_min_rise: f32,
+    /// Without vocal activity, every section counts as this much sung in the hook score
+    /// (AN-04): repetition and level decide.
+    pub hook_unknown_vocal: f32,
+    /// The strongest part of the hook (the part a tease plays) is this many bars, or the
+    /// whole occurrence when it is shorter (at least four bars where it can be).
+    pub hook_strongest_bars: u32,
+}
+
+impl Default for EventsConfig {
+    fn default() -> Self {
+        Self {
+            breakdown_min_bars: 4,
+            low_absent_db: 15.0,
+            bass_absent_db: 3.0,
+            drop_bass_within_db: 2.0,
+            drop_min_rise_db: 3.0,
+            build_min_bars: 2,
+            rising_build_min_bars: 4,
+            build_min_fit: 0.8,
+            build_min_rise: 0.5,
+            hook_unknown_vocal: 0.5,
+            hook_strongest_bars: 8,
         }
     }
 }

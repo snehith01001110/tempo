@@ -64,6 +64,7 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
             has_bass: true,
             vocal_activity: None,
             boundary_strength: 0.8,
+            label: None,
         });
         start += n;
     }
@@ -141,6 +142,8 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
         tags: TrackTags::default(),
         mix_map: None,
         repetition: None,
+        events: Vec::new(),
+        hook: None,
     };
     // Audio: a pad on the key's tonic, a click and a low kick on every beat.
     let frames = ((end_s + 0.5) * f64::from(SR)) as usize;

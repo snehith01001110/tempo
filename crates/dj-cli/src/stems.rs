@@ -447,7 +447,8 @@ impl Separation {
 
     /// Fills each track's activity into its analysis when a set starts (AN-03): from the
     /// stems layer for tracks in `ready` whose layer was measured on the analysis's grid,
-    /// else from our own split (which knows no vocals, so vocal fields stay unknown). Returns
+    /// else from our own split (which knows no vocals, so vocal fields stay unknown). With
+    /// the vocals known, the hook and section labels are made again (AN-04). Returns
     /// the vocal lines (start, end in seconds) of the tracks that took activity from stems.
     pub(crate) fn fill_activity(
         config: &Config,
@@ -487,7 +488,13 @@ impl Separation {
             if let (Some(_), Some(found)) = (&layer, &activity.vocal_lines) {
                 lines.insert(t.id, found.iter().map(|l| (l.start_s, l.end_s)).collect());
             }
-            apply(Arc::make_mut(analysis), &activity, cfg);
+            let analysis = Arc::make_mut(analysis);
+            apply(analysis, &activity, cfg);
+            if layer.is_some() {
+                // The vocals are known now: the hook and the section labels are chosen again
+                // with them (AN-04).
+                dj_analysis::events::describe(analysis, &config.analysis.events);
+            }
         }
         lines
     }

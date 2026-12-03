@@ -102,13 +102,14 @@ pub(crate) struct Inputs<'a> {
     pub(crate) phrase_bars: u32,
 }
 
-/// Builds the mix map.
+/// Builds the mix map, and says for each downbeat's bar whether drums play over it (AN-02's
+/// events read it).
 pub(crate) fn build(
     grid: &BeatGrid,
     sections: &[Section],
     inputs: Inputs<'_>,
     cfg: &MixMapConfig,
-) -> Option<MixMap> {
+) -> Option<(MixMap, Vec<(i32, bool)>)> {
     let Inputs {
         loudness,
         onset,
@@ -249,6 +250,14 @@ pub(crate) fn build(
         .find(|(i, _)| drums(*i, i + bpb))
         .map(|(_, b)| b.time_s);
 
+    let bar_drums: Vec<(i32, bool)> = grid
+        .beats
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.beat_in_bar == 1)
+        .map(|(i, b)| (b.bar, drums(i, i + bpb)))
+        .collect();
+
     let ending = ending(loudness, sections, body_lufs, bounds, cfg);
     let fade_start = match ending {
         Ending::FadeOut { start_s } => Some(start_s),
@@ -303,16 +312,19 @@ pub(crate) fn build(
         }
     }
 
-    Some(MixMap {
-        body_lufs,
-        beat_lufs,
-        beat_bass_db,
-        beat_band_lufs,
-        intro,
-        drums_start_s,
-        ending,
-        points,
-    })
+    Some((
+        MixMap {
+            body_lufs,
+            beat_lufs,
+            beat_bass_db,
+            beat_band_lufs,
+            intro,
+            drums_start_s,
+            ending,
+            points,
+        },
+        bar_drums,
+    ))
 }
 
 /// Whether the low band (below 150 Hz) from `t0` to `t1` (seconds) is within

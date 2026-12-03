@@ -79,6 +79,19 @@ pitched_min_harmonic_share = 0.35
 band_low_mid_hz = 250.0
 band_mid_high_hz = 4000.0
 
+[analysis.events]
+breakdown_min_bars = 4
+low_absent_db = 15.0
+bass_absent_db = 3.0
+drop_bass_within_db = 2.0
+drop_min_rise_db = 3.0
+build_min_bars = 2
+rising_build_min_bars = 4
+build_min_fit = 0.8
+build_min_rise = 0.5
+hook_unknown_vocal = 0.5
+hook_strongest_bars = 8
+
 [analysis.stems]
 allow_research_models = false
 threads = 6

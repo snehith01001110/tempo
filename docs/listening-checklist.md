@@ -80,6 +80,13 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] M10 AN-03: real songs with stems, the vocal lines behind the mix points' "inside a
   line" and "just ended": do they match where the voice sings, through ad-libs, backing
   vocals and reverb tails? Lines were checked against fixtures only.
+- [ ] M10 AN-02: on real songs, the breakdowns, builds and drops the analysis marks (ADR 0032;
+  `events` in a track's analysis): is each drop where the bass and drums come back, and is a
+  "breakdown" a real breakdown and not a quiet verse? On the real set 20 of 107 tracks have a
+  drop and 47 a breakdown; there is no truth for either on real music.
+- [ ] M10 AN-04: the hook each song is given (its first occurrence and the strongest eight
+  bars): is it the chorus a crowd knows, or a verse? Chosen without vocals on 80 of 107 real
+  tracks.
 
 ## Live (M4)
 

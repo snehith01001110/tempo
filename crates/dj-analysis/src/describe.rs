@@ -70,6 +70,7 @@ pub(crate) fn sections(
                 has_bass: r.low_db >= max_low + cfg.descriptors.has_bass_rel_db,
                 vocal_activity: None,
                 boundary_strength: r.boundary_strength,
+                label: None,
             }
         })
         .collect();
