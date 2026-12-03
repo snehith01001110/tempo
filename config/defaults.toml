@@ -82,6 +82,7 @@ band_mid_high_hz = 4000.0
 [analysis.stems]
 allow_research_models = false
 threads = 6
+separator = "htdemucs"
 
 [planner.tempo]
 sync_freely_max = 0.05

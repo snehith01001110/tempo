@@ -266,6 +266,19 @@ impl AnalysisConfig {
             "analysis.stems.threads",
             "must be within 1..=64",
         )?;
+        ensure(
+            matches!(
+                self.stems.separator.as_str(),
+                "htdemucs" | "folder" | "none"
+            ),
+            "analysis.stems.separator",
+            "must be htdemucs, folder or none",
+        )?;
+        ensure(
+            self.stems.separator != "folder" || self.stems.folder.is_some(),
+            "analysis.stems.folder",
+            "the folder separator needs a folder",
+        )?;
         let m = &self.mix_map;
         ensure(
             (1..=32).contains(&m.point_every_bars),
@@ -714,6 +727,15 @@ pub struct StemsConfig {
     /// measured identical at 4, 6 and 8). Six, the development Mac's performance cores: a
     /// 4-minute song took 53 s at 6, 58 to 72 s at 4 and 37 s at 8 (load 12 to 16, ST-02).
     pub threads: u32,
+    /// Which separator the live process runs in the background (ST-04): `htdemucs`
+    /// (research-only: personal build, with [`StemsConfig::allow_research_models`]), `folder`
+    /// (stems another program made, read from [`StemsConfig::folder`]), or `none`. A separator
+    /// this build or this setting does not allow means no stems; a set never waits for them.
+    pub separator: String,
+    /// For the `folder` separator: a directory holding, for each audio file, a directory named
+    /// after the file without its extension with `vocals.wav`, `drums.wav` and `bass.wav` at
+    /// the file's rate and length (`other` is derived, as for every separator).
+    pub folder: Option<String>,
 }
 
 impl Default for StemsConfig {
@@ -721,6 +743,8 @@ impl Default for StemsConfig {
         Self {
             allow_research_models: false,
             threads: 6,
+            separator: "htdemucs".to_owned(),
+            folder: None,
         }
     }
 }

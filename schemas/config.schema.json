@@ -66,6 +66,8 @@
         },
         "stems": {
           "allow_research_models": false,
+          "folder": null,
+          "separator": "htdemucs",
           "threads": 6
         },
         "structure": {
@@ -416,6 +418,8 @@
           "$ref": "#/$defs/StemsConfig",
           "default": {
             "allow_research_models": false,
+            "folder": null,
+            "separator": "htdemucs",
             "threads": 6
           }
         },
@@ -1625,6 +1629,19 @@
           "description": "Allow separators whose weights are research-only (trained on data whose terms forbid\ncommercial use, such as `htdemucs`). Off by default. It has an effect only in a build\nmade with the `research-models` feature, which is never distributed; a sellable build\ndoes not contain those models at all.",
           "type": "boolean",
           "default": false
+        },
+        "folder": {
+          "description": "For the `folder` separator: a directory holding, for each audio file, a directory named\nafter the file without its extension with `vocals.wav`, `drums.wav` and `bass.wav` at\nthe file's rate and length (`other` is derived, as for every separator).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "separator": {
+          "description": "Which separator the live process runs in the background (ST-04): `htdemucs`\n(research-only: personal build, with [`StemsConfig::allow_research_models`]), `folder`\n(stems another program made, read from [`StemsConfig::folder`]), or `none`. A separator\nthis build or this setting does not allow means no stems; a set never waits for them.",
+          "type": "string",
+          "default": "htdemucs"
         },
         "threads": {
           "description": "Threads a separator's inference runs on. Fixed, so two runs give the same stems\n(the runtime's arithmetic may depend on how work is split; htdemucs' stored stems were\nmeasured identical at 4, 6 and 8). Six, the development Mac's performance cores: a\n4-minute song took 53 s at 6, 58 to 72 s at 4 and 37 s at 8 (load 12 to 16, ST-02).",
