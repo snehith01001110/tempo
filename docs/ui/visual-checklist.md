@@ -110,3 +110,14 @@ sound card:
       `dj_block_budget_microseconds`.
 - [ ] Repeat with the console open on a tablet on the LAN instead (needs `--listen` on the
       LAN address and `--allow-host`; see ADR 0019 for what that exposes).
+
+## M10: the starter website (RL-10)
+
+`site/index.html`, screenshots `ui/test-results/screens/site-dark.png` and `site-light.png`
+(written by `npx playwright test e2e/site.spec.ts` in `ui/`). Axe finds no WCAG A or AA
+violation in either scheme; the rest needs eyes:
+
+- [ ] The page reads as a product page in both colour schemes, at a laptop width and at a
+      phone width (resize the window to about 400 px).
+- [ ] Every placeholder in square brackets is replaced before it is published, and the
+      privacy, licence and notices pages exist.

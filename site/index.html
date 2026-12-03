@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<!--
+  A starting point for the owner's website (M10, RL-10). Nothing here is deployed.
+  Placeholders are in square brackets: the product's name (RL-04), the price, the download
+  link, the contact address. The privacy, licence and notices pages are to be made from
+  docs/release/ once counsel has reviewed the drafts (RL-09) and the notices exist (RL-03).
+  Rules: no third-party resource (fonts, scripts, analytics, images from elsewhere), no
+  cookies, and no claim about how the mixes sound. ui/e2e/site.spec.ts checks the first and
+  runs an accessibility check.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>[PRODUCT NAME]: an automatic DJ for your Mac</title>
+    <meta
+      name="description"
+      content="[PRODUCT NAME] analyses a folder of your music, plans a set and mixes it live on your Mac."
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <p class="name">[PRODUCT NAME]</p>
+      <nav aria-label="Site">
+        <ul>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#requirements">Requirements</a></li>
+          <li><a href="#buy">Download</a></li>
+        </ul>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="title">
+        <h1 id="title">An automatic DJ for your Mac</h1>
+        <p class="lead">
+          Choose a folder of your own music. [PRODUCT NAME] analyses every song, plans a set
+          and mixes it live, one transition after another, for as long as you let it play.
+        </p>
+        <p><a class="button" href="#buy">Download the trial</a></p>
+      </section>
+
+      <section id="how" aria-labelledby="how-title">
+        <h2 id="how-title">How it works</h2>
+        <ol class="steps">
+          <li>
+            <h3>It studies your music</h3>
+            <p>
+              Tempo, beats and bars, key, loudness and the shape of each song, worked out on
+              your Mac before the set starts.
+            </p>
+          </li>
+          <li>
+            <h3>It plans the set</h3>
+            <p>
+              It chooses the next song and how to get there: where to leave, where to enter,
+              and which kind of transition to use.
+            </p>
+          </li>
+          <li>
+            <h3>It mixes live</h3>
+            <p>
+              Beat-matched, level-matched transitions play through your sound card while the
+              screen shows the music as it moves.
+            </p>
+          </li>
+          <li>
+            <h3>You steer</h3>
+            <p>
+              Ask for a song, skip one, or rate a transition. The set adapts without stopping.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section id="who" aria-labelledby="who-title">
+        <h2 id="who-title">Who it is for</h2>
+        <ul class="plain">
+          <li>Hosts who want music that keeps going at a party.</li>
+          <li>Working DJs who want a set to run while they take a break.</li>
+          <li>Venues that want background music mixed rather than shuffled.</li>
+        </ul>
+      </section>
+
+      <section id="privacy" aria-labelledby="privacy-title">
+        <h2 id="privacy-title">Your music stays on your Mac</h2>
+        <p>
+          [PRODUCT NAME] works offline. It never uploads your music or anything it learns
+          about it, has no account, and sends no usage statistics. The only connection it can
+          make is an update check, and only if you switch it on.
+          <a href="privacy.html">Read the privacy statement</a>.
+        </p>
+      </section>
+
+      <section id="requirements" aria-labelledby="req-title">
+        <h2 id="req-title">Requirements</h2>
+        <dl class="facts">
+          <dt>Mac</dt>
+          <dd>Apple silicon (M1 or later), 8 GB of memory or more</dd>
+          <dt>System</dt>
+          <dd>macOS 26 or later</dd>
+          <dt>Music</dt>
+          <dd>
+            Your own audio files: MP3, AAC and ALAC (.m4a), FLAC, Ogg Vorbis, WAV and AIFF.
+            Files protected by DRM cannot be played.
+          </dd>
+          <dt>Sound</dt>
+          <dd>The Mac's own output or any sound card macOS supports</dd>
+        </dl>
+        <p class="note">
+          You are responsible for the rights to the music you play, including any licence
+          needed to play it in public.
+        </p>
+      </section>
+
+      <section id="buy" aria-labelledby="buy-title">
+        <h2 id="buy-title">Download</h2>
+        <p>
+          Try it free for [TRIAL DAYS] days. A licence costs [PRICE] and covers every update to
+          version [MAJOR VERSION].
+        </p>
+        <p class="actions">
+          <a class="button" href="[DOWNLOAD URL]">Download for Mac</a>
+          <a class="button secondary" href="[BUY URL]">Buy a licence</a>
+        </p>
+        <p class="note">[REFUND POLICY, for example: refunds within 14 days of purchase.]</p>
+      </section>
+    </main>
+
+    <footer class="bottom">
+      <nav aria-label="Legal">
+        <ul>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="eula.html">Licence agreement</a></li>
+          <li><a href="notices.html">Third-party notices</a></li>
+          <li><a href="mailto:[CONTACT EMAIL]">Contact</a></li>
+        </ul>
+      </nav>
+      <p>&copy; [YEAR] [COMPANY OR OWNER NAME]</p>
+    </footer>
+  </body>
+</html>
