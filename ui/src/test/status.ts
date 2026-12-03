@@ -25,6 +25,11 @@ export const metrics = (over: Partial<MetricsView> = {}): MetricsView => ({
   realtime_refused: 0,
   in_audio_workgroup: true,
   device_buffer_frames: 512,
+  device_rate_hz: 48000,
+  device_channels: 2,
+  device_resampled: false,
+  device_error: null,
+  device_reopens: 0,
   page_ins: 0,
   ...over,
 });

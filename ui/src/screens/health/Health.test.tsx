@@ -1,5 +1,5 @@
 import { metrics } from "../../test/status.ts";
-import { background, budgets, rows } from "./Health.tsx";
+import { background, budgets, deviceValue, rows } from "./Health.tsx";
 
 test("every number has a unit, and a sentence only when it is not fine", () => {
   const fine = rows(metrics());
@@ -11,6 +11,26 @@ test("every number has a unit, and a sentence only when it is not fine", () => {
     "Ring headroom (lowest, last second)",
     "Plan errors",
   ]);
+});
+
+test("the output device: its format, a conversion, and why it is closed", () => {
+  expect(deviceValue(metrics())).toBe("48,000 Hz · 2 ch");
+  expect(
+    deviceValue(metrics({ device_rate_hz: 44100, device_resampled: true, device_reopens: 1 })),
+  ).toBe("44,100 Hz · 2 ch · converted from the engine's rate · reopened 1 time");
+  const closed = metrics({
+    device_rate_hz: null,
+    device_channels: null,
+    device_error: "Sample rate 48000 Hz is not supported",
+  });
+  expect(deviceValue(closed)).toBe("closed");
+  const row = rows(closed).find((r) => r.label === "Output device");
+  expect(row?.problem).toContain("cannot be opened, so nothing plays: Sample rate 48000 Hz");
+  // A recording from an engine that did not say: a dash, not an alarm.
+  const old = { ...metrics() } as Partial<ReturnType<typeof metrics>>;
+  delete old.device_rate_hz;
+  delete old.device_error;
+  expect(deviceValue(old as ReturnType<typeof metrics>)).toBe("—");
 });
 
 test("budgets as they stand: the render block against 25 %, the show against 6 and 17.5 ms", () => {

@@ -422,6 +422,16 @@ export type MetricsView = {
   block_budget_us: number;
   /** Frames per device callback, as the device was opened; `null` when the device chose. */
   device_buffer_frames: number | null;
+  /** The output device's channels; `null` while it is closed. */
+  device_channels: number | null;
+  /** Why the output device cannot be (re)opened, while it stays closed; `null` when it plays. */
+  device_error: string | null;
+  /** The output device's rate, Hz; `null` while it is closed (ADR 0044). */
+  device_rate_hz: number | null;
+  /** Times the output device was reopened after a loss or a change of output device. */
+  device_reopens: number;
+  /** The device runs at another rate than the engine, so the output is resampled. */
+  device_resampled: boolean;
   /** Timelines dropped because the renderer's queue was full. */
   dropped_timelines: number;
   /** The render thread joined the output device's audio workgroup (ADR 0038). */

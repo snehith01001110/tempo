@@ -35,9 +35,16 @@ function useKeyRefused(down: boolean): boolean {
 
 /** Says when what is on screen may not be the engine's current state. */
 export function ConnectionBanner() {
-  const { connection, hasStatus } = useStatus(
-    (s) => ({ connection: s.connection, hasStatus: s.status !== null }),
-    (a, b) => a.connection === b.connection && a.hasStatus === b.hasStatus,
+  const { connection, hasStatus, deviceError } = useStatus(
+    (s) => ({
+      connection: s.connection,
+      hasStatus: s.status !== null,
+      deviceError: s.status?.metrics.device_error ?? null,
+    }),
+    (a, b) =>
+      a.connection === b.connection &&
+      a.hasStatus === b.hasStatus &&
+      a.deviceError === b.deviceError,
   );
   const down = connection !== "live" && connection !== "stalled";
   const refused = useKeyRefused(down);
@@ -57,8 +64,12 @@ export function ConnectionBanner() {
     case "stalled":
       return (
         <Banner tone="warn">
-          The engine is reachable but its clock has stopped. Check the output device; the engine
-          reopens a lost device on its own.
+          {deviceError
+            ? `The engine is reachable but its clock has stopped: the output device cannot be ` +
+              `opened (${deviceError}). The engine keeps trying, and tries at once when another ` +
+              "output is chosen in macOS."
+            : "The engine is reachable but its clock has stopped. Check the output device; the " +
+              "engine reopens a lost device on its own."}
         </Banner>
       );
     case "stale":

@@ -25,10 +25,29 @@ interface Row {
   problem: string | null;
 }
 
+/** The output device as it is open: rate, channels, conversion, reopens (ADR 0044). */
+export function deviceValue(m: MetricsView): string {
+  // Older engines (and recordings) do not say.
+  if (m.device_rate_hz == null) return m.device_error ? "closed" : "—";
+  const parts = [`${m.device_rate_hz.toLocaleString("en-US")} Hz · ${m.device_channels ?? "—"} ch`];
+  if (m.device_resampled) parts.push("converted from the engine's rate");
+  if ((m.device_reopens ?? 0) > 0)
+    parts.push(`reopened ${m.device_reopens} ${m.device_reopens === 1 ? "time" : "times"}`);
+  return parts.join(" · ");
+}
+
 /** The engine's numbers as rows; exported for tests. */
 export function rows(m: MetricsView): Row[] {
   const headroom = m.ring_capacity_frames > 0 ? m.ring_low_frames / m.ring_capacity_frames : 1;
   return [
+    {
+      label: "Output device",
+      value: deviceValue(m),
+      problem: m.device_error
+        ? `The output device cannot be opened, so nothing plays: ${m.device_error}. The engine ` +
+          "keeps trying, and tries at once when another output is chosen in macOS."
+        : null,
+    },
     {
       label: "Underruns",
       value: String(m.xruns),

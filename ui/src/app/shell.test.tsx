@@ -68,6 +68,29 @@ test("a stalled engine shows a warning, not a lost connection", () => {
   expect(screen.getByText("stalled")).toBeInTheDocument();
 });
 
+// ADR 0044: a device the engine cannot open is named in the stalled warning.
+test("a stalled engine whose output device will not open says why", () => {
+  let now = 0;
+  vi.useFakeTimers();
+  const { socket } = renderApp(fakeClient(), () => now);
+  const closed = status({
+    now_s: 50,
+    metrics: {
+      ...status().metrics,
+      device_rate_hz: null,
+      device_error: "Sample rate 48000 Hz is not supported",
+    },
+  });
+  for (let i = 0; i < 4; i++) {
+    act(() => socket().send(closed));
+    now += 1000;
+    act(() => vi.advanceTimersByTime(1000));
+  }
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "the output device cannot be opened (Sample rate 48000 Hz is not supported)",
+  );
+});
+
 // The views are sheets over the show (SH-08): no health strip; the top bar's dot counts the
 // faults and the Health sheet says what each one means.
 test("the health dot and the Health sheet warn on faults", async () => {
