@@ -90,3 +90,10 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] `skip` while a track is still ramping after its entry: the echo-out or crossfade sounds intended.
 - [ ] A shortened transition (`skip` during a blend): the 4–8 beat exit is not abrupt.
 - [ ] Multi-hour run on the real sound system: no glitches heard.
+
+## M10
+
+- [ ] TX-01: quick blends and filter fades the band-aware prediction now allows (holes
+  predicted under 3 LU through the high-pass and low-pass sweeps): the dip is not heard.
+- [ ] TX-01: blends between two songs not known to sing that stretch 8 to 10 %: the stretch
+  is not heard on the instruments.
