@@ -3,7 +3,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -13,9 +13,17 @@ const DJ = process.env.DJ_BIN ?? join(repo, "target", "release", "dj");
 const FIXTURES = process.env.DJ_FIXTURES ?? join(repo, "fixtures", "out");
 const TRACKS = ["house_124_am", "house_48k_124", "drift_linear_122_126", "hiphop_85"];
 
+// Each workspace holds a copy of the fixtures (about 170 MB): remove them when the worker
+// ends, or a day of runs fills the disk.
+const roots: string[] = [];
+process.once("exit", () => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
 /** A music folder and a state home, shared by the runs of one test (so --resume works). */
 export function workspace(): { music: string; home: string } {
   const root = mkdtempSync(join(tmpdir(), "dj-e2e-"));
+  roots.push(root);
   const music = join(root, "music");
   const home = join(root, "home");
   mkdirSync(music);
