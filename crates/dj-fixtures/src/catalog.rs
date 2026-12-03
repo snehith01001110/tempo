@@ -333,6 +333,7 @@ fn base(
         acceptable_alt_bpm: None,
         expect_low_meter_confidence: false,
         fade_out_s: 0.0,
+        stops: Vec::new(),
     }
 }
 

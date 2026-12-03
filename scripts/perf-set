@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Builds the performance set (M10, GW-05 and PF-01) into a folder: twelve fixtures made four
+# minutes long with no seams (gen-fixtures --length), encoded as the performance audit's were
+# (MP3 for eight, AAC for two, FLAC for two), plus one 10-minute and one 15-minute track
+# (FLAC), and one 4-minute track with a 0.3 s stop of digital silence in its middle (MP3).
+#
+#   scripts/perf-set <out dir> [--no-long] [--no-stop]
+#
+# Needs ffmpeg. The tracks are synthetic fixtures only (`dj-fixtures` is never a dependency of
+# the `dj` binary, so `dj bench` reads a folder this script made rather than rendering one).
+# An existing complete set is kept.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out=""
+long=1
+stop=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-long) long=0; shift ;;
+    --no-stop) stop=0; shift ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    *) out="$1"; shift ;;
+  esac
+done
+[ -n "$out" ] || { echo "perf-set: give an output folder" >&2; exit 2; }
+command -v ffmpeg >/dev/null || { echo "perf-set: needs ffmpeg" >&2; exit 1; }
+
+mp3=(house_124_am edm_drop_128 house_48k_124 hiphop_cold_90 rnb_halftime_70 ballad_beatless_76
+  pop_fade_100 irregular_structure_124)
+aac=(dnb_170 dembow_96)
+flac=(hiphop_85 halftime_140)
+
+mkdir -p "$out"
+want=$(( ${#mp3[@]} + ${#aac[@]} + ${#flac[@]} + 2 * long + stop ))
+have=$(find "$out" -maxdepth 1 -type f \( -name '*.mp3' -o -name '*.m4a' -o -name '*.flac' \) | wc -l)
+if [ "$have" -eq "$want" ]; then
+  echo "perf-set: $out already has $have tracks"
+  exit 0
+fi
+
+cargo build --quiet --release -p dj-fixtures --bin gen-fixtures
+gen="$root/target/release/gen-fixtures"
+wav="$out/.wav"
+mkdir -p "$wav"
+
+only() { local a=(); for n in "$@"; do a+=(--only "$n"); done; echo "${a[@]}"; }
+
+# shellcheck disable=SC2046
+"$gen" "$wav" --length 240 --pcm16 $(only "${mp3[@]}" "${aac[@]}" "${flac[@]}") >/dev/null
+if [ "$long" -eq 1 ]; then
+  "$gen" "$wav" --length 600 --pcm16 --only house_124_am >/dev/null
+  "$gen" "$wav" --length 900 --pcm16 --only edm_drop_128 >/dev/null
+fi
+if [ "$stop" -eq 1 ]; then
+  "$gen" "$wav" --length 240 --pcm16 --stop 120:0.3 --only edm_drop_128 >/dev/null
+fi
+
+enc() { # <name> <ext> <ffmpeg codec args...>
+  local name="$1" ext="$2"; shift 2
+  ffmpeg -nostdin -loglevel error -y -i "$wav/$name.wav" "$@" "$out/$name.$ext"
+}
+for n in "${mp3[@]}"; do enc "${n}_240s" mp3 -c:a libmp3lame -q:a 0; done
+for n in "${aac[@]}"; do enc "${n}_240s" m4a -c:a aac -b:a 256k; done
+for n in "${flac[@]}"; do enc "${n}_240s" flac -c:a flac -sample_fmt s16; done
+if [ "$long" -eq 1 ]; then
+  enc house_124_am_600s flac -c:a flac -sample_fmt s16
+  enc edm_drop_128_900s flac -c:a flac -sample_fmt s16
+fi
+if [ "$stop" -eq 1 ]; then
+  enc edm_drop_128_240s_stop mp3 -c:a libmp3lame -q:a 0
+fi
+rm -rf "$wav"
+echo "perf-set: wrote $want tracks to $out"

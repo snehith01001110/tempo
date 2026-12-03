@@ -177,6 +177,15 @@ fn an_unavailable_track_is_never_planned_again() {
         "replanned without it"
     );
     assert_eq!(rig.session.status(rig.now()).errors, errors + 1);
+    // Every counted error says what it was (GW-05: the soak printed only a count).
+    assert!(
+        rig.session
+            .error_causes()
+            .iter()
+            .any(|(c, n)| c == "a track became unavailable" && *n == 1),
+        "{:?}",
+        rig.session.error_causes()
+    );
     let ack = rig.command(CommandKind::PlayNext(next));
     assert!(!ack.accepted, "{ack:?}");
     rig.run(120.0);

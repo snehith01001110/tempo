@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
-use dj_fixtures::{WavFormat, catalog, mp3_sources, render, write_fixture, write_stems};
+use dj_fixtures::{Stop, WavFormat, catalog, mp3_sources, render, write_fixture, write_stems};
 
 /// Generate synthetic audio fixtures with exact ground truth.
 #[derive(Debug, Parser)]
@@ -27,6 +27,22 @@ struct Args {
     /// Also write each fixture's exact stems into `<out-dir>/stems/<name>/<stem>.wav`.
     #[arg(long)]
     stems: bool,
+    /// Make each fixture about this many seconds long: its middle sections repeat, the intro
+    /// and outro stay (named `<name>_<seconds>s`).
+    #[arg(long)]
+    length: Option<f64>,
+    /// Cut a stop of digital silence into each fixture: `<at seconds>:<length seconds>`
+    /// (repeatable; the fixture's name gains `_stop`).
+    #[arg(long = "stop", value_parser = parse_stop)]
+    stops: Vec<Stop>,
+}
+
+fn parse_stop(s: &str) -> Result<Stop, String> {
+    let (a, l) = s.split_once(':').ok_or("expected <at>:<length>")?;
+    Ok(Stop {
+        at_s: a.parse().map_err(|e| format!("{e}"))?,
+        length_s: l.parse().map_err(|e| format!("{e}"))?,
+    })
 }
 
 #[allow(clippy::print_stdout)] // a generator reports what it wrote
@@ -50,6 +66,16 @@ fn main() -> anyhow::Result<()> {
             );
         }
         specs.retain(|s| args.only.contains(&s.name));
+    }
+    if let Some(seconds) = args.length {
+        anyhow::ensure!(seconds > 0.0, "--length must be positive");
+        specs = specs.iter().map(|s| s.at_length(seconds)).collect();
+    }
+    if !args.stops.is_empty() {
+        for s in &mut specs {
+            s.stops.extend(args.stops.iter().copied());
+            s.name.push_str("_stop");
+        }
     }
     std::fs::create_dir_all(&args.out_dir)
         .with_context(|| format!("creating {}", args.out_dir.display()))?;

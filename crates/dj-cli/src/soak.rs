@@ -160,6 +160,9 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     for v in violations.iter().take(10) {
         println!("  violation: {v}");
     }
+    for (cause, n) in session.error_causes() {
+        println!("  plan error \u{d7}{n}: {cause}");
+    }
     println!("{}", if ok { "PASS" } else { "FAIL" });
     Ok(if ok {
         ExitCode::SUCCESS

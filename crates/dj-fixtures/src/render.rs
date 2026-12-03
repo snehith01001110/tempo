@@ -242,6 +242,22 @@ pub fn render(spec: &FixtureSpec) -> Rendered {
         }
     });
 
+    // Stops: digital silence, cut hard, while the clock runs on.
+    let stops: Vec<(usize, usize)> = spec
+        .stops
+        .iter()
+        .map(|s| (mix.frame_at(s.at_s), mix.frame_at(s.at_s + s.length_s)))
+        .collect();
+    if !stops.is_empty() {
+        mix.map(|i, s| {
+            if stops.iter().any(|&(a, b)| i >= a && i < b) {
+                0.0
+            } else {
+                s
+            }
+        });
+    }
+
     // Peak-normalize to -1 dBFS, then apply the level offset.
     let peak = mix
         .left

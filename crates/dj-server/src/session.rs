@@ -35,6 +35,9 @@ const KEEP_BEHIND_S: f64 = 12.0;
 const RESUME_FADE_S: f64 = 2.0;
 /// The request id the dead-air guard skips with.
 const DEAD_AIR_CALLER: &str = "dead-air-guard";
+
+/// How many kinds of error a session remembers the cause of (the count is never capped).
+pub const ERROR_CAUSES_MAX: usize = 32;
 /// Snapshot format version.
 const SNAPSHOT_VERSION: u32 = 1;
 
@@ -205,6 +208,9 @@ pub struct Session {
     log: Vec<LogEntry>,
     idempotent: HashMap<String, Ack>,
     errors: u64,
+    /// What each counted error was, with how often, in the order first seen (at most
+    /// [`ERROR_CAUSES_MAX`] kinds).
+    error_causes: Vec<(String, u64)>,
     dirty: bool,
 }
 
@@ -243,6 +249,7 @@ impl Session {
             log: Vec::new(),
             idempotent: HashMap::new(),
             errors: 0,
+            error_causes: Vec::new(),
             dirty: true,
         };
         session.replan(0);
@@ -400,7 +407,7 @@ impl Session {
                 self.shortlists = shortlists;
                 self.windows = windows;
             }
-            Err(_) => self.errors += 1,
+            Err(e) => self.error(&format!("the plan did not compile: {e}")),
         }
     }
 
@@ -589,6 +596,7 @@ impl Session {
             log: Vec::new(),
             idempotent: HashMap::new(),
             errors: 0,
+            error_causes: Vec::new(),
             dirty: true,
         };
         let base = snapshot.history.len();
@@ -608,6 +616,22 @@ impl Session {
         Ok(session)
     }
 
+    /// Counts an error and remembers what it was.
+    fn error(&mut self, cause: &str) {
+        self.errors += 1;
+        if let Some(c) = self.error_causes.iter_mut().find(|(c, _)| c == cause) {
+            c.1 += 1;
+        } else if self.error_causes.len() < ERROR_CAUSES_MAX {
+            self.error_causes.push((cause.to_owned(), 1));
+        }
+    }
+
+    /// What the counted errors were (`errors` in the status), with how often each happened, in
+    /// the order first seen; at most [`ERROR_CAUSES_MAX`] kinds.
+    pub fn error_causes(&self) -> &[(String, u64)] {
+        &self.error_causes
+    }
+
     fn known(&self, t: TrackId) -> bool {
         self.planner.contains(t) && !self.planner.is_excluded(t)
     }
@@ -620,7 +644,7 @@ impl Session {
         if !self.planner.exclude(t) {
             return false;
         }
-        self.errors += 1;
+        self.error("a track became unavailable");
         self.queue.retain(|q| *q != t);
         self.requested.retain(|q| *q != t);
         self.deadlines.retain(|(q, _)| *q != t);
@@ -1019,7 +1043,7 @@ impl Session {
             && self.pinned.is_none()
             && self.running(now).is_none()
         {
-            self.errors += 1;
+            self.error("dead air: a forced skip");
             let _ = self.skip(now, DEAD_AIR_CALLER);
         }
         let planned_after = self.plan.steps.len().saturating_sub(self.committed(now));

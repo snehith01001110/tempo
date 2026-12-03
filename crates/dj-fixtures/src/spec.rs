@@ -46,6 +46,59 @@ pub struct FixtureSpec {
     /// the level falls 40 dB, linear in dB. 0 for a cold ending.
     #[serde(default)]
     pub fade_out_s: f64,
+    /// Stops: everything cut to digital silence for a moment while the song's clock runs on (a
+    /// record's break before a drop, an edit's gap). Empty for none.
+    #[serde(default)]
+    pub stops: Vec<Stop>,
+}
+
+/// A stop: digital silence from `at_s` for `length_s` seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stop {
+    /// Start, in seconds of the file.
+    pub at_s: f64,
+    /// Length, in seconds.
+    pub length_s: f64,
+}
+
+impl FixtureSpec {
+    /// The same song made about `seconds` long, with no seams: its body (every section between
+    /// the first and the last) repeats in order until the song reaches the length; the intro
+    /// stays first and the outro last. A song of one or two sections repeats them all. Named
+    /// `<name>_<seconds>s`. Tempo changes stay at their bars; stops at their times.
+    pub fn at_length(&self, seconds: f64) -> FixtureSpec {
+        let bar_s = f64::from(self.beats_per_bar.max(1)) * 60.0 / self.tempo.start_bpm.max(1.0);
+        let bars = |s: &[SectionSpec]| s.iter().map(|x| f64::from(x.bars)).sum::<f64>();
+        let (head, body, tail): (Vec<SectionSpec>, Vec<SectionSpec>, Vec<SectionSpec>) =
+            if self.sections.len() >= 3 {
+                let n = self.sections.len();
+                (
+                    vec![self.sections[0].clone()],
+                    self.sections[1..n - 1].to_vec(),
+                    vec![self.sections[n - 1].clone()],
+                )
+            } else {
+                (Vec::new(), self.sections.clone(), Vec::new())
+            };
+        let mut sections = head;
+        // The body plays whole at least once, then its sections again in order until the
+        // song is long enough.
+        let mut k = 0;
+        while !body.is_empty()
+            && (k < body.len() || (bars(&sections) + bars(&tail)) * bar_s < seconds)
+        {
+            sections.push(body[k % body.len()].clone());
+            k += 1;
+        }
+        sections.extend(tail);
+        FixtureSpec {
+            name: format!("{}_{}s", self.name, seconds.round()),
+            purpose: format!("{} Made about {:.0} s long.", self.purpose, seconds),
+            sections,
+            ..self.clone()
+        }
+    }
 }
 
 /// Tempo as a function of beat position.
@@ -282,5 +335,42 @@ pub(crate) fn section(
         crash: matches!(role, SectionRole::High),
         vocal: Vocal::None,
         part: None,
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use crate::catalog::find;
+
+    #[test]
+    fn a_song_made_longer_keeps_its_intro_and_outro_and_reaches_the_length() {
+        let spec = find("house_124_am").expect("house_124_am is in the catalog");
+        let long = spec.at_length(240.0);
+        assert_eq!(long.name, "house_124_am_240s");
+        assert_eq!(long.sections.first(), spec.sections.first());
+        assert_eq!(long.sections.last(), spec.sections.last());
+        let bar_s = 4.0 * 60.0 / 124.0;
+        let bars: u32 = long.sections.iter().map(|s| s.bars).sum();
+        let len = f64::from(bars) * bar_s;
+        assert!((240.0..240.0 + 64.0 * bar_s).contains(&len), "{len}");
+        // Shorter than the song: unchanged.
+        assert_eq!(spec.at_length(1.0).sections, spec.sections);
+    }
+
+    #[test]
+    fn a_stop_is_digital_silence_and_the_clock_runs_on() {
+        let mut spec = find("house_124_am").expect("house_124_am is in the catalog");
+        let plain = crate::render(&spec);
+        spec.stops.push(super::Stop {
+            at_s: 20.0,
+            length_s: 0.3,
+        });
+        let cut = crate::render(&spec);
+        let sr = f64::from(spec.sample_rate_hz);
+        let (a, b) = ((20.0 * sr) as usize, (20.3 * sr) as usize);
+        assert!(cut.left[a..b].iter().all(|s| *s == 0.0));
+        assert!(plain.left[a..b].iter().any(|s| *s != 0.0));
+        assert_eq!(cut.truth.beats, plain.truth.beats);
+        assert_eq!(cut.left.len(), plain.left.len());
     }
 }

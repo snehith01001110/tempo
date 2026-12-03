@@ -23,7 +23,7 @@ pub use catalog::{catalog, find, mp3_sources, songs};
 pub use io::{WavFormat, WriteError, write_fixture, write_stems};
 pub use render::{Rendered, render};
 pub use spec::{
-    DrumPattern, FixtureSpec, HatPattern, KickSound, Part, SectionSpec, Swing, TempoChange,
+    DrumPattern, FixtureSpec, HatPattern, KickSound, Part, SectionSpec, Stop, Swing, TempoChange,
     TempoMap, Vocal, Wobble,
 };
 pub use truth::{GroundTruth, IntroKind, TruthBeat, TruthSection, TruthSpan};
