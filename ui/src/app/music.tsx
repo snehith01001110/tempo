@@ -24,6 +24,7 @@ const EMPTY: LibraryStatus = {
   message: null,
   without_beat_model: 0,
   work: [],
+  stems: null,
 };
 
 export function useLibraryStatus(): LibraryStatus {

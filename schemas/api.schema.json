@@ -848,6 +848,18 @@
           "$ref": "#/$defs/LibraryState",
           "description": "Where it stands."
         },
+        "stems": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StemsView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Separated stems of the folder's tracks (ST-04); absent before a folder is chosen."
+        },
         "without_beat_model": {
           "description": "Tracks of the playing set analysed without the beat model (with the signal-processing\nfallback): they are rarely fit for beat-matched blends. Zero when the model was used.",
           "format": "uint32",
@@ -869,7 +881,8 @@
         "pending",
         "message",
         "without_beat_model",
-        "work"
+        "work",
+        "stems"
       ],
       "type": "object"
     },
@@ -1966,6 +1979,69 @@
       ],
       "type": "object"
     },
+    "StemsView": {
+      "additionalProperties": false,
+      "description": "Where the folder's stems stand (ST-04).",
+      "properties": {
+        "cache_bytes": {
+          "description": "Bytes the stored stems take on disk (every folder's).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "full": {
+          "description": "The store is at its cap (`library.stems.cache_gb`): only the plan and the shortlist are\nseparated.",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "Why there are no stems, when there is no separator.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ready": {
+          "description": "Tracks of the folder whose stems are ready.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "separating": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrackView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The track being separated now."
+        },
+        "separator": {
+          "description": "The separator making them (its id, with its version), when this build and its settings\nhave one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "description": "Tracks of the folder.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "separator",
+        "note",
+        "ready",
+        "total",
+        "separating",
+        "cache_bytes",
+        "full"
+      ],
+      "type": "object"
+    },
     "TechniqueView": {
       "additionalProperties": false,
       "description": "The best option of one technique for this pair.",
@@ -2204,8 +2280,20 @@
           },
           "type": "array"
         },
+        "stem_waveform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaveformInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its stem waveforms (drums, bass, vocals and other, with the mix waveform's points), at\n`/v1/tracks/{id}/stems/waveform?v=<key>`, once its stems are ready."
+        },
         "stems": {
-          "description": "Whether separated stems exist (not yet).",
+          "description": "Whether its separated stems are ready: the planner may hand vocals over through stem\nlanes (ST-04).",
           "type": "boolean"
         },
         "track": {
@@ -2241,7 +2329,8 @@
         "overview",
         "waveform",
         "art",
-        "stems"
+        "stems",
+        "stem_waveform"
       ],
       "type": "object"
     },

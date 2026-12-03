@@ -143,7 +143,9 @@ pub fn signal_for_command(
         CommandKind::Take(t) => (SignalKind::Take, Some(t.to_string())),
         CommandKind::Veto(t) => (SignalKind::Veto, t.map(|t| t.to_string())),
         CommandKind::Technique(_) => (SignalKind::Technique, None),
-        CommandKind::Status | CommandKind::StemsReady(_) => return None,
+        CommandKind::Status | CommandKind::StemsReady(_) | CommandKind::StemsGone(_) => {
+            return None;
+        }
     };
     let mut line = signal(session, session_id, now, sample_rate_hz, kind, at_unix_ms);
     line.target = target;

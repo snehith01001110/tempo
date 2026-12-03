@@ -119,6 +119,10 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
         &db,
         None,
     )?;
+    // Stems are separated behind the set (ST-04), under a scheduler of its own.
+    let jobs = crate::jobs::Scheduler::new(1);
+    jobs.set_playing(true);
+    let separation = set.start_stems(&args.common, &db, jobs);
     let lines = console_lines();
     let started = Instant::now();
     let mut seq = 0u64;
@@ -129,6 +133,7 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
             }
         }
         set.tick()?;
+        set.stems(&separation);
         if args
             .seconds
             .is_some_and(|s| started.elapsed().as_secs_f64() >= s)
@@ -185,6 +190,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         analysis: None,
         library: LibraryStatus::default(),
         jobs: crate::jobs::Scheduler::new(workers),
+        separation: None,
     };
     sup.jobs.watch_pressure();
     // The operator chooses the music at every start; only `--resume` goes back to the folder
@@ -267,6 +273,12 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         let mut view = match sup.set.as_mut() {
             Some(set) => {
                 let status = set.tick()?;
+                if let Some(sep) = &sup.separation {
+                    set.stems(sep);
+                }
+                if std::mem::take(&mut set.assets_dirty) {
+                    link.set_assets(set.assets());
+                }
                 if let Some(map) = set.transition_details() {
                     link.set_transitions(map);
                 }
@@ -282,6 +294,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         };
         view.library = sup.library.clone();
         view.library.work = sup.work();
+        view.library.stems = sup.stems_view();
         link.publish(view);
         if let (Some(limit), Some(started)) = (play.seconds, started)
             && started.elapsed().as_secs_f64() >= limit
@@ -291,6 +304,9 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         std::thread::sleep(TICK);
     }
     drop(server);
+    if let Some(sep) = sup.separation.take() {
+        sep.stop();
+    }
     if let Some(set) = sup.set.take() {
         set.stop()?;
     }
@@ -340,6 +356,9 @@ struct Supervisor<'a> {
     library: LibraryStatus,
     /// Every heavy job of this process waits its turn here (PF-07, ADR 0037).
     jobs: crate::jobs::Scheduler,
+    /// Separates the folder's stems behind the set (ST-04); kept while the set is stopped,
+    /// replaced with the folder.
+    separation: Option<crate::stems::Separation>,
 }
 
 impl Supervisor<'_> {
@@ -425,6 +444,7 @@ impl Supervisor<'_> {
             // Still describes the playing set until the new one replaces it.
             without_beat_model: self.library.without_beat_model,
             work: Vec::new(),
+            stems: None,
         };
         self.analysis = Some(Analysis {
             folder: folder.clone(),
@@ -486,6 +506,7 @@ impl Supervisor<'_> {
                     // The set already playing, if any, keeps playing.
                     without_beat_model: self.library.without_beat_model,
                     work: Vec::new(),
+                    stems: None,
                 };
                 return Ok(());
             }
@@ -516,10 +537,16 @@ impl Supervisor<'_> {
                     // The set already playing, if any, keeps playing.
                     without_beat_model: self.library.without_beat_model,
                     work: Vec::new(),
+                    stems: None,
                 };
                 return Ok(());
             }
         };
+        if let Some(old) = self.separation.take() {
+            old.stop();
+        }
+        let mut set = set;
+        self.separation = Some(set.start_stems(&self.args.common, &a.db, self.jobs.clone()));
         link.set_session_id(set.session_id.clone());
         link.set_assets(set.assets());
         link.set_library(Some(folder.clone()), set.listed.clone());
@@ -540,10 +567,29 @@ impl Supervisor<'_> {
             message: None,
             without_beat_model,
             work: Vec::new(),
+            stems: None,
         };
         self.set = Some(set);
         self.jobs.set_playing(true);
         Ok(())
+    }
+
+    /// Where the folder's stems stand, for the status.
+    fn stems_view(&self) -> Option<dj_server::StemsView> {
+        let sep = self.separation.as_ref()?;
+        let st = sep.status();
+        Some(dj_server::StemsView {
+            note: st.separator.as_ref().err().cloned(),
+            separator: st.separator.ok(),
+            ready: st.ready,
+            total: st.total,
+            separating: st
+                .separating
+                .zip(self.set.as_ref())
+                .map(|(id, set)| track_view(id, &set.library)),
+            cache_bytes: st.cache_bytes,
+            full: st.full,
+        })
     }
 
     /// The heavy jobs, in words, for the status.
@@ -621,6 +667,14 @@ struct LiveSet {
     set_log: Vec<dj_server::SetLogEntry>,
     /// The set log changed since it was last handed to the API.
     set_log_dirty: bool,
+    /// The separator whose stems the set plays, when it has one (ST-04).
+    stem_separator: Option<String>,
+    /// Stem events sent to the session.
+    stem_events: u64,
+    /// When the separation job's priorities were last updated.
+    stem_priority_at: Option<Instant>,
+    /// Track details changed: the API's assets need handing over again.
+    assets_dirty: bool,
 }
 
 impl LiveSet {
@@ -804,7 +858,142 @@ impl LiveSet {
             details_built: None,
             set_log: Vec::new(),
             set_log_dirty: true,
+            stem_separator: None,
+            stem_events: 0,
+            stem_priority_at: None,
+            assets_dirty: false,
         })
+    }
+
+    /// Starts separating the set's tracks in the background (ST-04) and has the set play the
+    /// stems that are ready.
+    fn start_stems(
+        &mut self,
+        common: &Common,
+        db: &Path,
+        jobs: crate::jobs::Scheduler,
+    ) -> crate::stems::Separation {
+        let models = crate::paths::models_dir(common.models.clone());
+        let mut tracks: Vec<crate::stems::StemTrack> = self
+            .library
+            .plan
+            .iter()
+            .filter_map(|t| {
+                Some(crate::stems::StemTrack {
+                    id: t.id,
+                    path: self.library.paths.get(&t.id)?.clone(),
+                    beats: t
+                        .analysis
+                        .as_ref()
+                        .and_then(|a| a.grid.as_ref())
+                        .map(|g| g.beats.iter().map(|b| b.time_s).collect())
+                        .unwrap_or_default(),
+                })
+            })
+            .collect();
+        tracks.sort_by(|a, b| a.path.cmp(&b.path));
+        let ready = self
+            .library
+            .plan
+            .iter()
+            .filter(|t| t.has_stems)
+            .map(|t| t.id)
+            .collect();
+        let sep = crate::stems::Separation::start(&self.config, &models, db, tracks, ready, jobs);
+        if let Some(id) = sep.separator() {
+            self.stem_separator = Some(id.to_owned());
+            self.cache.set_stem_source(crate::library::StemSource {
+                store: sep.store().clone(),
+                separator: id.to_owned(),
+            });
+            let ids: Vec<TrackId> = self
+                .library
+                .plan
+                .iter()
+                .filter(|t| t.has_stems)
+                .map(|t| t.id)
+                .collect();
+            self.mark_stems(&ids, true);
+        }
+        sep
+    }
+
+    /// Hands the separation job its priorities, and the session the tracks whose stems came
+    /// or went (a logged input, ST-04).
+    fn stems(&mut self, sep: &crate::stems::Separation) {
+        if self
+            .stem_priority_at
+            .is_none_or(|t| t.elapsed() >= STEM_PRIORITY_EVERY)
+        {
+            self.stem_priority_at = Some(Instant::now());
+            let plan = self.session.plan().order();
+            let mut shortlist: Vec<TrackId> = Vec::new();
+            for i in 0..self.session.plan().steps.len() {
+                if let Some(list) = self.session.shortlist(i) {
+                    shortlist.extend(list.entries.iter().map(|e| e.step.track));
+                }
+            }
+            sep.set_priority(&plan, &shortlist);
+        }
+        let changes = sep.changes();
+        if changes.is_empty() {
+            return;
+        }
+        let now = self.ctl.status().rendered;
+        let (ready, gone): (Vec<_>, Vec<_>) = changes
+            .into_iter()
+            .partition(|c| matches!(c, crate::stems::Change::Ready(_)));
+        let ids = |v: Vec<crate::stems::Change>| -> Vec<TrackId> {
+            v.into_iter()
+                .map(|c| match c {
+                    crate::stems::Change::Ready(id) | crate::stems::Change::Gone(id) => id,
+                })
+                .collect()
+        };
+        for (list, kind) in [(ids(ready), true), (ids(gone), false)] {
+            if list.is_empty() {
+                continue;
+            }
+            self.stem_events += 1;
+            self.session.command(
+                Command {
+                    caller: "stems".into(),
+                    request_id: format!("stems-{}", self.stem_events),
+                    idempotency_key: None,
+                    kind: if kind {
+                        CommandKind::StemsReady(list.clone())
+                    } else {
+                        CommandKind::StemsGone(list.clone())
+                    },
+                },
+                now,
+            );
+            self.mark_stems(&list, kind);
+        }
+    }
+
+    /// Track details say whether `ids` have stems, with their stem waveforms.
+    fn mark_stems(&mut self, ids: &[TrackId], ready: bool) {
+        let info = self
+            .stem_separator
+            .as_ref()
+            .map(|sep| dj_server::WaveformInfo {
+                key: crate::stems::waveform_key(&self.waveforms.key(), sep),
+                lanes: vec![
+                    dj_core::visuals::LaneKind::Drums,
+                    dj_core::visuals::LaneKind::Bass,
+                    dj_core::visuals::LaneKind::Vocals,
+                    dj_core::visuals::LaneKind::Other,
+                ],
+            });
+        for id in ids {
+            if let Some(d) = self.details.get_mut(id) {
+                let d = Arc::make_mut(d);
+                d.stems = ready;
+                d.stem_waveform = info.clone().filter(|_| ready);
+            }
+        }
+        self.assets_dirty = true;
     }
 
     /// One control-loop iteration: replan, load, send timelines, log, persist.
@@ -824,6 +1013,16 @@ impl LiveSet {
         }
         // Tracks load on the loader thread; a new timeline waits for its tracks while the
         // engine plays the one it has (which already reaches past the next transitions).
+        // Tracks whose clips have stem lanes are loaded with their stems (ST-04).
+        self.cache.want_stems(
+            self.session
+                .compiled()
+                .timeline
+                .clips
+                .iter()
+                .filter(|c| c.lanes.stems.is_some())
+                .map(|c| c.media.track_id),
+        );
         let mut failed = self.cache.request(&self.session.wanted(now));
         failed.extend(self.cache.poll());
         if !failed.is_empty() {
@@ -1053,6 +1252,22 @@ impl LiveSet {
             }
             guard.as_ref()?.waveform(id, &read_key).ok().flatten()
         });
+        let stem_key = self
+            .stem_separator
+            .as_ref()
+            .map(|sep| crate::stems::waveform_key(&key, sep))
+            .unwrap_or_default();
+        let stem_store = self.waveforms.clone();
+        let stem_read_key = stem_key.clone();
+        let stem_lib: Arc<std::sync::Mutex<Option<dj_library::Library>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let stem_waveform: dj_server::Fetch = Arc::new(move |id| {
+            let mut guard = stem_lib.lock().ok()?;
+            if guard.is_none() {
+                *guard = dj_library::Library::open(&stem_store.db).ok();
+            }
+            guard.as_ref()?.waveform(id, &stem_read_key).ok().flatten()
+        });
         let paths = self.library.paths.clone();
         let (max, budget) = (
             self.config.visuals.max_art_bytes,
@@ -1081,6 +1296,8 @@ impl LiveSet {
         dj_server::TrackAssets {
             waveform_key: key,
             waveform: Some(waveform),
+            stem_waveform: self.stem_separator.as_ref().map(|_| stem_waveform),
+            stem_waveform_key: stem_key,
             art: Some(art),
             details: self.details.clone(),
         }
@@ -1251,6 +1468,9 @@ impl LiveSet {
         Ok(())
     }
 }
+
+/// How often the separation job is told what the plan and shortlist hold.
+const STEM_PRIORITY_EVERY: Duration = Duration::from_secs(1);
 
 /// A replan slower than this is logged: the control loop publishes no status meanwhile.
 const SLOW_PLAN: Duration = Duration::from_millis(100);

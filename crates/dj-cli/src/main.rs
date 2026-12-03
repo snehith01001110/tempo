@@ -25,6 +25,7 @@ mod report_feedback;
 #[cfg(feature = "research-models")]
 mod separate;
 mod soak;
+mod stems;
 
 /// The git commit this binary was built from (`-dirty` with local changes), from `build.rs`.
 pub(crate) const BUILD_COMMIT: &str = env!("DJ_BUILD_COMMIT");

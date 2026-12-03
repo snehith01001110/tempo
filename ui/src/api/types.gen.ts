@@ -313,6 +313,8 @@ export type LibraryStatus = {
   pending: number | null;
   /** Where it stands. */
   state: LibraryState;
+  /** Separated stems of the folder's tracks (ST-04); absent before a folder is chosen. */
+  stems: StemsView | null;
   /**
    * Tracks of the playing set analysed without the beat model (with the signal-processing
    * fallback): they are rarely fit for beat-matched blends. Zero when the model was used.
@@ -681,6 +683,30 @@ export type StatusView = {
   upcoming: TransitionView[];
 };
 
+/** Where the folder's stems stand (ST-04). */
+export type StemsView = {
+  /** Bytes the stored stems take on disk (every folder's). */
+  cache_bytes: number;
+  /**
+   * The store is at its cap (`library.stems.cache_gb`): only the plan and the shortlist are
+   * separated.
+   */
+  full: boolean;
+  /** Why there are no stems, when there is no separator. */
+  note: string | null;
+  /** Tracks of the folder whose stems are ready. */
+  ready: number;
+  /** The track being separated now. */
+  separating: TrackView | null;
+  /**
+   * The separator making them (its id, with its version), when this build and its settings
+   * have one.
+   */
+  separator: string | null;
+  /** Tracks of the folder. */
+  total: number;
+};
+
 /** The best option of one technique for this pair. */
 export type TechniqueView = {
   /** Its step cost. */
@@ -752,7 +778,15 @@ export type TrackDetailView = {
   phrase_starts: number[];
   /** Sections. */
   sections: SectionView[];
-  /** Whether separated stems exist (not yet). */
+  /**
+   * Its stem waveforms (drums, bass, vocals and other, with the mix waveform's points), at
+   * `/v1/tracks/{id}/stems/waveform?v=<key>`, once its stems are ready.
+   */
+  stem_waveform: WaveformInfo | null;
+  /**
+   * Whether its separated stems are ready: the planner may hand vocals over through stem
+   * lanes (ST-04).
+   */
   stems: boolean;
   /** What `/v1/library` says about it. */
   track: LibraryTrack;

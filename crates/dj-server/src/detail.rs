@@ -130,8 +130,13 @@ pub struct TrackDetailView {
     /// Whether artwork can be asked for at `/v1/tracks/{id}/art` (the track has a file);
     /// that answers `404` when the file has no cover and none lies beside it.
     pub art: bool,
-    /// Whether separated stems exist (not yet).
+    /// Whether its separated stems are ready: the planner may hand vocals over through stem
+    /// lanes (ST-04).
     pub stems: bool,
+    /// Its stem waveforms (drums, bass, vocals and other, with the mix waveform's points), at
+    /// `/v1/tracks/{id}/stems/waveform?v=<key>`, once its stems are ready.
+    #[serde(default)]
+    pub stem_waveform: Option<WaveformInfo>,
 }
 
 /// Why a track cannot be beat-matched, in plain words.
@@ -241,5 +246,6 @@ pub fn track_detail(
         waveform,
         art,
         stems: t.has_stems,
+        stem_waveform: None,
     }
 }

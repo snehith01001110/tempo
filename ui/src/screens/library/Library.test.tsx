@@ -66,6 +66,7 @@ test("rows in the sheet: mixing, stems, the strip; the quiet line counts the ana
           message: null,
           without_beat_model: 0,
           work: [],
+          stems: null,
         },
       }),
     ),

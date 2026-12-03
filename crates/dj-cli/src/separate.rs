@@ -11,7 +11,7 @@ use clap::Args;
 use dj_analysis::decode::SymphoniaDecoder;
 use dj_analysis::htdemucs::{HtDemucs, SAMPLE_RATE_HZ};
 use dj_analysis::models::ModelStore;
-use dj_analysis::{AnalysisError, StemSeparator, hash_file};
+use dj_analysis::{StemSeparator, hash_file};
 use dj_core::decode::Decoder;
 use dj_core::stems::{Stem, StemStore};
 use dj_library::FsStemStore;
@@ -64,31 +64,13 @@ pub(crate) fn run(args: SeparateArgs) -> anyhow::Result<ExitCode> {
         // memory does not grow with the track; otherwise they are collected and resampled.
         let streamed = audio.sample_rate_hz == SAMPLE_RATE_HZ && !args.raw;
         let stems = if streamed {
-            let n = audio.channels.len();
-            let mut writer = stem_store.writer(track, &id, audio.sample_rate_hz, n)?;
-            let mut silence = Vec::new();
-            separator.separate_into(
+            crate::stems::htdemucs_into_store(
+                &mut separator,
+                track,
                 &audio,
-                &STORED_STEMS,
-                &mut |pieces| {
-                    for (stem, [l, r]) in pieces {
-                        silence.resize(l.len(), 0.0);
-                        let channels: Vec<&[f32]> = (0..n)
-                            .map(|c| match c {
-                                0 => *l,
-                                1 => *r,
-                                _ => silence.as_slice(),
-                            })
-                            .collect();
-                        writer
-                            .push(*stem, &channels)
-                            .map_err(|e| AnalysisError::Failed(e.to_string()))?;
-                    }
-                    Ok(())
-                },
-                &mut |_, _| {},
+                &stem_store,
+                &mut || true,
             )?;
-            writer.finish()?;
             None
         } else {
             let wanted: &[Stem] = if args.raw { &Stem::ALL } else { &STORED_STEMS };

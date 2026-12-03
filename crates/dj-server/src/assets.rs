@@ -19,6 +19,10 @@ pub struct TrackAssets {
     pub waveform_key: String,
     /// Reads a track's stored waveform.
     pub waveform: Option<Fetch>,
+    /// The key of the stem waveforms served (ST-04).
+    pub stem_waveform_key: String,
+    /// Reads a track's stored stem waveforms (ST-04).
+    pub stem_waveform: Option<Fetch>,
     /// Reads a track's artwork (JPEG or PNG bytes, checked).
     pub art: Option<Fetch>,
     /// Every track's detail, as JSON-ready values.

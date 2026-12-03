@@ -13,6 +13,7 @@
 //! - `GET /v1/feedback/summary`: transitions played and rated ([`FeedbackCounts`]).
 //! - `GET /v1/tracks/{id}`: a track's detail ([`crate::TrackDetailView`]), from memory.
 //! - `GET /v1/tracks/{id}/waveform`: its waveform bytes (ADR 0028), read on the blocking pool.
+//! - `GET /v1/tracks/{id}/stems/waveform`: its stem waveforms in the same layout (ST-04).
 //! - `GET /v1/tracks/{id}/art`: its artwork (JPEG or PNG), read on the blocking pool.
 //! - `GET /v1/transitions/{id}`: a transition's detail ([`crate::TransitionDetailView`]), as
 //!   the control loop last built it.
@@ -505,6 +506,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/feedback/summary", get(feedback_summary))
                     .route("/v1/tracks/{id}", get(track_detail))
                     .route("/v1/tracks/{id}/waveform", get(track_waveform))
+                    .route("/v1/tracks/{id}/stems/waveform", get(track_stem_waveform))
                     .route("/v1/tracks/{id}/art", get(track_art))
                     .route("/v1/transitions", get(set_log))
                     .route("/v1/transitions/{id}", get(transition_detail))
@@ -635,13 +637,47 @@ async fn track_waveform(
     axum::extract::Query(q): axum::extract::Query<WaveformQuery>,
 ) -> Response {
     let assets = state.assets.borrow().clone();
-    let (Some(track), Some(fetch)) = (parse_track(&id), assets.waveform.clone()) else {
+    serve_waveform(
+        &id,
+        q,
+        assets.waveform.clone(),
+        assets.waveform_key.clone(),
+        "no waveform yet: it is made the first time the track is loaded",
+    )
+    .await
+}
+
+async fn track_stem_waveform(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<WaveformQuery>,
+) -> Response {
+    let assets = state.assets.borrow().clone();
+    serve_waveform(
+        &id,
+        q,
+        assets.stem_waveform.clone(),
+        assets.stem_waveform_key.clone(),
+        "no stem waveforms: the track's stems are not ready",
+    )
+    .await
+}
+
+/// Serves waveform bytes read by `fetch` on the blocking pool; `?v=<key>` is cached for good.
+async fn serve_waveform(
+    id: &str,
+    q: WaveformQuery,
+    fetch: Option<crate::Fetch>,
+    key: String,
+    missing: &'static str,
+) -> Response {
+    let (Some(track), Some(fetch)) = (parse_track(id), fetch) else {
         return (StatusCode::NOT_FOUND, "no waveform").into_response();
     };
     let bytes = tokio::task::spawn_blocking(move || fetch(track)).await;
     match bytes {
         Ok(Some(b)) => {
-            let cache = if q.v.as_deref() == Some(assets.waveform_key.as_str()) {
+            let cache = if q.v.as_deref() == Some(key.as_str()) {
                 "public, max-age=31536000, immutable"
             } else {
                 "no-cache"
@@ -655,11 +691,7 @@ async fn track_waveform(
             )
                 .into_response()
         }
-        _ => (
-            StatusCode::NOT_FOUND,
-            "no waveform yet: it is made the first time the track is loaded",
-        )
-            .into_response(),
+        _ => (StatusCode::NOT_FOUND, missing).into_response(),
     }
 }
 

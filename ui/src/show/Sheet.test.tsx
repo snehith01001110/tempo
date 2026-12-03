@@ -112,6 +112,7 @@ test("a sheet opens over a still state too (Health with no music)", async () => 
           message: null,
           without_beat_model: 0,
           work: [],
+          stems: null,
         },
       }),
     ),

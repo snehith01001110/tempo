@@ -32,7 +32,7 @@ pub use feedback::{
 };
 pub use folder::{
     FolderAck, FolderCommand, LibraryState, LibraryStatus, MusicAction, MusicRequest, PlayCommand,
-    WorkView, pick_folder,
+    StemsView, WorkView, pick_folder,
 };
 pub use library::{KeyNotation, LibraryTrack, LibraryView, library_tracks};
 pub use record::{Cause, RecordContext, TransitionRecord};

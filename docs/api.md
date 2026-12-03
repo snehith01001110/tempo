@@ -174,7 +174,13 @@ rated by the host: `set_played`, `set_rated`, `set_up`, `set_down` for this set,
   (`scripts/fetch-models`) makes the next start analyse them again. `work` lists the heavy
   jobs the engine runs beside the music, in order of right of way, each with `what` (e.g.
   "Analysing tracks") and `state`: `running`, `queued`, `paused after an underrun` or
-  `paused: memory is short` (ADR 0037). While a set plays only one runs.
+  `paused: memory is short` (ADR 0037). While a set plays only one runs. `stems` (once a
+  folder's set has started; ADR 0043) says where the folder's separated stems stand:
+  `separator` (its id, e.g. `htdemucs:abaac48b:1`, or `null` with the reason in `note`, such
+  as no separator in this build), `ready` and `total` tracks, `separating` (the track being
+  separated, or `null`), `cache_bytes` (the stem store on disk) and `full` (the store is at
+  `library.stems.cache_gb`: only the plan and the shortlist are separated). The set never
+  waits for stems; a track's stems are used from the replan after they are ready.
 - A track whose file can no longer be read (moved or deleted while the set plays) is left out
   of the set: never planned again, requests for it dropped, counted in `plan_errors`.
 - `requests` lists pending `play_next` and `play_soon` requests in the order they will play.
@@ -261,13 +267,18 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
   `end_s`, `role`, `start_bar`, `bars`), `cues` (`kind`, `bar`, `time_s`), `mix_map` (body
   level, intro, drums start, ending, and every mix point), `overview` (loudness every
   `hop_s` as bytes from `floor_lufs` to `ceiling_lufs`), `waveform` (`key` and `lanes`),
-  `art` and `stems`. `404` for a track not in the set.
+  `art`, `stems` (its stems are ready) and `stem_waveform` (`key` and `lanes`, once its stems
+  are ready, else `null`). `404` for a track not in the set.
 - `GET /v1/tracks/{id}/waveform`: the waveform, `application/octet-stream`, little-endian:
   magic `DJWF`, version `u32` (1), sample rate `u32`, frames per point `u32`, points `u32`,
   lanes `u8`, one lane code `u8` per lane (`0` low, `1` mid, `2` high, `3` drums, `4` bass,
   `5` vocals, `6` other), then each lane's points, one byte each: `round(255 · sqrt(peak))`.
   The bands are the mixer EQ's own. Made the first time the track is loaded; `404` before.
   With `?v=<key>` (the detail's `waveform.key`) it is cached for good.
+- `GET /v1/tracks/{id}/stems/waveform`: its stems' waveform in the same layout, four lanes
+  (drums, bass, vocals, other) with the mix waveform's points: each stem's peak. Made when its
+  stems are separated; `404` before. With `?v=<key>` (the detail's `stem_waveform.key`) it is
+  cached for good.
 - `GET /v1/tracks/{id}/art`: the cover: the picture embedded in the file (the front cover
   first), else an image beside it named `cover`, `folder` or `front` (`.jpg`, `.jpeg`,
   `.png`, any case). Only JPEG or PNG, judged by the bytes themselves, at most

@@ -102,6 +102,9 @@ pub enum CommandKind {
     /// planner may use them from the next replan. Written to the command log like any
     /// command, so replaying the log gives the same set (arrival is an input, not a race).
     StemsReady(Vec<TrackId>),
+    /// These tracks' stems were deleted to keep the stem store under its cap (ST-04): the
+    /// planner stops using them from the next replan.
+    StemsGone(Vec<TrackId>),
 }
 
 /// A command with its provenance (ADR 0015).
@@ -458,7 +461,8 @@ impl Session {
             CommandKind::Take(t) => self.take(*t, now, &command.request_id),
             CommandKind::Veto(t) => self.veto(*t, now, &command.request_id),
             CommandKind::Technique(template) => self.technique(*template, now, &command.request_id),
-            CommandKind::StemsReady(ids) => self.stems_ready(ids, now, &command.request_id),
+            CommandKind::StemsReady(ids) => self.stems(ids, true, now, &command.request_id),
+            CommandKind::StemsGone(ids) => self.stems(ids, false, now, &command.request_id),
             CommandKind::Status => Ack {
                 request_id: command.request_id.clone(),
                 accepted: true,
@@ -663,13 +667,13 @@ impl Session {
         !committed
     }
 
-    /// `ids` have stems from now on (ST-04): everything not yet committed is replanned, so
-    /// a committed transition never changes under the engine. Tracks the planner does not
-    /// have, or that had stems already, are ignored.
-    fn stems_ready(&mut self, ids: &[TrackId], now: u64, request_id: &str) -> Ack {
+    /// `ids` have stems from now on, or no longer (ST-04): everything not yet committed is
+    /// replanned, so a committed transition never changes under the engine. Tracks the
+    /// planner does not have, or whose answer does not change, are ignored.
+    fn stems(&mut self, ids: &[TrackId], ready: bool, now: u64, request_id: &str) -> Ack {
         let mut changed = 0usize;
         for &id in ids {
-            if self.planner.set_stems(id, true) {
+            if self.planner.set_stems(id, ready) {
                 changed += 1;
             }
         }
@@ -680,7 +684,10 @@ impl Session {
             request_id: request_id.to_owned(),
             accepted: true,
             effective_at_s: None,
-            message: format!("stems ready for {changed} tracks"),
+            message: format!(
+                "stems {} for {changed} tracks",
+                if ready { "ready" } else { "gone" }
+            ),
         }
     }
 

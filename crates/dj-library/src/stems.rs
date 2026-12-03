@@ -101,6 +101,15 @@ impl FsStemStore {
             .join(track.to_string())
     }
 
+    /// Whether a complete entry of the current format holds `track`'s stems by `separator`.
+    pub fn contains(&self, track: TrackId, separator: &str) -> bool {
+        let meta = self.dir(track, separator).join("entry.json");
+        std::fs::read_to_string(meta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<EntryMeta>(&t).ok())
+            .is_some_and(|m| m.format == STEM_FORMAT)
+    }
+
     /// Records that `track`'s stems by `separator` were used at `unix_ms`.
     pub fn mark_used_at(
         &self,

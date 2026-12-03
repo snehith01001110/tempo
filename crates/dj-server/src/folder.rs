@@ -112,6 +112,31 @@ pub struct LibraryStatus {
     /// right of way: what each does and where it stands (PF-07, ADR 0037). Empty when none.
     #[serde(default)]
     pub work: Vec<WorkView>,
+    /// Separated stems of the folder's tracks (ST-04); absent before a folder is chosen.
+    #[serde(default)]
+    pub stems: Option<StemsView>,
+}
+
+/// Where the folder's stems stand (ST-04).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StemsView {
+    /// The separator making them (its id, with its version), when this build and its settings
+    /// have one.
+    pub separator: Option<String>,
+    /// Why there are no stems, when there is no separator.
+    pub note: Option<String>,
+    /// Tracks of the folder whose stems are ready.
+    pub ready: u32,
+    /// Tracks of the folder.
+    pub total: u32,
+    /// The track being separated now.
+    pub separating: Option<crate::api::TrackView>,
+    /// Bytes the stored stems take on disk (every folder's).
+    pub cache_bytes: u64,
+    /// The store is at its cap (`library.stems.cache_gb`): only the plan and the shortlist are
+    /// separated.
+    pub full: bool,
 }
 
 /// A heavy job of the engine, in words the console can show (PF-07).

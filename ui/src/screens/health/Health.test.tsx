@@ -14,7 +14,12 @@ test("every number has a unit, and a sentence only when it is not fine", () => {
 });
 
 test("budgets as they stand: the render block against 25 %, the show against 6 and 17.5 ms", () => {
-  const show = { drawP95: 3.2, frameP95: 16.7, level: "full", renderer: "webgl" };
+  const show = {
+    drawP95: 3.2,
+    frameP95: 16.7,
+    level: "full",
+    renderer: "webgl",
+  };
   const ok = budgets(metrics({ render_max_us: 600 }), show);
   expect(ok.map((r) => r.label)).toEqual([
     "Render block, worst",
@@ -32,12 +37,23 @@ test("budgets as they stand: the render block against 25 %, the show against 6 a
   });
   expect(bad.filter((r) => r.problem !== null).length).toBe(4);
   // Nothing measured yet: a dash, never a made-up value; no engine numbers without a set.
-  const none = budgets(null, { drawP95: null, frameP95: null, level: null, renderer: null });
+  const none = budgets(null, {
+    drawP95: null,
+    frameP95: null,
+    level: null,
+    renderer: null,
+  });
   expect(none.map((r) => r.value)).toEqual(["— (budget 6 ms)", "— (budget 17.5 ms)", "—"]);
 });
 
 test("what runs in the background, in a line", () => {
-  const lib = { folder: "/m", message: null, without_beat_model: 0, work: [] };
+  const lib = {
+    folder: "/m",
+    message: null,
+    without_beat_model: 0,
+    work: [],
+    stems: null,
+  };
   expect(background({ ...lib, state: "analysing", pending: 1 })).toBe(
     "Analysing the music folder: 1 track to go.",
   );
