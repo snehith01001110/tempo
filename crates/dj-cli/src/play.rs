@@ -611,7 +611,18 @@ impl Supervisor<'_> {
                     if let Some(set) = self.set.as_mut()
                         && self.folder.as_ref().is_some_and(|f| f.started)
                     {
-                        set.pool_changed(added, removed);
+                        // Stems and activity as at the start (ST-04, AN-03).
+                        let mut added = added;
+                        let models = crate::paths::models_dir(self.args.common.models.clone());
+                        let ready = added.mark_stems(&self.config, &models, &self.db);
+                        let joined = set.pool_changed(added, removed);
+                        // Tracks that joined are separated behind the set too (ST-04); those
+                        // with stems stored are announced to the session (a logged input).
+                        if let Some(sep) = &self.separation
+                            && !joined.is_empty()
+                        {
+                            sep.add_tracks(set.stem_tracks(Some(&joined)), &ready);
+                        }
                     }
                 }
                 crate::pool::PoolEvent::Failed(why) => {
@@ -1026,23 +1037,7 @@ impl LiveSet {
         jobs: crate::jobs::Scheduler,
     ) -> crate::stems::Separation {
         let models = crate::paths::models_dir(common.models.clone());
-        let mut tracks: Vec<crate::stems::StemTrack> = self
-            .library
-            .plan
-            .iter()
-            .filter_map(|t| {
-                Some(crate::stems::StemTrack {
-                    id: t.id,
-                    path: self.library.paths.get(&t.id)?.clone(),
-                    beats: t
-                        .analysis
-                        .as_ref()
-                        .and_then(|a| a.grid.as_ref())
-                        .map(|g| g.beats.iter().map(|b| b.time_s).collect())
-                        .unwrap_or_default(),
-                })
-            })
-            .collect();
+        let mut tracks = self.stem_tracks(None);
         tracks.sort_by(|a, b| a.path.cmp(&b.path));
         let ready = self
             .library
@@ -1068,6 +1063,27 @@ impl LiveSet {
             self.mark_stems(&ids, true);
         }
         sep
+    }
+
+    /// The tracks (`only` these, when given) as the separation job takes them.
+    fn stem_tracks(&self, only: Option<&[TrackId]>) -> Vec<crate::stems::StemTrack> {
+        self.library
+            .plan
+            .iter()
+            .filter(|t| only.is_none_or(|ids| ids.contains(&t.id)))
+            .filter_map(|t| {
+                Some(crate::stems::StemTrack {
+                    id: t.id,
+                    path: self.library.paths.get(&t.id)?.clone(),
+                    beats: t
+                        .analysis
+                        .as_ref()
+                        .and_then(|a| a.grid.as_ref())
+                        .map(|g| g.beats.iter().map(|b| b.time_s).collect())
+                        .unwrap_or_default(),
+                })
+            })
+            .collect()
     }
 
     /// Hands the separation job its priorities, and the session the tracks whose stems came
@@ -1157,7 +1173,7 @@ impl LiveSet {
     /// Tracks joined or left the pool (PF-03): the session replans with them (a new track can
     /// be chosen from the next transition on), and the API lists them.
     #[allow(clippy::print_stdout)]
-    fn pool_changed(&mut self, added: Tracks, removed: Vec<TrackId>) {
+    fn pool_changed(&mut self, added: Tracks, removed: Vec<TrackId>) -> Vec<TrackId> {
         let ids: Vec<TrackId> = added.plan.iter().map(|t| t.id).collect();
         self.cache
             .add_paths(added.paths.iter().map(|(id, p)| (*id, p.clone())));
@@ -1175,7 +1191,7 @@ impl LiveSet {
         );
         if !ack.accepted {
             tracing::warn!("the pool did not change: {}", ack.message);
-            return;
+            return Vec::new();
         }
         println!(
             "{}  {} tracks joined the set, {} left ({} in the pool)",
@@ -1202,6 +1218,7 @@ impl LiveSet {
         let details = track_details(&fresh, &self.listed, planner, &self.waveforms, library);
         self.details.extend(details);
         self.pool_dirty = true;
+        ids
     }
 
     /// One control-loop iteration: replan, load, send timelines, log, persist.

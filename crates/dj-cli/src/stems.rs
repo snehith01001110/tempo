@@ -410,6 +410,8 @@ pub(crate) struct Separation {
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     changes: mpsc::Receiver<Change>,
+    /// Announces tracks that join with their stems already stored (PF-03).
+    announce: mpsc::Sender<Change>,
     thread: Option<JoinHandle<()>>,
     store: FsStemStore,
 }
@@ -512,6 +514,7 @@ impl Separation {
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, changes) = mpsc::channel();
+        let announce = tx.clone();
         let thread = separator.as_ref().ok().and_then(|id| {
             let job = Job {
                 splitter: Splitter::new(config, models),
@@ -541,9 +544,30 @@ impl Separation {
             shared,
             stop,
             changes,
+            announce,
             thread,
             store,
         }
+    }
+
+    /// Tracks joined the set while it plays (PF-03): they are separated like the rest, in path
+    /// order; `ready` (their stems already stored) are announced at once and checked once.
+    pub(crate) fn add_tracks(&self, more: Vec<StemTrack>, ready: &HashSet<TrackId>) {
+        let mut s = lock(&self.shared);
+        for t in more {
+            if s.tracks.iter().any(|k| k.id == t.id) {
+                continue;
+            }
+            if ready.contains(&t.id) {
+                s.ready.insert(t.id);
+                s.unchecked.insert(t.id);
+                if s.announced.insert(t.id) {
+                    let _ = self.announce.send(Change::Ready(t.id));
+                }
+            }
+            s.tracks.push(t);
+        }
+        s.tracks.sort_by(|a, b| a.path.cmp(&b.path));
     }
 
     /// The separator's id, if there is one.
