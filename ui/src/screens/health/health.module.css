@@ -1,6 +1,6 @@
 .grid {
   display: grid;
-  gap: var(--space-5);
+  gap: 24px;
 }
 .table {
   width: 100%;
@@ -22,8 +22,10 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Not fine: said in words and in weight, not in a colour (colours mean sound over the show). */
 .bad td {
-  color: var(--color-warn);
+  color: var(--color-text);
+  font-weight: 600;
 }
 .muted {
   color: var(--color-text-muted);

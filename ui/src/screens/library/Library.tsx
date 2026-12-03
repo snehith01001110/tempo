@@ -1,10 +1,15 @@
-// The library (HU-19): every playable song, searchable and sortable, quick at thousands of
-// songs (only the rows in view are mounted). Play next or soon; open a song to see its shape,
+// The library (HU-19), a sheet over the show (SH-08): every playable song, searchable and
+// sortable, quick at thousands of songs (only the rows in view are mounted, and only their
+// details are fetched). Each row: the song and its artist, its small strip (loudness end to
+// end), tempo, key, energy, length, what it can be mixed with, whether it has stems, and Next
+// and Soon. One quiet line counts what is still being analysed. Open a song to see its shape,
 // sections, mix points and, when it cannot be beat-matched, why, in plain words.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { LibraryTrack } from "../../api/types.gen.ts";
+import { useStatus } from "../../api/hooks.tsx";
+import type { LibraryTrack, TrackDetailView } from "../../api/types.gen.ts";
 import { useCommand } from "../../app/commands.ts";
+import { useClient } from "../../app/deps.tsx";
 import { useLibrary } from "../../app/library.tsx";
 import { Artwork } from "../../design/Artwork.tsx";
 import { trackLabel } from "../../design/format.ts";
@@ -29,7 +34,7 @@ const COLUMNS: { key: Key; label: string }[] = [
   { key: "duration_s", label: "Length" },
 ];
 
-const CAPABILITY: Record<LibraryTrack["capability"], string> = {
+export const CAPABILITY: Record<LibraryTrack["capability"], string> = {
   full: "any technique",
   unsynced_only: "no beat-matching",
   plain_crossfade_only: "crossfade only",
@@ -69,9 +74,10 @@ function Inspect({ track, onClose }: { track: LibraryTrack; onClose: () => void 
   const visuals = useVisuals(useMemo(() => [track.id], [track.id]));
   const d = visuals.details.get(track.id);
   return (
-    <Panel title={`Song: ${trackLabel(track)}`}>
+    <Panel title={`Song: ${trackLabel(track)}`} flat className={s.song}>
       <div className={s.inspect}>
-        <Artwork id={track.id} camelot={track.camelot} art={d?.art ?? false} size="96px" />
+        {/* Neutral: no colour stands for a key over the show (ADR 0031). */}
+        <Artwork id={track.id} camelot={null} art={d?.art ?? false} size="96px" />
         <dl className={s.facts}>
           <dt>BPM</dt>
           <dd>{fixed(track.bpm, 1)}</dd>
@@ -86,6 +92,8 @@ function Inspect({ track, onClose }: { track: LibraryTrack; onClose: () => void 
           <dd>{d?.integrated_lufs != null ? `${d.integrated_lufs.toFixed(1)} LUFS` : "—"}</dd>
           <dt>Mixing</dt>
           <dd>{d?.limited_because ?? CAPABILITY[track.capability]}</dd>
+          <dt>Stems</dt>
+          <dd>{d ? (d.stems ? "separated" : "not separated") : "—"}</dd>
         </dl>
         <Button onClick={onClose}>Close</Button>
       </div>
@@ -104,8 +112,85 @@ function Inspect({ track, onClose }: { track: LibraryTrack; onClose: () => void 
   );
 }
 
+/** Details of the songs in view, fetched once each per engine session (no waveforms). */
+function useDetails(ids: string[]): Map<string, TrackDetailView> {
+  const client = useClient();
+  const epoch = useStatus((st) => st.sessionEpoch);
+  const store = useRef<{ epoch: number; got: Map<string, TrackDetailView>; asked: Set<string> }>({
+    epoch,
+    got: new Map(),
+    asked: new Set(),
+  });
+  if (store.current.epoch !== epoch) store.current = { epoch, got: new Map(), asked: new Set() };
+  const [, bump] = useState(0);
+  const key = ids.join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `ids`
+  useEffect(() => {
+    let live = true;
+    const cur = store.current;
+    for (const id of key.split(",").filter(Boolean)) {
+      if (cur.asked.has(id)) continue;
+      cur.asked.add(id);
+      client.getTrack(id).then(
+        (d) => {
+          if (!d) return;
+          cur.got.set(id, d);
+          if (live) bump((n) => n + 1);
+        },
+        () => cur.asked.delete(id),
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [client, key, epoch]);
+  return store.current.got;
+}
+
+/** Loudness from start to end as a neutral bar (lane colours mean sound in the show). */
+export function MiniStrip({ detail }: { detail: TrackDetailView | undefined }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    const ctx = c && typeof c.getContext === "function" ? c.getContext("2d") : null;
+    if (!c || !ctx || !detail) return;
+    const r = c.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(r.width));
+    const h = Math.max(1, Math.round(r.height));
+    c.width = w * dpr;
+    c.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const v = detail.overview.values;
+    if (v.length === 0) return;
+    ctx.fillStyle = "rgba(230,233,240,0.7)";
+    for (let x = 0; x < w; x++) {
+      const a = Math.floor((x / w) * v.length);
+      const b = Math.max(a + 1, Math.floor(((x + 1) / w) * v.length));
+      let m = 0;
+      for (let i = a; i < b; i++) m = Math.max(m, v[i] ?? 0);
+      // The quietest third of the scale is near silence: drawn as nothing.
+      const level = Math.max(0, (m / 255 - 1 / 3) * 1.5);
+      const bar = Math.max(1, level * h);
+      ctx.fillRect(x, (h - bar) / 2, 1, bar);
+    }
+  }, [detail]);
+  return <canvas ref={ref} className={s.mini} />;
+}
+
+/** The quiet line: how many songs, and how many are still being analysed. */
+function countLine(shown: number, all: number, pending: number | null, analysing: boolean) {
+  const songs = shown === all ? `${all} playable tracks` : `${shown} of ${all} playable tracks`;
+  if (!analysing) return songs;
+  return pending === null
+    ? `${songs} · more being analysed`
+    : `${songs} · ${pending} still being analysed`;
+}
+
 export function Library() {
   const lib = useLibrary();
+  const status = useStatus((st) => st.status?.library ?? null);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ key: Key; asc: boolean }>({ key: "name", asc: true });
   const [open, setOpen] = useState<LibraryTrack | null>(null);
@@ -129,74 +214,80 @@ export function Library() {
   }, []);
   const first = Math.max(0, Math.floor(scroll / ROW_PX) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((scroll + height) / ROW_PX) + OVERSCAN);
-  if (lib.kind === "loading")
-    return (
-      <Panel title="Library">
-        <p>Loading the library…</p>
-      </Panel>
-    );
-  if (lib.kind === "error")
-    return (
-      <Panel title="Library">
-        <p role="alert">Could not load the library: {lib.message}</p>
-      </Panel>
-    );
-  if (lib.library.folder === null)
-    return (
-      <Panel title="Library">
-        <p>No music yet: choose a folder.</p>
-      </Panel>
-    );
+  const inView = rows.slice(first, last);
+  const details = useDetails(useMemo(() => inView.map((t) => t.id), [inView]));
+  if (lib.kind === "loading") return <p className={s.muted}>Loading the library…</p>;
+  if (lib.kind === "error") return <p role="alert">Could not load the library: {lib.message}</p>;
+  if (lib.library.folder === null) return <p>No music yet: choose a folder.</p>;
+  const sortButton = (key: Key, label: string) => (
+    <button
+      key={key}
+      type="button"
+      className={s.sort}
+      onClick={() => setSort((o) => ({ key, asc: o.key === key ? !o.asc : true }))}
+    >
+      {label}
+      {sort.key === key ? (sort.asc ? " ▲" : " ▼") : ""}
+    </button>
+  );
   return (
     <div className={s.page}>
       {open && <Inspect track={open} onClose={() => setOpen(null)} />}
-      <Panel title="Library">
-        <div className={s.bar}>
-          <input
-            className={s.search}
-            placeholder="Search title, artist or file"
-            aria-label="Search the library"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <span className={s.muted}>
-            {rows.length === tracks.length
-              ? `${tracks.length} playable tracks`
-              : `${rows.length} of ${tracks.length} playable tracks`}
-          </span>
-        </div>
-        <div className={s.head}>
-          <span />
-          {COLUMNS.map((c) => (
-            <button
-              key={c.key}
-              type="button"
-              className={s.sort}
-              onClick={() => setSort((o) => ({ key: c.key, asc: o.key === c.key ? !o.asc : true }))}
-            >
-              {c.label}
-              {sort.key === c.key ? (sort.asc ? " ▲" : " ▼") : ""}
-            </button>
-          ))}
-          <span />
-        </div>
-        <div ref={box} className={s.list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
-          <ul aria-label="Songs" className={s.ul} style={{ height: rows.length * ROW_PX }}>
-            {rows.slice(first, last).map((t, k) => (
+      <div className={s.bar}>
+        <input
+          className={s.search}
+          placeholder="Search title, artist or file"
+          aria-label="Search the library"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <span className={s.muted}>
+          {countLine(
+            rows.length,
+            tracks.length,
+            status?.pending ?? null,
+            status?.state === "analysing",
+          )}
+        </span>
+      </div>
+      <div className={s.head}>
+        <span />
+        <span className={s.headSong}>
+          {sortButton("name", "Song")}
+          {sortButton("artist", "Artist")}
+        </span>
+        <span className={s.headPlain}>Shape</span>
+        {COLUMNS.filter((c) => c.key !== "name" && c.key !== "artist").map((c) =>
+          sortButton(c.key, c.label),
+        )}
+        <span className={s.headPlain}>Mixing</span>
+        <span className={s.headPlain}>Stems</span>
+        <span />
+      </div>
+      <div ref={box} className={s.list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
+        <ul aria-label="Songs" className={s.ul} style={{ height: rows.length * ROW_PX }}>
+          {inView.map((t, k) => {
+            const d = details.get(t.id);
+            return (
               <li
                 key={t.id}
                 className={s.row}
                 style={{ transform: `translateY(${(first + k) * ROW_PX}px)` }}
               >
-                <Artwork id={t.id} camelot={t.camelot} art={false} size="32px" />
-                <button type="button" className={s.name} onClick={() => setOpen(t)}>
-                  {trackLabel(t)}
-                </button>
-                <span className={s.muted}>{t.artist ?? "—"}</span>
+                <Artwork id={t.id} camelot={null} art={false} size="32px" />
+                <span className={s.songCell}>
+                  <button type="button" className={s.name} onClick={() => setOpen(t)}>
+                    {trackLabel(t)}
+                  </button>
+                  <span className={s.artist}>{t.artist ?? "—"}</span>
+                </span>
+                <MiniStrip detail={d} />
                 <span className={s.num}>{fixed(t.bpm, 1)}</span>
                 <span className={s.num}>{t.camelot ?? "—"}</span>
                 <span className={s.num}>{fixed(t.energy, 2)}</span>
                 <span className={s.num}>{mss(t.duration_s)}</span>
+                <span className={s.muted}>{CAPABILITY[t.capability]}</span>
+                <span className={s.muted}>{d ? (d.stems ? "yes" : "no") : "—"}</span>
                 <span className={s.actions}>
                   <Button
                     onClick={() => void next.send({ kind: "play_next", track: t.id })}
@@ -212,10 +303,10 @@ export function Library() {
                   </Button>
                 </span>
               </li>
-            ))}
-          </ul>
-        </div>
-      </Panel>
+            );
+          })}
+        </ul>
+      </div>
     </div>
   );
 }

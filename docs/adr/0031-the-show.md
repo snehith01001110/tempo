@@ -187,6 +187,40 @@ simplicity) and are constants in `ui/src/show/`:
   it looked (a page or a display opened mid-set): it gets the usual why caption, no tiles.
   A plan that changes while the page watches gets them.
 
+## Decisions made while building it (SH-08)
+
+- **The views are sheets over the show, named by the route.** `#/library`, `#/log` and
+  `#/health` draw the show with one sheet over it; the show stays mounted (the same stage, the
+  same frame loop), so the scene keeps running behind. A link, L (library), the health dot,
+  Back and Escape open and close them; a click on the dimmed show or Close closes them. Escape
+  closes a sheet even from its search box, after a menu or the keys sheet over it.
+- **No header and no health strip.** With every view over the show, the M9 header and the
+  engine-health strip have no place left: the top bar carries the views (its link marks the
+  open sheet as the current page), the health dot counts the faults, the Health sheet says
+  what each means. The set clock moves into the Set log sheet's header.
+- **One level at a time.** A sheet sits between the top bar and the song strip, the show
+  behind a scrim (65 % of the background colour). Under it the Next panel and the steering
+  cluster are not drawn, and their keys rest (S, N, T, 1 to 3, /); ?, L, F and Escape still
+  answer. The rate card waits under the sheet (hidden, its state and its keys at rest) and
+  comes back when the sheet closes while the transition can still be rated.
+- **The same language as the show:** groups inside a sheet are flat (no card inside a card),
+  artwork tiles are neutral (no key hue), and pass, miss, faults and ratings are said in words
+  and weight ("rated good", "gate missed"), not in green, amber or a thumb: those colours are
+  lanes in the show.
+- **The library's rows** carry the song with its artist under it, a small strip (the loudness
+  overview, neutral, from each row's detail), tempo, key, energy, length, what it can be mixed
+  with, and whether it has stems. Details are fetched for the rows in view only, once each per
+  engine session, without waveforms. One quiet line counts the tracks still being analysed.
+  How many are being separated waits for ST-04 (SH-10 "stems on the road").
+- **Health's budgets are the ones that can be read live:** the render block's worst against
+  PF-01's 25 %, and the show's own draw and frame-interval p95 over its last 10 s against 6 and
+  17.5 ms, with the governor's level (the frame loop keeps them in fixed rings,
+  `ui/src/show/stats.ts`). Memory and start-up times are measured from outside the engine by
+  `dj bench`; the sheet names the command instead of a number it does not have. What runs in
+  the background is the analysis line until PF-07 gives the scheduler a state of its own. The
+  build (personal or sellable) waits for ST-01, which creates the personal build: until then
+  there is one build and nothing to label.
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

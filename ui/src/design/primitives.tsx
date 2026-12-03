@@ -50,13 +50,16 @@ export function Panel({
   title,
   children,
   className,
+  flat = false,
 }: {
   title?: string;
   children: ReactNode;
   className?: string | undefined;
+  /** No card of its own: a group inside a sheet over the show (no card inside a card). */
+  flat?: boolean;
 }) {
   return (
-    <section className={cx(s.panel, className)} aria-label={title}>
+    <section className={cx(s.panel, flat && s.flat, className)} aria-label={title}>
       {title && <h2 className={s.panelTitle}>{title}</h2>}
       {children}
     </section>

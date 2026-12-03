@@ -1,5 +1,5 @@
-// Three views, and the room display (its own window), switched on the URL hash. No router
-// library: four routes do not need one.
+// The show, its three sheets (Library, Set log, Health: SH-08) and the room display (its own
+// window), switched on the URL hash. No router library: five routes do not need one.
 
 import { useSyncExternalStore } from "react";
 

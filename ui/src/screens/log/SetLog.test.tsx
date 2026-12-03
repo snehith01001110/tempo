@@ -45,8 +45,11 @@ test("the set log lists transitions and opens one", async () => {
   expect(row).toHaveTextContent("Echo out");
   expect(row).toHaveTextContent("Skip, sooner");
   expect(row).toHaveTextContent("gate missed");
+  // In words, not a thumb or a coloured badge (SH-08: colours mean sound over the show).
+  expect(row).toHaveTextContent("rated bad");
+  expect(row.textContent).not.toMatch(/👍|👎/);
   await userEvent.click(row);
-  const list = screen.getByRole("list");
+  const list = within(screen.getByRole("dialog", { name: "Set log" })).getByRole("list");
   expect(within(list).getByText(/dip 3.4 LU/)).toBeInTheDocument();
   expect(within(list).getByText("hole 3.4 LU (gate 3.0)")).toBeInTheDocument();
   window.location.hash = "";

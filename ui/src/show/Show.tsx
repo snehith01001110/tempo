@@ -4,7 +4,8 @@
 // the Next panel at the right edge (Take, requests), and Skip with Not this one and
 // Technique at the bottom right. Before and after: the still states over the plain, or over
 // the last picture, dimmed, with the top bar. Every key is on the `?` sheet; none acts while
-// a field has focus.
+// a field has focus. Library, Set log and Health open as sheets over the dimmed show (SH-08),
+// which keeps running behind them.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatus } from "../api/hooks.tsx";
@@ -16,6 +17,7 @@ import { KeyHint } from "../host/kit.tsx";
 import { RateCard } from "../screens/now/RateCard.tsx";
 import { useControls } from "./controls.ts";
 import { plainInput } from "./live.ts";
+import { closeSheet, Sheet, type SheetKind } from "./Sheet.tsx";
 import { KeysSheet, TechniqueMenu, TopBar, toggleFullscreen } from "./ShowControls.tsx";
 import { Stage } from "./Stage.tsx";
 import { Still, type StillKind } from "./Still.tsx";
@@ -76,7 +78,7 @@ function StillActions({ kind }: { kind: StillKind }) {
 const rateWantsDigits = () =>
   document.querySelector('section[aria-label="Rate the transition"] fieldset') !== null;
 
-export function Show() {
+export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
   const show = useLiveShow();
   const reduce = useReducedMotion();
   const lib = useLibraryStatus();
@@ -95,7 +97,7 @@ export function Show() {
   const controls = useControls({
     stopped: !hasSet,
     banner: banner || lib.state === "failed",
-    open: keysOpen || techOpen,
+    open: keysOpen || techOpen || sheet !== null,
   });
 
   // The last picture drawn, for Stopped (section 2.8).
@@ -112,18 +114,27 @@ export function Show() {
 
   // Keys (the `?` sheet lists them all).
   const nextDetail = show.details.next;
-  const send = useRef({ skip, veto, take, nextDetail, hasSet });
-  send.current = { skip, veto, take, nextDetail, hasSet };
+  const send = useRef({ skip, veto, take, nextDetail, hasSet, sheet, keysOpen, techOpen });
+  send.current = { skip, veto, take, nextDetail, hasSet, sheet, keysOpen, techOpen };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const c = send.current;
+      // Escape closes a sheet, even from its search box, unless a menu or the keys are open
+      // over it (they close first).
+      if (e.key === "Escape" && c.sheet && !c.keysOpen && !c.techOpen) {
+        e.preventDefault();
+        closeSheet();
+        return;
+      }
       if (editing(document.activeElement)) return;
       const k = e.key;
-      const c = send.current;
       if (k === "?") setKeysOpen((x) => !x);
-      else if (k === "l" || k === "L") window.location.hash = "#/library";
+      else if (k === "l" || k === "L")
+        window.location.hash = c.sheet === "library" ? "#/" : "#/library";
       else if (k === "f" || k === "F") void toggleFullscreen();
-      else if (!c.hasSet) return;
+      // Under a sheet the steering controls are not drawn, and their keys rest with them.
+      else if (!c.hasSet || c.sheet) return;
       else if (k === "s" || k === "S") void c.skip.send({ kind: "skip" });
       else if (k === "n" || k === "N") void c.veto.send({ kind: "veto" });
       else if (k === "t" || k === "T") setTechOpen((x) => !x);
@@ -153,10 +164,11 @@ export function Show() {
 
   const topBar = (
     <div className={s.fade} data-shown={controls.shown}>
-      <TopBar onKeys={() => setKeysOpen(true)} />
+      <TopBar onKeys={() => setKeysOpen(true)} sheet={sheet} />
     </div>
   );
-  const sheet = keysOpen && <KeysSheet onClose={closeKeys} />;
+  const keys = keysOpen && <KeysSheet onClose={closeKeys} />;
+  const view = sheet && <Sheet key={sheet} kind={sheet} />;
 
   if (stillKind) {
     const pic = stillKind === "stopped" ? lastPicture.current : null;
@@ -185,8 +197,9 @@ export function Show() {
             bar
             hudChildren={still}
           >
+            {view}
             {topBar}
-            {sheet}
+            {keys}
           </Stage>
         ) : (
           <Stage
@@ -198,8 +211,9 @@ export function Show() {
             bar
             hudChildren={still}
           >
+            {view}
             {topBar}
-            {sheet}
+            {keys}
           </Stage>
         )}
       </div>
@@ -221,58 +235,65 @@ export function Show() {
         bar
         // The Next panel lists the same candidates as the tiles, with Take: one place at a time.
         noTiles={controls.shown}
+        // While a sheet is open the rate card waits under it, keys and all, and comes back when
+        // the sheet closes (one level at a time; the set log shows each rating).
         bottomLeft={
-          <div className={s.rate}>
-            <RateCard />
+          <div className={s.rate} hidden={sheet !== null}>
+            <RateCard resting={sheet !== null} />
           </div>
         }
       >
+        {view}
         {topBar}
-        <aside
-          id="show-next-panel"
-          className={`${s.panel} ${s.fade}`}
-          data-shown={controls.shown}
-          aria-label="Next and requests"
-        >
-          <NextCard compact />
-          <Requests compact />
-        </aside>
-        <div className={`${s.controls} ${s.fade}`} data-shown={controls.shown}>
-          <fieldset className={s.steer} aria-label="Steer">
-            {techOpen && <TechniqueMenu detail={nextDetail} onClose={closeTech} />}
-            <Button
-              onClick={() => void veto.send({ kind: "veto" })}
-              pending={veto.pending}
-              disabled={!live}
-              title="Plan another song next"
+        {sheet === null && (
+          <>
+            <aside
+              id="show-next-panel"
+              className={`${s.panel} ${s.fade}`}
+              data-shown={controls.shown}
+              aria-label="Next and requests"
             >
-              Not this one <KeyHint k="N" />
-            </Button>
-            <Button
-              aria-expanded={techOpen}
-              disabled={!live || !nextDetail || nextDetail.techniques.length === 0}
-              onClick={() => setTechOpen((x) => !x)}
-              title="Choose how the next transition is made"
-            >
-              Technique <KeyHint k="T" />
-            </Button>
-          </fieldset>
-          <Button
-            variant="primary"
-            size="large"
-            pending={skip.pending}
-            disabled={!live}
-            onClick={() => void skip.send({ kind: "skip" })}
-            aria-keyshortcuts="S"
-            title="Ask the DJ to leave this track at the next good moment, within a minute; press again for sooner. During a transition, finish it sooner"
-          >
-            Skip
-            <span aria-hidden="true">
-              <KeyHint k="S" />
-            </span>
-          </Button>
-        </div>
-        {sheet}
+              <NextCard compact />
+              <Requests compact />
+            </aside>
+            <div className={`${s.controls} ${s.fade}`} data-shown={controls.shown}>
+              <fieldset className={s.steer} aria-label="Steer">
+                {techOpen && <TechniqueMenu detail={nextDetail} onClose={closeTech} />}
+                <Button
+                  onClick={() => void veto.send({ kind: "veto" })}
+                  pending={veto.pending}
+                  disabled={!live}
+                  title="Plan another song next"
+                >
+                  Not this one <KeyHint k="N" />
+                </Button>
+                <Button
+                  aria-expanded={techOpen}
+                  disabled={!live || !nextDetail || nextDetail.techniques.length === 0}
+                  onClick={() => setTechOpen((x) => !x)}
+                  title="Choose how the next transition is made"
+                >
+                  Technique <KeyHint k="T" />
+                </Button>
+              </fieldset>
+              <Button
+                variant="primary"
+                size="large"
+                pending={skip.pending}
+                disabled={!live}
+                onClick={() => void skip.send({ kind: "skip" })}
+                aria-keyshortcuts="S"
+                title="Ask the DJ to leave this track at the next good moment, within a minute; press again for sooner. During a transition, finish it sooner"
+              >
+                Skip
+                <span aria-hidden="true">
+                  <KeyHint k="S" />
+                </span>
+              </Button>
+            </div>
+          </>
+        )}
+        {keys}
       </Stage>
     </div>
   );

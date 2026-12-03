@@ -10,7 +10,7 @@
 }
 .row {
   display: grid;
-  grid-template-columns: 90px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 40px 140px;
+  grid-template-columns: 72px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 96px 110px;
   gap: var(--space-3);
   align-items: center;
   width: 100%;
@@ -49,4 +49,10 @@
 .table td {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+.miss {
+  font-weight: 600;
+}
+.row:hover {
+  background: rgb(255 255 255 / 0.04);
 }

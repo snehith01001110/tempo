@@ -45,7 +45,8 @@ const editing = (el: Element | null) =>
   el instanceof HTMLSelectElement ||
   (el instanceof HTMLElement && el.isContentEditable);
 
-export function RateCard() {
+/** `resting`: a sheet is open over the show; the card waits under it and its keys rest. */
+export function RateCard({ resting = false }: { resting?: boolean } = {}) {
   const target = useTarget();
   const client = useClient();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -122,7 +123,15 @@ export function RateCard() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!target || e.metaKey || e.ctrlKey || e.altKey || editing(document.activeElement)) return;
+      if (
+        !target ||
+        resting ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        editing(document.activeElement)
+      )
+        return;
       const k = e.key.toLowerCase();
       if (k === "g") choose("up");
       else if (k === "b") choose("down");
@@ -134,7 +143,7 @@ export function RateCard() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [target, choose, toggle, visible]);
+  }, [target, choose, toggle, visible, resting]);
 
   if (!target) return null;
   return (

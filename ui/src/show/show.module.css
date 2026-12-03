@@ -394,6 +394,7 @@ button.chip {
 }
 .topBar {
   position: absolute;
+  z-index: 5;
   top: 12px;
   right: 24px;
   left: 24px;
@@ -418,6 +419,10 @@ button.chip {
 .barLink:hover,
 .health:hover {
   background: rgb(255 255 255 / 0.08);
+}
+.barLink[aria-current="page"],
+.health[aria-current="page"] {
+  background: rgb(255 255 255 / 0.12);
 }
 .dot {
   width: 10px;
@@ -481,7 +486,7 @@ button.chip {
   border-radius: 12px;
   background: rgb(10 12 20 / 0.9);
   backdrop-filter: blur(12px);
-  z-index: 2;
+  z-index: 6;
 }
 .sheetTitle {
   margin: 0 0 12px;
@@ -504,4 +509,55 @@ button.chip {
 }
 .keyRow kbd {
   font-family: var(--font-mono);
+}
+
+/* The views over the show (SH-08): the show dimmed behind a scrim, one sheet in the panels'
+   style between the top bar and the song strip, groups inside it flat. */
+.scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: rgb(5 6 10 / 0.65);
+}
+.viewSheet {
+  position: absolute;
+  z-index: 4;
+  top: 64px;
+  bottom: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(1120px, calc(100% - 48px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.72);
+  backdrop-filter: blur(12px);
+  color: var(--color-text);
+  outline: none;
+}
+.viewSheetHead {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 16px 12px 24px;
+  border-bottom: 1px solid var(--color-border);
+}
+.viewSheetTitle {
+  margin: 0;
+  margin-right: auto;
+  font-size: 20px;
+  font-weight: 600;
+}
+.sheetClock {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.viewSheetBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 24px 20px;
 }

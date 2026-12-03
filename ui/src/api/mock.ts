@@ -4,7 +4,54 @@
 import type { Entry } from "../test/recording.ts";
 import type { Client, CommandKind } from "./client.ts";
 import type { SocketLike } from "./status.ts";
-import type { Ack } from "./types.gen.ts";
+import type { Ack, SetLogEntry, TransitionView } from "./types.gen.ts";
+
+const NO_PARTS: SetLogEntry["parts"] = {
+  technique: 0,
+  key: 0,
+  moment: 0,
+  overlap: 0,
+  level: 0,
+  predicted_hole: 0,
+  predicted_jump: 0,
+  tempo: 0,
+  energy: 0,
+};
+
+/**
+ * The set log a recording implies: every transition that finished in it, newest first, with
+ * its last rating, and its cost and parts where the recording kept its detail. Nothing was
+ * measured in the recording: those say so. For mock mode and the frozen frames (SH-08).
+ */
+export function recordedSetLog(
+  entries: Entry[],
+  details: Record<string, import("./types.gen.ts").TransitionDetailView> = {},
+): SetLogEntry[] {
+  const done = new Map<string, TransitionView>();
+  for (const e of entries) {
+    if (!("status" in e)) continue;
+    const t = e.status.last_transition;
+    if (t) done.set(t.id, t);
+  }
+  return [...done.values()]
+    .sort((a, b) => b.start_s - a.start_s)
+    .map((t) => {
+      const d = details[t.id];
+      return {
+        id: t.id,
+        start_s: t.start_s,
+        from: t.from,
+        to: t.to,
+        template: t.template,
+        cause: d?.cause ?? "planned",
+        cost: d?.cost ?? 0,
+        parts: d?.parts ?? NO_PARTS,
+        predicted: null,
+        rating: t.rating,
+        measured: d?.measured ?? null,
+      };
+    });
+}
 
 /** A socket that replays the recorded statuses at their recorded pace, in a loop. */
 export function replaySocket(entries: Entry[], loopGapMs = 2000): (url: string) => SocketLike {
@@ -63,7 +110,11 @@ export function replayClient(
       return library;
     },
     async getSetLog() {
-      return { session_id: "mock", transitions: [] };
+      const { recordedVisuals } = await import("../test/recording.ts");
+      return {
+        session_id: "mock",
+        transitions: recordedSetLog(entries, recordedVisuals.transitions.running),
+      };
     },
     async getLicences() {
       return "THIRD-PARTY NOTICES (mock mode: run the engine to see the real list)";

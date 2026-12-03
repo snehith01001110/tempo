@@ -68,6 +68,12 @@
   border-radius: var(--radius-lg);
   padding: var(--space-5);
 }
+.panel.flat {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
 .panelTitle {
   margin: 0 0 var(--space-4);
   font-size: var(--text-sm);

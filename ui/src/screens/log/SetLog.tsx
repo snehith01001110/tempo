@@ -1,13 +1,15 @@
-// The set log (HU-20): this set's transitions, newest first: when, the songs, the technique,
-// why it happened, the rating, and whether the measurements met every gate. Opening one shows
-// its score by part and its predicted and measured numbers. Read only: rating stays live.
+// The set log (HU-20), a sheet over the show (SH-08): this set's transitions, newest first:
+// when, the songs, the technique in words, why it happened, the rating, and whether the
+// measurements met every gate, all in words (no colour: colours mean sound over the show).
+// Opening one shows its score by part and its predicted and measured numbers. Read only:
+// rating stays live.
 
 import { useEffect, useState } from "react";
 import { useStatus } from "../../api/hooks.tsx";
 import type { SetLogEntry } from "../../api/types.gen.ts";
 import { useClient } from "../../app/deps.tsx";
 import { clock, trackLabel } from "../../design/format.ts";
-import { Badge, Panel } from "../../design/primitives.tsx";
+
 import { technique } from "../../display/words.ts";
 import { fixed, PART_LABELS, PART_ORDER, PartsBar } from "../../host/kit.tsx";
 import s from "./log.module.css";
@@ -20,6 +22,12 @@ const CAUSE: Record<SetLogEntry["cause"], string> = {
   nudge: "your pick",
   dead_air: "dead-air guard",
 };
+
+/** The rating in words: "rated good", "rated bad", or "not rated". */
+export function ratingWords(e: Pick<SetLogEntry, "rating">): string {
+  if (!e.rating) return "not rated";
+  return e.rating.verdict === "up" ? "rated good" : "rated bad";
+}
 
 function Detail({ e }: { e: SetLogEntry }) {
   return (
@@ -86,8 +94,8 @@ export function SetLog() {
     };
   }, [client, revision, rated]);
   return (
-    <Panel title="Set log">
-      {log === null && <p>Loading…</p>}
+    <section aria-label="Transitions this set">
+      {log === null && <p className={s.muted}>Loading…</p>}
       {log !== null && log.length === 0 && (
         <p className={s.muted}>No transitions yet in this set.</p>
       )}
@@ -107,12 +115,12 @@ export function SetLog() {
                 </span>
                 <span>{technique(e.template)}</span>
                 <span className={s.muted}>{CAUSE[e.cause]}</span>
-                <span>{e.rating ? (e.rating.verdict === "up" ? "👍" : "👎") : "—"}</span>
+                <span className={e.rating ? undefined : s.muted}>{ratingWords(e)}</span>
                 <span>
                   {e.measured ? (
-                    <Badge tone={e.measured.passed ? "ok" : "warn"}>
+                    <span className={e.measured.passed ? s.muted : s.miss}>
                       {e.measured.passed ? "gates met" : "gate missed"}
-                    </Badge>
+                    </span>
                   ) : (
                     <span className={s.muted}>measuring</span>
                   )}
@@ -123,6 +131,6 @@ export function SetLog() {
           ))}
         </ol>
       )}
-    </Panel>
+    </section>
   );
 }

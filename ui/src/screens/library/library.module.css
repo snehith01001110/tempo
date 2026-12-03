@@ -1,46 +1,63 @@
+/* The library as a sheet over the show (SH-08): it fills the sheet; the list scrolls. */
 .page {
-  display: grid;
-  gap: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+.song {
+  flex: none;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
 }
 .bar {
   display: flex;
-  gap: var(--space-4);
+  gap: 16px;
   align-items: center;
-  margin-bottom: var(--space-3);
 }
 .search {
   flex: 1;
-  min-height: var(--target-min);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
   border: 1px solid var(--color-border);
-  background: var(--color-bg);
+  background: rgb(0 0 0 / 0.3);
   color: var(--color-text);
   font: inherit;
 }
 .head,
 .row {
   display: grid;
-  grid-template-columns: 40px minmax(0, 2fr) minmax(0, 1.2fr) 70px 60px 70px 70px 200px;
-  gap: var(--space-3);
+  grid-template-columns: 32px minmax(0, 1fr) 96px 56px 44px 56px 56px 128px 44px 140px;
+  gap: 12px;
   align-items: center;
 }
 .head {
-  padding: 0 var(--space-2);
+  padding: 0 8px;
   border-bottom: 1px solid var(--color-border);
 }
-.sort {
+.headSong {
+  display: flex;
+  gap: 12px;
+}
+.sort,
+.headPlain {
   background: none;
   border: 0;
   color: var(--color-text-muted);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: 14px;
   text-align: left;
-  padding: var(--space-2) 0;
+  padding: 8px 0;
+  white-space: nowrap;
+}
+.sort {
   cursor: pointer;
 }
 .list {
-  height: 60vh;
+  flex: 1;
+  min-height: 200px;
   overflow-y: auto;
 }
 .row {
@@ -48,8 +65,13 @@
   left: 0;
   right: 0;
   height: 48px;
-  padding: 0 var(--space-2);
+  padding: 0 8px;
   border-bottom: 1px solid var(--color-border);
+}
+.songCell {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
 }
 .name {
   background: none;
@@ -57,37 +79,52 @@
   padding: 0;
   color: var(--color-text);
   font: inherit;
+  font-size: 15px;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.artist {
+  font-size: 13px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini {
+  display: block;
+  width: 96px;
+  height: 24px;
+}
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  font-size: 14px;
 }
 .muted {
   color: var(--color-text-muted);
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .actions {
   display: flex;
-  gap: var(--space-2);
+  gap: 8px;
 }
 .inspect {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--space-4);
+  gap: 16px;
   align-items: start;
-  margin-bottom: var(--space-3);
+  margin-bottom: 12px;
 }
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: var(--space-1) var(--space-4);
+  gap: 4px 16px;
   margin: 0;
 }
 .facts dt {

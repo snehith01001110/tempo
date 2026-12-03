@@ -31,7 +31,7 @@ export function Licences() {
       .catch(() => setState({ kind: "failed" }));
   };
   return (
-    <Panel title="Licences">
+    <Panel title="Licences" flat>
       <p className={s.muted}>
         The open-source components this software is built with, and their licences.
       </p>

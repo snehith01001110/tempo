@@ -1,11 +1,22 @@
-// Health (HU-18): what the engine reports, each with its unit, and a plain sentence when it is
-// not fine. Ratings counted below.
+// Health (HU-18), a sheet over the show (SH-08): the fault counters, each with its unit and a
+// plain sentence when it is not fine; the budgets of `dj bench` (PF-01) that can be read live,
+// as they stand; what runs in the background; the ratings; the licences. In words, not
+// colours (colours mean sound over the show).
 
+import { useEffect, useState } from "react";
 import { shallowEqual, useStatus } from "../../api/hooks.tsx";
-import type { MetricsView } from "../../api/types.gen.ts";
+import type { LibraryStatus, MetricsView } from "../../api/types.gen.ts";
 import { Panel } from "../../design/primitives.tsx";
+import { type ShowStats, showStats } from "../../show/stats.ts";
 import s from "./health.module.css";
 import { Licences } from "./Licences.tsx";
+
+/** PF-01's render budget: the worst block at most this share of the block's real time. */
+export const RENDER_BUDGET_SHARE = 0.25;
+/** PF-01's show budget at 3456 × 2234: draw p95, ms. */
+export const SHOW_DRAW_P95_MS = 6;
+/** PF-01's show budget: frame interval p95, ms. */
+export const SHOW_FRAME_P95_MS = 17.5;
 
 interface Row {
   label: string;
@@ -74,11 +85,104 @@ export function rows(m: MetricsView): Row[] {
   ];
 }
 
+const ms = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)} ms`);
+
+/**
+ * The budgets that can be read while the set plays, against PF-01's numbers. Memory and start
+ * times are measured from outside the process by `dj bench`, so they are named, not shown.
+ */
+export function budgets(m: MetricsView | null, show: ShowStats): Row[] {
+  const out: Row[] = [];
+  if (m && m.block_budget_us > 0) {
+    const share = m.render_max_us / m.block_budget_us;
+    out.push({
+      label: "Render block, worst",
+      value: `${m.render_max_us} µs · ${Math.round(share * 100)} % of the block (budget ${Math.round(RENDER_BUDGET_SHARE * 100)} %)`,
+      problem: share > RENDER_BUDGET_SHARE ? "Over budget." : null,
+    });
+  }
+  out.push({
+    label: "Show, draw time p95 (last 10 s)",
+    value: `${ms(show.drawP95)} (budget ${SHOW_DRAW_P95_MS} ms)`,
+    problem: show.drawP95 !== null && show.drawP95 > SHOW_DRAW_P95_MS ? "Over budget." : null,
+  });
+  out.push({
+    label: "Show, frame interval p95 (last 10 s)",
+    value: `${ms(show.frameP95)} (budget ${SHOW_FRAME_P95_MS} ms)`,
+    problem: show.frameP95 !== null && show.frameP95 > SHOW_FRAME_P95_MS ? "Over budget." : null,
+  });
+  out.push({
+    label: "Show, drawing quality",
+    value:
+      show.level === null
+        ? "—"
+        : `${show.level} (${show.renderer === "canvas" ? "Canvas 2D" : "WebGL2"})`,
+    problem:
+      show.level !== null && show.level !== "full"
+        ? "The show stepped its quality down to keep the audio safe."
+        : null,
+  });
+  return out;
+}
+
+/** What runs in the background, in a line. */
+export function background(lib: LibraryStatus | null): string {
+  if (!lib) return "—";
+  if (lib.state === "analysing")
+    return lib.pending === null
+      ? "Analysing the music folder."
+      : `Analysing the music folder: ${lib.pending} ${lib.pending === 1 ? "track" : "tracks"} to go.`;
+  return "Nothing: every track is analysed.";
+}
+
+function Table({ rows: list }: { rows: Row[] }) {
+  return (
+    <table className={s.table}>
+      <tbody>
+        {list.map((r) => (
+          <tr key={r.label} className={r.problem ? s.bad : undefined}>
+            <th scope="row">{r.label}</th>
+            <td className={s.value}>{r.value}</td>
+            <td>{r.problem ?? <span className={s.muted}>fine</span>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Budgets() {
+  const metrics = useStatus((st) => st.status?.metrics ?? null, shallowEqual);
+  const playing = useStatus((st) => st.status?.playing != null);
+  // The engine's numbers mean something only while audio flows.
+  const m = playing ? metrics : null;
+  const lib = useStatus((st) => st.status?.library ?? null, shallowEqual);
+  const [show, setShow] = useState<ShowStats>(() => showStats());
+  useEffect(() => {
+    const t = setInterval(() => setShow(showStats()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <>
+      <Panel title="Budgets as they stand" flat>
+        <Table rows={budgets(m, show)} />
+        <p className={s.muted}>
+          Memory and start-up times are measured from outside the engine: run <code>dj bench</code>{" "}
+          (or <code>scripts/perf</code>).
+        </p>
+      </Panel>
+      <Panel title="In the background" flat>
+        <p>{background(lib)}</p>
+      </Panel>
+    </>
+  );
+}
+
 function Ratings() {
   const f = useStatus((st) => st.status?.feedback ?? null, shallowEqual);
   if (!f) return null;
   return (
-    <Panel title="Ratings">
+    <Panel title="Ratings" flat>
       <p>
         This set: rated {f.set_rated} of {f.set_played} transitions · {f.set_up} up, {f.set_down}{" "}
         down.
@@ -96,25 +200,20 @@ function Ratings() {
 
 export function Health() {
   const m = useStatus((st) => st.status?.metrics ?? null, shallowEqual);
+  const playing = useStatus((st) => st.status?.playing != null);
   return (
     <div className={s.grid}>
-      <Panel title="Engine">
-        {m ? (
-          <table className={s.table}>
-            <tbody>
-              {rows(m).map((r) => (
-                <tr key={r.label} className={r.problem ? s.bad : undefined}>
-                  <th scope="row">{r.label}</th>
-                  <td className={s.value}>{r.value}</td>
-                  <td>{r.problem ?? <span className={s.muted}>fine</span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
+      <Panel title="Engine" flat>
+        {!m ? (
           <p className={s.muted}>No engine status yet.</p>
+        ) : playing ? (
+          <Table rows={rows(m)} />
+        ) : (
+          // No set, no audio path: zeros here would read as alarms (0 % headroom).
+          <p>Idle: nothing is playing, so there is no audio to measure.</p>
         )}
       </Panel>
+      <Budgets />
       <Ratings />
       <Licences />
     </div>

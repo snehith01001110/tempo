@@ -5,10 +5,18 @@
 // `moments=1` (with `since`, `cause`, `rank`, `skip=1`) adds the DJ's choices as moments;
 // `hud=1` adds the words over the show (title, countdown, song strip) as the console shows
 // them; `tags=1` gives the songs a long title and an artist; `state=empty|analysing|ready|
-// failed|stopped|lost` shows a still state (stopped and lost over the picture at `at`).
+// failed|stopped|lost` shows a still state (stopped and lost over the picture at `at`);
+// `sheet=library|log|health` draws that sheet over the show with the top bar, on the recorded
+// set's last status, library and transitions (SH-08).
 
-import { useCallback, useEffect, useMemo } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo } from "react";
+import { StatusProvider } from "../api/hooks.tsx";
+import { recordedSetLog, replayClient, replaySocket } from "../api/mock.ts";
+import { StatusStore } from "../api/status.ts";
+import { ClientProvider } from "../app/deps.tsx";
+import { ToastProvider } from "../app/toasts.tsx";
 import { LostVeil } from "../display/Other.tsx";
+import { recordedLibrary, recordedSet, recordedVisuals } from "../test/recording.ts";
 import { plainInput } from "./live.ts";
 import {
   fixtureVisuals,
@@ -19,7 +27,9 @@ import {
   storyAt,
   storyMoments,
 } from "./lookbook.ts";
+import { Sheet, sheetOf } from "./Sheet.tsx";
 import { ShowCanvas } from "./ShowCanvas.tsx";
+import { TopBar } from "./ShowControls.tsx";
 import { Stage } from "./Stage.tsx";
 import { Still, type StillKind } from "./Still.tsx";
 import { frozenAt } from "./scene.ts";
@@ -42,6 +52,33 @@ function tagged() {
     });
   }
   return v;
+}
+
+/** The console's providers on the recorded set's last status (held), for the sheets. */
+function Recorded({ children }: { children: ReactNode }) {
+  const { store, client } = useMemo(() => {
+    const last = [...recordedSet].reverse().find((e) => "status" in e && e.status.playing);
+    const client = replayClient(recordedSet, recordedLibrary);
+    // The recording's set log, with the running transition's recorded detail.
+    client.getSetLog = async () => ({
+      session_id: "mock",
+      transitions: recordedSetLog(recordedSet, recordedVisuals.transitions.running),
+    });
+    return {
+      store: new StatusStore({
+        url: "mock",
+        createSocket: replaySocket(last ? [last] : [], 3_600_000),
+      }),
+      client,
+    };
+  }, []);
+  return (
+    <StatusProvider store={store}>
+      <ClientProvider client={client}>
+        <ToastProvider>{children}</ToastProvider>
+      </ClientProvider>
+    </StatusProvider>
+  );
 }
 
 export function ShowFrame({ search }: { search: string }) {
@@ -127,6 +164,27 @@ export function ShowFrame({ search }: { search: string }) {
         />
         {kind === "lost" && <LostVeil />}
       </main>
+    );
+  }
+  const sheet = sheetOf(q.get("sheet") ?? "");
+  if (sheet) {
+    return (
+      <Recorded>
+        <main style={{ position: "fixed", inset: 0 }}>
+          <Stage
+            input={input}
+            clock={clock}
+            hold={hold}
+            next={next}
+            renderer={renderer}
+            reduceMotion={q.get("reduce") === "1"}
+            bar
+          >
+            <Sheet kind={sheet} onClose={() => undefined} />
+            <TopBar onKeys={() => undefined} sheet={sheet} />
+          </Stage>
+        </main>
+      </Recorded>
     );
   }
   if (q.get("hud") === "1") {

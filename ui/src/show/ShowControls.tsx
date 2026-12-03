@@ -23,10 +23,10 @@ export const KEYS: { key: string; does: string }[] = [
   { key: "1 2 3", does: "Take the first, second or third song also considered" },
   { key: "/", does: "Search the library to request a song" },
   { key: "G  B", does: "Rate the transition that just ended good or bad; then 1 to 6 for reasons" },
-  { key: "L", does: "Library" },
+  { key: "L", does: "Library (again to close it)" },
   { key: "F", does: "Fullscreen" },
   { key: "?", does: "These keys" },
-  { key: "Esc", does: "Close a menu or this sheet" },
+  { key: "Esc", does: "Close a menu, this sheet, or the Library, Set log or Health" },
 ];
 
 const CONNECTION = {
@@ -38,13 +38,14 @@ const CONNECTION = {
 } as const;
 
 /** Green when every fault counter is zero; a fault turns it red with the number beside it. */
-function HealthDot() {
+function HealthDot({ href, ...rest }: { href: string; "aria-current"?: "page" | undefined }) {
   const m = useStatus((st) => st.status?.metrics ?? null, shallowEqual);
   const faults = m ? m.xruns + m.resyncs + m.plan_errors : 0;
   return (
     <a
       className={s.health}
-      href="#/health"
+      href={href}
+      {...rest}
       data-faults={faults}
       aria-label={faults === 0 ? "Engine health: no faults" : `Engine health: ${faults} faults`}
     >
@@ -65,17 +66,28 @@ export async function toggleFullscreen() {
 
 /** Top right, small: Library, Set log, health, the music folder, Open display, Fullscreen,
  * Stop (small, far from Skip), and the keys. */
-export function TopBar({ onKeys }: { onKeys: () => void }) {
+export function TopBar({
+  onKeys,
+  sheet = null,
+}: {
+  onKeys: () => void;
+  /** The sheet open over the show (SH-08): its link is the current page; again closes it. */
+  sheet?: "library" | "log" | "health" | null;
+}) {
   const connection = useStatus((st) => st.connection);
+  const link = (kind: "library" | "log" | "health") => ({
+    href: sheet === kind ? "#/" : `#/${kind}`,
+    "aria-current": sheet === kind ? ("page" as const) : undefined,
+  });
   return (
     <nav className={s.topBar} aria-label="Show controls">
-      <a className={s.barLink} href="#/library">
+      <a className={s.barLink} {...link("library")}>
         Library <KeyHint k="L" />
       </a>
-      <a className={s.barLink} href="#/log">
+      <a className={s.barLink} {...link("log")}>
         Set log
       </a>
-      <HealthDot />
+      <HealthDot {...link("health")} />
       <Badge
         tone={connection === "live" ? "ok" : connection === "connecting" ? "neutral" : "danger"}
       >

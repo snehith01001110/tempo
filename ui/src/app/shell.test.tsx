@@ -61,26 +61,34 @@ test("a stalled engine shows a warning, not a lost connection", () => {
   expect(screen.getByText("stalled")).toBeInTheDocument();
 });
 
-// The show fills the Now view (SH-04); the health strip is on the other views.
-test("the health strip warns on faults", () => {
-  window.location.hash = "#/log";
+// The views are sheets over the show (SH-08): no health strip; the top bar's dot counts the
+// faults and the Health sheet says what each one means.
+test("the health dot and the Health sheet warn on faults", async () => {
   const { socket } = renderApp();
   act(() => socket().send(status({ metrics: { ...status().metrics, xruns: 2 } })));
-  const strip = screen.getByRole("region", { name: "Engine health" });
-  expect(within(strip).getByText("2")).toHaveClass(/tone-danger/);
-  expect(within(strip).getByText("94%")).toBeInTheDocument();
+  const dot = screen.getByRole("link", { name: "Engine health: 2 faults" });
+  await userEvent.click(dot);
+  const sheet = await screen.findByRole("dialog", { name: "Health" });
+  const row = within(sheet).getByRole("row", { name: /^Underruns 2/ });
+  expect(row).toHaveTextContent("The sound card ran out of audio");
+  expect(within(sheet).getByText(/94 %/)).toBeInTheDocument();
+  window.location.hash = "";
 });
 
-// The show has no header (its top bar has Library and Set log): start from the set log.
+// The show is always under the sheets: start from the set log, go to the library.
 test("views switch on the hash, and the library loads", async () => {
   window.location.hash = "#/log";
   const client = fakeClient({ getLibrary: async () => recordedLibrary });
   const { socket } = renderApp(client);
   act(() => socket().send(status()));
+  expect(screen.getByRole("dialog", { name: "Set log" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Set log" })).toHaveAttribute("aria-current", "page");
-  await userEvent.click(screen.getByRole("link", { name: "Library" }));
+  await userEvent.click(screen.getByRole("link", { name: /^Library/ }));
   expect(await screen.findByText(/4 playable tracks/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("dialog", { name: "Library" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /^Library/ })).toHaveAttribute("aria-current", "page");
+  // The show is still there behind the sheet.
+  expect(screen.getByRole("region", { name: "Now playing" })).toBeInTheDocument();
 });
 
 function SendButton({ kind }: { kind: "skip" }) {
@@ -189,8 +197,8 @@ test("the shell runs on the recorded set in mock mode", () => {
   expect(screen.getAllByText("drift_linear_122_126").length).toBeGreaterThan(0);
 });
 
-test("with nothing playing the health strip shows idle, not alarming zeros", () => {
-  window.location.hash = "#/log";
+test("with nothing playing the Health sheet says idle, not alarming zeros", () => {
+  window.location.hash = "#/health";
   const { socket } = renderApp();
   act(() =>
     socket().send(
@@ -207,9 +215,9 @@ test("with nothing playing the health strip shows idle, not alarming zeros", () 
       }),
     ),
   );
-  const strip = screen.getByRole("region", { name: "Engine health" });
-  expect(within(strip).getByText("idle")).toBeInTheDocument();
-  expect(within(strip).queryByText("0%")).toBeNull();
+  const sheet = screen.getByRole("dialog", { name: "Health" });
+  expect(within(sheet).getByText(/Idle: nothing is playing/)).toBeInTheDocument();
+  expect(within(sheet).queryByText(/0 %/)).toBeNull();
 });
 
 test("a library analysed without the beat model is flagged", () => {

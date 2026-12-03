@@ -1,5 +1,5 @@
 import { metrics } from "../../test/status.ts";
-import { rows } from "./Health.tsx";
+import { background, budgets, rows } from "./Health.tsx";
 
 test("every number has a unit, and a sentence only when it is not fine", () => {
   const fine = rows(metrics());
@@ -11,4 +11,37 @@ test("every number has a unit, and a sentence only when it is not fine", () => {
     "Ring headroom (lowest, last second)",
     "Plan errors",
   ]);
+});
+
+test("budgets as they stand: the render block against 25 %, the show against 6 and 17.5 ms", () => {
+  const show = { drawP95: 3.2, frameP95: 16.7, level: "full", renderer: "webgl" };
+  const ok = budgets(metrics({ render_max_us: 600 }), show);
+  expect(ok.map((r) => r.label)).toEqual([
+    "Render block, worst",
+    "Show, draw time p95 (last 10 s)",
+    "Show, frame interval p95 (last 10 s)",
+    "Show, drawing quality",
+  ]);
+  expect(ok[0]?.value).toBe("600 µs · 23 % of the block (budget 25 %)");
+  expect(ok.every((r) => r.problem === null)).toBe(true);
+  const bad = budgets(metrics({ render_max_us: 900 }), {
+    drawP95: 7.5,
+    frameP95: 33.4,
+    level: "ratio-1",
+    renderer: "webgl",
+  });
+  expect(bad.filter((r) => r.problem !== null).length).toBe(4);
+  // Nothing measured yet: a dash, never a made-up value; no engine numbers without a set.
+  const none = budgets(null, { drawP95: null, frameP95: null, level: null, renderer: null });
+  expect(none.map((r) => r.value)).toEqual(["— (budget 6 ms)", "— (budget 17.5 ms)", "—"]);
+});
+
+test("what runs in the background, in a line", () => {
+  const lib = { folder: "/m", message: null, without_beat_model: 0, work: [] };
+  expect(background({ ...lib, state: "analysing", pending: 1 })).toBe(
+    "Analysing the music folder: 1 track to go.",
+  );
+  expect(background({ ...lib, state: "ready", pending: null })).toBe(
+    "Nothing: every track is analysed.",
+  );
 });

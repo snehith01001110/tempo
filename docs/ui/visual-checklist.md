@@ -212,6 +212,21 @@ Frames: `ui/test-results/screens/show/controls-{shown,faded,rated}-1440x900.png`
 - [ ] The `?` sheet is readable and closes the way it is expected to.
 - [ ] The health dot's green and red read as health, not as a lane colour.
 
+### Library, set log and health as sheets (SH-08)
+
+Frames: `ui/test-results/screens/show/sheet-{library,log,health}-<size>.png` (frozen, from the
+kit) and `sheet-*-live-1440x900.png` (the live console) (`e2e/sheets.spec.ts`).
+
+- [ ] A sheet reads as over the show, not as a new page: the show dimmed and still moving
+      behind it, the top bar above it.
+- [ ] The show's title and countdown show at the sheet's sides, dimmed; whether that is calm
+      or distracting.
+- [ ] Each library row's small strip reads as the song's loudness from start to end (the
+      fixture songs are nearly flat, so a real library is needed for this).
+- [ ] "rated good", "gate missed" and the Health sheet's faults read as clearly as the green
+      and amber badges did, without colour.
+- [ ] The open view's link in the top bar reads as the current one.
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).

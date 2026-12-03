@@ -4,9 +4,7 @@ import type { Client } from "../api/client.ts";
 import { StatusProvider } from "../api/hooks.tsx";
 import type { StatusStore } from "../api/status.ts";
 import { Display } from "../display/Display.tsx";
-import { Health } from "../screens/health/Health.tsx";
-import { Library } from "../screens/library/Library.tsx";
-import { SetLog } from "../screens/log/SetLog.tsx";
+import { sheetOf } from "../show/Sheet.tsx";
 import { Show } from "../show/Show.tsx";
 import { ClientProvider } from "./deps.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
@@ -24,13 +22,12 @@ function View() {
       </ErrorBoundary>
     );
   }
+  // Library, Set log and Health are sheets over the show (SH-08): the show stays mounted, so
+  // the scene keeps running behind them.
   return (
-    <Shell route={route}>
-      <ErrorBoundary key={route}>
-        {route === "now" && <Show />}
-        {route === "library" && <Library />}
-        {route === "log" && <SetLog />}
-        {route === "health" && <Health />}
+    <Shell>
+      <ErrorBoundary key="show">
+        <Show sheet={sheetOf(route)} />
       </ErrorBoundary>
     </Shell>
   );

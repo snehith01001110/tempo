@@ -12,6 +12,7 @@ import { Governor, LEVELS, type RendererKind } from "./governor.ts";
 import { DEFAULT_PALETTE, type Frame, hexRgb, project, type ShowPalette } from "./project.ts";
 import { describeScene, type Scene, type SceneInput } from "./scene.ts";
 import s from "./show.module.css";
+import { noteFrame, noteLevel } from "./stats.ts";
 import { webglRenderer } from "./webgl.ts";
 
 export interface ShowCanvasProps {
@@ -97,6 +98,7 @@ export function ShowCanvas(p: ShowCanvasProps) {
     let last = 0;
     let lastDraw = 0;
     let lastXruns: number | null = null;
+    let lastDrawMs = 0;
     let lost = false;
     const handle: ShowHandle = {
       renderer: kind,
@@ -136,7 +138,8 @@ export function ShowCanvas(p: ShowCanvasProps) {
         bloom: q.bloom,
         noPulse: pr.noPulse ?? false,
       });
-      recordDraw(performance.now() - started);
+      lastDrawMs = performance.now() - started;
+      recordDraw(lastDrawMs);
       placeWords(words.current, frame, scene);
       handle.frame = frame;
       handle.scene = scene;
@@ -158,6 +161,8 @@ export function ShowCanvas(p: ShowCanvasProps) {
       const x = props.current.xruns?.() ?? null;
       if (x !== null && lastXruns !== null && x > lastXruns) g.underrun(now);
       lastXruns = x;
+      noteFrame(lastDrawMs, last > 0 ? now - last : null);
+      noteLevel(LEVELS[g.level]?.name ?? "", kind);
       if (last > 0) {
         const interval = now - last;
         recordFrame(interval);
