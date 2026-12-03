@@ -676,3 +676,181 @@ button.tick {
 .stage[data-journey="true"] .viewSheet {
   bottom: 128px;
 }
+
+/* The inspector (SH-07): 40 % of the width from the right, over the running show; the show
+   stays undimmed beside it. Above the journey and the song strip, below the top bar. */
+.inspector {
+  position: absolute;
+  z-index: 4;
+  top: 64px;
+  right: 0;
+  bottom: 96px;
+  width: max(420px, 40%);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: rgb(12 14 20);
+  border-left: 1px solid var(--color-border);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 0.45);
+  pointer-events: auto;
+  animation: inspectIn 180ms ease-out;
+}
+.inspector:focus {
+  outline: none;
+}
+.inspector:focus-visible {
+  outline: 2px solid var(--color-focus, var(--color-accent));
+  outline-offset: -2px;
+}
+@keyframes inspectIn {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inspector {
+    animation: none;
+  }
+}
+.stage[data-journey="true"] .inspector {
+  bottom: 128px;
+}
+.inspectHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+.inspectHeading {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspectBody {
+  overflow-y: auto;
+  padding: 12px 20px 20px;
+  display: grid;
+  gap: 20px;
+  align-content: start;
+}
+.inspectLead {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+.inspectPart {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.inspectPart p {
+  margin: 0;
+}
+.inspectTitle {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.candidates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px 64px;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+.candidateName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.candidate[data-chosen="true"] .candidateName {
+  font-weight: 600;
+}
+.candidateBar {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+/* M9's curves, sized for the console rather than the room. */
+.hands {
+  --display-label: 12px;
+}
+.lineUp {
+  position: relative;
+  height: 150px;
+}
+.inspectFacts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.inspectFacts dt {
+  color: var(--color-text-muted);
+}
+.inspectFacts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.score {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.score th,
+.score td {
+  text-align: right;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+.score th[scope="row"],
+.score thead th:first-child {
+  text-align: left;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+.score thead th {
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+/* The caption is a way into the inspector on the console. */
+.captionButton {
+  all: unset;
+  cursor: pointer;
+}
+.captionButton:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 4px;
+}
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--color-text-muted);
+}
+.stage[data-inspecting="true"] .controls {
+  right: calc(max(420px, 40%) + 24px);
+}
+/* The caption stays whole, centred over what the inspector leaves of the show. */
+.stage[data-inspecting="true"] .caption {
+  left: calc((100% - max(420px, 40%)) / 2);
+  max-width: calc(100% - max(420px, 40%) - 48px);
+}

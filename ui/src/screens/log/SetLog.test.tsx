@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { SetLogEntry } from "../../api/types.gen.ts";
 import { fakeClient, renderApp } from "../../test/render-app.tsx";
@@ -41,7 +41,9 @@ test("the set log lists transitions and opens one", async () => {
   const c = fakeClient({ getSetLog: async () => ({ session_id: "s-1", transitions: [entry] }) });
   const { socket } = renderApp(c);
   act(() => socket().send(status()));
-  const row = await screen.findByRole("button", { name: /a → b/ });
+  // In the sheet (the journey's tick for it is a button too, with the same words).
+  const sheet = await screen.findByRole("dialog", { name: "Set log" });
+  const row = await within(sheet).findByRole("button", { name: /a → b/ });
   expect(row).toHaveTextContent("Echo out");
   expect(row).toHaveTextContent("Skip, sooner");
   expect(row).toHaveTextContent("gate missed");
@@ -52,5 +54,35 @@ test("the set log lists transitions and opens one", async () => {
   const list = within(screen.getByRole("dialog", { name: "Set log" })).getByRole("list");
   expect(within(list).getByText(/dip 3.4 LU/)).toBeInTheDocument();
   expect(within(list).getByText("hole 3.4 LU (gate 3.0)")).toBeInTheDocument();
+  window.location.hash = "";
+});
+
+test("a row opens the inspector on it: the sheet closes, never two levels; Esc and I close it", async () => {
+  window.location.hash = "#/log";
+  const asked: string[] = [];
+  const c = fakeClient({
+    getSetLog: async () => ({ session_id: "s-1", transitions: [entry] }),
+    getTransition: async (id: string) => {
+      asked.push(id);
+      return null;
+    },
+  });
+  const { socket } = renderApp(c);
+  act(() => socket().send(status()));
+  const sheet = await screen.findByRole("dialog", { name: "Set log" });
+  await userEvent.click(await within(sheet).findByRole("button", { name: /a → b/ }));
+  await userEvent.click(within(sheet).getByRole("button", { name: "Open in the inspector" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set log" })).toBeNull());
+  expect(window.location.hash).toBe("#/");
+  const panel = await screen.findByRole("complementary", { name: "Inspector" });
+  expect(panel).toHaveFocus();
+  expect(asked).toContain("s-1:1");
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary", { name: "Inspector" })).toBeNull();
+  // I opens it on the next transition, and closes it again.
+  await userEvent.keyboard("i");
+  expect(await screen.findByRole("complementary", { name: "Inspector" })).toBeInTheDocument();
+  await userEvent.keyboard("i");
+  expect(screen.queryByRole("complementary", { name: "Inspector" })).toBeNull();
   window.location.hash = "";
 });

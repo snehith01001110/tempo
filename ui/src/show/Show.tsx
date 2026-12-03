@@ -16,6 +16,7 @@ import { Button } from "../design/primitives.tsx";
 import { KeyHint } from "../host/kit.tsx";
 import { RateCard } from "../screens/now/RateCard.tsx";
 import { useControls } from "./controls.ts";
+import { InspectContext, LiveInspector } from "./LiveInspector.tsx";
 import { LiveJourney } from "./LiveJourney.tsx";
 import { plainInput } from "./live.ts";
 import { closeSheet, Sheet, type SheetKind } from "./Sheet.tsx";
@@ -93,12 +94,15 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
   const [techOpen, setTechOpen] = useState(false);
   const closeKeys = useCallback(() => setKeysOpen(false), []);
   const closeTech = useCallback(() => setTechOpen(false), []);
+  // The inspector: null closed; `id` null is the next transition (section 2.7).
+  const [inspect, setInspect] = useState<{ id: string | null } | null>(null);
+  const closeInspector = useCallback(() => setInspect(null), []);
   // A banner that reports a fault now holds the controls up (the analysis notices do not).
   const banner = connection === "stale" || connection === "offline" || connection === "stalled";
   const controls = useControls({
     stopped: !hasSet,
     banner: banner || lib.state === "failed",
-    open: keysOpen || techOpen || sheet !== null,
+    open: keysOpen || techOpen || sheet !== null || inspect !== null,
   });
 
   // The last picture drawn, for Stopped (section 2.8).
@@ -115,8 +119,14 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
 
   // Keys (the `?` sheet lists them all).
   const nextDetail = show.details.next;
-  const send = useRef({ skip, veto, take, nextDetail, hasSet, sheet, keysOpen, techOpen });
-  send.current = { skip, veto, take, nextDetail, hasSet, sheet, keysOpen, techOpen };
+  const send = useRef({ skip, veto, take, nextDetail, hasSet, sheet, keysOpen, techOpen, inspect });
+  send.current = { skip, veto, take, nextDetail, hasSet, sheet, keysOpen, techOpen, inspect };
+  // Never more than two levels: opening the inspector closes a sheet.
+  const openInspector = useCallback((id: string | null) => {
+    if (send.current.sheet) closeSheet();
+    setInspect({ id });
+  }, []);
+  const inspectNext = useCallback(() => openInspector(null), [openInspector]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
@@ -128,12 +138,19 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         closeSheet();
         return;
       }
+      if (e.key === "Escape" && c.inspect && !c.keysOpen && !c.techOpen) {
+        e.preventDefault();
+        setInspect(null);
+        return;
+      }
       if (editing(document.activeElement)) return;
       const k = e.key;
       if (k === "?") setKeysOpen((x) => !x);
       else if (k === "l" || k === "L")
         window.location.hash = c.sheet === "library" ? "#/" : "#/library";
       else if (k === "f" || k === "F") void toggleFullscreen();
+      else if ((k === "i" || k === "I") && (c.hasSet || c.inspect))
+        c.inspect ? setInspect(null) : openInspector(null);
       // Under a sheet the steering controls are not drawn, and their keys rest with them.
       else if (!c.hasSet || c.sheet) return;
       else if (k === "s" || k === "S") void c.skip.send({ kind: "skip" });
@@ -150,7 +167,7 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openInspector]);
 
   const stillKind: StillKind | null = hasSet
     ? null
@@ -234,7 +251,10 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         mixingTail={show.mixingTail}
         reduceMotion={show.reduceMotion}
         bar
-        journey={<LiveJourney />}
+        journey={<LiveJourney onOpen={openInspector} />}
+        onChip={openInspector}
+        onInspect={inspectNext}
+        inspecting={inspect !== null}
         // The Next panel lists the same candidates as the tiles, with Take: one place at a time.
         noTiles={controls.shown}
         // While a sheet is open the rate card waits under it, keys and all, and comes back when
@@ -245,19 +265,24 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
           </div>
         }
       >
-        {view}
+        <InspectContext.Provider value={openInspector}>{view}</InspectContext.Provider>
+        {inspect && sheet === null && (
+          <LiveInspector key={inspect.id ?? "next"} id={inspect.id} onClose={closeInspector} />
+        )}
         {topBar}
         {sheet === null && (
           <>
-            <aside
-              id="show-next-panel"
-              className={`${s.panel} ${s.fade}`}
-              data-shown={controls.shown}
-              aria-label="Next and requests"
-            >
-              <NextCard compact />
-              <Requests compact />
-            </aside>
+            {inspect === null && (
+              <aside
+                id="show-next-panel"
+                className={`${s.panel} ${s.fade}`}
+                data-shown={controls.shown}
+                aria-label="Next and requests"
+              >
+                <NextCard compact />
+                <Requests compact />
+              </aside>
+            )}
             <div className={`${s.controls} ${s.fade}`} data-shown={controls.shown}>
               <fieldset className={s.steer} aria-label="Steer">
                 {techOpen && <TechniqueMenu detail={nextDetail} onClose={closeTech} />}

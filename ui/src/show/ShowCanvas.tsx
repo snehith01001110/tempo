@@ -31,6 +31,8 @@ export interface ShowCanvasProps {
   /** The engine's underrun counter, read each frame. */
   xruns?: () => number | null;
   label?: string;
+  /** A click on the gate (from the last frame drawn). */
+  onGate?: () => void;
 }
 
 /** What tests read and steer (`window.__djShow`). */
@@ -185,6 +187,18 @@ export function ShowCanvas(p: ShowCanvasProps) {
       <canvas
         key={kind}
         ref={canvas}
+        {...(p.onGate
+          ? {
+              onClick: (e: React.MouseEvent<HTMLCanvasElement>) => {
+                if (onGateAt(window.__djShow?.frame ?? null, e)) p.onGate?.();
+              },
+              onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => {
+                e.currentTarget.style.cursor = onGateAt(window.__djShow?.frame ?? null, e)
+                  ? "pointer"
+                  : "";
+              },
+            }
+          : {})}
         className={s.canvas}
         role="img"
         aria-label={p.label ?? "The music as a landscape"}
@@ -192,6 +206,19 @@ export function ShowCanvas(p: ShowCanvasProps) {
       <div ref={words} className={s.words} aria-hidden="true" />
     </div>
   );
+}
+
+/** The pointer is on the gate (its posts, its arch and its caption, with a margin). */
+function onGateAt(
+  f: Frame | null,
+  e: { clientX: number; clientY: number; currentTarget: Element },
+) {
+  const g = f?.gate;
+  if (!g) return false;
+  const r = e.currentTarget.getBoundingClientRect();
+  const x = e.clientX - r.left;
+  const y = e.clientY - r.top;
+  return x >= g.x0 - 12 && x <= g.x1 + 12 && y >= g.y - g.height - 32 && y <= g.y + 12;
 }
 
 /** Places the scene's words over the canvas, reusing their elements. */

@@ -156,7 +156,8 @@ simplicity) and are constants in `ui/src/show/`:
 - **The gate** says "Skipping · technique · in m:ss" for a skip and "technique · in N bars" for
   a planned mix.
 - **Pass and miss in words**, not in green and amber: those are lane colours in the show.
-- **The result chip** is a plain status until the inspector exists (SH-07 makes it open it).
+- **The result chip** was a plain status until the inspector existed; since SH-07 a click on it
+  opens the inspector on that transition.
 
 ## Decisions made while building it (SH-06)
 
@@ -182,7 +183,7 @@ simplicity) and are constants in `ui/src/show/`:
 - **Keys.** S skip, N not this one, T technique, 1 to 3 take, / search, L library, F
   fullscreen, `?` the keys sheet, Esc closes. G, B and 1 to 6 stay the rate card's: while it
   waits for reasons, digits are its, not Take's. No key acts while a field has the focus.
-  Inspector (I) waits for SH-07.
+  I opens and closes the inspector (SH-07).
 - **No tiles for a choice the page did not see.** The first plan a page sees was made before
   it looked (a page or a display opened mid-set): it gets the usual why caption, no tiles.
   A plan that changes while the page watches gets them.
@@ -241,6 +242,33 @@ simplicity) and are constants in `ui/src/show/`:
 - **The console only.** The journey carries ratings, which the room display never shows.
 - **The things above the song strip move up** by the journey's height and a gap (the rate
   card, the result chip, Skip and its cluster, the Next panel, the sheets).
+
+## Decisions made while building it (SH-07)
+
+- **The inspector is a panel, not a sheet.** It covers the right 40 % of the window (at least
+  420 px) between the top bar and the journey, undimmed: the show runs on beside it, the Stage
+  and its frame loop are not remounted (a test compares the frames drawn and the scene time
+  before and after), and nothing behind it is dimmed. It opens on the next transition (the
+  pending skip's, else the first planned) with I, a click on the gate or on the caption; on a
+  past one from a result chip, a journey tick or a set-log row. Opening it from a sheet closes
+  the sheet: never more than two levels. Esc or I closes it; the focus goes back where it was.
+- **The Next panel steps aside while it is open** (the inspector lists the same candidates with
+  Take beside each), Skip with its cluster moves to the inspector's left and the caption is
+  centred over what is left of the show, so steering never waits for the panel to close. The
+  live panel is drawn again in half-second steps of the set clock, not ten times a second.
+- **The gate has no element of its own.** A click on the canvas is tested against the gate's
+  box in the last frame drawn (posts, arch and caption, with 12 px to spare); the pointer
+  turns to a hand over it. The keyboard way is I.
+- **Two columns until TX-04**: predicted and measured, each against the limit the planner
+  holds; the "auditioned" column and the repair line wait for TX-04. "Beats apart" has no
+  prediction and no limit in the API today: "—".
+- **The technique's intent** is one sentence per template, rewritten in plain words from its
+  doc comment in `dj-core` (`INTENT` in `Inspector.tsx`); a template added in the engine fails
+  the type check until it has one.
+- **M9's pieces reused as they are**: `MoveCurves` (the hands, with now) and `DeckCanvas` on
+  `transitionDecks` (one grid through both warps), restyled by the panel around them.
+  `LevelCurves` stays on the room display's scenes: the numbers in the table say the same in
+  less room.
 
 ## Consequences
 

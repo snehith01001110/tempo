@@ -7,7 +7,9 @@
 // them; `tags=1` gives the songs a long title and an artist; `state=empty|analysing|ready|
 // failed|stopped|lost` shows a still state (stopped and lost over the picture at `at`);
 // `sheet=library|log|health` draws that sheet over the show with the top bar, on the recorded
-// set's last status, library and transitions (SH-08).
+// set's last status, library and transitions (SH-08). `journey=<n>` adds the journey of n
+// songs (SH-09). `inspect=next|played` opens the inspector on the story's transition, as the
+// next one (Take beside the others) or as played and measured (SH-07).
 
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { StatusProvider } from "../api/hooks.tsx";
@@ -17,12 +19,14 @@ import { ClientProvider } from "../app/deps.tsx";
 import { ToastProvider } from "../app/toasts.tsx";
 import { LostVeil } from "../display/Other.tsx";
 import { recordedLibrary, recordedSet, recordedVisuals } from "../test/recording.ts";
+import { Inspector } from "./Inspector.tsx";
 import { JourneyStrip } from "./JourneyStrip.tsx";
 import { describeJourney } from "./journey.ts";
 import { plainInput } from "./live.ts";
 import {
   fixtureVisuals,
   lookbook,
+  MEASURED_OK,
   manyEnergy,
   manySongs,
   mixFrames,
@@ -30,6 +34,7 @@ import {
   type Story,
   storyAt,
   storyMoments,
+  storyTransition,
 } from "./lookbook.ts";
 import { Sheet, sheetOf } from "./Sheet.tsx";
 import { ShowCanvas } from "./ShowCanvas.tsx";
@@ -211,6 +216,42 @@ export function ShowFrame({ search }: { search: string }) {
         onOpen={() => undefined}
       />
     ) : undefined;
+  const inspect = q.get("inspect");
+  if (inspect === "next" || inspect === "played") {
+    const v = fixtureVisuals();
+    const d = storyTransition(v, story);
+    if (inspect === "played") d.measured = { ...MEASURED_OK };
+    const names = new Map([...v.details.values()].map((x) => [x.track.id, x.track]));
+    return (
+      <Recorded>
+        <main style={{ position: "fixed", inset: 0 }}>
+          <Stage
+            {...(journey ? { journey } : {})}
+            input={input}
+            clock={clock}
+            hold={hold}
+            next={next}
+            renderer={renderer}
+            reduceMotion={q.get("reduce") === "1"}
+            {...(momentsFn ? { moments: momentsFn } : {})}
+            bar
+            inspecting
+          >
+            <Inspector
+              detail={d}
+              visuals={v}
+              names={names}
+              now={inspect === "played" ? d.end_s + 30 : (at ?? 0)}
+              next={inspect === "next"}
+              onTake={() => undefined}
+              onClose={() => undefined}
+            />
+            <TopBar onKeys={() => undefined} sheet={null} />
+          </Stage>
+        </main>
+      </Recorded>
+    );
+  }
   if (q.get("hud") === "1") {
     return (
       <main style={{ position: "fixed", inset: 0 }}>

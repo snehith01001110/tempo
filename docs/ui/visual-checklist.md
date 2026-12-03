@@ -243,6 +243,23 @@ Frames: `ui/test-results/screens/show/journey-{5,30}-<size>[-hover].png` and
       (`journey-live-1440x900.png`, where the live songs have no energy yet and every step is
       a hairline but that one).
 
+### The inspector (SH-07)
+
+Frames: `ui/test-results/screens/show/inspector-{next,played}-{1440x900,1280x720}[-end].png`,
+`inspector-live-1440x900.png` and `inspector-live-played-1440x900.png` (`e2e/inspector.spec.ts`).
+
+- [ ] The panel reads as detail beside the show, not as a page over it; the show beside it
+      still reads as the show.
+- [ ] Each candidate's parts bar and its words under the name read as one row with its score
+      and Take.
+- [ ] Both songs on one grid: the leaving song above, the entering one below, and the playhead
+      at the pivot (or at now during the transition) are clear at 150 px tall.
+- [ ] The mixer's curves (M9's, at 12 px labels) are legible in the panel's width; the dot at
+      now reads.
+- [ ] Predicted, measured and limit read as a table; "Every gate met" or the miss in bold is
+      seen without hunting.
+- [ ] The caption, moved to the middle of what the panel leaves, does not look misplaced.
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).

@@ -22,11 +22,15 @@ export const KEYS: { key: string; does: string }[] = [
   { key: "T", does: "Technique: choose how the next transition is made" },
   { key: "1 2 3", does: "Take the first, second or third song also considered" },
   { key: "/", does: "Search the library to request a song" },
+  { key: "I", does: "The inspector: why the next transition is what it is (again to close it)" },
   { key: "G  B", does: "Rate the transition that just ended good or bad; then 1 to 6 for reasons" },
   { key: "L", does: "Library (again to close it)" },
   { key: "F", does: "Fullscreen" },
   { key: "?", does: "These keys" },
-  { key: "Esc", does: "Close a menu, this sheet, or the Library, Set log or Health" },
+  {
+    key: "Esc",
+    does: "Close a menu, this sheet, the inspector, or the Library, Set log or Health",
+  },
 ];
 
 const CONNECTION = {

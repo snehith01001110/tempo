@@ -10,8 +10,10 @@ import type { SetLogEntry } from "../../api/types.gen.ts";
 import { useClient } from "../../app/deps.tsx";
 import { clock, trackLabel } from "../../design/format.ts";
 
+import { Button } from "../../design/primitives.tsx";
 import { technique } from "../../display/words.ts";
 import { fixed, PART_LABELS, PART_ORDER, PartsBar } from "../../host/kit.tsx";
+import { useInspect } from "../../show/LiveInspector.tsx";
 import s from "./log.module.css";
 
 const CAUSE: Record<SetLogEntry["cause"], string> = {
@@ -75,6 +77,7 @@ export function SetLog() {
   const rated = useStatus((st) => st.status?.feedback.set_rated ?? 0);
   const [log, setLog] = useState<SetLogEntry[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const inspect = useInspect();
   // biome-ignore lint/correctness/useExhaustiveDependencies: refetch when a transition is played or rated
   useEffect(() => {
     let live = true;
@@ -126,7 +129,12 @@ export function SetLog() {
                   )}
                 </span>
               </button>
-              {open === e.id && <Detail e={e} />}
+              {open === e.id && (
+                <>
+                  {inspect && <Button onClick={() => inspect(e.id)}>Open in the inspector</Button>}
+                  <Detail e={e} />
+                </>
+              )}
             </li>
           ))}
         </ol>

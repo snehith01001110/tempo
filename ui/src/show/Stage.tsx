@@ -41,6 +41,10 @@ export interface StageProps {
   mixingTail?: (t: number) => string;
   /** A click on the result chip (the console opens the inspector; the display has none). */
   onChip?: (id: string) => void;
+  /** A click on the gate or the caption (the console opens the inspector on the next). */
+  onInspect?: () => void;
+  /** The inspector is open: the controls move to its left. */
+  inspecting?: boolean;
   reduceMotion?: boolean;
   /** Bottom left, above the song strip, over the result chip (the console's rate card). */
   bottomLeft?: ReactNode;
@@ -132,10 +136,12 @@ export function Stage(p: StageProps) {
       data-dimmed={p.dimmed ?? false}
       data-bar={p.bar ?? false}
       data-journey={p.journey ? "true" : "false"}
+      data-inspecting={p.inspecting ? "true" : "false"}
     >
       <ShowCanvas
         input={p.input}
         clock={p.clock}
+        {...(p.onInspect ? { onGate: p.onInspect } : {})}
         {...(p.hold === undefined ? {} : { hold: p.hold })}
         {...(p.renderer === undefined ? {} : { renderer: p.renderer })}
         {...(p.level === undefined ? {} : { level: p.level })}
@@ -155,7 +161,11 @@ export function Stage(p: StageProps) {
       {shown2 && p.words !== false && (
         <>
           {!p.noTiles && <Tiles m={shown2.m} reduceMotion={p.reduceMotion ?? false} />}
-          <Caption m={shown2.m} {...(shown2.tail ? { mixingTail: shown2.tail } : {})} />
+          <Caption
+            m={shown2.m}
+            {...(shown2.tail ? { mixingTail: shown2.tail } : {})}
+            {...(p.onInspect ? { onOpen: p.onInspect } : {})}
+          />
         </>
       )}
       {p.journey && <div className={s.journeyBox}>{p.journey}</div>}

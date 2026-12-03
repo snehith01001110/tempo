@@ -3,6 +3,7 @@
 // the song strip. A view of `Moments`, which is a pure function of time: with Reduce Motion
 // the tiles do not move (they appear and go), and nothing else here moves anyway.
 
+import { useId } from "react";
 import { Artwork } from "../design/Artwork.tsx";
 import { fixed } from "../host/kit.tsx";
 import type { Moments } from "./moments.ts";
@@ -60,16 +61,57 @@ export function Tiles({ m, reduceMotion }: { m: Moments; reduceMotion: boolean }
   );
 }
 
-export function Caption({ m, mixingTail }: { m: Moments; mixingTail?: string }) {
+export function Caption({
+  m,
+  mixingTail,
+  onOpen,
+}: {
+  m: Moments;
+  mixingTail?: string;
+  /** A click opens the inspector (the console's; the display has none). */
+  onOpen?: () => void;
+}) {
+  const wordsId = useId();
   const c = m.caption;
   if (!c) return null;
   const mixing = c.kind === "mixing" ? m.mixing : null;
+  const words = <CaptionWords c={c} mixing={mixing} {...(mixingTail ? { mixingTail } : {})} />;
   return (
     <section
       className={s.caption}
       data-caption={c.kind}
       aria-label={c.kind === "mixing" ? "Transition" : "What the DJ is doing"}
     >
+      {onOpen ? (
+        // Named for what it does; the words stay its description (and the region's text).
+        <button
+          type="button"
+          className={s.captionButton}
+          aria-label="Open the inspector"
+          aria-describedby={wordsId}
+          aria-keyshortcuts="I"
+          onClick={onOpen}
+        >
+          <span id={wordsId}>{words}</span>
+        </button>
+      ) : (
+        words
+      )}
+    </section>
+  );
+}
+
+function CaptionWords({
+  c,
+  mixing,
+  mixingTail,
+}: {
+  c: NonNullable<Moments["caption"]>;
+  mixing: Moments["mixing"];
+  mixingTail?: string;
+}) {
+  return (
+    <>
       {mixing ? (
         <>
           <span>Mixing</span>
@@ -93,7 +135,7 @@ export function Caption({ m, mixingTail }: { m: Moments; mixingTail?: string }) 
         </span>
       )}
       {mixing && mixingTail && <span className={s.captionTail}>{mixingTail}</span>}
-    </section>
+    </>
   );
 }
 
