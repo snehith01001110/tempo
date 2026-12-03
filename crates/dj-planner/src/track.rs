@@ -27,6 +27,14 @@ impl PlanTrack {
     pub fn artist(&self) -> Option<&str> {
         self.analysis.as_ref()?.tags.artist.as_deref()
     }
+
+    /// Where the track's audio ends, in seconds of the track: the analysed audible end, or its
+    /// length when analysis failed.
+    pub fn audible_end_s(&self) -> f64 {
+        self.analysis
+            .as_ref()
+            .map_or(self.duration_s, |a| a.bounds.end_s.min(self.duration_s))
+    }
 }
 
 /// A track prepared for planning: lookups computed once.

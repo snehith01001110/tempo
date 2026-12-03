@@ -69,6 +69,40 @@ fn skip_leaves_at_a_good_moment_within_the_wait_and_never_hard_cuts() {
 }
 
 #[test]
+fn a_stay_longer_than_the_song_never_puts_the_skip_after_its_end() {
+    // GW-05: the 3-hour soak went quiet for 18 s when a skip's minimum stay reached past the
+    // end of a 25 s song: the whole window lay after the song, the plain crossfade was placed
+    // there, and nothing sounded in between (the dead-air guard waits for a pending skip).
+    let mut rig = Rig::with(|planner, cfg| {
+        let mut cfg = cfg.clone();
+        cfg.planner.requests.skip_min_stay_s = 600.0;
+        Session::new(planner, &cfg, Some(id("a"))).unwrap()
+    });
+    rig.run(40.0);
+    let now_s = rig.now() as f64 / f64::from(SR);
+    let ack = rig.command(CommandKind::Skip);
+    assert!(ack.accepted, "{ack:?}");
+    let at = ack.effective_at_s.unwrap();
+    let t = transition_at(&rig, at);
+    let end = rig
+        .session
+        .planner()
+        .track(id("a"))
+        .unwrap()
+        .audible_end_s();
+    println!(
+        "skip at {now_s:.2} s takes effect at {at:.2} s, {:?}; the song's audio ends at {end:.2} s",
+        t.template
+    );
+    assert!(
+        t.outgoing_end_s <= end + 1e-3,
+        "{} > {end}",
+        t.outgoing_end_s
+    );
+    plays_through_cleanly(&mut rig, &t, now_s);
+}
+
+#[test]
 fn skipping_again_means_sooner_and_a_third_time_nothing_new() {
     let mut rig = Rig::new();
     rig.run(40.0);

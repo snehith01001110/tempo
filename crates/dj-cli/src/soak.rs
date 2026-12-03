@@ -93,6 +93,10 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     let mut commands = 0u64;
     let mut rejected = 0u64;
     let mut max_quiet = 0u64;
+    // Where the current quiet run began, and where the longest one began: the set time, and
+    // what the session said was playing then.
+    let mut quiet_from: Option<(u64, dj_server::SessionStatus)> = None;
+    let mut longest: Option<(u64, dj_server::SessionStatus)> = None;
     let mut violations: Vec<String> = Vec::new();
     let mut next_report = 0u64;
     let started = Instant::now();
@@ -175,8 +179,16 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
         ctl.collect();
         renderer.pump();
         device.callback();
-        if device.status().frames_played > u64::from(sr) {
-            max_quiet = max_quiet.max(ctl.status().quiet_samples);
+        let quiet = ctl.status().quiet_samples;
+        if quiet == 0 {
+            quiet_from = None;
+        } else if quiet_from.is_none() {
+            let at = ctl.status().rendered.saturating_sub(quiet);
+            quiet_from = Some((at, session.status(at)));
+        }
+        if device.status().frames_played > u64::from(sr) && quiet > max_quiet {
+            max_quiet = quiet;
+            longest.clone_from(&quiet_from);
         }
         if now >= next_report {
             println!(
@@ -211,6 +223,35 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
         && status.resyncs == 0
         && errors == 0
         && max_quiet < dead_air;
+    if let Some((at, st)) = &longest {
+        let name = |t: &TrackId| {
+            library
+                .paths
+                .get(t)
+                .and_then(|p| p.file_name())
+                .map_or_else(|| format!("{t:?}"), |n| n.to_string_lossy().into_owned())
+        };
+        println!(
+            "  longest quiet from {:.1} s: {} at {}{}{}",
+            *at as f64 / f64::from(sr),
+            name(&st.current),
+            st.position_s
+                .map_or_else(|| "(not started)".into(), |p| format!("{p:.1} s")),
+            st.transition
+                .as_ref()
+                .map_or_else(String::new, |(k, from, to, end)| format!(
+                    "; in a {k:?} from {} to {}, out at {end:.1} s",
+                    name(from),
+                    name(to)
+                )),
+            st.pending_skip
+                .as_ref()
+                .map_or_else(String::new, |(k, to, start, ..)| format!(
+                    "; a skip pending: {k:?} into {} at {start:.1} s",
+                    name(to)
+                )),
+        );
+    }
     for v in violations.iter().take(10) {
         println!("  violation: {v}");
     }

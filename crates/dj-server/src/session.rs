@@ -1227,7 +1227,14 @@ impl Session {
         // Skip asks the DJ to leave this song at the next good moment within the wait (after a
         // minimum stay for a song that has just arrived): exit, next song and technique are
         // chosen together. A requested song comes first; otherwise the planner chooses.
-        let from = src_s.max(state.current_free_from_s + req.skip_min_stay_s);
+        // The minimum stay never pushes the move past the song: it starts while the song
+        // still sounds, with room for the shortest crossfade. Without this a short song (or a
+        // long stay) put the whole window after the song's end, and the set went quiet until
+        // it (GW-05: 18 s in the 3-hour soak, a 25 s song).
+        let latest = self.planner.track(current).map_or(f64::INFINITY, |t| {
+            t.audible_end_s() - self.config.planner.transitions.express_crossfade_s
+        });
+        let from = src_s.max((state.current_free_from_s + req.skip_min_stay_s).min(latest));
         let window = (from, from + req.skip_max_wait_s);
         let targets: Vec<TrackId> = self.queue.first().copied().into_iter().collect();
         match self.planner.skip(&state, window, &targets, false) {
@@ -1267,9 +1274,11 @@ impl Session {
     /// the engine when it changed.
     pub fn update(&mut self, now: u64, quiet_samples: u64) -> Option<Timeline> {
         let dead_air = (self.config.engine.output.dead_air_max_s * self.sr) as u64;
+        // A pending skip that has not started does not excuse the silence: the guard makes it
+        // sooner (once; a sooner skip is left to start).
         if now > dead_air
             && quiet_samples >= dead_air
-            && self.pinned.is_none()
+            && (self.pinned.is_none() || !self.skip_sooner)
             && self.running(now).is_none()
         {
             self.error("dead air: a forced skip");
