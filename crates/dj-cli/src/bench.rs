@@ -440,8 +440,12 @@ fn analysis(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
     let mut runs = Vec::new();
     let mut worst_worker = 0.0f64;
     let mut best_rate = 0.0f64;
+    // One worker on four tracks only: its rate and memory per track are the same, and the
+    // whole bench stays under 15 minutes.
+    let one_dir = folder(&out.join("one"), &four[..four.len().min(4)])?;
     for w in [Some(1), Some(4), None] {
-        let (s, n, worker, total) = analyze(args, &four_dir, &out.join("lib.sqlite"), w)?;
+        let dir = if w == Some(1) { &one_dir } else { &four_dir };
+        let (s, n, worker, total) = analyze(args, dir, &out.join("lib.sqlite"), w)?;
         let rate = n as f64 / s * 60.0;
         worst_worker = worst_worker.max(worker);
         best_rate = best_rate.max(rate);
