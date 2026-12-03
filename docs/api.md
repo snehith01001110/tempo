@@ -197,8 +197,11 @@ rated by the host: `set_played`, `set_rated`, `set_up`, `set_down` for this set,
 - `upcoming` holds the planned transitions that have not started, never the running one. The set beyond them is replanned on every
   event, so there is no fixed set list to show.
 - `library` says where the music stands: `state` is `empty` (no folder yet), `analysing`
-  (with `pending`, the tracks left, once known), `ready`, `failed` (with `message`) or
-  `stopped`; `folder` is the folder chosen last. `playing` is `null` whenever no set plays.
+  (the folder's first tracks are analysed: `starts_after` says how many more before the set
+  starts and `starts_in_s` about how long that takes, once known), `ready` (the set plays;
+  `pool` is how many tracks it chooses from, and `pending`, when set, how many of the folder
+  are still being analysed: each joins the set when it is done, PF-03), `failed` (with
+  `message`) or `stopped`; `folder` is the folder chosen last. `playing` is `null` whenever no set plays.
   `without_beat_model` counts the playing set's tracks analysed with the signal-processing
   fallback instead of the beat model; few of them can be beat-matched. Fetching the model
   (`scripts/fetch-models`) makes the next start analyse them again. `work` lists the heavy
@@ -232,7 +235,7 @@ What silence means:
 
 | Request | Does |
 |---|---|
-| `POST /v1/library/folder` `{"folder": "/Users/me/Music/set"}` | Analyse that folder on the engine's machine, then play it. A set already playing keeps playing until the new one is ready, then is replaced. |
+| `POST /v1/library/folder` `{"folder": "/Users/me/Music/set"}` | Analyse that folder on the engine's machine and play it once its first `library.start_after_tracks` tracks are analysed (the rest join the set as they are, PF-03). A set already playing keeps playing until the new one starts, then is replaced. Analysis of a folder chosen before stops. |
 | `POST /v1/library/pick` | Open the native folder picker on the engine's Mac (it may stay open for minutes), then the same as above. |
 | `POST /v1/stop` | Stop the music, saving the session. The engine and the API keep running. |
 | `POST /v1/play` `{"resume": true}` | Play the current folder again: resumed where it stopped, or from the start without `resume` (the body may be empty). |
@@ -240,11 +243,13 @@ What silence means:
 Each answers with:
 
 ```json
-{"accepted": true, "folder": "/Users/me/Music/set", "cancelled": false, "message": "analysing; the set starts when it is done"}
+{"accepted": true, "folder": "/Users/me/Music/set", "cancelled": false, "message": "analysing; the set starts when the first songs are ready"}
 ```
 
 `cancelled` is true when the picker was closed without choosing. A refusal (`accepted:
-false`) says why: no such folder, already analysing another, nothing playing, already playing.
+false`) says why: no such folder, nothing playing, already playing. While a set plays its
+folder is scanned again every `library.rescan_interval_s`: a file added joins the set when it
+is analysed, a file removed leaves it (the playing track plays on).
 The folder played last is remembered in the state directory (`folder.txt`), but only
 `--resume` plays it again at the next start: otherwise the operator chooses the music each
 time.
@@ -254,8 +259,8 @@ the macOS picker; its output is the folder (tests use it).
 
 ## Library
 
-`GET /v1/library` lists every playable track, ordered by name. It is built once at start-up
-(the library is read at start-up only, ADR 0016) and answered from memory, without asking the
+`GET /v1/library` lists every playable track, ordered by name. It is built when the set
+starts and again whenever tracks join or leave it (PF-03), and answered from memory, without asking the
 control loop. It is not paginated.
 
 ```json
@@ -406,7 +411,10 @@ In `--state-dir` (default `$DJ_HOME`):
   the `play_soon` deadlines, which queued tracks were requested (rather than added by the
   planner as bridges) or taken from the shortlist, the vetoes and a forced technique.
 - `commands.jsonl` gets one line per command: arrival time, the command with its caller,
-  request id and idempotency key, and the acknowledgement.
+  request id and idempotency key, and the acknowledgement. Changes of the set's pool are
+  logged the same way, with caller `library` and kind `library` (`added` and `removed` track
+  ids); the first of a set names the tracks it started with, so replaying the log gives the
+  same set (PF-03).
 - `transitions.jsonl` gets one line per transition when it starts sounding (ADR 0027), with
   `"kind": "transition"`: its `id` and `recipe`, the time (`at_unix_ms`), the two tracks
   (`from`, `to`: id, name, tags, BPM, key and confidence, length), the planner's `spec`, the

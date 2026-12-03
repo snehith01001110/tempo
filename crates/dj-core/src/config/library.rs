@@ -17,6 +17,15 @@ pub struct LibraryConfig {
     /// Attempts per track before its analysis is recorded as failed for good (the track then
     /// stays playable with a plain crossfade only).
     pub max_attempts: u32,
+    /// A set starts when this many tracks of a newly chosen folder are analysed (or every
+    /// track, if the folder has fewer); the rest join the set as they are analysed (PF-03,
+    /// ADR 0037). The first tracks are taken in path order, so a folder's first set is the
+    /// same every time.
+    pub start_after_tracks: u32,
+    /// While a set plays, its folder is scanned again this often (seconds) for tracks added or
+    /// removed: an added track joins the set when its analysis is done, a removed one leaves
+    /// it at the next replan (PF-03).
+    pub rescan_interval_s: f64,
     /// Stored stems (M10 ST-03).
     pub stems: StemCacheConfig,
 }
@@ -49,6 +58,8 @@ impl Default for LibraryConfig {
         Self {
             analysis_workers: 0,
             max_attempts: 3,
+            start_after_tracks: 8,
+            rescan_interval_s: 30.0,
             stems: StemCacheConfig::default(),
         }
     }
@@ -65,6 +76,17 @@ impl LibraryConfig {
             self.max_attempts >= 1,
             "library.max_attempts",
             "must be at least 1",
+        )?;
+        ensure(
+            self.start_after_tracks >= 1,
+            "library.start_after_tracks",
+            "must be at least 1",
+        )?;
+        in_range(
+            self.rescan_interval_s,
+            0.1,
+            86_400.0,
+            "library.rescan_interval_s",
         )?;
         in_range(
             self.stems.cache_gb,

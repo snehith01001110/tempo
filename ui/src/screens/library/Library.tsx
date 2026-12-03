@@ -283,7 +283,7 @@ export function Library() {
             rows.length,
             tracks.length,
             status?.pending ?? null,
-            status?.state === "analysing",
+            status?.state === "analysing" || (status?.pending ?? 0) > 0,
           )}
         </span>
       </div>

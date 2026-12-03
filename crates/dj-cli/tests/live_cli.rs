@@ -47,6 +47,34 @@ fn soak_runs_clean_on_a_small_library() {
     assert!(stdout.contains("PASS"));
 }
 
+/// PF-03: a set that starts on two tracks while the others arrive, then loses tracks and gets
+/// them back, as a folder that changes while it plays.
+#[test]
+fn soak_runs_clean_while_the_pool_grows_and_shrinks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let config = tmp.path().join("dj.toml");
+    std::fs::write(&config, "[library]\nstart_after_tracks = 2\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dj"))
+        .arg("soak")
+        .arg(&music)
+        .arg("--config")
+        .arg(&config)
+        .arg("--db")
+        .arg(tmp.path().join("lib.sqlite"))
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .args(["--hours", "0.3", "--max-gap", "20", "--arrivals"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    println!("{stdout}");
+    assert!(out.status.success(), "{stdout}");
+    assert!(!stdout.contains(" 0 pool changes"), "{stdout}");
+    assert!(stdout.contains("PASS"));
+}
+
 /// GW-05: real files have short gaps of digital silence mid-song (an edit, a break before a
 /// drop). A set through songs with a 0.3 s stop in their middle has no plan error and no dead
 /// air.
@@ -432,8 +460,17 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     assert!(body.contains("dj_xruns_total 0"), "{body}");
     assert!(child.wait().unwrap().success());
     let log = std::fs::read_to_string(state.join("commands.jsonl")).unwrap();
-    assert_eq!(log.lines().count(), 2, "{log}");
-    assert!(log.contains("\"booth\""));
+    // The pool the set started with comes first (PF-03), then the two commands that reached
+    // the session (the skip is answered by the engine).
+    assert_eq!(log.lines().count(), 3, "{log}");
+    assert!(
+        log.lines()
+            .next()
+            .unwrap()
+            .contains("\"request_id\":\"library-0\""),
+        "{log}"
+    );
+    assert_eq!(log.matches("\"caller\":\"booth\"").count(), 2, "{log}");
     assert!(state.join("session.json").exists());
 
     // A restart resumes the saved session.
@@ -565,6 +602,95 @@ fn a_track_whose_file_disappears_is_left_out_and_the_set_goes_on() {
         .collect();
     assert!(!names.contains(&gone), "{names:?}");
     assert!(after["requests"].as_array().unwrap().is_empty(), "{after}");
+    child.kill().unwrap();
+    let _ = child.wait();
+}
+
+/// PF-03: the set starts on the folder's first tracks (path order), the rest join it, and a
+/// track dropped into the folder mid-set joins it and can be played.
+#[test]
+fn a_set_starts_on_the_first_tracks_and_takes_in_a_track_added_mid_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let config = tmp.path().join("dj.toml");
+    std::fs::write(
+        &config,
+        "[library]\nstart_after_tracks = 2\nrescan_interval_s = 1.0\n",
+    )
+    .unwrap();
+    let state = tmp.path().join("state");
+    let args: Vec<std::ffi::OsString> = vec![
+        music.clone().into(),
+        "--config".into(),
+        config.into(),
+        "--db".into(),
+        tmp.path().join("lib.sqlite").into(),
+        "--models".into(),
+        tmp.path().join("no-models").into(),
+        "--state-dir".into(),
+        state.clone().into(),
+        "--mock".into(),
+        "--seconds".into(),
+        "150".into(),
+    ];
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(|s| s.as_os_str()).collect();
+    let (mut child, addr) = spawn_serve(&args, &[]);
+    wait_ready(&addr);
+    // The log starts with the pool the set started on: the first two files by path.
+    let log = std::fs::read_to_string(state.join("commands.jsonl")).unwrap();
+    let first: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+    assert_eq!(first["command"]["caller"], "library", "{first}");
+    assert_eq!(
+        first["command"]["kind"]["args"]["added"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{first}"
+    );
+    let wait_pool = |n: u64| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            let s = status(&addr);
+            if s["library"]["pool"].as_u64() == Some(n) {
+                return s;
+            }
+            assert!(std::time::Instant::now() < deadline, "pool not {n}: {s}");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    // The other two join as their analysis finishes.
+    wait_pool(4);
+
+    // A track dropped into the folder joins at the next scan...
+    let spec = catalog()
+        .into_iter()
+        .find(|s| s.name == "edm_drop_128")
+        .unwrap();
+    let path = write_fixture(&music, &render(&spec), WavFormat::Pcm16).unwrap();
+    let _ = std::fs::remove_file(path.with_extension("truth.json"));
+    wait_pool(5);
+    let (_, body) = http(&addr, "GET", "/v1/library", "");
+    assert!(body.contains("edm_drop_128"), "{body}");
+    // ...and plays later in the same set.
+    let session = status(&addr)["session_id"].clone();
+    let ask = r#"{"caller":"t","request_id":"n","kind":"play_next","track":"edm_drop_128"}"#;
+    let (_, ack) = http(&addr, "POST", "/v1/commands", ask);
+    assert!(ack.contains("\"accepted\":true"), "{ack}");
+    let skip = r#"{"caller":"t","request_id":"s","kind":"skip"}"#;
+    let (_, ack) = http(&addr, "POST", "/v1/commands", skip);
+    assert!(ack.contains("\"accepted\":true"), "{ack}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    loop {
+        let s = status(&addr);
+        if s["playing"]["track"]["name"] == "edm_drop_128" {
+            assert_eq!(s["session_id"], session, "the same set");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "never played: {s}");
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
     child.kill().unwrap();
     let _ = child.wait();
 }

@@ -1,8 +1,8 @@
 # ADR 0037: Memory and background work on an 8 GB Mac
 
-Status: Accepted (2026-12-03). Amends ADR 0011 (analysis workers) and ADR 0015 (the live
-process). ADR 0021's "a set starts when the folder is analysed" is amended by PF-03, which
-extends this record.
+Status: Accepted (2026-12-03). Amends ADR 0011 (analysis workers), ADR 0015 (the live
+process) and ADR 0021 ("a set starts when the folder is analysed", replaced by "a set starts
+on the first tracks", PF-03).
 
 ## Context
 
@@ -71,9 +71,51 @@ one pure function of the jobs and the conditions, tested without threads.
   unfinished track is analysed again at the next start (ADR 0011's orphan recovery).
 - The status's `library.work` lists each job and where it stands, in words.
 
+**A set starts on the first tracks; the rest join it** (PF-03).
+
+- A set starts when `library.start_after_tracks` (8) of a newly chosen folder are analysed. The
+  tracks it starts with are fixed by the library, not by timing: those whose analysis was
+  current when the folder was chosen, and the first of the rest in path order. Jobs are queued
+  and claimed in path order, so a folder's first set is the same every time. With fewer tracks
+  than that, every track; a resumed set also waits for the track it resumes, a `--first` track
+  for itself.
+- **Arrival is an input.** A watcher thread (`crates/dj-cli/src/pool.rs`) reads the library
+  (never the analysis threads) every 2 s and hands the control loop the tracks whose analysis
+  finished and those whose files left the folder. The session takes them as a pool change
+  (`Session::library_changed`): it rebuilds the planner from every track the set has known,
+  excludes those that left, drops requests for them and replans what is not committed. The
+  change is logged in `commands.jsonl` like a command (caller and kind `library`); the first
+  entry names the starting pool. Replaying the log with the same tracks gives the same set
+  (`crates/dj-server/tests/pool.rs`). Timing decides when a track arrives; the log makes that a
+  recorded input, as a host's command is.
+- **The folder is watched.** While a set plays, the folder is scanned again every
+  `library.rescan_interval_s` (30 s) by running analysis again when none runs (no new
+  dependency; an unchanged folder costs a directory walk). A file added joins when analysed; a
+  file removed leaves the pool at the next replan; the playing track plays on from memory.
+- **Workers follow the set.** When the set starts mid-analysis, every worker drops to
+  background priority at once (`setpriority` on the child) and all but one are asked to leave
+  after the track they are on (a `retired_workers` row in the library's `meta` table, read by
+  the worker between tracks); new workers start at background priority. Choosing another
+  folder stops the run at once: its workers are killed and their tracks queued again without
+  counting an attempt.
+- **A track may not repeat within half the pool it was chosen from.** The history window and
+  the session's invariant use the pool's size at the time of each choice (it grows and
+  shrinks), not every track the planner holds. When no track not yet played fits (a small pool
+  still growing, or the unplayed ones too short), a track played more than half a pool ago
+  may come back rather than the set running dry (found by the soak with arrivals).
+- **The status says what is happening.** While waiting: `starts_after` (tracks still needed)
+  and `starts_in_s` (rounds of workers times seconds a worker takes for a track: measured in
+  this run once a track is done, else what this machine measured last, kept in the library's
+  `meta` table, else 90 s). While playing: `pool` and `pending`.
+
 ## Consequences
 
-- A cold start no longer pays background priority's slowdown when nothing plays.
+- A cold start no longer pays background priority's slowdown when nothing plays, and no longer
+  waits for the whole folder.
+- Each pool change rebuilds the planner (its memo is lost). At thousands of tracks arriving
+  this is the control loop's cost to watch (`dj bench scale` measures start-up, not arrivals).
+- `dj play` (the terminal command), `dj soak` without `--arrivals`, `render`, `audit` and the
+  feedback tools still analyse the whole folder first.
 - The beat model is now the largest thing a worker holds. Getting under 700 MB with room to
   spare needs a smaller model input window, which changes beats; that is a separate decision
   with the analyzer version bumped.

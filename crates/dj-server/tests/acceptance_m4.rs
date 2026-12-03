@@ -4,7 +4,7 @@
 mod support;
 
 use dj_core::transition::TemplateKind;
-use dj_server::CommandKind;
+use dj_server::{CommandKind, Session};
 use support::*;
 
 /// Largest sample-to-sample step in `x`.
@@ -170,8 +170,31 @@ fn commands_in_any_state_leave_the_session_valid() {
     }
 }
 
+#[test]
+fn commands_while_the_pool_grows_and_shrinks_leave_the_session_valid() {
+    // PF-03: the set starts on six tracks, the rest arrive, tracks leave and come back.
+    for seed in [3, 11] {
+        random_commands_with_pool(seed, true);
+    }
+}
+
 fn random_commands(seed: u64) {
-    let mut rig = Rig::new();
+    random_commands_with_pool(seed, false);
+}
+
+fn random_commands_with_pool(seed: u64, pool_changes: bool) {
+    let all: Vec<dj_planner::PlanTrack> = library().into_iter().map(|(t, _)| t).collect();
+    let mut known: Vec<dj_planner::PlanTrack> = if pool_changes {
+        all[..6].to_vec()
+    } else {
+        all.clone()
+    };
+    let start = known.clone();
+    let mut rig = Rig::with(move |_, cfg| {
+        Session::new(dj_planner::Planner::new(start, cfg), cfg, Some(id("a"))).unwrap()
+    });
+    let mut gone: Vec<dj_core::ids::TrackId> = Vec::new();
+    let mut pool_events = 0;
     rig.capture = false;
     let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
     let mut rng = Lcg(seed);
@@ -184,6 +207,32 @@ fn random_commands(seed: u64) {
         let played_before =
             rig.session.plan().order().len() - rig.session.status(now).upcoming.len();
         let track = id(names[(rng.next() % 10) as usize]);
+        if pool_changes && rng.next().is_multiple_of(3) {
+            // One arrives (in order), one leaves, or one comes back.
+            let now = rig.now();
+            let (added, removed) = if known.len() < all.len() {
+                let t = all[known.len()].clone();
+                known.push(t.clone());
+                (vec![t.id], Vec::new())
+            } else if !gone.is_empty() && rng.next().is_multiple_of(2) {
+                (vec![gone.remove(0)], Vec::new())
+            } else if known.len() - gone.len() > 4 && !gone.contains(&track) {
+                gone.push(track);
+                (Vec::new(), vec![track])
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let ack = rig
+                .session
+                .library_changed(known.clone(), added, removed, now);
+            assert!(ack.accepted, "{ack:?}");
+            pool_events += 1;
+            rig.sync();
+            rig.session
+                .check()
+                .unwrap_or_else(|e| panic!("after a pool change: {e}"));
+            continue;
+        }
         let kind = match rng.next() % 5 {
             0 => CommandKind::PlayNext(track),
             1 => CommandKind::PlaySoon {
@@ -214,8 +263,10 @@ fn random_commands(seed: u64) {
         }
     }
     let status = rig.ctl.status();
+    // A track that left the folder is not chosen while it is gone (it may have been committed
+    // before it left).
     println!(
-        "{commands} commands, {} tracks, revision {}, xruns {}, resyncs {}, longest quiet {:.2} s, errors {}",
+        "{commands} commands, {pool_events} pool changes, {} tracks, revision {}, xruns {}, resyncs {}, longest quiet {:.2} s, errors {}",
         order.len(),
         status.revision,
         status.xruns,

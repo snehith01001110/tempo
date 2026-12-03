@@ -4,7 +4,7 @@
 // the console passes its buttons, the room display passes none.
 
 import type { ReactNode } from "react";
-import { folderName } from "../app/music.tsx";
+import { folderName, startLine } from "../app/music.tsx";
 import { PRODUCT_NAME } from "../product.ts";
 import s from "./show.module.css";
 
@@ -15,13 +15,25 @@ export interface StillProps {
   folder: string | null;
   /** Songs left to analyse, once known. */
   pending: number | null;
+  /** Songs still to analyse before the set starts, once known (PF-03). */
+  startsAfter?: number | null;
+  /** About how many seconds until the set starts, once it can be estimated. */
+  startsInS?: number | null;
   /** Why a folder failed. */
   message: string | null;
   /** The console's buttons (none on the room display). */
   actions?: ReactNode;
 }
 
-export function Still({ kind, folder, pending, message, actions }: StillProps) {
+export function Still({
+  kind,
+  folder,
+  pending,
+  startsAfter = null,
+  startsInS = null,
+  message,
+  actions,
+}: StillProps) {
   const name = folderName(folder);
   return (
     <div className={s.still} data-still={kind}>
@@ -41,11 +53,14 @@ export function Still({ kind, folder, pending, message, actions }: StillProps) {
         <>
           <h3 className={s.stillTitle}>Getting {name} ready</h3>
           <p className={s.stillLine}>
-            {pending === null
-              ? "Analysing the songs: tempo, beats, key and sections."
-              : `${pending} ${pending === 1 ? "song" : "songs"} left to analyse.`}{" "}
-            The set starts as soon as it is done.
+            Analysing the songs: tempo, beats, key and sections. {startLine(startsAfter, startsInS)}
           </p>
+          {pending !== null && (
+            <p className={s.stillLine}>
+              {pending} {pending === 1 ? "song" : "songs"} to analyse in all; the rest join the set
+              while it plays.
+            </p>
+          )}
         </>
       )}
       {kind === "ready" && <p className={s.stillLine}>Starting the set…</p>}

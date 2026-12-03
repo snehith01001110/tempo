@@ -26,7 +26,7 @@ Superseded records stay, with their status updated.
 | [0018](0018-ui.md) | The operator UI lives in this repository: scope, stack, serving, contract | Accepted |
 | [0019](0019-host-and-origin-checks.md) | Host and Origin checks in front of the API (amends 0016) | Accepted |
 | [0020](0020-npm-licensing.md) | Licensing policy for npm packages (extends 0002) | Accepted |
-| [0021](0021-music-at-run-time.md) | Music is chosen at run time, from the console (amends 0016) | Accepted |
+| [0021](0021-music-at-run-time.md) | Music is chosen at run time, from the console (amends 0016) | Accepted; amended by 0037 |
 | [0022](0022-transition-audit.md) | The transition audit and its scorecard | Accepted |
 | [0023](0023-mix-map.md) | The mix map | Accepted |
 | [0024](0024-stem-separators-and-two-builds.md) | Stem separators, research-only models and the two builds (amends 0002, 0003, 0005, 0006, 0017) | Accepted |
@@ -37,7 +37,7 @@ Superseded records stay, with their status updated.
 | [0029](0029-steering.md) | Steering the DJ's choices: take, veto, technique | Accepted |
 | [0030](0030-host-ui.md) | The host UI: two surfaces, pure scenes, one encoding, drawing, time | Accepted; amended by 0031 |
 | [0031](0031-the-show.md) | The show: one screen, the music as a landscape, a pulse within limits, one theme (amends 0018, 0030) | Accepted |
-| [0037](0037-memory-and-background-work.md) | Memory and background work on an 8 GB Mac: analysis in pieces, workers by memory, priority by what plays (amends 0011, 0015) | Accepted |
+| [0037](0037-memory-and-background-work.md) | Memory and background work on an 8 GB Mac: analysis in pieces, workers by memory, priority by what plays, a set that starts on the first tracks (amends 0011, 0015, 0021) | Accepted |
 | [0038](0038-real-time-render-thread.md) | Real-time scheduling for the render thread: a time-constraint policy, the device's audio workgroup, an explicit device buffer (amends 0015) | Accepted |
 | [0041](0041-key-notation-and-product-vocabulary.md) | Key notation (Open Key and names; letter codes off in the sellable build), and one place for the product's name (amends 0016, 0022) | Accepted |
 | [0043](0043-stems-in-the-background.md) | Stems in the background: one job under the scheduler, arrival as a logged input, the stems layer, stem waveforms (extends 0024, 0037; amends 0017, 0028) | Accepted |

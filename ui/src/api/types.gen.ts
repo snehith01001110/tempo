@@ -317,8 +317,23 @@ export type LibraryStatus = {
   folder: string | null;
   /** Why it failed, or other detail. */
   message: string | null;
-  /** While analysing: tracks still to analyse, once known. */
+  /**
+   * Tracks of the folder still to analyse, once known: before the set starts, and while it
+   * plays (they join it as they are done).
+   */
   pending: number | null;
+  /** Tracks the playing set chooses from: it grows as the folder's analysis finishes. */
+  pool: number | null;
+  /**
+   * While the set has not started: how many more tracks must be analysed before it starts
+   * (`library.start_after_tracks` in all, PF-03), once known.
+   */
+  starts_after: number | null;
+  /**
+   * With `starts_after`: about how many seconds until the set starts, once it can be
+   * estimated.
+   */
+  starts_in_s: number | null;
   /** Where it stands. */
   state: LibraryState;
   /** Separated stems of the folder's tracks (ST-04); absent before a folder is chosen. */

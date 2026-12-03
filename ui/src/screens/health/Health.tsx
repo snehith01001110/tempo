@@ -132,6 +132,8 @@ export function background(lib: LibraryStatus | null): string {
     return lib.pending === null
       ? "Analysing the music folder."
       : `Analysing the music folder: ${lib.pending} ${lib.pending === 1 ? "track" : "tracks"} to go.`;
+  if (lib.pending !== null && lib.pending > 0)
+    return `${lib.pending} ${lib.pending === 1 ? "track is" : "tracks are"} still being analysed; each joins the set when it is done. The engine's heavy jobs, in order of right of way:`;
   if (lib.work.length > 0) return "The engine's heavy jobs, in order of right of way:";
   return "Nothing: every track is analysed.";
 }

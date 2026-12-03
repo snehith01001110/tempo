@@ -323,3 +323,14 @@ Screenshot `ui/test-results/screens/5b-key-refused.png` (from `npx playwright te
       key") reads clearly above the other banners and says what to do.
 - [ ] `scripts/console` opens the console with the token, and the address bar shows no token
       a moment later.
+
+## M10: waiting for the first songs (PF-03)
+
+Frame: the `analysing` mock-up in `#/mock` (pending 107, the set starts after 6 more, in about
+75 s), and the console header while a new folder is analysed under a playing set.
+
+- [ ] The waiting screen reads as progress, not as stuck: what is being done (tempo, beats,
+      key and sections), how many more songs before the set starts, and about how long.
+- [ ] "107 songs to analyse in all; the rest join the set while it plays." reads as a quiet
+      second line, not a warning.
+- [ ] Health's line that tracks are still being analysed and join the set when done is quiet.

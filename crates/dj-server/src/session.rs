@@ -16,7 +16,7 @@ use dj_core::ids::TrackId;
 use dj_core::timeline::Timeline;
 use dj_core::transition::TemplateKind;
 use dj_planner::{
-    Compiled, CutShort, PlanError, Planner, SetPlan, SetState, Shortlist, Step, compile,
+    Compiled, CutShort, PlanError, PlanTrack, Planner, SetPlan, SetState, Shortlist, Step, compile,
 };
 
 use crate::record::{
@@ -35,6 +35,8 @@ const KEEP_BEHIND_S: f64 = 12.0;
 const RESUME_FADE_S: f64 = 2.0;
 /// The request id the dead-air guard skips with.
 const DEAD_AIR_CALLER: &str = "dead-air-guard";
+/// Who changes the pool of tracks (PF-03).
+pub const LIBRARY_CALLER: &str = "library";
 
 /// How many kinds of error a session remembers the cause of (the count is never capped).
 pub const ERROR_CAUSES_MAX: usize = 32;
@@ -105,6 +107,16 @@ pub enum CommandKind {
     /// These tracks' stems were deleted to keep the stem store under its cap (ST-04): the
     /// planner stops using them from the next replan.
     StemsGone(Vec<TrackId>),
+    /// The set's pool of tracks changed (PF-03): `added` finished analysis (or came back),
+    /// `removed` left the folder. Sent by the engine, never by a client, and logged like any
+    /// command, so a replay of the log sees the pool grow at the same moments. The first such
+    /// entry of a set names the pool it started with.
+    Library {
+        /// Tracks that joined the pool.
+        added: Vec<TrackId>,
+        /// Tracks that left it.
+        removed: Vec<TrackId>,
+    },
 }
 
 /// A command with its provenance (ADR 0015).
@@ -219,6 +231,15 @@ pub struct Session {
     /// [`ERROR_CAUSES_MAX`] kinds).
     error_causes: Vec<(String, u64)>,
     dirty: bool,
+    /// Tracks whose files left the folder (PF-03): never chosen, until they come back.
+    gone: BTreeSet<TrackId>,
+    /// Tracks whose files could not be read ([`Session::mark_unavailable`]).
+    unavailable: BTreeSet<TrackId>,
+    /// From which position of the play order (counting `prior`) the pool had how many tracks:
+    /// a track may not repeat within half the pool it was chosen from (PF-03).
+    pool_sizes: Vec<(usize, usize)>,
+    /// Pool changes so far (for their request ids).
+    pool_changes: u64,
 }
 
 impl Session {
@@ -258,7 +279,12 @@ impl Session {
             errors: 0,
             error_causes: Vec::new(),
             dirty: true,
+            gone: BTreeSet::new(),
+            unavailable: BTreeSet::new(),
+            pool_sizes: Vec::new(),
+            pool_changes: 0,
         };
+        session.pool_sizes.push((0, session.pool_len()));
         session.replan(0);
         Ok(session)
     }
@@ -362,7 +388,20 @@ impl Session {
                 };
                 (self.planner.transition(&state, next, false).ok(), cause)
             } else {
-                match self.planner.next_traced(&state) {
+                // Every track not played yet may be unfit to come next (too short, or the pool
+                // is small because it is still growing, PF-03): then a track played more than
+                // half a pool ago may come back, rather than the set running dry.
+                let traced = self.planner.next_traced(&state).or_else(|| {
+                    let keep = (self.pool_len() / 2).max(1);
+                    (state.history.len() > keep)
+                        .then(|| {
+                            let mut short = state.clone();
+                            short.history = state.history[state.history.len() - keep..].to_vec();
+                            self.planner.next_traced(&short)
+                        })
+                        .flatten()
+                });
+                match traced {
                     Some((step, list)) => {
                         shortlist = Some(list);
                         (Some(step), Cause::Planned)
@@ -426,7 +465,9 @@ impl Session {
             Some(step) => (step.transition.pitch_shift_semitones, step.free_from_s),
             None => (0, plan.first_start_s),
         };
-        let len = self.planner.len().max(1);
+        // The pool, not every track the planner holds: tracks that left the folder or cannot be
+        // read are not there to choose (PF-03).
+        let len = self.pool_len().max(1);
         let history = if history.len() >= len {
             let keep = (len / 2).max(1);
             history.split_off(history.len() - keep)
@@ -463,6 +504,10 @@ impl Session {
             CommandKind::Technique(template) => self.technique(*template, now, &command.request_id),
             CommandKind::StemsReady(ids) => self.stems(ids, true, now, &command.request_id),
             CommandKind::StemsGone(ids) => self.stems(ids, false, now, &command.request_id),
+            CommandKind::Library { .. } => Self::reject(
+                &command.request_id,
+                "the pool of tracks changes with the folder, not by command",
+            ),
             CommandKind::Status => Ack {
                 request_id: command.request_id.clone(),
                 accepted: true,
@@ -607,7 +652,12 @@ impl Session {
             errors: 0,
             error_causes: Vec::new(),
             dirty: true,
+            gone: BTreeSet::new(),
+            unavailable: BTreeSet::new(),
+            pool_sizes: Vec::new(),
+            pool_changes: 0,
         };
+        session.pool_sizes.push((0, session.pool_len()));
         let base = snapshot.history.len();
         session.vetoes = snapshot
             .vetoes
@@ -653,7 +703,38 @@ impl Session {
         if !self.planner.exclude(t) {
             return false;
         }
+        self.unavailable.insert(t);
         self.error("a track became unavailable");
+        self.forget_requests(t);
+        self.pool_changed_at(now);
+        // A replan rebuilds every uncommitted step, so the track drops out of the plan.
+        let committed = self.committed_tracks(now).contains(&t);
+        self.replan(now);
+        !committed
+    }
+
+    /// Notes that the pool changed at `now`: every step not committed is chosen from the pool
+    /// as it is now.
+    fn pool_changed_at(&mut self, now: u64) {
+        // A skip waiting to start keeps the track it was chosen with.
+        let kept = usize::from(self.pinned.is_some());
+        let from = self.prior.len() + 1 + self.committed(now) + kept;
+        self.pool_sizes.retain(|(at, _)| *at < from);
+        self.pool_sizes.push((from, self.pool_len()));
+    }
+
+    /// How many tracks the pool had when the track at `position` of the play order (counting
+    /// `prior`) was chosen.
+    fn pool_at(&self, position: usize) -> usize {
+        self.pool_sizes
+            .iter()
+            .rev()
+            .find(|(at, _)| *at <= position)
+            .map_or_else(|| self.pool_len(), |(_, n)| *n)
+    }
+
+    /// Drops every request for `t`.
+    fn forget_requests(&mut self, t: TrackId) {
         self.queue.retain(|q| *q != t);
         self.requested.retain(|q| *q != t);
         self.deadlines.retain(|(q, _)| *q != t);
@@ -661,10 +742,111 @@ impl Session {
             self.pinned = None;
             self.skip_sooner = false;
         }
-        // A replan rebuilds every uncommitted step, so the track drops out of the plan.
-        let committed = self.committed_tracks(now).contains(&t);
-        self.replan(now);
-        !committed
+    }
+
+    /// The pool of tracks changed (PF-03): `added` finished analysis or came back to the
+    /// folder, `removed` left it. `tracks` is every track the set may still need: the pool,
+    /// and any track that left it (the playing one plays on from memory, and the committed
+    /// past is compiled again on every replan). Everything not committed is replanned, so a
+    /// new track can be chosen from the next transition on; a track that left is never chosen
+    /// again, and requests for it are dropped. Logged like a command
+    /// ([`CommandKind::Library`]); replaying the log with the same tracks gives the same set.
+    pub fn library_changed(
+        &mut self,
+        tracks: Vec<PlanTrack>,
+        added: Vec<TrackId>,
+        removed: Vec<TrackId>,
+        now: u64,
+    ) -> Ack {
+        self.pool_changes += 1;
+        let request_id = format!("library-{}", self.pool_changes);
+        let needed: BTreeSet<TrackId> = self
+            .prior
+            .iter()
+            .copied()
+            .chain(self.plan.order())
+            .collect();
+        let have: BTreeSet<TrackId> = tracks.iter().map(|t| t.id).collect();
+        let ack = if let Some(missing) = needed.iter().find(|t| !have.contains(t)) {
+            // Audio first: keep the pool the set has.
+            Self::reject(
+                &request_id,
+                format!("the new pool leaves out {missing}, which the set still needs"),
+            )
+        } else {
+            let mut planner = Planner::new(tracks, &self.config);
+            for t in &added {
+                self.gone.remove(t);
+            }
+            for t in &removed {
+                self.gone.insert(*t);
+            }
+            for t in self.gone.iter().chain(&self.unavailable) {
+                planner.exclude(*t);
+            }
+            self.planner = planner;
+            for t in &removed {
+                self.forget_requests(*t);
+            }
+            self.pool_changed_at(now);
+            self.replan(now);
+            let pool = self.pool_len();
+            Ack {
+                request_id: request_id.clone(),
+                accepted: true,
+                effective_at_s: None,
+                message: format!(
+                    "{} joined, {} left; {pool} tracks in the pool",
+                    added.len(),
+                    removed.len()
+                ),
+            }
+        };
+        self.log.push(LogEntry {
+            at_s: self.s(now),
+            command: Command {
+                caller: LIBRARY_CALLER.into(),
+                request_id,
+                idempotency_key: None,
+                kind: CommandKind::Library { added, removed },
+            },
+            ack: ack.clone(),
+        });
+        ack
+    }
+
+    /// Logs the pool the set starts with (the first [`CommandKind::Library`] entry), without
+    /// changing anything: a replay starts from it.
+    pub fn log_pool(&mut self, tracks: Vec<TrackId>) {
+        let n = tracks.len();
+        self.log.push(LogEntry {
+            at_s: 0.0,
+            command: Command {
+                caller: LIBRARY_CALLER.into(),
+                request_id: "library-0".into(),
+                idempotency_key: None,
+                kind: CommandKind::Library {
+                    added: tracks,
+                    removed: Vec::new(),
+                },
+            },
+            ack: Ack {
+                request_id: "library-0".into(),
+                accepted: true,
+                effective_at_s: None,
+                message: format!("the set starts with {n} tracks"),
+            },
+        });
+    }
+
+    /// Tracks in the pool: the planner's, less those that left or cannot be read.
+    pub fn pool_len(&self) -> usize {
+        let out = self
+            .gone
+            .union(&self.unavailable)
+            .filter(|t| self.planner.contains(**t))
+            .count();
+        self.planner.len().saturating_sub(out)
     }
 
     /// `ids` have stems from now on, or no longer (ST-04): everything not yet committed is
@@ -1250,7 +1432,7 @@ impl Session {
             situation: Situation {
                 played,
                 position: self.prior.len() + i + 1,
-                set_length: self.planner.len(),
+                set_length: self.pool_at(self.prior.len() + i + 1),
                 outgoing_pitch,
                 outgoing_free_from_s,
                 skip_window: self.windows.get(i).copied().flatten(),
@@ -1506,10 +1688,11 @@ impl Session {
                 return Err("a track follows itself".into());
             }
         }
-        let n = self.planner.len();
-        if n > 1 {
-            let span = (n / 2).max(1);
-            for (i, t) in full.iter().enumerate().skip(self.prior.len()) {
+        for (i, t) in full.iter().enumerate().skip(self.prior.len()) {
+            // The pool the track was chosen from (it grows and shrinks, PF-03).
+            let n = self.pool_at(i);
+            if n > 1 {
+                let span = (n / 2).max(1);
                 let start = i.saturating_sub(span);
                 if full[start..i].contains(t) {
                     return Err(format!("track repeated within {span} tracks"));

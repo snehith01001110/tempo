@@ -159,7 +159,9 @@ export function ShowFrame({ search }: { search: string }) {
         <Still
           kind={kind}
           folder="/Users/dj/Music/Friday"
-          pending={kind === "analysing" ? 12 : null}
+          pending={kind === "analysing" ? 107 : null}
+          startsAfter={kind === "analysing" ? 6 : null}
+          startsInS={kind === "analysing" ? 75 : null}
           message={kind === "failed" ? "no playable tracks in the folder" : null}
         />
       );

@@ -6,8 +6,9 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::Args;
+use dj_core::ids::TrackId;
 use dj_engine::{AudioOutput, MockOutput, live, prepare};
-use dj_planner::Planner;
+use dj_planner::{PlanTrack, Planner};
 use dj_server::{Command, CommandKind, Session};
 
 use crate::analyze::{Common, load_config};
@@ -32,6 +33,11 @@ pub(crate) struct SoakArgs {
     /// Analysis worker processes (default: from config).
     #[arg(long)]
     pub(crate) workers: Option<usize>,
+    /// Start on the first `library.start_after_tracks` tracks (in path order) and let the rest
+    /// arrive one by one during the set; then take tracks out of the pool and put them back,
+    /// as a folder that changes while it plays (PF-03).
+    #[arg(long)]
+    pub(crate) arrivals: bool,
 }
 
 /// Device callback size of the simulated output.
@@ -59,8 +65,22 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
         v
     };
     let sr = config.engine.sample_rate_hz;
-    let planner = Planner::new(library.plan.clone(), &config);
+    // In path order, as analysis finishes them.
+    let all = library.plan.clone();
+    let mut known: Vec<PlanTrack> = if args.arrivals {
+        all.iter()
+            .take(config.library.start_after_tracks as usize)
+            .cloned()
+            .collect()
+    } else {
+        all.clone()
+    };
+    let planner = Planner::new(known.clone(), &config);
     let mut session = Session::new(planner, &config, None).context("starting the session")?;
+    session.log_pool(known.iter().map(|t| t.id).collect());
+    let mut gone: Vec<TrackId> = Vec::new();
+    let mut next_change = u64::from(sr) * 30;
+    let mut changes = 0u64;
     let mut cache = MediaCache::new(library.paths.clone(), sr, None);
     let (mut ctl, mut renderer, source) = live(&config.engine);
     let mut device = MockOutput::new(sr, CALLBACK_FRAMES);
@@ -80,6 +100,39 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     while device.status().frames_played < total {
         let status = ctl.status();
         let now = status.rendered;
+        if args.arrivals && now >= next_change {
+            // The next track arrives; once all have, one leaves (keeping at least four in the
+            // pool) or one comes back.
+            let (added, removed) = if known.len() < all.len() {
+                let t = all[known.len()].clone();
+                known.push(t.clone());
+                (vec![t.id], Vec::new())
+            } else if !gone.is_empty()
+                && (rng.next().is_multiple_of(2) || known.len() - gone.len() <= 4)
+            {
+                (vec![gone.remove(0)], Vec::new())
+            } else if known.len() - gone.len() > 4 {
+                let t = known[(rng.next() as usize) % known.len()].id;
+                if gone.contains(&t) {
+                    (Vec::new(), Vec::new())
+                } else {
+                    gone.push(t);
+                    (Vec::new(), vec![t])
+                }
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let ack = session.library_changed(known.clone(), added, removed, now);
+            changes += 1;
+            if !ack.accepted {
+                violations.push(format!("pool change refused: {}", ack.message));
+            }
+            if let Err(e) = session.check() {
+                violations.push(format!("{:.1} s: {e}", now as f64 / f64::from(sr)));
+            }
+            let gap = 20.0 + (rng.next() % 1_000) as f64 / 1_000.0 * 280.0;
+            next_change = now + (gap * f64::from(sr)) as u64;
+        }
         if now >= next_command {
             seq += 1;
             let track = ids[(rng.next() as usize) % ids.len()];
@@ -141,11 +194,12 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     let errors = session.status(status.rendered).errors;
     let dead_air = (config.engine.output.dead_air_max_s * f64::from(sr)) as u64;
     println!(
-        "soak: {:.2} h of set time in {:.0} s; {} commands ({} rejected), {} tracks, xruns {}, resyncs {}, plan errors {}, longest quiet {:.2} s",
+        "soak: {:.2} h of set time in {:.0} s; {} commands ({} rejected), {} pool changes, {} tracks, xruns {}, resyncs {}, plan errors {}, longest quiet {:.2} s",
         args.hours,
         started.elapsed().as_secs_f64(),
         commands,
         rejected,
+        changes,
         session.plan().order().len(),
         status.xruns,
         status.resyncs,

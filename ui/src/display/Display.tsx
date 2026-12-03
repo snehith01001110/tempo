@@ -175,6 +175,8 @@ export function Display() {
       kind={kind}
       folder={library?.folder ?? null}
       pending={library?.pending ?? null}
+      startsAfter={library?.starts_after ?? null}
+      startsInS={library?.starts_in_s ?? null}
       message={library?.message ?? null}
     />
   ) : null;

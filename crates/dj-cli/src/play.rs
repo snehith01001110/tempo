@@ -24,7 +24,7 @@ use dj_core::ids::{Digest, TrackId};
 use dj_engine::{
     AudioOutput, Controller, CpalOutput, FrameSource, LiveStatus, MockOutput, live, prepare,
 };
-use dj_planner::Planner;
+use dj_planner::{PlanTrack, Planner};
 use dj_server::auth::ApiToken;
 use dj_server::{
     Ack, ApiCommand, ApiKind, ApiOptions, Command, CommandKind, ControlLink, FeedbackCommand,
@@ -116,8 +116,6 @@ const SNAPSHOT_FILE: &str = "session.json";
 const COMMAND_LOG_FILE: &str = "commands.jsonl";
 /// The folder `dj serve` played last, so the next start plays it again.
 const FOLDER_FILE: &str = "folder.txt";
-/// How often analysis progress is read from the library while a folder is analysed.
-const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 
 pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
     let dir = args
@@ -217,15 +215,23 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         std::thread::available_parallelism().map_or(2, std::num::NonZero::get),
         crate::ffi::physical_memory(),
     );
+    let db = play
+        .common
+        .db
+        .clone()
+        .unwrap_or_else(crate::paths::default_db);
     let mut sup = Supervisor {
         config,
         args: play,
         state_dir,
+        db,
         set: None,
         analysis: None,
+        folder: None,
         library: LibraryStatus::default(),
         jobs: crate::jobs::Scheduler::new(workers),
         separation: None,
+        workers,
     };
     sup.jobs.watch_pressure();
     // The operator chooses the music at every start; only `--resume` goes back to the folder
@@ -236,10 +242,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         .filter(|p| play.resume && p.is_dir());
     match play.dir.clone().or(remembered) {
         Some(dir) => {
-            let ack = sup.load(dir, play.resume);
-            if let Some(a) = sup.analysis.as_mut() {
-                a.first.clone_from(&play.first);
-            }
+            let ack = sup.load(dir, play.resume, play.first.clone());
             if !ack.accepted {
                 anyhow::bail!("{}", ack.message);
             }
@@ -255,7 +258,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     // `--seconds` counts from when the set starts (as it did when analysis ran before
     // anything else), so a slow analysis does not eat the time. With no folder to load, it
     // counts from now.
-    let mut started = sup.analysis.is_none().then(Instant::now);
+    let mut started = sup.folder.is_none().then(Instant::now);
     let mut seq = 0u64;
     'run: loop {
         while let Ok(line) = lines.try_recv() {
@@ -295,14 +298,14 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         }
         while let Some(req) = link.try_recv_music() {
             let ack = match req.action {
-                MusicAction::Load(folder) => sup.load(folder, false),
+                MusicAction::Load(folder) => sup.load(folder, false, None),
                 MusicAction::Play { resume } => sup.play(resume),
                 MusicAction::Stop => sup.stop()?,
             };
             let _ = req.reply.send(ack);
         }
         sup.poll_analysis(&mut link)?;
-        if started.is_none() && sup.analysis.is_none() {
+        if started.is_none() && (sup.set.is_some() || sup.folder.is_none()) {
             started = Some(Instant::now());
         }
         let mut view = match sup.set.as_mut() {
@@ -316,6 +319,11 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
                 }
                 if let Some(map) = set.transition_details() {
                     link.set_transitions(map);
+                }
+                if std::mem::take(&mut set.pool_dirty) {
+                    link.set_library(sup.library.folder.clone(), set.listed.clone());
+                    link.set_assets(set.assets());
+                    sup.library.pool = Some(set.session.pool_len() as u32);
                 }
                 if std::mem::take(&mut set.set_log_dirty) {
                     link.set_log(dj_server::SetLogView {
@@ -369,16 +377,29 @@ fn console_lines() -> mpsc::Receiver<String> {
     rx
 }
 
-/// A folder being analysed on its own thread (analysis runs in worker processes).
+/// One run of analysis of a folder on its own thread (the work runs in worker processes): the
+/// folder just chosen, or the playing one scanned again for files added or removed.
 struct Analysis {
     folder: PathBuf,
+    thread: JoinHandle<anyhow::Result<ExitCode>>,
+    /// Set to stop the run (another folder was chosen).
+    cancel: Arc<AtomicBool>,
+}
+
+/// The folder chosen last and its pool of tracks, from its choice until another folder or a
+/// stop (PF-03).
+struct Folder {
+    path: PathBuf,
     /// Continue the saved session when the set starts.
     resume: bool,
+    /// Its set has started.
+    started: bool,
     /// The track to open with (`--first`, for the folder given at start only).
     first: Option<String>,
-    thread: JoinHandle<anyhow::Result<Tracks>>,
-    db: PathBuf,
-    last_progress: Instant,
+    /// Hands over the first tracks, then every track that joins or leaves.
+    watch: crate::pool::Watch,
+    /// When the folder was last scanned for files added or removed.
+    scanned: Instant,
 }
 
 /// What `dj serve` runs: at most one set playing, and at most one folder being analysed.
@@ -386,14 +407,18 @@ struct Supervisor<'a> {
     config: Config,
     args: &'a PlayArgs,
     state_dir: PathBuf,
+    db: PathBuf,
     set: Option<LiveSet>,
     analysis: Option<Analysis>,
+    folder: Option<Folder>,
     library: LibraryStatus,
     /// Every heavy job of this process waits its turn here (PF-07, ADR 0037).
     jobs: crate::jobs::Scheduler,
     /// Separates the folder's stems behind the set (ST-04); kept while the set is stopped,
     /// replaced with the folder.
     separation: Option<crate::stems::Separation>,
+    /// Analysis workers with nothing playing.
+    workers: usize,
 }
 
 impl Supervisor<'_> {
@@ -406,8 +431,12 @@ impl Supervisor<'_> {
         };
         set.stop()?;
         self.jobs.set_playing(false);
+        // The pool stops with the set; analysis of the folder goes on, and the next play
+        // starts from what it has done.
+        self.folder = None;
         println!("stopped by a client; the set is saved");
         self.library.state = LibraryState::Stopped;
+        self.library.pool = None;
         Ok(FolderAck {
             accepted: true,
             folder,
@@ -422,158 +451,254 @@ impl Supervisor<'_> {
             return FolderAck::refused(self.library.folder.clone(), "already playing");
         }
         match self.library.folder.clone() {
-            Some(folder) => self.load(PathBuf::from(folder), resume),
+            Some(folder) => self.load(PathBuf::from(folder), resume, None),
             None => FolderAck::refused(None, "no music yet: choose a folder first"),
         }
     }
 
-    /// Starts analysing `folder`; the set starts (or replaces the current one) when it is done,
-    /// resumed from the saved session when `resume` is set.
+    /// Starts analysing `folder`; its set starts (or replaces the current one) when its first
+    /// tracks are analysed (PF-03), resumed from the saved session when `resume` is set,
+    /// opening with the track `first` names if given. The rest of the folder joins the set as
+    /// it is analysed.
     #[allow(clippy::print_stdout)]
-    fn load(&mut self, folder: PathBuf, resume: bool) -> FolderAck {
+    fn load(&mut self, folder: PathBuf, resume: bool, first: Option<String>) -> FolderAck {
         let shown = Some(folder.display().to_string());
-        if let Some(a) = &self.analysis {
-            return FolderAck::refused(
-                shown,
-                format!(
-                    "still analysing {}; try again when it is done",
-                    a.folder.display()
-                ),
-            );
-        }
         if !folder.is_dir() {
             return FolderAck::refused(shown, "no such folder on the engine's machine");
         }
         let folder = folder.canonicalize().unwrap_or(folder);
+        // One analysis at a time: the run of the folder chosen before stops, and the tracks it
+        // was on are queued again.
+        self.cancel_analysis();
         println!("analysing {}", folder.display());
         if let Some(set) = self.set.as_mut() {
             set.signal(dj_server::SignalKind::FolderChanged);
         }
-        let (common, workers, config) = (
-            self.args.common.clone(),
-            self.args.workers,
-            self.config.clone(),
-        );
-        let dir = folder.clone();
-        // While a set plays, one worker at background priority (ADR 0037).
         let playing = self.set.is_some();
-        let jobs = self.jobs.clone();
-        let thread = std::thread::Builder::new()
-            .name("dj-analysis".into())
-            .spawn(move || tracks(&dir, &common, workers, &config, playing, Some(jobs)));
-        let thread = match thread {
-            Ok(t) => t,
-            Err(e) => return FolderAck::refused(shown, format!("could not start analysis: {e}")),
+        let must_have = if resume {
+            std::fs::read_to_string(self.state_dir.join(SNAPSHOT_FILE))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Snapshot>(&t).ok())
+                .map(|s| s.current)
+        } else {
+            None
         };
-        let db = self
-            .args
-            .common
-            .db
-            .clone()
-            .unwrap_or_else(crate::paths::default_db);
+        let watch = crate::pool::watch(crate::pool::WatchArgs {
+            folder: folder.clone(),
+            db: self.db.clone(),
+            config: self.config.clone(),
+            workers: if playing { 1 } else { self.workers },
+            must_have,
+            first: first.clone(),
+        });
+        let watch = match watch {
+            Ok(w) => w,
+            Err(e) => return FolderAck::refused(shown, format!("could not start: {e}")),
+        };
+        if let Err(e) = self.spawn_analysis(&folder, &watch) {
+            return FolderAck::refused(shown, format!("could not start analysis: {e}"));
+        }
+        self.folder = Some(Folder {
+            path: folder.clone(),
+            resume,
+            started: false,
+            first,
+            watch,
+            scanned: Instant::now(),
+        });
         self.library = LibraryStatus {
             folder: Some(folder.display().to_string()),
             state: LibraryState::Analysing,
             pending: None,
-            message: None,
+            starts_after: None,
+            starts_in_s: None,
             // Still describes the playing set until the new one replaces it.
+            pool: self.library.pool,
+            message: None,
             without_beat_model: self.library.without_beat_model,
             work: Vec::new(),
             stems: None,
         };
-        self.analysis = Some(Analysis {
-            folder: folder.clone(),
-            resume,
-            first: None,
-            thread,
-            db,
-            last_progress: Instant::now(),
-        });
         FolderAck {
             accepted: true,
             folder: Some(folder.display().to_string()),
             cancelled: false,
-            message: if self.set.is_some() {
-                "analysing; the current set plays until the new one is ready".into()
+            message: if playing {
+                "analysing; the current set plays until the new one starts".into()
             } else {
-                "analysing; the set starts when it is done".into()
+                "analysing; the set starts when the first songs are ready".into()
             },
         }
     }
 
-    /// Reports analysis progress, and when it is done starts the new set.
+    /// Starts a run of analysis of `folder` on its own thread, which tells `watch` what it
+    /// queued. While a set plays it runs one worker at background priority (ADR 0037).
+    fn spawn_analysis(&mut self, folder: &Path, watch: &crate::pool::Watch) -> anyhow::Result<()> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let args = crate::analyze::AnalyzeArgs {
+            dir: folder.to_owned(),
+            common: self.args.common.clone(),
+            workers: self.args.workers,
+            report: None,
+            background: self.set.is_some(),
+            jobs: Some(self.jobs.clone()),
+            queued: Some(watch.queued.clone()),
+            cancel: Some(Arc::clone(&cancel)),
+        };
+        watch.analysing.store(true, Ordering::Release);
+        let thread = std::thread::Builder::new()
+            .name("dj-analysis".into())
+            .spawn(move || crate::analyze::run(args))?;
+        self.analysis = Some(Analysis {
+            folder: folder.to_owned(),
+            thread,
+            cancel,
+        });
+        Ok(())
+    }
+
+    /// Stops the analysis running, if any, and waits for it (its workers are stopped at once).
+    fn cancel_analysis(&mut self) {
+        if let Some(a) = self.analysis.take() {
+            a.cancel.store(true, Ordering::Release);
+            if let Ok(Err(e)) = a.thread.join() {
+                tracing::warn!("analysis of {} stopped: {e:#}", a.folder.display());
+            }
+        }
+    }
+
+    /// Follows analysis and the pool: starts the set when its first tracks are ready, hands
+    /// the set every track that joins or leaves, scans the playing folder again now and then.
     #[allow(clippy::print_stdout)]
     fn poll_analysis(&mut self, link: &mut ControlLink) -> anyhow::Result<()> {
-        let Some(a) = self.analysis.as_mut() else {
-            return Ok(());
-        };
-        if !a.thread.is_finished() {
-            if a.last_progress.elapsed() >= PROGRESS_EVERY {
-                a.last_progress = Instant::now();
-                // Reading while the workers write is fine: the library is SQLite in WAL mode.
-                if let Ok(lib) = dj_library::Library::open(&a.db)
-                    && let Ok(c) = lib.job_counts()
-                {
-                    let left = (c.queued + c.running) as u32;
-                    self.library.pending = (left > 0).then_some(left);
+        if self
+            .analysis
+            .as_ref()
+            .is_some_and(|a| a.thread.is_finished())
+            && let Some(a) = self.analysis.take()
+        {
+            let result = a
+                .thread
+                .join()
+                .map_err(|_| anyhow::anyhow!("analysis crashed"))
+                .and_then(|r| r);
+            let ours = self.folder.as_ref().filter(|f| f.path == a.folder);
+            if let Some(f) = ours {
+                f.watch.analysing.store(false, Ordering::Release);
+            }
+            if let Err(e) = result {
+                let started = ours.is_some_and(|f| f.started);
+                if ours.is_some() && !started {
+                    self.fail(a.folder.display().to_string(), format!("{e:#}"));
+                } else {
+                    tracing::warn!("analysing {}: {e:#}", a.folder.display());
                 }
             }
-            return Ok(());
         }
-        let Some(a) = self.analysis.take() else {
+        let events: Vec<crate::pool::PoolEvent> = match &self.folder {
+            Some(f) => f.watch.events.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for event in events {
+            match event {
+                crate::pool::PoolEvent::Progress(p) => {
+                    self.library.pending = (p.pending > 0).then_some(p.pending);
+                    self.library.starts_after = p.needed;
+                    self.library.starts_in_s = p.eta_s;
+                }
+                crate::pool::PoolEvent::Start(tracks) => self.start(tracks, link)?,
+                crate::pool::PoolEvent::Changed { added, removed } => {
+                    if let Some(set) = self.set.as_mut()
+                        && self.folder.as_ref().is_some_and(|f| f.started)
+                    {
+                        set.pool_changed(added, removed);
+                    }
+                }
+                crate::pool::PoolEvent::Failed(why) => {
+                    let started = self.folder.as_ref().is_some_and(|f| f.started);
+                    let folder = self.library.folder.clone().unwrap_or_default();
+                    if started {
+                        tracing::warn!("following {folder}: {why}");
+                    } else {
+                        self.cancel_analysis();
+                        self.fail(folder, why);
+                    }
+                }
+            }
+        }
+        // While the set plays, its folder is scanned again now and then: a track dropped in
+        // joins the set when it is analysed, a track taken out leaves it (PF-03).
+        let every = Duration::from_secs_f64(self.config.library.rescan_interval_s);
+        if self.set.is_some()
+            && self.analysis.is_none()
+            && let Some(f) = self.folder.take()
+        {
+            let mut f = f;
+            if f.started && f.scanned.elapsed() >= every {
+                f.scanned = Instant::now();
+                let path = f.path.clone();
+                if let Err(e) = self.spawn_analysis(&path, &f.watch) {
+                    tracing::warn!("scanning {} again: {e:#}", path.display());
+                }
+            }
+            self.folder = Some(f);
+        }
+        Ok(())
+    }
+
+    /// The folder cannot be played: says why. A set already playing keeps playing.
+    #[allow(clippy::print_stdout)]
+    fn fail(&mut self, folder: String, why: String) {
+        println!("could not use {folder}: {why}");
+        self.folder = None;
+        self.library = LibraryStatus {
+            folder: Some(folder),
+            state: LibraryState::Failed,
+            pending: None,
+            starts_after: None,
+            starts_in_s: None,
+            pool: self.library.pool,
+            message: Some(why),
+            without_beat_model: self.library.without_beat_model,
+            work: Vec::new(),
+            stems: None,
+        };
+    }
+
+    /// The first tracks are analysed: the new set replaces the old one (a short gap, then the
+    /// new set from its start).
+    #[allow(clippy::print_stdout)]
+    fn start(&mut self, tracks: Tracks, link: &mut ControlLink) -> anyhow::Result<()> {
+        let Some((path, resume, first)) = self
+            .folder
+            .as_ref()
+            .map(|f| (f.path.clone(), f.resume, f.first.clone()))
+        else {
             return Ok(());
         };
-        let folder = a.folder.display().to_string();
-        let result = a
-            .thread
-            .join()
-            .map_err(|_| anyhow::anyhow!("analysis crashed"))
-            .and_then(|r| r);
-        let library = match result {
-            Ok(library) => library,
-            Err(e) => {
-                println!("could not use {folder}: {e:#}");
-                self.library = LibraryStatus {
-                    folder: Some(folder),
-                    state: LibraryState::Failed,
-                    pending: None,
-                    message: Some(format!("{e:#}")),
-                    // The set already playing, if any, keeps playing.
-                    without_beat_model: self.library.without_beat_model,
-                    work: Vec::new(),
-                    stems: None,
-                };
-                return Ok(());
-            }
-        };
-        // The new set replaces the old one: a short gap, then the new set from its start.
+        let folder = path.display().to_string();
+        // Tracks whose stems are stored and measured have them from the start (ST-04).
+        let mut tracks = tracks;
+        let models = crate::paths::models_dir(self.args.common.models.clone());
+        tracks.mark_stems(&self.config, &models, &self.db);
         if let Some(old) = self.set.take() {
             old.stop()?;
             self.jobs.set_playing(false);
         }
         let set = match LiveSet::start(
             &self.config,
-            library,
+            tracks,
             self.args.mock,
-            a.first.as_deref(),
+            first.as_deref(),
             &self.state_dir,
-            a.resume,
-            &a.db,
+            resume,
+            &self.db,
             Some(self.jobs.clone()),
         ) {
             Ok(set) => set,
             Err(e) => {
-                println!("could not start {folder}: {e:#}");
-                self.library = LibraryStatus {
-                    folder: Some(folder),
-                    state: LibraryState::Failed,
-                    pending: None,
-                    message: Some(format!("{e:#}")),
-                    // The set already playing, if any, keeps playing.
-                    without_beat_model: self.library.without_beat_model,
-                    work: Vec::new(),
-                    stems: None,
-                };
+                self.cancel_analysis();
+                self.fail(folder, format!("{e:#}"));
                 return Ok(());
             }
         };
@@ -581,7 +706,7 @@ impl Supervisor<'_> {
             old.stop();
         }
         let mut set = set;
-        self.separation = Some(set.start_stems(&self.args.common, &a.db, self.jobs.clone()));
+        self.separation = Some(set.start_stems(&self.args.common, &self.db, self.jobs.clone()));
         link.set_session_id(set.session_id.clone());
         link.set_assets(set.assets());
         link.set_library(Some(folder.clone()), set.listed.clone());
@@ -595,15 +720,25 @@ impl Supervisor<'_> {
                  (scripts/fetch-models) and they are analysed again at the next start"
             );
         }
+        println!(
+            "the set starts with {} tracks; the rest join it as they are analysed",
+            set.library.plan.len()
+        );
         self.library = LibraryStatus {
             folder: Some(folder),
             state: LibraryState::Ready,
-            pending: None,
+            pending: self.library.pending,
+            starts_after: None,
+            starts_in_s: None,
+            pool: Some(set.session.pool_len() as u32),
             message: None,
             without_beat_model,
             work: Vec::new(),
             stems: None,
         };
+        if let Some(f) = self.folder.as_mut() {
+            f.started = true;
+        }
         self.set = Some(set);
         self.jobs.set_playing(true);
         Ok(())
@@ -710,6 +845,10 @@ struct LiveSet {
     stem_priority_at: Option<Instant>,
     /// Track details changed: the API's assets need handing over again.
     assets_dirty: bool,
+    /// Tracks whose files left the folder (PF-03): not listed.
+    gone: std::collections::BTreeSet<TrackId>,
+    /// The pool changed since the API's library and assets were last replaced.
+    pool_dirty: bool,
 }
 
 impl LiveSet {
@@ -736,35 +875,7 @@ impl LiveSet {
         let planner = Planner::new(library.plan.clone(), config);
         // Read before the planner moves into the session.
         let listed = dj_server::library_tracks(&library.plan, &planner, |id| library.name(id));
-        let lanes = vec![
-            dj_core::visuals::LaneKind::Low,
-            dj_core::visuals::LaneKind::Mid,
-            dj_core::visuals::LaneKind::High,
-        ];
-        // By id: finding each track's entry by formatting ids was quadratic (PF-06).
-        let by_id: HashMap<&str, &dj_server::LibraryTrack> =
-            listed.iter().map(|l| (l.id.as_str(), l)).collect();
-        let details: HashMap<TrackId, Arc<dj_server::TrackDetailView>> = library
-            .plan
-            .iter()
-            .filter_map(|t| {
-                let entry = (*by_id.get(t.id.to_string().as_str())?).clone();
-                let info = dj_server::WaveformInfo {
-                    key: waveforms.key(),
-                    lanes: lanes.clone(),
-                };
-                Some((
-                    t.id,
-                    Arc::new(dj_server::track_detail(
-                        t,
-                        &planner,
-                        entry,
-                        Some(info),
-                        library.paths.contains_key(&t.id),
-                    )),
-                ))
-            })
-            .collect();
+        let details = track_details(&library.plan, &listed, &planner, &waveforms, &library);
         let mut session = if resume && snapshot_path.exists() {
             let text = std::fs::read_to_string(&snapshot_path)?;
             let snapshot: Snapshot = serde_json::from_str(&text)
@@ -783,6 +894,8 @@ impl LiveSet {
             };
             Session::new(planner, config, first).context("starting the session")?
         };
+        // The pool the set starts with, first in the log: a replay starts from it (PF-03).
+        session.log_pool(library.plan.iter().map(|t| t.id).collect());
         let command_log = OpenOptions::new()
             .create(true)
             .append(true)
@@ -897,6 +1010,8 @@ impl LiveSet {
             stem_events: 0,
             stem_priority_at: None,
             assets_dirty: false,
+            gone: std::collections::BTreeSet::new(),
+            pool_dirty: false,
         })
     }
 
@@ -1021,6 +1136,12 @@ impl LiveSet {
                     dj_core::visuals::LaneKind::Other,
                 ],
             });
+        // A pool change rebuilds the planner from these (PF-03): they keep what it knows.
+        for t in &mut self.library.plan {
+            if ids.contains(&t.id) {
+                t.has_stems = ready;
+            }
+        }
         for id in ids {
             if let Some(d) = self.details.get_mut(id) {
                 let d = Arc::make_mut(d);
@@ -1029,6 +1150,56 @@ impl LiveSet {
             }
         }
         self.assets_dirty = true;
+    }
+
+    /// Tracks joined or left the pool (PF-03): the session replans with them (a new track can
+    /// be chosen from the next transition on), and the API lists them.
+    #[allow(clippy::print_stdout)]
+    fn pool_changed(&mut self, added: Tracks, removed: Vec<TrackId>) {
+        let ids: Vec<TrackId> = added.plan.iter().map(|t| t.id).collect();
+        self.cache
+            .add_paths(added.paths.iter().map(|(id, p)| (*id, p.clone())));
+        let new = self.library.extend(added);
+        for t in &ids {
+            self.gone.remove(t);
+        }
+        self.gone.extend(removed.iter().copied());
+        let now = self.ctl.status().rendered;
+        let ack = self.session.library_changed(
+            self.library.plan.clone(),
+            ids.clone(),
+            removed.clone(),
+            now,
+        );
+        if !ack.accepted {
+            tracing::warn!("the pool did not change: {}", ack.message);
+            return;
+        }
+        println!(
+            "{}  {} tracks joined the set, {} left ({} in the pool)",
+            clock(now as f64 / f64::from(self.sr)),
+            ids.len(),
+            removed.len(),
+            self.session.pool_len()
+        );
+        let planner = self.session.planner();
+        let library = &self.library;
+        let shown: Vec<PlanTrack> = library
+            .plan
+            .iter()
+            .filter(|t| !self.gone.contains(&t.id))
+            .cloned()
+            .collect();
+        self.listed = dj_server::library_tracks(&shown, planner, |id| library.name(id));
+        let fresh: Vec<PlanTrack> = library
+            .plan
+            .iter()
+            .filter(|t| new.contains(&t.id) || ids.contains(&t.id))
+            .cloned()
+            .collect();
+        let details = track_details(&fresh, &self.listed, planner, &self.waveforms, library);
+        self.details.extend(details);
+        self.pool_dirty = true;
     }
 
     /// One control-loop iteration: replan, load, send timelines, log, persist.
@@ -1506,6 +1677,43 @@ impl LiveSet {
 
 /// How often the separation job is told what the plan and shortlist hold.
 const STEM_PRIORITY_EVERY: Duration = Duration::from_secs(1);
+
+/// Each of `tracks`' detail for the API, from its entry in `listed`.
+fn track_details(
+    tracks: &[PlanTrack],
+    listed: &[LibraryTrack],
+    planner: &Planner,
+    waveforms: &crate::library::WaveformStore,
+    library: &Tracks,
+) -> HashMap<TrackId, Arc<dj_server::TrackDetailView>> {
+    let lanes = vec![
+        dj_core::visuals::LaneKind::Low,
+        dj_core::visuals::LaneKind::Mid,
+        dj_core::visuals::LaneKind::High,
+    ];
+    // By id: finding each track's entry by formatting ids was quadratic (PF-06).
+    let by_id: HashMap<&str, &LibraryTrack> = listed.iter().map(|l| (l.id.as_str(), l)).collect();
+    tracks
+        .iter()
+        .filter_map(|t| {
+            let entry = (*by_id.get(t.id.to_string().as_str())?).clone();
+            let info = dj_server::WaveformInfo {
+                key: waveforms.key(),
+                lanes: lanes.clone(),
+            };
+            Some((
+                t.id,
+                Arc::new(dj_server::track_detail(
+                    t,
+                    planner,
+                    entry,
+                    Some(info),
+                    library.paths.contains_key(&t.id),
+                )),
+            ))
+        })
+        .collect()
+}
 
 /// A replan slower than this is logged: the control loop publishes no status meanwhile.
 const SLOW_PLAN: Duration = Duration::from_millis(100);

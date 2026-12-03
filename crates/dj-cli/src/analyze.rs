@@ -49,6 +49,23 @@ pub(crate) struct AnalyzeArgs {
     /// while memory is short.
     #[arg(skip)]
     pub(crate) jobs: Option<crate::jobs::Scheduler>,
+    /// Told what was queued, once it is (PF-03): the live process starts a set on the first
+    /// tracks and needs to know which are still to come.
+    #[arg(skip)]
+    pub(crate) queued: Option<std::sync::mpsc::Sender<Queued>>,
+    /// Set to stop the run soon: its workers are stopped and the tracks they were on are
+    /// queued again, without counting an attempt (another folder was chosen).
+    #[arg(skip)]
+    pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// What a run queued for analysis.
+#[derive(Clone, Debug)]
+pub(crate) struct Queued {
+    /// The cache key analyses are stored under in this run.
+    pub(crate) key: String,
+    /// Tracks of the folder queued or running, in path order (the order they are analysed in).
+    pub(crate) tracks: Vec<dj_core::ids::TrackId>,
 }
 
 /// `dj analyze-worker`.
@@ -136,6 +153,23 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     // Jobs left running by a previous run that died are recovered first.
     lib.recover_orphans(&[], max_attempts, &key)?;
     let queued = lib.enqueue_stale(&key, &args.dir)?;
+    if let Some(tx) = &args.queued {
+        let tracks = lib
+            .folder_tracks(&args.dir)?
+            .into_iter()
+            .filter(|t| {
+                matches!(
+                    t.job,
+                    Some(dj_library::JobState::Queued | dj_library::JobState::Running)
+                )
+            })
+            .map(|t| t.track_id)
+            .collect();
+        let _ = tx.send(Queued {
+            key: key.key(),
+            tracks,
+        });
+    }
     println!(
         "{} audio files, {} tracks ({} newly hashed); {} to analyze with {}",
         scan.files, scan.tracks, scan.hashed, queued, key.beat_tracker
@@ -159,6 +193,7 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
                 count: workers,
                 background: args.background,
                 jobs: args.jobs.clone(),
+                cancel: args.cancel.clone().unwrap_or_default(),
             },
             &mut lib,
             max_attempts,
@@ -192,6 +227,8 @@ struct Workers {
     background: bool,
     /// The live process's scheduler, if any.
     jobs: Option<crate::jobs::Scheduler>,
+    /// Stop soon (see [`AnalyzeArgs::cancel`]).
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Threads for each worker's model runtime: the performance cores shared among the workers,
@@ -218,19 +255,31 @@ fn supervise(
 ) -> anyhow::Result<()> {
     let exe = std::env::current_exe().context("locating the dj executable")?;
     let threads = model_threads(crate::ffi::performance_cores(), workers.count);
-    let background = workers.background;
+    // Worker ids start again at 1 in every run: no one is retired from an earlier one.
+    lib.retire_workers(&[])?;
+    let jobs = workers.jobs.clone();
+    // A set playing: one worker at background priority (ADR 0037). It can start while this
+    // runs (PF-03: the set starts on the first tracks).
+    let playing = || {
+        jobs.as_ref()
+            .map_or(workers.background, crate::jobs::Scheduler::is_playing)
+    };
     // In the live process, analysis is one heavy job among others: it starts when the
     // scheduler admits it, and its workers are stopped while it is not admitted.
     let ticket = workers
         .jobs
         .as_ref()
         .map(|j| j.register(crate::jobs::JobKind::Analysis));
-    if let Some(t) = &ticket {
-        t.checkpoint();
+    let cancel = std::sync::Arc::clone(&workers.cancel);
+    let cancelled = || cancel.load(std::sync::atomic::Ordering::Acquire);
+    if let Some(t) = &ticket
+        && !t.checkpoint_unless(&cancel)
+    {
+        return Ok(());
     }
     let mut paused = false;
-    let workers = workers.count;
-    let spawn = |id: u32| -> anyhow::Result<Child> {
+    let count = workers.count;
+    let spawn = |id: u32, background: bool| -> anyhow::Result<Child> {
         let mut cmd = Command::new(&exe);
         cmd.env(MODEL_THREADS_VAR, threads.to_string());
         // Apple's allocator keeps freed memory for reuse by default: a worker's resident size
@@ -258,14 +307,24 @@ fn supervise(
     };
     let mut next_id = 1u32;
     let mut children: Vec<(u32, Child)> = Vec::new();
-    for _ in 0..workers {
-        children.push((next_id, spawn(next_id)?));
+    let mut was_playing = playing();
+    for _ in 0..if was_playing { 1 } else { count } {
+        children.push((next_id, spawn(next_id, was_playing)?));
         next_id += 1;
     }
     let mut restarts = 0;
     let started = Instant::now();
     let mut last_report = Instant::now();
     loop {
+        if cancelled() {
+            for (_, child) in &mut children {
+                crate::ffi::pause_process(child.id(), false);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            lib.release_running()?;
+            return Ok(());
+        }
         let mut exited = Vec::new();
         let mut crashed = 0;
         for (i, (id, child)) in children.iter_mut().enumerate() {
@@ -295,9 +354,21 @@ fn supervise(
             }
             paused = !admitted;
         }
+        let now_playing = playing();
+        if now_playing && !was_playing {
+            // A set started: every worker drops to background priority at once, and all but
+            // one leave after the track they are on (their tracks are not lost).
+            for (_, child) in &children {
+                crate::ffi::background_process(child.id());
+            }
+            let retire: Vec<u32> = children.iter().skip(1).map(|(id, _)| *id).collect();
+            lib.retire_workers(&retire)?;
+        }
+        was_playing = now_playing;
+        let target = if now_playing { 1 } else { count };
         let counts = lib.job_counts()?;
-        while admitted && counts.queued > 0 && children.len() < workers && restarts < MAX_RESTARTS {
-            children.push((next_id, spawn(next_id)?));
+        while admitted && counts.queued > 0 && children.len() < target && restarts < MAX_RESTARTS {
+            children.push((next_id, spawn(next_id, now_playing)?));
             next_id += 1;
         }
         // Not admitted, with tracks left: wait for the scheduler rather than give up.
@@ -382,6 +453,10 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
         if crate::ffi::process_usage(std::process::id())
             .is_some_and(|u| u.footprint_bytes > RECYCLE_ABOVE_BYTES)
         {
+            return Ok(ExitCode::SUCCESS);
+        }
+        // Asked to leave: a set started, and one worker is enough beside it (PF-03).
+        if lib.is_retired(args.worker_id)? {
             return Ok(ExitCode::SUCCESS);
         }
     }

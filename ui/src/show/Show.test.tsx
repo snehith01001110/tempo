@@ -171,9 +171,26 @@ test("still states: nothing chosen, analysing (it counts), failed, stopped", () 
   );
   expect(screen.getByRole("heading", { level: 3, name: "No music yet" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Choose a music folder" })).toBeInTheDocument();
-  rerender(<Still kind="analysing" folder="/m/Friday" pending={12} message={null} />);
+  rerender(<Still kind="analysing" folder="/m/Friday" pending={null} message={null} />);
+  expect(screen.getByText(/Finding the songs in the folder/)).toBeInTheDocument();
+  rerender(
+    <Still
+      kind="analysing"
+      folder="/m/Friday"
+      pending={107}
+      startsAfter={1}
+      startsInS={200}
+      message={null}
+    />,
+  );
   expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Getting Friday ready");
-  expect(screen.getByText(/12 songs left to analyse/)).toBeInTheDocument();
+  // PF-03: what is happening, and how long it takes.
+  expect(
+    screen.getByText(/starts after 1 more song is analysed, in about 3 min/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/107 songs to analyse in all; the rest join the set/),
+  ).toBeInTheDocument();
   rerender(<Still kind="failed" folder="/m/empty" pending={null} message="no playable tracks" />);
   expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("empty could not be played");
   rerender(<Still kind="stopped" folder="/m/Friday" pending={null} message={null} />);

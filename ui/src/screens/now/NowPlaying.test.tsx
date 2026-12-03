@@ -158,6 +158,9 @@ const noSet = (library: Partial<ReturnType<typeof status>["library"]>) =>
       pending: null,
       message: null,
       without_beat_model: 0,
+      pool: null,
+      starts_after: null,
+      starts_in_s: null,
       work: [],
       stems: null,
       ...library,
@@ -186,12 +189,23 @@ test("with no music: a button to choose a folder, which opens the picker", async
 test("while analysing: progress in the panel and a banner; the header button waits", () => {
   const { socket } = renderApp();
   act(() =>
-    socket().send(noSet({ folder: "/Users/dj/Music/house", state: "analysing", pending: 12 })),
+    socket().send(
+      noSet({
+        folder: "/Users/dj/Music/house",
+        state: "analysing",
+        pending: 12,
+        starts_after: 3,
+        starts_in_s: 75,
+      }),
+    ),
   );
   expect(within(panel("Now playing")).getByRole("heading", { level: 3 })).toHaveTextContent(
     "Getting house ready",
   );
-  expect(screen.getByRole("status")).toHaveTextContent("Analysing house… 12 tracks left.");
+  // PF-03: the set starts on the first songs; the line says when.
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Analysing house… The set starts after 3 more songs are analysed, in about 75 s.",
+  );
   expect(screen.getByRole("button", { name: "Change music" })).toBeDisabled();
 });
 
@@ -206,6 +220,9 @@ test("while a new folder is analysed the current set keeps playing", () => {
           pending: null,
           message: null,
           without_beat_model: 0,
+          pool: null,
+          starts_after: null,
+          starts_in_s: null,
           work: [],
           stems: null,
         },
@@ -216,7 +233,7 @@ test("while a new folder is analysed the current set keeps playing", () => {
     "house_124_am",
   );
   expect(screen.getByRole("status")).toHaveTextContent(
-    "The current set keeps playing until it is ready.",
+    "The current set keeps playing until the new one starts.",
   );
 });
 

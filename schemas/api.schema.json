@@ -804,12 +804,12 @@
         },
         {
           "const": "analysing",
-          "description": "The folder is being analysed. A set already playing keeps playing until it is done.",
+          "description": "The folder's first tracks are being analysed (PF-03). A set already playing keeps\nplaying until the new one starts.",
           "type": "string"
         },
         {
           "const": "ready",
-          "description": "The folder's set is playing.",
+          "description": "The folder's set is playing. The rest of the folder may still be analysed: `pending`\nsays how many tracks, and each joins the set when it is done.",
           "type": "string"
         },
         {
@@ -843,11 +843,40 @@
           ]
         },
         "pending": {
-          "description": "While analysing: tracks still to analyse, once known.",
+          "description": "Tracks of the folder still to analyse, once known: before the set starts, and while it\nplays (they join it as they are done).",
           "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "pool": {
+          "default": null,
+          "description": "Tracks the playing set chooses from: it grows as the folder's analysis finishes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "starts_after": {
+          "default": null,
+          "description": "While the set has not started: how many more tracks must be analysed before it starts\n(`library.start_after_tracks` in all, PF-03), once known.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "starts_in_s": {
+          "default": null,
+          "description": "With `starts_after`: about how many seconds until the set starts, once it can be\nestimated.",
+          "format": "double",
+          "type": [
+            "number",
             "null"
           ]
         },
@@ -886,6 +915,9 @@
         "folder",
         "state",
         "pending",
+        "starts_after",
+        "starts_in_s",
+        "pool",
         "message",
         "without_beat_model",
         "work",

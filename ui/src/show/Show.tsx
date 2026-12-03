@@ -194,6 +194,8 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         kind={stillKind}
         folder={lib.folder}
         pending={lib.pending}
+        startsAfter={lib.starts_after}
+        startsInS={lib.starts_in_s}
         message={lib.message}
         actions={<StillActions kind={stillKind} />}
       />

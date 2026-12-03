@@ -39,6 +39,51 @@ pub(crate) struct TrackMeta {
 }
 
 impl Tracks {
+    /// Marks the tracks whose stems are stored and measured for the configured separator
+    /// (ST-04), and takes each track's activity from whichever source it has (AN-03), fixed
+    /// for the set: stems that arrive later change `has_stems` only, so a replay sees the same
+    /// analyses. Returns the tracks with stems.
+    pub(crate) fn mark_stems(
+        &mut self,
+        config: &Config,
+        models: &Path,
+        db: &Path,
+    ) -> std::collections::HashSet<TrackId> {
+        let ids: Vec<TrackId> = self.plan.iter().map(|t| t.id).collect();
+        let ready = crate::stems::Separation::ready_now(config, models, db, &ids);
+        for t in &mut self.plan {
+            t.has_stems = ready.contains(&t.id);
+        }
+        let lines =
+            crate::stems::Separation::fill_activity(config, models, db, &mut self.plan, &ready);
+        self.vocal_lines.extend(lines);
+        ready
+    }
+
+    /// Adds `more` (a track already here keeps its analysis and takes its new place). Returns
+    /// the ids that were not here.
+    pub(crate) fn extend(&mut self, more: Tracks) -> Vec<TrackId> {
+        let mut added = Vec::new();
+        for t in more.plan {
+            let known = self.paths.contains_key(&t.id);
+            // A track back in the folder may be in another place.
+            if let Some(p) = more.paths.get(&t.id) {
+                self.paths.insert(t.id, p.clone());
+            }
+            if let Some(m) = more.meta.get(&t.id) {
+                self.meta.insert(t.id, m.clone());
+            }
+            if let Some(v) = more.vocal_lines.get(&t.id) {
+                self.vocal_lines.insert(t.id, v.clone());
+            }
+            if !known {
+                added.push(t.id);
+                self.plan.push(t);
+            }
+        }
+        added
+    }
+
     /// Display name of a track (its file name).
     pub(crate) fn name(&self, id: TrackId) -> String {
         self.paths
@@ -102,55 +147,64 @@ pub(crate) fn tracks(
         report: None,
         background: playing,
         jobs,
+        queued: None,
+        cancel: None,
     })?;
     let db = common.db.clone().unwrap_or_else(crate::paths::default_db);
     let library = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;
     if library.job_counts()?.queued > 0 {
         bail!("analysis did not finish; run `dj analyze` and look at its errors");
     }
-    let decoder = SymphoniaDecoder;
-    let sr = config.engine.sample_rate_hz;
-    let mut plan = Vec::new();
-    let mut paths = HashMap::new();
-    for row in library.tracks_under(dir)? {
-        let (analysis, duration_s) = match row.outcome {
-            Some(AnalysisOutcome::Complete(a)) => {
-                let d = a.duration_s;
-                (Some(Arc::new(*a)), d)
-            }
-            Some(AnalysisOutcome::Failed(_)) => match TrackBuffer::load(&decoder, &row.path, sr) {
-                Ok(t) => (None, t.frames() as f64 / f64::from(sr)),
-                Err(e) => {
-                    tracing::warn!("leaving out {}: {e}", row.path.display());
-                    continue;
-                }
-            },
-            None => continue,
-        };
-        paths.insert(row.track_id, row.path);
-        plan.push(PlanTrack {
-            // Set below from the stem store.
-            has_stems: false,
-            id: row.track_id,
-            analysis,
-            duration_s,
-        });
-    }
-    if plan.is_empty() {
+    let rows = library
+        .tracks_under(dir)?
+        .into_iter()
+        .filter_map(|row| Some((row.track_id, row.path, row.outcome?)));
+    let mut tracks = playable(rows, config);
+    if tracks.plan.is_empty() {
         bail!("no playable tracks under {}", dir.display());
     }
     // Tracks whose stems are stored and measured have them from the start (ST-04); the rest
     // arrive as the background job separates them.
-    let ids: Vec<TrackId> = plan.iter().map(|t| t.id).collect();
     let models = crate::paths::models_dir(common.models.clone());
-    let ready = crate::stems::Separation::ready_now(config, &models, &db, &ids);
-    for t in &mut plan {
-        t.has_stems = ready.contains(&t.id);
+    tracks.mark_stems(config, &models, &db);
+    Ok(tracks)
+}
+
+/// The playable tracks among `rows` (identity, file and stored outcome, in path order): a
+/// complete analysis as it is, a failed one without analysis (plain crossfades only) if its
+/// file decodes. Decoding a failed track's file to learn its length is slow: never call this
+/// on the control loop.
+pub(crate) fn playable(
+    rows: impl IntoIterator<Item = (TrackId, PathBuf, AnalysisOutcome)>,
+    config: &Config,
+) -> Tracks {
+    let decoder = SymphoniaDecoder;
+    let sr = config.engine.sample_rate_hz;
+    let mut plan = Vec::new();
+    let mut paths = HashMap::new();
+    for (track_id, path, outcome) in rows {
+        let (analysis, duration_s) = match outcome {
+            AnalysisOutcome::Complete(a) => {
+                let d = a.duration_s;
+                (Some(Arc::new(*a)), d)
+            }
+            AnalysisOutcome::Failed(_) => match TrackBuffer::load(&decoder, &path, sr) {
+                Ok(t) => (None, t.frames() as f64 / f64::from(sr)),
+                Err(e) => {
+                    tracing::warn!("leaving out {}: {e}", path.display());
+                    continue;
+                }
+            },
+        };
+        paths.insert(track_id, path);
+        plan.push(PlanTrack {
+            // Set from the stem store by `Tracks::mark_stems`.
+            has_stems: false,
+            id: track_id,
+            analysis,
+            duration_s,
+        });
     }
-    // Activity from whichever source each track has (AN-03), fixed for the set: stems that
-    // arrive mid-set change `has_stems` only, so a replay sees the same analyses.
-    let vocal_lines =
-        crate::stems::Separation::fill_activity(config, &models, &db, &mut plan, &ready);
     let meta = plan
         .iter()
         .map(|t| {
@@ -163,12 +217,13 @@ pub(crate) fn tracks(
             (t.id, meta)
         })
         .collect();
-    Ok(Tracks {
+    Tracks {
         plan,
         paths,
         meta,
-        vocal_lines,
-    })
+        // Filled with the stems by `Tracks::mark_stems`.
+        vocal_lines: HashMap::new(),
+    }
 }
 
 /// A decoded track, or why it could not be, and its stems when they were asked for and could
@@ -396,6 +451,11 @@ impl MediaCache {
 
     pub(crate) fn media(&self) -> &MediaLibrary {
         &self.media
+    }
+
+    /// Learns where tracks that joined the set are (PF-03).
+    pub(crate) fn add_paths(&mut self, paths: impl IntoIterator<Item = (TrackId, PathBuf)>) {
+        self.paths.extend(paths);
     }
 }
 

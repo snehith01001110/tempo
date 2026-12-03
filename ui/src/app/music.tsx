@@ -21,6 +21,9 @@ const EMPTY: LibraryStatus = {
   folder: null,
   state: "empty",
   pending: null,
+  starts_after: null,
+  starts_in_s: null,
+  pool: null,
   message: null,
   without_beat_model: 0,
   work: [],
@@ -98,6 +101,23 @@ export function StopButton() {
   );
 }
 
+/** About how long, in words: "about 40 s", "about 3 min", "—" when unknown. */
+export function aboutHowLong(seconds: number | null): string {
+  if (seconds === null) return "—";
+  if (seconds < 90) return `about ${Math.max(1, Math.round(seconds))} s`;
+  return `about ${Math.round(seconds / 60)} min`;
+}
+
+/** When the set starts, while its first songs are analysed (PF-03). */
+export function startLine(startsAfter: number | null, startsInS: number | null): string {
+  if (startsAfter === null) return "Finding the songs in the folder.";
+  if (startsAfter === 0) return "The set is starting.";
+  const songs = startsAfter === 1 ? "1 more song is" : `${startsAfter} more songs are`;
+  return startsInS === null
+    ? `The set starts after ${songs} analysed.`
+    : `The set starts after ${songs} analysed, in ${aboutHowLong(startsInS)}.`;
+}
+
 /** In the header: which folder is playing, and the button to choose another. */
 export function FolderButton() {
   const lib = useLibraryStatus();
@@ -128,13 +148,11 @@ export function LibraryBanner() {
   const lib = useLibraryStatus();
   const playing = useStatus((st) => st.status?.playing != null);
   if (lib.state === "analysing") {
-    const left =
-      lib.pending === null ? "" : ` ${lib.pending} ${lib.pending === 1 ? "track" : "tracks"} left.`;
-    const keep = playing ? " The current set keeps playing until it is ready." : "";
+    const keep = playing ? " The current set keeps playing until the new one starts." : "";
     return (
       <Banner>
-        Analysing {folderName(lib.folder)}…{left} The first time takes a while; after that it is
-        quick.{keep}
+        Analysing {folderName(lib.folder)}… {startLine(lib.starts_after, lib.starts_in_s)}
+        {keep}
       </Banner>
     );
   }

@@ -18,6 +18,9 @@ use dj_core::analysis::{AnalysisFailure, AnalysisOutcome, AnalysisProvenance};
 use dj_core::ids::{Digest, TrackId};
 use rusqlite::{Connection, OptionalExtension, params};
 
+/// The `meta` key listing analysis workers asked to leave.
+const RETIRED_WORKERS: &str = "retired_workers";
+
 /// Schema version stored in the `meta` table.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -142,6 +145,40 @@ pub struct TrackRow {
     pub path: PathBuf,
     /// Stored analysis, if any.
     pub outcome: Option<AnalysisOutcome>,
+}
+
+/// Where one track of a folder stands, without its analysis (PF-03): what the live process
+/// polls to see which tracks are ready to join a set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderTrack {
+    /// Identity.
+    pub track_id: TrackId,
+    /// Its file under the folder (the first by path).
+    pub path: PathBuf,
+    /// The cache key of its stored analysis, if any.
+    pub cache_key: Option<String>,
+    /// Its analysis job, if one is queued, running or failed for good.
+    pub job: Option<JobState>,
+}
+
+impl FolderTrack {
+    /// Whether the track's analysis is done under `key`: stored under it, and no job is queued
+    /// or running for it. A track whose analysis failed for good is done (it plays with a plain
+    /// crossfade).
+    pub fn ready(&self, key: &str) -> bool {
+        self.cache_key.as_deref() == Some(key) && matches!(self.job, None | Some(JobState::Failed))
+    }
+}
+
+/// A job's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobState {
+    /// Waiting for a worker.
+    Queued,
+    /// Claimed by a worker.
+    Running,
+    /// Failed for good.
+    Failed,
 }
 
 /// The library database.
@@ -384,7 +421,7 @@ impl Library {
                  WHERE substr(f.path, 1, length(?2)) = ?2
                    AND (a.cache_key IS NULL OR a.cache_key != ?1 OR a.kind = 'missing')
                    AND (j.cache_key IS NULL OR j.cache_key != ?1 OR j.state = 'failed')
-                 GROUP BY f.track_id",
+                 GROUP BY f.track_id ORDER BY MIN(f.path)",
             )?;
             stmt.query_map(params![cache_key, prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<std::result::Result<_, _>>()?
@@ -503,7 +540,8 @@ impl Library {
         ids.iter().map(|s| parse_id(s)).collect()
     }
 
-    /// Claims the next queued job for `worker`.
+    /// Claims the next queued job for `worker`, in path order: a folder's tracks are analysed
+    /// in the same order every time, so its first set is the same every time (PF-03).
     pub fn claim_job(&mut self, worker: u32) -> Result<Option<Job>> {
         let row: Option<(String, String, String, u32)> = self
             .conn
@@ -511,7 +549,7 @@ impl Library {
                 "UPDATE jobs SET state = 'running', worker = ?1, claimed_at = ?2,
                      attempts = attempts + 1
                  WHERE track_id = (SELECT track_id FROM jobs WHERE state = 'queued'
-                                   ORDER BY rowid LIMIT 1)
+                                   ORDER BY path, rowid LIMIT 1)
                  RETURNING track_id, path, cache_key, attempts",
                 params![worker, now_unix()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -638,6 +676,17 @@ impl Library {
         Ok(recovered)
     }
 
+    /// Puts every running job back in the queue without counting the attempt: its worker was
+    /// stopped on purpose (another folder was chosen), not by the track.
+    pub fn release_running(&mut self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE jobs SET state = 'queued', worker = NULL, claimed_at = NULL,
+                 attempts = MAX(attempts - 1, 0)
+             WHERE state = 'running'",
+            [],
+        )?)
+    }
+
     /// Job counts by state.
     pub fn job_counts(&self) -> Result<JobCounts> {
         let mut counts = JobCounts::default();
@@ -739,6 +788,92 @@ impl Library {
             });
         }
         Ok(out)
+    }
+
+    /// Every track with a file under `root`, in path order, with the cache key of its stored
+    /// analysis and its job's state, without reading any analysis (PF-03).
+    pub fn folder_tracks(&self, root: &Path) -> Result<Vec<FolderTrack>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.track_id, f.path, a.cache_key, j.state FROM files f
+             LEFT JOIN analyses a ON a.track_id = f.track_id
+             LEFT JOIN jobs j ON j.track_id = f.track_id
+             WHERE substr(f.path, 1, length(?1)) = ?1
+             ORDER BY f.path",
+        )?;
+        let mut rows = stmt.query(params![root_prefix(root)])?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let path = PathBuf::from(row.get::<_, String>(1)?);
+            if !path.starts_with(root) || !seen.insert(id.clone()) {
+                continue;
+            }
+            let job = match row.get::<_, Option<String>>(3)?.as_deref() {
+                Some("queued") => Some(JobState::Queued),
+                Some("running") => Some(JobState::Running),
+                Some("failed") => Some(JobState::Failed),
+                _ => None,
+            };
+            out.push(FolderTrack {
+                track_id: parse_id(&id)?,
+                path,
+                cache_key: row.get(2)?,
+                job,
+            });
+        }
+        Ok(out)
+    }
+
+    /// A track's stored analysis outcome, if any.
+    pub fn outcome(&self, track: TrackId) -> Result<Option<AnalysisOutcome>> {
+        let text: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT outcome FROM analyses WHERE track_id = ?1",
+                params![track.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
+    }
+
+    /// Asks analysis workers `ids` to leave after the track they are on (PF-03: a set started
+    /// while the folder was analysed with every worker, and one is enough beside it). Replaces
+    /// the previous list; an empty list retires nobody.
+    pub fn retire_workers(&mut self, ids: &[u32]) -> Result<()> {
+        let list = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        self.set_meta(RETIRED_WORKERS, &list)
+    }
+
+    /// A value kept in the library's `meta` table under `key`, if any.
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Keeps `value` under `key` in the library's `meta` table (not `schema_version`, which the
+    /// library owns).
+    pub fn set_meta(&mut self, key: &str, value: &str) -> Result<()> {
+        if key == "schema_version" {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Whether worker `id` was asked to leave ([`Library::retire_workers`]).
+    pub fn is_retired(&self, id: u32) -> Result<bool> {
+        let list = self.meta(RETIRED_WORKERS)?;
+        Ok(list.is_some_and(|l| l.split(',').any(|w| w.parse() == Ok(id))))
     }
 
     /// When each analysis was stored (unix seconds), keyed by track (for no-op checks).

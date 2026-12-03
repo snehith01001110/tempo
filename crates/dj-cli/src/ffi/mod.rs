@@ -19,6 +19,24 @@ pub(crate) fn enter_background_priority() -> bool {
     }
 }
 
+/// Lowers another process of ours (an analysis worker) to macOS background priority, as
+/// [`enter_background_priority`] does for the calling one. A no-op elsewhere. Returns whether
+/// the call succeeded.
+pub(crate) fn background_process(pid: u32) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: setpriority takes plain integers and touches no memory we own;
+        // PRIO_DARWIN_PROCESS with a pid targets that process, a child of ours.
+        let rc = unsafe { libc::setpriority(libc::PRIO_DARWIN_PROCESS, pid, libc::PRIO_DARWIN_BG) };
+        rc == 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Lowers the calling thread to macOS background priority (throttled CPU and I/O), so work on
 /// it never competes with audio. A no-op elsewhere. Returns whether the call succeeded.
 pub(crate) fn enter_background_priority_thread() -> bool {

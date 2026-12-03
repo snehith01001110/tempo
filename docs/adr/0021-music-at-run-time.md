@@ -1,6 +1,7 @@
 # ADR 0021: Music is chosen at run time, from the console
 
-Status: Accepted (2026-12-01). Amends ADR 0016 ("the library is read at start-up only").
+Status: Accepted (2026-12-01). Amends ADR 0016 ("the library is read at start-up only"). Amended
+by ADR 0037: a set starts on the folder's first tracks, and the rest join it (PF-03).
 
 ## Context
 

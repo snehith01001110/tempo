@@ -278,6 +278,8 @@ device_buffer_frames = 512
 [library]
 analysis_workers = 0
 max_attempts = 3
+start_after_tracks = 8
+rescan_interval_s = 30.0
 
 [library.stems]
 cache_gb = 20.0

@@ -83,9 +83,11 @@ pub enum LibraryState {
     /// No folder chosen yet: nothing plays.
     #[default]
     Empty,
-    /// The folder is being analysed. A set already playing keeps playing until it is done.
+    /// The folder's first tracks are being analysed (PF-03). A set already playing keeps
+    /// playing until the new one starts.
     Analysing,
-    /// The folder's set is playing.
+    /// The folder's set is playing. The rest of the folder may still be analysed: `pending`
+    /// says how many tracks, and each joins the set when it is done.
     Ready,
     /// The folder could not be used; `message` says why. A set already playing keeps playing.
     Failed,
@@ -101,8 +103,20 @@ pub struct LibraryStatus {
     pub folder: Option<String>,
     /// Where it stands.
     pub state: LibraryState,
-    /// While analysing: tracks still to analyse, once known.
+    /// Tracks of the folder still to analyse, once known: before the set starts, and while it
+    /// plays (they join it as they are done).
     pub pending: Option<u32>,
+    /// While the set has not started: how many more tracks must be analysed before it starts
+    /// (`library.start_after_tracks` in all, PF-03), once known.
+    #[serde(default)]
+    pub starts_after: Option<u32>,
+    /// With `starts_after`: about how many seconds until the set starts, once it can be
+    /// estimated.
+    #[serde(default)]
+    pub starts_in_s: Option<f64>,
+    /// Tracks the playing set chooses from: it grows as the folder's analysis finishes.
+    #[serde(default)]
+    pub pool: Option<u32>,
     /// Why it failed, or other detail.
     pub message: Option<String>,
     /// Tracks of the playing set analysed without the beat model (with the signal-processing

@@ -51,6 +51,9 @@ test("what runs in the background, in a line", () => {
     folder: "/m",
     message: null,
     without_beat_model: 0,
+    pool: null,
+    starts_after: null,
+    starts_in_s: null,
     work: [],
     stems: null,
   };
@@ -59,6 +62,10 @@ test("what runs in the background, in a line", () => {
   );
   expect(background({ ...lib, state: "ready", pending: null })).toBe(
     "Nothing: every track is analysed.",
+  );
+  // PF-03: the set plays while the rest of the folder is analysed.
+  expect(background({ ...lib, state: "ready", pending: 2 })).toMatch(
+    /^2 tracks are still being analysed; each joins the set when it is done\./,
   );
   // What the scheduler is doing (PF-07) follows the line, one job a row.
   const work = [{ what: "Measuring transitions", state: "running" }];

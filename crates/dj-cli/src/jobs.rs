@@ -212,6 +212,11 @@ impl Scheduler {
         self.changed();
     }
 
+    /// Whether a set is playing.
+    pub(crate) fn is_playing(&self) -> bool {
+        self.lock().conditions.playing
+    }
+
     /// An underrun happened at `now`: every job waits [`UNDERRUN_PAUSE`].
     pub(crate) fn underrun(&self, now: Instant) {
         self.lock().conditions.paused_until = Some(now + UNDERRUN_PAUSE);
@@ -290,6 +295,7 @@ impl Ticket {
 
     /// Waits until the job may run. Call it before the job's first chunk and between chunks:
     /// a job with more right of way, an underrun or memory pressure holds it here.
+    #[cfg(test)]
     pub(crate) fn checkpoint(&self) {
         self.checkpoint_unless(&std::sync::atomic::AtomicBool::new(false));
     }

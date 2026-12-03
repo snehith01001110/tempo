@@ -164,6 +164,8 @@
       "default": {
         "analysis_workers": 0,
         "max_attempts": 3,
+        "rescan_interval_s": 30.0,
+        "start_after_tracks": 8,
         "stems": {
           "cache_gb": 20.0
         }
@@ -1105,6 +1107,19 @@
           "type": "integer",
           "format": "uint32",
           "default": 3,
+          "minimum": 0
+        },
+        "rescan_interval_s": {
+          "description": "While a set plays, its folder is scanned again this often (seconds) for tracks added or\nremoved: an added track joins the set when its analysis is done, a removed one leaves\nit at the next replan (PF-03).",
+          "type": "number",
+          "format": "double",
+          "default": 30.0
+        },
+        "start_after_tracks": {
+          "description": "A set starts when this many tracks of a newly chosen folder are analysed (or every\ntrack, if the folder has fewer); the rest join the set as they are analysed (PF-03,\nADR 0037). The first tracks are taken in path order, so a folder's first set is the\nsame every time.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
           "minimum": 0
         },
         "stems": {

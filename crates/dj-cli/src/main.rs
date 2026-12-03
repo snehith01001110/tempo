@@ -18,6 +18,7 @@ mod library;
 mod measure;
 mod paths;
 mod play;
+mod pool;
 mod render;
 mod replay;
 mod report;
