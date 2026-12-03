@@ -31,7 +31,7 @@ function SetClock() {
 }
 
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
-  // The show (ADR 0031) fills the window under the header; the other views scroll.
+  // The show (ADR 0031) fills the window, its controls over it; the other views scroll.
   const show = route === "now";
   const connection = useStatus((st) => st.connection);
   // Exposed for end-to-end tests: a restart of the engine changes it.
@@ -50,31 +50,34 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
       >
         Skip to content
       </a>
-      <header className={s.header}>
-        <h1 className={s.brand}>dj</h1>
-        <nav className={s.nav} aria-label="Views">
-          {ROUTES.map((r) => (
-            <a
-              key={r.id}
-              className={s.navLink}
-              href={`#/${r.id}`}
-              aria-current={r.id === route ? "page" : undefined}
-            >
-              {r.label}
-            </a>
-          ))}
-        </nav>
-        <FolderButton />
-        <StopButton />
-        <DisplayButton />
-        <div className={s.clock}>
-          <SetClock />
-          <Badge tone={c.tone}>
-            <span className="visually-hidden">Engine connection: </span>
-            {c.label}
-          </Badge>
-        </div>
-      </header>
+      {/* On the show the top bar over it takes the header's place (SH-06). */}
+      {!show && (
+        <header className={s.header}>
+          <h1 className={s.brand}>dj</h1>
+          <nav className={s.nav} aria-label="Views">
+            {ROUTES.map((r) => (
+              <a
+                key={r.id}
+                className={s.navLink}
+                href={`#/${r.id}`}
+                aria-current={r.id === route ? "page" : undefined}
+              >
+                {r.label}
+              </a>
+            ))}
+          </nav>
+          <FolderButton />
+          <StopButton />
+          <DisplayButton />
+          <div className={s.clock}>
+            <SetClock />
+            <Badge tone={c.tone}>
+              <span className="visually-hidden">Engine connection: </span>
+              {c.label}
+            </Badge>
+          </div>
+        </header>
+      )}
       <ConnectionBanner />
       <LibraryBanner />
       <main

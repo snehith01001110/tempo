@@ -1,8 +1,10 @@
-// The console's main route (SH-04, ADR 0031): the show, with the controls of the M9 control
-// screen over it. While a set plays: the landscape, the words over it, Skip, the transition
-// running and the DJ's other moments (SH-05), the rate card, and the Next panel (the shortlist with Take, requests) one press away.
-// Before and after: the still states over the plain, or over the last picture, dimmed.
-// Keys: S skip, N not this one, / search the library. Nothing fires while typing.
+// The console's main route (SH-04, ADR 0031): the show, with its controls over it (SH-06,
+// section 2.5). While a set plays: the landscape, the words over it, the DJ's moments (SH-05),
+// the rate card, and the controls that appear on input and fade 3 s after it: the top bar,
+// the Next panel at the right edge (Take, requests), and Skip with Not this one and
+// Technique at the bottom right. Before and after: the still states over the plain, or over
+// the last picture, dimmed, with the top bar. Every key is on the `?` sheet; none acts while
+// a field has focus.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatus } from "../api/hooks.tsx";
@@ -12,7 +14,9 @@ import { editing, NextCard, Requests } from "../control/ControlScreen.tsx";
 import { Button } from "../design/primitives.tsx";
 import { KeyHint } from "../host/kit.tsx";
 import { RateCard } from "../screens/now/RateCard.tsx";
+import { useControls } from "./controls.ts";
 import { plainInput } from "./live.ts";
+import { KeysSheet, TechniqueMenu, TopBar, toggleFullscreen } from "./ShowControls.tsx";
 import { Stage } from "./Stage.tsx";
 import { Still, type StillKind } from "./Still.tsx";
 import type { SceneInput } from "./scene.ts";
@@ -68,16 +72,31 @@ function StillActions({ kind }: { kind: StillKind }) {
   return null;
 }
 
+/** The rate card is waiting for reasons: digits are its (1 to 6), not Take's. */
+const rateWantsDigits = () =>
+  document.querySelector('section[aria-label="Rate the transition"] fieldset') !== null;
+
 export function Show() {
   const show = useLiveShow();
   const reduce = useReducedMotion();
   const lib = useLibraryStatus();
   const hasSet = useStatus((st) => st.status?.playing != null);
   const live = useStatus((st) => st.connection === "live");
+  const connection = useStatus((st) => st.connection);
   const skip = useCommand("Skip");
   const veto = useCommand("Not this one");
-  const [panel, setPanel] = useState(false);
-  const focusSearch = useRef(false);
+  const take = useCommand("Take");
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
+  const closeKeys = useCallback(() => setKeysOpen(false), []);
+  const closeTech = useCallback(() => setTechOpen(false), []);
+  // A banner that reports a fault now holds the controls up (the analysis notices do not).
+  const banner = connection === "stale" || connection === "offline" || connection === "stalled";
+  const controls = useControls({
+    stopped: !hasSet,
+    banner: banner || lib.state === "failed",
+    open: keysOpen || techOpen,
+  });
 
   // The last picture drawn, for Stopped (section 2.8).
   const lastPicture = useRef<{ t: number; input: SceneInput } | null>(null);
@@ -91,30 +110,35 @@ export function Show() {
     [liveInput],
   );
 
-  // Keys: S skip, N not this one, / the search box (on the Next panel).
-  const send = useRef({ skip, veto });
-  send.current = { skip, veto };
+  // Keys (the `?` sheet lists them all).
+  const nextDetail = show.details.next;
+  const send = useRef({ skip, veto, take, nextDetail, hasSet });
+  send.current = { skip, veto, take, nextDetail, hasSet };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || editing(document.activeElement)) return;
-      if (e.key === "s" || e.key === "S") void send.current.skip.send({ kind: "skip" });
-      else if (e.key === "n" || e.key === "N") void send.current.veto.send({ kind: "veto" });
-      else if (e.key === "/") {
-        focusSearch.current = true;
-        setPanel(true);
-        document.getElementById("request-search")?.focus();
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      if (editing(document.activeElement)) return;
+      const k = e.key;
+      const c = send.current;
+      if (k === "?") setKeysOpen((x) => !x);
+      else if (k === "l" || k === "L") window.location.hash = "#/library";
+      else if (k === "f" || k === "F") void toggleFullscreen();
+      else if (!c.hasSet) return;
+      else if (k === "s" || k === "S") void c.skip.send({ kind: "skip" });
+      else if (k === "n" || k === "N") void c.veto.send({ kind: "veto" });
+      else if (k === "t" || k === "T") setTechOpen((x) => !x);
+      else if (k === "/") document.getElementById("request-search")?.focus();
+      else if (/^[1-3]$/.test(k) && !rateWantsDigits()) {
+        const others = c.nextDetail?.shortlist.filter((x) => !x.chosen) ?? [];
+        const pick = others[Number(k) - 1];
+        if (!pick) return;
+        void c.take.send({ kind: "take", track: pick.track });
       } else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  useEffect(() => {
-    if (panel && focusSearch.current) {
-      focusSearch.current = false;
-      document.getElementById("request-search")?.focus();
-    }
-  }, [panel]);
 
   const stillKind: StillKind | null = hasSet
     ? null
@@ -126,6 +150,13 @@ export function Show() {
   const plain = useMemo(() => plainInput(reduce), [reduce]);
   const plainFn = useCallback(() => plain, [plain]);
   const zero = useCallback(() => 0, []);
+
+  const topBar = (
+    <div className={s.fade} data-shown={controls.shown}>
+      <TopBar onKeys={() => setKeysOpen(true)} />
+    </div>
+  );
+  const sheet = keysOpen && <KeysSheet onClose={closeKeys} />;
 
   if (stillKind) {
     const pic = stillKind === "stopped" ? lastPicture.current : null;
@@ -139,7 +170,7 @@ export function Show() {
       />
     );
     return (
-      <div className={s.screen}>
+      <div className={s.screen} data-controls={controls.shown ? "shown" : "hidden"}>
         {/* Keyed by state: a Stage starts with no words, so a still never shows beside the
             last title for the one render before its words are worked out again. */}
         {pic ? (
@@ -151,8 +182,12 @@ export function Show() {
             next={null}
             dimmed
             words={false}
+            bar
             hudChildren={still}
-          />
+          >
+            {topBar}
+            {sheet}
+          </Stage>
         ) : (
           <Stage
             key={`still-${stillKind}`}
@@ -160,15 +195,19 @@ export function Show() {
             clock={zero}
             hold
             next={null}
+            bar
             hudChildren={still}
-          />
+          >
+            {topBar}
+            {sheet}
+          </Stage>
         )}
       </div>
     );
   }
 
   return (
-    <div className={s.screen}>
+    <div className={s.screen} data-controls={controls.shown ? "shown" : "hidden"}>
       <Stage
         key="live"
         input={input}
@@ -179,37 +218,61 @@ export function Show() {
         moments={show.moments}
         mixingTail={show.mixingTail}
         reduceMotion={show.reduceMotion}
+        bar
+        // The Next panel lists the same candidates as the tiles, with Take: one place at a time.
+        noTiles={controls.shown}
         bottomLeft={
           <div className={s.rate}>
             <RateCard />
           </div>
         }
       >
-        <div className={s.controls}>
-          <Button
-            aria-expanded={panel}
-            aria-controls="show-next-panel"
-            onClick={() => setPanel((x) => !x)}
-          >
-            Next and requests <KeyHint k="/" />
-          </Button>
+        {topBar}
+        <aside
+          id="show-next-panel"
+          className={`${s.panel} ${s.fade}`}
+          data-shown={controls.shown}
+          aria-label="Next and requests"
+        >
+          <NextCard compact />
+          <Requests compact />
+        </aside>
+        <div className={`${s.controls} ${s.fade}`} data-shown={controls.shown}>
+          <fieldset className={s.steer} aria-label="Steer">
+            {techOpen && <TechniqueMenu detail={nextDetail} onClose={closeTech} />}
+            <Button
+              onClick={() => void veto.send({ kind: "veto" })}
+              pending={veto.pending}
+              disabled={!live}
+              title="Plan another song next"
+            >
+              Not this one <KeyHint k="N" />
+            </Button>
+            <Button
+              aria-expanded={techOpen}
+              disabled={!live || !nextDetail || nextDetail.techniques.length === 0}
+              onClick={() => setTechOpen((x) => !x)}
+              title="Choose how the next transition is made"
+            >
+              Technique <KeyHint k="T" />
+            </Button>
+          </fieldset>
           <Button
             variant="primary"
             size="large"
             pending={skip.pending}
             disabled={!live}
             onClick={() => void skip.send({ kind: "skip" })}
+            aria-keyshortcuts="S"
             title="Ask the DJ to leave this track at the next good moment, within a minute; press again for sooner. During a transition, finish it sooner"
           >
             Skip
+            <span aria-hidden="true">
+              <KeyHint k="S" />
+            </span>
           </Button>
         </div>
-        {panel && (
-          <aside id="show-next-panel" className={s.panel} aria-label="Next and requests">
-            <NextCard />
-            <Requests />
-          </aside>
-        )}
+        {sheet}
       </Stage>
     </div>
   );

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { replayClient, replaySocket } from "../api/mock.ts";
 import { StatusStore } from "../api/status.ts";
@@ -14,7 +14,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// The header with the set clock is on the views other than the show (SH-06).
 test("connecting, then live with the set clock and no banner", async () => {
+  window.location.hash = "#/log";
   const { socket } = renderApp();
   expect(screen.getByRole("status")).toHaveTextContent("Connecting to the engine");
   act(() => socket().send(status({ now_s: 4321 })));
@@ -69,11 +71,13 @@ test("the health strip warns on faults", () => {
   expect(within(strip).getByText("94%")).toBeInTheDocument();
 });
 
+// The show has no header (its top bar has Library and Set log): start from the set log.
 test("views switch on the hash, and the library loads", async () => {
+  window.location.hash = "#/log";
   const client = fakeClient({ getLibrary: async () => recordedLibrary });
   const { socket } = renderApp(client);
   act(() => socket().send(status()));
-  expect(screen.getByRole("link", { name: "Now" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Set log" })).toHaveAttribute("aria-current", "page");
   await userEvent.click(screen.getByRole("link", { name: "Library" }));
   expect(await screen.findByText(/4 playable tracks/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
@@ -182,7 +186,6 @@ test("the shell runs on the recorded set in mock mode", () => {
   act(() => vi.advanceTimersByTime(8000));
   // By then the recording has asked for drift_linear next: it shows as requested and next, on
   // the show's Next panel.
-  fireEvent.click(screen.getByRole("button", { name: /Next and requests/ }));
   expect(screen.getAllByText("drift_linear_122_126").length).toBeGreaterThan(0);
 });
 

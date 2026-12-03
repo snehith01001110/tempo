@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { find, recordedLibrary, recordedVisuals } from "../test/recording.ts";
 import { fakeClient, renderApp } from "../test/render-app.tsx";
@@ -19,9 +19,6 @@ const status = () => {
   };
 };
 
-/** The show keeps the Next card on a panel one press away (SH-04). */
-const openNext = () => userEvent.click(screen.getByRole("button", { name: /Next and requests/ }));
-
 const client = () =>
   fakeClient({
     async getTransition(id) {
@@ -39,7 +36,6 @@ test("the shortlist offers Take for each song the DJ also considered", async () 
   const c = client();
   const { socket } = renderApp(c);
   act(() => socket().send(status()));
-  await openNext();
   const next = screen.getByRole("region", { name: "Next" });
   const takes = await within(next).findAllByRole("button", { name: /^Take / });
   expect(takes).toHaveLength(planned.shortlist.filter((x) => !x.chosen).length);
@@ -53,14 +49,17 @@ test("Not this one, a technique, and the keys", async () => {
   const c = client();
   const { socket } = renderApp(c);
   act(() => socket().send(status()));
-  await openNext();
-  const next = screen.getByRole("region", { name: "Next" });
-  await userEvent.click(within(next).getByRole("button", { name: /Not this one/ }));
+  // Not this one and Technique sit beside Skip, over the show (SH-06).
+  const steer = screen.getByRole("group", { name: "Steer" });
+  await userEvent.click(within(steer).getByRole("button", { name: /Not this one/ }));
   expect(c.sent).toContainEqual({ kind: "veto" });
-  const select = await within(next).findByRole("combobox", { name: "Technique" });
-  await within(next).findByRole("option", { name: /Crossfade/ });
-  await userEvent.selectOptions(select, "plain_crossfade");
+  const technique = within(steer).getByRole("button", { name: /Technique/ });
+  await waitFor(() => expect(technique).toBeEnabled());
+  await userEvent.click(technique);
+  const menu = screen.getByRole("group", { name: "Techniques" });
+  await userEvent.click(within(menu).getByRole("button", { name: /Crossfade/ }));
   expect(c.sent).toContainEqual({ kind: "technique", template: "plain_crossfade" });
+  expect(screen.queryByRole("group", { name: "Techniques" })).toBeNull();
   // Keys do nothing while a field has focus; outside one they act.
   (document.activeElement as HTMLElement | null)?.blur();
   await userEvent.keyboard("s");

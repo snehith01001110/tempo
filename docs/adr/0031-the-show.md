@@ -158,6 +158,35 @@ simplicity) and are constants in `ui/src/show/`:
 - **Pass and miss in words**, not in green and amber: those are lane colours in the show.
 - **The result chip** is a plain status until the inspector exists (SH-07 makes it open it).
 
+## Decisions made while building it (SH-06)
+
+- **The header goes on the show.** On the Now route the controls over the show replace the M9
+  header: a small top bar (Library, Set log, the health dot, the connection, the music
+  folder, Open display, Fullscreen, Stop, `?`) as a row above the words, which move down to
+  leave it room. The other views keep the header and the health strip.
+- **Appear and fade** (`ui/src/show/controls.ts`): shown on mount and on any pointer move,
+  press, wheel or key; faded 3 s after the last one. Faded means transparent only: a faded
+  control can still take the keyboard focus, and a focused control (or field) holds them all
+  up. They also stay with no set playing, while a sheet or menu is open, and while a banner
+  reports a fault now (the connection lost or stalled, the folder failed). The analysis
+  notices (analysing, tracks without the beat model) are banners too, but they say nothing
+  that needs a hand now, so they do not hold the controls; otherwise a library with one song
+  analysed without the model would never let them fade.
+- **The Next panel** is the M9 Next card drawn flat on the panel (no card inside a card): one
+  short row per song also considered, with Take and its key. Not this one and Technique moved
+  beside Skip, so they are not twice on the screen. While the panel shows, the candidate tiles
+  do not: the panel lists the same songs with Take, one place at a time. The display (no
+  controls) always shows the tiles.
+- **Technique** (T) is a short menu of the forms this pair allows with their scores (lower is
+  better), the first one focused, Escape closes it.
+- **Keys.** S skip, N not this one, T technique, 1 to 3 take, / search, L library, F
+  fullscreen, `?` the keys sheet, Esc closes. G, B and 1 to 6 stay the rate card's: while it
+  waits for reasons, digits are its, not Take's. No key acts while a field has the focus.
+  Inspector (I) waits for SH-07.
+- **No tiles for a choice the page did not see.** The first plan a page sees was made before
+  it looked (a page or a display opened mid-set): it gets the usual why caption, no tiles.
+  A plan that changes while the page watches gets them.
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

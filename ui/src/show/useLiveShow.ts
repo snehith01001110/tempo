@@ -188,7 +188,10 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
       const f = facts.current;
       const n = st?.pending_skip?.transition ?? st?.upcoming[0] ?? null;
       const key = n ? `${n.id}:${n.recipe}` : "";
-      if (recipe.current?.key !== key) recipe.current = { key, at: t };
+      // What was planned before this page looked is not a choice it saw being made: no tiles
+      // for it (a page opened mid-set, a display opened late). Changes after that are.
+      if (recipe.current === null) recipe.current = { key, at: Number.NEGATIVE_INFINITY };
+      else if (recipe.current.key !== key) recipe.current = { key, at: t };
       return moments({
         t,
         next: fromView(n, f.nextDetail),

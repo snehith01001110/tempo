@@ -44,6 +44,10 @@ export interface StageProps {
   reduceMotion?: boolean;
   /** Bottom left, above the song strip, over the result chip (the console's rate card). */
   bottomLeft?: ReactNode;
+  /** The console's top bar sits above the words: they move down to leave it room. */
+  bar?: boolean;
+  /** Leave the candidate tiles out (the console's Next panel shows the same songs). */
+  noTiles?: boolean;
   /** Over the show (controls). */
   children?: ReactNode;
 }
@@ -121,7 +125,7 @@ export function Stage(p: StageProps) {
     return () => clearInterval(timer);
   }, [p.hold, p.input, p.next, p.fallback]);
   return (
-    <div className={s.stage} data-dimmed={p.dimmed ?? false}>
+    <div className={s.stage} data-dimmed={p.dimmed ?? false} data-bar={p.bar ?? false}>
       <ShowCanvas
         input={p.input}
         clock={p.clock}
@@ -143,7 +147,7 @@ export function Stage(p: StageProps) {
       )}
       {shown2 && p.words !== false && (
         <>
-          <Tiles m={shown2.m} reduceMotion={p.reduceMotion ?? false} />
+          {!p.noTiles && <Tiles m={shown2.m} reduceMotion={p.reduceMotion ?? false} />}
           <Caption m={shown2.m} {...(shown2.tail ? { mixingTail: shown2.tail } : {})} />
         </>
       )}

@@ -1,6 +1,6 @@
 // The UI's building blocks. Screens compose these; they hold no API knowledge.
 
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import s from "./primitives.module.css";
 
 export type Tone = "neutral" | "ok" | "warn" | "danger";
@@ -13,6 +13,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: "normal" | "large";
   /** Waiting for the engine: shows a spinner, announces busy and ignores presses. */
   pending?: boolean;
+  /** The button element, to give it the focus (a menu's first item, a sheet's Close). */
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function Button({

@@ -367,3 +367,141 @@ button.chip {
   color: var(--color-text);
   font-weight: 600;
 }
+
+/* The controls (SH-06): shown on input, faded 3 s after it. Faded, they can still take the
+   keyboard focus (which shows them again); pointer input shows them before it lands. */
+.fade {
+  transition: opacity 240ms ease;
+}
+.fade[data-shown="false"] {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fade {
+    transition: none;
+  }
+}
+/* The console's top bar is a row of its own above the words. */
+.stage[data-bar="true"] .song,
+.stage[data-bar="true"] .countdown {
+  top: 72px;
+}
+.stage[data-bar="true"] .caption {
+  top: 196px;
+}
+.stage[data-bar="true"] .panel {
+  top: 260px;
+}
+.topBar {
+  position: absolute;
+  top: 12px;
+  right: 24px;
+  left: 24px;
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+}
+.barLink,
+.health {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--color-text);
+  text-decoration: none;
+}
+.barLink:hover,
+.health:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-ok);
+}
+.health:not([data-faults="0"]) .dot {
+  background: var(--color-danger);
+}
+.health:not([data-faults="0"]) {
+  color: var(--color-danger);
+  font-variant-numeric: tabular-nums;
+}
+.steer {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.menu {
+  position: absolute;
+  margin: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: grid;
+  gap: 6px;
+  min-width: 260px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.72);
+  backdrop-filter: blur(12px);
+}
+.menu > button {
+  justify-content: space-between;
+}
+.menu [aria-current="true"] {
+  border-color: var(--color-text-muted);
+}
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--color-text-muted);
+}
+.sheet {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100% - 48px));
+  max-height: calc(100% - 48px);
+  overflow: auto;
+  padding: 20px 24px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.9);
+  backdrop-filter: blur(12px);
+  z-index: 2;
+}
+.sheetTitle {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+.keys {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.keyRow {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 12px;
+  align-items: baseline;
+}
+.keyRow dt,
+.keyRow dd {
+  margin: 0;
+}
+.keyRow kbd {
+  font-family: var(--font-mono);
+}

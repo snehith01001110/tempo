@@ -199,6 +199,19 @@ Frames: `ui/test-results/screens/show/moment-*.png` and `mix-*.png` (`e2e/showsc
 - [ ] On the live console the notifications (toasts) sit over the left of the song strip
       (`live-skip`).
 
+### The controls over the show (SH-06)
+
+Frames: `ui/test-results/screens/show/controls-{shown,faded,rated}-1440x900.png`
+(`e2e/controls.spec.ts`).
+
+- [ ] The controls fading 3 s after the last input is calm, not a flicker; they come back at
+      once on a move or a key.
+- [ ] Skip reads as the one large control; Stop, small at the top, is not pressed by mistake.
+- [ ] The Next panel's rows (song, cost, Take with its number) read in a glance at 320 px.
+- [ ] The focus ring is visible on every control over the bright terrain.
+- [ ] The `?` sheet is readable and closes the way it is expected to.
+- [ ] The health dot's green and red read as health, not as a lane colour.
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).

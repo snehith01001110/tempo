@@ -149,7 +149,9 @@ function Transition() {
 }
 
 /** What comes next and why, the shortlist with Take, the technique; on the show's Next panel. */
-export function NextCard() {
+/** `compact`: as the show's Next panel draws it (SH-06): flat, no Not this one or Technique
+ * (they sit beside Skip), and each song also considered on one short row with Take 1 to 3. */
+export function NextCard({ compact = false }: { compact?: boolean } = {}) {
   const pending = useStatus((st) => st.status?.pending_skip ?? null, shallowEqual);
   const next = useStatus(
     (st) => st.status?.pending_skip?.transition ?? st.status?.upcoming[0] ?? null,
@@ -177,7 +179,7 @@ export function NextCard() {
   const live = useStatus((st) => st.connection === "live");
   if (!next) {
     return (
-      <section className={s.card} aria-label="Next">
+      <section className={compact ? `${s.card} ${s.flat}` : s.card} aria-label="Next">
         <h2 className={s.cardTitle}>Next</h2>
         <p className={s.muted}>Planning.</p>
       </section>
@@ -189,7 +191,7 @@ export function NextCard() {
   const others = detail?.shortlist.filter((c) => !c.chosen) ?? [];
   const max = Math.max(...(detail?.shortlist.map((c) => c.cost) ?? [0]), 0.01);
   return (
-    <section className={s.card} aria-label="Next">
+    <section className={compact ? `${s.card} ${s.flat}` : s.card} aria-label="Next">
       <h2 className={s.cardTitle}>
         {pending ? (
           <Badge tone="warn">{pending.sooner ? "Skipping sooner" : "Skipping"}</Badge>
@@ -220,48 +222,55 @@ export function NextCard() {
           )}
         </div>
       </div>
-      <div className={s.actions}>
-        <Button
-          onClick={() => void veto.send({ kind: "veto" })}
-          pending={veto.pending}
-          disabled={!live}
-        >
-          Not this one <KeyHint k="N" />
-        </Button>
-        <label className={s.select}>
-          <span className="visually-hidden">Technique</span>
-          <select
-            value=""
-            disabled={!live || !detail || detail.techniques.length === 0}
-            onChange={(e) => {
-              const v = e.target.value as TemplateKind;
-              if (v) void tech.send({ kind: "technique", template: v });
-            }}
+      {/* The show has Not this one and Technique beside Skip (SH-06). */}
+      {!compact && (
+        <div className={s.actions}>
+          <Button
+            onClick={() => void veto.send({ kind: "veto" })}
+            pending={veto.pending}
+            disabled={!live}
           >
-            <option value="">Technique…</option>
-            {detail?.techniques.map((t) => (
-              <option key={t.template} value={t.template}>
-                {technique(t.template)} · {t.cost.toFixed(2)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className={s.muted}>
-          Skip <KeyHint k="S" />
-        </span>
-      </div>
+            Not this one <KeyHint k="N" />
+          </Button>
+          <label className={s.select}>
+            <span className="visually-hidden">Technique</span>
+            <select
+              value=""
+              disabled={!live || !detail || detail.techniques.length === 0}
+              onChange={(e) => {
+                const v = e.target.value as TemplateKind;
+                if (v) void tech.send({ kind: "technique", template: v });
+              }}
+            >
+              <option value="">Technique…</option>
+              {detail?.techniques.map((t) => (
+                <option key={t.template} value={t.template}>
+                  {technique(t.template)} · {t.cost.toFixed(2)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className={s.muted}>
+            Skip <KeyHint k="S" />
+          </span>
+        </div>
+      )}
       {others.length > 0 && (
         <>
           <h3 className={s.subTitle}>Also considered</h3>
           <ol className={s.shortlist}>
-            {others.map((c) => {
+            {others.map((c, k) => {
               const d = visuals.details.get(c.track);
               const named = names.get(c.track);
               const ranked = PART_ORDER.filter((k) => c.parts[k] > 0.001).sort(
                 (a, b) => c.parts[b] - c.parts[a],
               );
               return (
-                <li key={c.track} className={s.candidate}>
+                <li key={c.track} className={compact ? s.candidateCompact : s.candidate}>
+                  {/* Its key, outside the button: the button's name stays "Take <song>". */}
+                  {compact && (
+                    <span aria-hidden="true">{k < 3 ? <KeyHint k={String(k + 1)} /> : null}</span>
+                  )}
                   <Artwork
                     id={c.track}
                     camelot={d?.track.camelot ?? null}
@@ -272,12 +281,16 @@ export function NextCard() {
                     {named ? trackLabel(named) : c.track.slice(0, 8)}
                   </span>
                   <span className={s.mono}>{c.cost.toFixed(2)}</span>
-                  <span className={s.bar} aria-hidden="true">
-                    <span style={{ width: `${(c.cost / max) * 100}%` }} />
-                  </span>
-                  <span className={s.muted}>
-                    {ranked[0] ? `most: ${PART_LABELS[ranked[0]]}` : "—"}
-                  </span>
+                  {!compact && (
+                    <>
+                      <span className={s.bar} aria-hidden="true">
+                        <span style={{ width: `${(c.cost / max) * 100}%` }} />
+                      </span>
+                      <span className={s.muted}>
+                        {ranked[0] ? `most: ${PART_LABELS[ranked[0]]}` : "—"}
+                      </span>
+                    </>
+                  )}
                   <Button
                     onClick={() => void take.send({ kind: "take", track: c.track })}
                     pending={take.pending}
@@ -297,7 +310,7 @@ export function NextCard() {
 }
 
 /** Requests: search the library, play next or soon, and the queue. */
-export function Requests() {
+export function Requests({ compact = false }: { compact?: boolean } = {}) {
   const requests = useStatus((st) => st.status?.requests ?? [], shallowEqual);
   const library = useLibrary();
   const [q, setQ] = useState("");
@@ -320,7 +333,7 @@ export function Requests() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <section className={s.card} aria-label="Requests">
+    <section className={compact ? `${s.card} ${s.flat}` : s.card} aria-label="Requests">
       <h2 className={s.cardTitle}>Requests</h2>
       <input
         id="request-search"
