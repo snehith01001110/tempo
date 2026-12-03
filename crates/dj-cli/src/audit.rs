@@ -13,7 +13,7 @@ use clap::Args;
 use dj_analysis::decode::SymphoniaDecoder;
 use dj_core::ids::TrackId;
 use dj_engine::{EngineError, TrackBuffer};
-use dj_planner::{Planner, compile};
+use dj_planner::{Planner, SetPlan, SetState, compile};
 
 use crate::analyze::{Common, load_config};
 
@@ -53,6 +53,84 @@ pub(crate) struct AuditArgs {
     /// the largest difference from the whole-set audit.
     #[arg(long, hide = true)]
     pub(crate) check_single: bool,
+    /// Take each song's vocal lines from a fixture's ground truth beside it
+    /// (`<name>.truth.json`), for S6 and S11. Fixture folders only.
+    #[arg(long)]
+    pub(crate) vocals_from_truth: bool,
+}
+
+/// The vocal lines in a fixture's ground truth file (`dj-fixtures` writes it beside the WAV).
+#[derive(serde::Deserialize)]
+struct TruthVocals {
+    #[serde(default)]
+    vocal_lines: Vec<TruthSpan>,
+}
+
+#[derive(serde::Deserialize)]
+struct TruthSpan {
+    start_s: f64,
+    end_s: f64,
+}
+
+/// Vocal lines from the ground truth beside each file, where there is one.
+fn truth_vocals(
+    paths: &HashMap<TrackId, PathBuf>,
+) -> anyhow::Result<HashMap<TrackId, Vec<(f64, f64)>>> {
+    let mut out = HashMap::new();
+    for (id, path) in paths {
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let truth = path.with_file_name(format!("{stem}.truth.json"));
+        if !truth.exists() {
+            continue;
+        }
+        let t: TruthVocals = serde_json::from_str(
+            &std::fs::read_to_string(&truth)
+                .with_context(|| format!("reading {}", truth.display()))?,
+        )
+        .with_context(|| format!("reading {}", truth.display()))?;
+        out.insert(
+            *id,
+            t.vocal_lines.iter().map(|s| (s.start_s, s.end_s)).collect(),
+        );
+    }
+    Ok(out)
+}
+
+/// For each step of `plan`, the cheapest option of every other family into the same song and
+/// why it lost (GW-03's cause table).
+fn alternatives(
+    planner: &Planner,
+    plan: &SetPlan,
+    config: &dj_core::config::Config,
+) -> anyhow::Result<Vec<Vec<dj_audit::causes::Alternative>>> {
+    use dj_audit::causes::{PairFacts, alternatives, full, tempo_gap};
+    let order = plan.order();
+    let mut out = Vec::with_capacity(plan.steps.len());
+    for (i, step) in plan.steps.iter().enumerate() {
+        let (pitch, free_from) = match i.checked_sub(1).and_then(|k| plan.steps.get(k)) {
+            Some(prev) => (prev.transition.pitch_shift_semitones, prev.free_from_s),
+            None => (0, plan.first_start_s),
+        };
+        let state = SetState {
+            history: order[..=i].to_vec(),
+            current_pitch: pitch,
+            current_free_from_s: free_from,
+            set_length: planner.len(),
+        };
+        let (a, b) = (order[i], step.track);
+        let options = planner.techniques(&state, b)?;
+        let bpm = |id| planner.beat_period(id).map(|p| 60.0 / p.max(1e-9));
+        let facts = PairFacts {
+            both_full: full(planner.capability(a)) && full(planner.capability(b)),
+            tempo_gap: bpm(a)
+                .zip(bpm(b))
+                .map(|(x, y)| tempo_gap(x, y, &config.planner.tempo)),
+        };
+        out.push(alternatives(step, &options, facts, &config.planner.tempo));
+    }
+    Ok(out)
 }
 
 #[allow(clippy::print_stdout)] // the summary is the command's output
@@ -91,8 +169,14 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     } else {
         (args.seeds.clone(), true)
     };
+    let vocals = if args.vocals_from_truth {
+        truth_vocals(&library.paths)?
+    } else {
+        HashMap::new()
+    };
     let started = Instant::now();
     let mut all = Vec::new();
+    let mut sets = Vec::new();
     let mut set_s = 0.0;
     for seed in &seeds {
         let first = if *seed == 0 {
@@ -112,7 +196,16 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         std::fs::write(&timeline, serde_json::to_string(&compiled.timeline)?)
             .with_context(|| format!("writing {}", timeline.display()))?;
         let clips = (!args.no_clips).then_some(out.as_path());
-        let audit = dj_audit::audit(&config, &compiled, &analyses, &names, &mut load, clips)?;
+        let extras = dj_audit::AuditExtras {
+            specs: plan.steps.iter().map(|s| s.transition.clone()).collect(),
+            vocal_lines: vocals.clone(),
+            style: args.style,
+            stems: false,
+            alternatives: alternatives(&planner, &plan, &config)?,
+        };
+        let audit = dj_audit::audit(
+            &config, &compiled, &analyses, &names, &mut load, clips, &extras,
+        )?;
         let title = format!(
             "Transition audit: {} songs, seed {seed}{}",
             audit.tracks.len(),
@@ -154,9 +247,11 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         if nested {
             println!("seed {seed}: {}", out.join("report.html").display());
         }
+        sets.push(audit.set);
         all.extend(audit.transitions);
     }
     let mut summary = dj_audit::report::summarize_transitions(&all);
+    summary.sets = dj_audit::report::summarize_sets(&sets);
     summary.analysis = Some(dj_audit::library::summarize_analyses(
         analyses.values().map(AsRef::as_ref),
         &config.planner.confidence,

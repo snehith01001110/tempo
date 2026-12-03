@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::meter::{Curves, FLOOR_DB};
 use crate::run::{Audit, AuditError, AuditTransition};
+use crate::set::SetScorecard;
 
 /// Aggregate numbers of an audit: safe to record in the repository (no names).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -39,6 +40,102 @@ pub struct Summary {
     /// How well the library is analysed for mixing, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analysis: Option<crate::library::AnalysisSummary>,
+    /// The set scorecard over the audited sets (M10), when sets were scored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sets: Option<SetsSummary>,
+    /// Why other families lost, counted over every transition: (family, cause, count).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<(String, String, usize)>,
+}
+
+/// The set scorecard over several sets: each V at its worst, and how many sets meet the gates.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SetsSummary {
+    /// Sets scored.
+    pub sets: usize,
+    /// Sets long enough to judge.
+    pub judged: usize,
+    /// Judged sets meeting every set gate.
+    pub passing: usize,
+    /// V1: the largest share of one family in a set.
+    pub spread_worst: f32,
+    /// V2: places with one family three times in a row, over all sets.
+    pub family_runs: usize,
+    /// V2: places with the same variant twice in a row, over all sets.
+    pub variant_repeats: usize,
+    /// V3: the poorest set's range.
+    pub range_min: usize,
+    /// V4: share of all transitions that declare a moment.
+    pub moments_share: f32,
+    /// V6: the largest level step between neighbours in any set, LU.
+    pub level_step_worst_lu: f32,
+    /// V6: neighbours over the gate, over all sets.
+    pub level_steps_over: usize,
+    /// Set gates failed, by name, counted over sets.
+    pub failing: Vec<(String, usize)>,
+}
+
+/// Aggregates set scorecards.
+pub fn summarize_sets(sets: &[SetScorecard]) -> Option<SetsSummary> {
+    if sets.is_empty() {
+        return None;
+    }
+    let total: usize = sets.iter().map(|s| s.transitions).sum();
+    let mut failing: Vec<(String, usize)> = Vec::new();
+    for s in sets {
+        let mut names: Vec<String> = s
+            .failures
+            .iter()
+            .map(|f| f.split(':').next().unwrap_or(f).trim().to_owned())
+            .collect();
+        names.sort();
+        names.dedup();
+        for n in names {
+            match failing.iter_mut().find(|(x, _)| *x == n) {
+                Some((_, c)) => *c += 1,
+                None => failing.push((n, 1)),
+            }
+        }
+    }
+    failing.sort();
+    Some(SetsSummary {
+        sets: sets.len(),
+        judged: sets.iter().filter(|s| s.judged).count(),
+        passing: sets
+            .iter()
+            .filter(|s| s.judged && s.failures.is_empty())
+            .count(),
+        spread_worst: sets
+            .iter()
+            .filter_map(|s| s.spread.as_ref().map(|x| x.1))
+            .fold(0.0, f32::max),
+        family_runs: sets.iter().map(|s| s.family_runs).sum(),
+        variant_repeats: sets.iter().map(|s| s.variant_repeats).sum(),
+        range_min: sets.iter().map(|s| s.range).min().unwrap_or(0),
+        moments_share: sets.iter().map(|s| s.moments.0).sum::<usize>() as f32 / total.max(1) as f32,
+        level_step_worst_lu: sets.iter().map(|s| s.level_steps.0).fold(0.0, f32::max),
+        level_steps_over: sets.iter().map(|s| s.level_steps.1).sum(),
+        failing,
+    })
+}
+
+/// Counts why other families lost, over transitions: (family, cause, count), most first.
+pub fn count_causes(t: &[AuditTransition]) -> Vec<(String, String, usize)> {
+    let mut out: Vec<(String, String, usize)> = Vec::new();
+    for tr in t {
+        for a in &tr.alternatives {
+            let cause = a.cause.words().to_owned();
+            match out
+                .iter_mut()
+                .find(|(f, c, _)| *f == a.family && *c == cause)
+            {
+                Some((_, _, n)) => *n += 1,
+                None => out.push((a.family.clone(), cause, 1)),
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)).then(a.1.cmp(&b.1)));
+    out
 }
 
 fn median_worst(mut v: Vec<f32>) -> (f32, f32) {
@@ -58,7 +155,9 @@ fn template_name(t: &AuditTransition) -> String {
 
 /// Aggregates an audit.
 pub fn summarize(a: &Audit) -> Summary {
-    summarize_transitions(&a.transitions)
+    let mut s = summarize_transitions(&a.transitions);
+    s.sets = summarize_sets(std::slice::from_ref(&a.set));
+    s
 }
 
 /// Aggregates transitions from one or several audits.
@@ -111,6 +210,8 @@ pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
         techniques,
         prediction_p90: prediction_p90(t),
         analysis: None,
+        sets: None,
+        causes: count_causes(t),
     }
 }
 
@@ -180,9 +281,79 @@ pub fn summary_text(s: &Summary) -> String {
             "  prediction error (S15, p90): hole {h:.1} LU, jump {j:.1} dB"
         );
     }
+    if let Some(v) = &s.sets {
+        let _ = writeln!(
+            o,
+            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 n/a; V6 level steps over 3 LU {} (largest {:.1} LU); V7 n/a; V8 n/a",
+            v.sets,
+            v.judged,
+            v.passing,
+            v.spread_worst * 100.0,
+            v.family_runs,
+            v.variant_repeats,
+            v.range_min,
+            v.moments_share * 100.0,
+            v.level_steps_over,
+            v.level_step_worst_lu
+        );
+        if !v.failing.is_empty() {
+            let f: Vec<String> = v.failing.iter().map(|(n, c)| format!("{n}: {c}")).collect();
+            let _ = writeln!(o, "  failing set gates (sets): {}", f.join(", "));
+        }
+    }
+    if !s.causes.is_empty() {
+        let _ = writeln!(o, "  why other families lost (family: cause count):");
+        let mut family = "";
+        let mut line = String::new();
+        for (f, c, n) in &s.causes {
+            if f != family {
+                if !line.is_empty() {
+                    let _ = writeln!(o, "{line}");
+                }
+                family = f;
+                line = format!("    {f}:");
+            }
+            let _ = write!(line, " {c} {n};");
+        }
+        if !line.is_empty() {
+            let _ = writeln!(o, "{line}");
+        }
+    }
     if let Some(a) = &s.analysis {
         o.push_str(&crate::library::analysis_text(a));
     }
+    o
+}
+
+/// The set scorecard as an HTML block.
+fn set_html(s: &SetScorecard) -> String {
+    let na = "<span class=\"muted\">not applicable yet</span>";
+    let mut o = String::from("<h2>The set</h2>");
+    if !s.judged {
+        o.push_str("<p class=\"muted\">Fewer than 12 transitions: reported, not judged.</p>");
+    } else if s.failures.is_empty() {
+        o.push_str("<p class=\"ok\">Meets every set gate.</p>");
+    } else {
+        let _ = write!(o, "<p class=\"bad\">{}</p>", escape(&s.failures.join("; ")));
+    }
+    let spread = s.spread.as_ref().map_or_else(
+        || "n/a".to_owned(),
+        |(f, x)| format!("{} {:.0} %", escape(f), x * 100.0),
+    );
+    let _ = write!(
+        o,
+        "<table><tr><td>V1 spread</td><td>{spread}</td><td>V2 runs</td><td>{} family, {} variant</td></tr>\
+         <tr><td>V3 range</td><td>{} families</td><td>V4 moments</td><td>{} ({:.0} %)</td></tr>\
+         <tr><td>V5 song length</td><td>{na}</td><td>V6 level steps</td><td>{} over 3 LU, largest {:.1} LU</td></tr>\
+         <tr><td>V7 stems used</td><td>{na}</td><td>V8 wow inventory</td><td>{na}</td></tr></table>",
+        s.family_runs,
+        s.variant_repeats,
+        s.range,
+        s.moments.0,
+        s.moments.1 * 100.0,
+        s.level_steps.1,
+        s.level_steps.0
+    );
     o
 }
 
@@ -333,6 +504,7 @@ svg{{width:100%;height:auto;background:transparent}}.grid{{stroke:var(--line)}}.
         );
     }
     o.push_str("</table>");
+    o.push_str(&set_html(&a.set));
     for t in &order {
         let c = &t.scorecard;
         let (ta, tb) = (&a.tracks[t.from], &a.tracks[t.to]);
@@ -372,7 +544,8 @@ svg{{width:100%;height:auto;background:transparent}}.grid{{stroke:var(--line)}}.
              <tr><td>S7 beat offset</td><td>{} / {} ms</td><td>S8 downbeats match</td><td>{}</td></tr>\
              <tr><td>S9 key clash</td><td>{} s</td><td>S10 on the phrase</td><td>{}</td></tr>\
              <tr><td>S11 vocal cut</td><td>{}</td><td>S12 stretch / pitch</td><td>{:.1} % / {:.1} st</td></tr>\
-             <tr><td>body levels</td><td>{:.1} / {:.1} LUFS</td><td>start · pivot · end</td><td>{:.1} · {:.1} · {:.1} s</td></tr></table></section>",
+             <tr><td>S16 impact</td><td>{}</td><td>S17 seams</td><td>{}</td></tr>\
+             <tr><td>body levels</td><td>{:.1} / {:.1} LUFS</td><td>start · pivot · end</td><td>{:.1} · {:.1} · {:.1} s</td></tr></table>",
             c.hole_lu,
             c.jump_db,
             c.exit_lu,
@@ -384,15 +557,42 @@ svg{{width:100%;height:auto;background:transparent}}.grid{{stroke:var(--line)}}.
             yes_no(c.downbeats_match),
             opt(c.key_clash_s.map(|v| format!("{v:.1}"))),
             yes_no(c.on_phrase),
-            yes_no(c.vocal_cut.map(|v| !v)),
+            yes_no(c.vocal_cut),
             c.max_stretch * 100.0,
             c.max_pitch,
+            c.impact.map_or_else(
+                || "n/a".to_owned(),
+                |i| format!(
+                    "lands {} ms, first bar {:.1} LU below body, low band back {} beats",
+                    opt(i.landing_ms.map(|v| format!("{v:.0}"))),
+                    i.first_bar_below_body_lu,
+                    opt(i.bass_back_beats.map(|v| format!("{v:.1}")))
+                )
+            ),
+            opt(c.seam_rise_db.map(|v| format!("{v:.1} dB"))),
             ta.body_lufs,
             tb.body_lufs,
             t.start_s,
             t.pivot_s,
             t.end_s
         );
+        if !t.alternatives.is_empty() {
+            o.push_str(
+                "<table><tr><th>other family</th><th>its cheapest option</th><th>lost on</th></tr>",
+            );
+            for alt in &t.alternatives {
+                let _ = write!(
+                    o,
+                    "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    escape(&alt.family),
+                    alt.cost
+                        .map_or_else(|| "not possible".to_owned(), |c| format!("{c:.2}")),
+                    escape(alt.cause.words())
+                );
+            }
+            o.push_str("</table>");
+        }
+        o.push_str("</section>");
     }
     let _ = write!(
         o,

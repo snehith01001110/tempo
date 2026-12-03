@@ -35,6 +35,20 @@ pub struct Gates {
     pub max_stretch: f64,
     /// S12: pitch shift, semitones.
     pub max_pitch: f64,
+    /// S16: a declared moment lands on its downbeat within this, ms.
+    #[serde(default = "default_impact_landing_ms")]
+    pub impact_landing_ms: f32,
+    /// S17: energy around a seam at most this far above the 50 ms before it, dB.
+    #[serde(default = "default_seam_rise_db")]
+    pub seam_rise_db: f32,
+}
+
+fn default_impact_landing_ms() -> f32 {
+    25.0
+}
+
+fn default_seam_rise_db() -> f32 {
+    6.0
 }
 
 impl Default for Gates {
@@ -52,6 +66,8 @@ impl Default for Gates {
             key_clash_s: 2.0,
             max_stretch: 0.08,
             max_pitch: 2.0,
+            impact_landing_ms: default_impact_landing_ms(),
+            seam_rise_db: default_seam_rise_db(),
         }
     }
 }
@@ -95,6 +111,18 @@ pub struct TransitionMeasure {
     pub max_pitch: f64,
     /// The planner's predicted S1 and S2 (LU, dB), checked against these measurements (S15).
     pub predicted: Option<(f64, f64)>,
+    /// The technique declares a moment that lands (a drop, a cut, a reset) at `pivot_s`, on the
+    /// incoming song's downbeat: S16 judges it. No technique declares one until TX-02.
+    pub declares_moment: bool,
+    /// The technique carries the outgoing vocal out on purpose (an echo-out): never an S11 cut.
+    pub echoes_out: bool,
+    /// The outgoing song's vocal lines, in output time, when known (S6, S11).
+    pub a_vocal_lines: Option<Vec<(f64, f64)>>,
+    /// The incoming song's vocal lines, in output time, when known (S6).
+    pub b_vocal_lines: Option<Vec<(f64, f64)>>,
+    /// S17: the rise at each seam (a loop's wrap, a jump) inside the transition, dB, measured
+    /// on the rendered mix. Empty until clips can loop or jump (EN-01).
+    pub seam_rises_db: Vec<f32>,
 }
 
 /// A transition's measurements, and what failed.
@@ -117,7 +145,7 @@ pub struct Scorecard {
     pub entry_lu: f32,
     /// S5: time both bass bands are within 6 dB of their body level, beats.
     pub bass_clash_beats: f32,
-    /// S6: time both vocals sing, bars (needs stems; `None` without).
+    /// S6: time both vocals sing, bars (`None` without vocal lines for both songs).
     pub vocal_clash_bars: Option<f32>,
     /// S7: median offset between the drum parts in a synced technique, ms.
     pub beat_median_ms: Option<f32>,
@@ -133,7 +161,8 @@ pub struct Scorecard {
     pub key_clash_s: Option<f32>,
     /// S10: exit and entry on phrase boundaries.
     pub on_phrase: Option<bool>,
-    /// S11: the outgoing vocal is not cut mid-line (needs stems; `None` without).
+    /// S11: the outgoing vocal is cut mid-line (`None` without the outgoing song's vocal
+    /// lines).
     pub vocal_cut: Option<bool>,
     /// S12: largest tempo change applied to audible material.
     pub max_stretch: f64,
@@ -145,6 +174,12 @@ pub struct Scorecard {
     /// S15: the planner's predicted jump, dB.
     #[serde(default)]
     pub predicted_jump_db: Option<f32>,
+    /// S16: how a declared moment lands (`None` when the technique declares none).
+    #[serde(default)]
+    pub impact: Option<Impact>,
+    /// S17: the largest rise at a seam, dB (`None` without seams).
+    #[serde(default)]
+    pub seam_rise_db: Option<f32>,
     /// Gates not met, in words.
     pub failures: Vec<String>,
     /// 0 to 100 for ranking: 100 meets every gate with room to spare.
@@ -412,6 +447,67 @@ pub fn downbeats_match(a: &[f64], b: &[f64], beat_s: f64, from: f64, to: f64) ->
     }))
 }
 
+/// S16's result: how a declared moment lands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Impact {
+    /// How far the incoming song's hit lands from its downbeat, ms (`None`: no clear hit).
+    pub landing_ms: Option<f32>,
+    /// The incoming song's body level minus its level over its first bar, LU.
+    pub first_bar_below_body_lu: f32,
+    /// Time until its low band is back within 6 dB of its body bass, beats (`None`: not
+    /// within the first bar).
+    pub bass_back_beats: Option<f32>,
+}
+
+impl Impact {
+    /// The moment lands: on the downbeat within `landing_ms`, the first bar within 2 LU of body,
+    /// the low band back within one beat.
+    pub fn lands(&self, landing_ms: f32) -> bool {
+        self.landing_ms.is_some_and(|ms| ms <= landing_ms)
+            && self.first_bar_below_body_lu <= 2.0
+            && self.bass_back_beats.is_some_and(|b| b <= 1.0)
+    }
+}
+
+/// S16: how the incoming song `b` (alone, with its onset envelope) lands at output time
+/// `land_s`, its downbeat, with beats of `beat_s` seconds.
+pub fn impact(b: &Curves, body_b: f32, bass_b: f32, land_s: f64, beat_s: f64) -> Impact {
+    let landing_ms = attack_near(b, land_s).map(|(t, _)| ((t - land_s).abs() * 1e3) as f32);
+    let bar = 4.0 * beat_s;
+    let first_bar_below_body_lu = body_b - power_mean(&span(&b.momentary, b, land_s, land_s + bar));
+    let mut bass_back_beats = None;
+    let mut t = land_s;
+    while t <= land_s + bar {
+        if at(&b.bass, b, t) >= bass_b - 6.0 {
+            bass_back_beats = Some(((t - land_s) / beat_s.max(1e-3)) as f32);
+            break;
+        }
+        t += STEP_S;
+    }
+    Impact {
+        landing_ms,
+        first_bar_below_body_lu,
+        bass_back_beats,
+    }
+}
+
+/// S17: the rise of energy at a seam (a loop's wrap or a jump inside a clip) at sample `at` of
+/// `samples` (mono, `sr` Hz): the mean square over the 5 ms around it against the 50 ms before
+/// that, dB. A click reads high; a seam in a steady sound reads 0. `None` too near the start.
+pub fn seam_rise_db(samples: &[f32], sr: u32, at: usize) -> Option<f32> {
+    let half = (0.0025 * f64::from(sr)).round() as usize;
+    let before = (0.05 * f64::from(sr)).round() as usize;
+    let (a, b) = (at.checked_sub(half + before)?, at.checked_sub(half)?);
+    let end = (at + half).min(samples.len());
+    if end <= b {
+        return None;
+    }
+    let ms =
+        |s: &[f32]| s.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / s.len().max(1) as f64;
+    let (near, prior) = (ms(&samples[b..end]), ms(&samples[a..b]));
+    Some((10.0 * ((near + 1e-12) / (prior + 1e-12)).log10()) as f32)
+}
+
 /// Gates not met, and how far: the score's penalty.
 #[derive(Default)]
 struct Failures {
@@ -502,6 +598,28 @@ pub fn score(
         (Some(x), Some(e)) => Some(x && e),
         _ => None,
     };
+    let window = (m.start_s, m.end_s);
+    let vocal_clash_bars = match (&m.a_vocal_lines, &m.b_vocal_lines) {
+        (Some(la), Some(lb)) => Some(crate::vocals::vocal_clash_bars(
+            la,
+            lb,
+            a,
+            b,
+            body_a,
+            body_b,
+            window,
+            4.0 * beat,
+        )),
+        _ => None,
+    };
+    let vocal_cut = m
+        .a_vocal_lines
+        .as_ref()
+        .map(|la| crate::vocals::vocal_cut(la, a, body_a, window, beat, m.echoes_out));
+    let impact = m
+        .declares_moment
+        .then(|| impact(b, body_b, bass_b, m.pivot_s, beat));
+    let seam_rise_db = m.seam_rises_db.iter().copied().reduce(f32::max);
 
     let mut f = Failures::default();
     f.over("hole", hole_lu, gates.hole_lu, "LU", 6.0);
@@ -535,6 +653,20 @@ pub fn score(
     if on_phrase == Some(false) {
         f.fail("exit or entry off the phrase".into(), 10.0);
     }
+    if let Some(v) = vocal_clash_bars {
+        f.over("vocal clash", v, gates.vocal_clash_bars, "bars", 10.0);
+    }
+    if vocal_cut == Some(true) {
+        f.fail("vocal cut mid-line".into(), 10.0);
+    }
+    if let Some(i) = impact
+        && !i.lands(gates.impact_landing_ms)
+    {
+        f.fail("moment does not land".into(), 10.0);
+    }
+    if let Some(s) = seam_rise_db {
+        f.over("seam", s, gates.seam_rise_db, "dB", 5.0);
+    }
     if m.max_stretch > gates.max_stretch {
         f.fail(
             format!(
@@ -557,18 +689,20 @@ pub fn score(
         exit_lu,
         entry_lu,
         bass_clash_beats,
-        vocal_clash_bars: None,
+        vocal_clash_bars,
         beat_median_ms,
         beat_worst_ms,
         beat_hits_db,
         downbeats_match,
         key_clash_s,
         on_phrase,
-        vocal_cut: None,
+        vocal_cut,
         max_stretch: m.max_stretch,
         max_pitch: m.max_pitch,
         predicted_hole_lu: m.predicted.map(|p| p.0 as f32),
         predicted_jump_db: m.predicted.map(|p| p.1 as f32),
+        impact,
+        seam_rise_db,
         failures,
         score: (100.0 - penalty).clamp(0.0, 100.0),
     }
@@ -754,5 +888,54 @@ mod tests {
             bad.failures
         );
         assert!(bad.score < 50.0, "{}", bad.score);
+    }
+
+    /// The incoming song alone: silent until 10 s, then at -14 LUFS with its low band back at
+    /// 10.3 s and one hit `late_ms` after 10 s.
+    fn landing(late_ms: f64) -> Curves {
+        let mut b = flat(0.0, 20.0, -14.0);
+        set(&mut b, 0.0, 9.95, FLOOR_DB);
+        for (i, v) in b.bass.iter_mut().enumerate() {
+            *v = if i >= 103 { -20.0 } else { FLOOR_DB };
+        }
+        b.onset = vec![0.0; 20_000];
+        // The envelope peaks `ONSET_WINDOW_STEPS - 1` steps after the hit starts.
+        let k = ((10.0 + late_ms / 1e3) / ONSET_STEP_S).round() as usize
+            + crate::meter::ONSET_WINDOW_STEPS
+            - 1;
+        b.onset[k] = 1.0;
+        b
+    }
+
+    #[test]
+    fn a_moment_that_lands_on_time_passes_and_a_late_one_does_not() {
+        let i = impact(&landing(10.0), -14.0, -20.0, 10.0, 0.5);
+        assert!((i.landing_ms.unwrap() - 10.0).abs() < 0.5, "{i:?}");
+        assert!(i.first_bar_below_body_lu.abs() < 0.01, "{i:?}");
+        assert!((i.bass_back_beats.unwrap() - 0.6).abs() < 0.01, "{i:?}");
+        assert!(i.lands(25.0));
+        let late = impact(&landing(30.0), -14.0, -20.0, 10.0, 0.5);
+        assert!((late.landing_ms.unwrap() - 30.0).abs() < 0.5, "{late:?}");
+        assert!(!late.lands(25.0));
+        // Arriving 6 dB under its body fails too.
+        let soft = impact(&landing(10.0), -8.0, -20.0, 10.0, 0.5);
+        assert!((soft.first_bar_below_body_lu - 6.0).abs() < 0.01);
+        assert!(!soft.lands(25.0));
+    }
+
+    #[test]
+    fn a_click_at_a_seam_reads_as_its_size() {
+        let sr = 48_000;
+        let at = 24_000;
+        let steady = vec![0.1f32; 48_000];
+        assert!(seam_rise_db(&steady, sr, at).unwrap().abs() < 1e-3);
+        // Four times the amplitude over the 5 ms around the seam: 16 times the energy.
+        let mut click = steady.clone();
+        for v in &mut click[at - 120..at + 120] {
+            *v = 0.4;
+        }
+        let r = seam_rise_db(&click, sr, at).unwrap();
+        assert!((r - 12.04).abs() < 0.01, "{r}");
+        assert_eq!(seam_rise_db(&steady, sr, 100), None);
     }
 }

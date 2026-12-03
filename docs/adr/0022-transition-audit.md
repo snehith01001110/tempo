@@ -76,3 +76,40 @@ measured, and measured the same way every time.
   definition is a change to this ADR.
 - The audit renders through the same engine code as live playback, so it measures what is
   played, not a model of it.
+
+## Amendment (M10, GW-03): vocals, moments, seams, the set, and why a family lost
+
+Status: Accepted (2026-12-03). From `docs/m10/plan.md` section 4.
+
+- **S6 and S11 are computed** whenever the audit is given vocal lines, from any source: today
+  a fixture's ground truth (`dj audit --vocals-from-truth`), later the analysis (AN-03). A
+  line counts only while its song is audible: S6 is the time both songs have a line and are
+  within 15 LU of their body level, in bars (gate: half a bar); S11 is a cut when, in the
+  beat before the outgoing song is gone (from then on more than 20 dB below its body level),
+  one of its lines is singing while the song is still within 20 dB of body. An echo-out
+  carries the line out on purpose and is never a cut. Without lines both stay `None`.
+- **S16, impact**, for a technique that declares a moment: the incoming song's hit lands on
+  its downbeat within 25 ms, its first bar is no more than 2 LU below its body level, and its
+  low band is back within 6 dB of its body bass within one beat. No technique declares a
+  moment with a landing until TX-02, so S16 reads "not applicable" until then.
+- **S17, seams**: at every loop seam and jump inside a clip, the mean square over the 5 ms
+  around it is at most 6 dB above the 50 ms before it. Clips cannot loop or jump until EN-01,
+  so S17 reads "not applicable" until then.
+- **The set scorecard**, V1 to V8, is a second block of `audit.json` (`set`), of
+  `report.html` and of the summary (`sets`): V1 the most used family's share (≤ 40 %), V2 one
+  family three times in a row or one variant (family, length, express) twice in a row
+  (never), V3 the fewest distinct families in any 20 transitions in a row (≥ 5, ≥ 7 with
+  stems), V4 the share that declares a moment (bands by style), V6 the body-level step
+  between neighbouring songs after normalisation (≤ 3 LU). V5, V7 and V8 read "not
+  applicable" until TX-10, ST-05 and the wow moves. A family is a template name for now. For
+  V4 the cut on the one counts as a moment (it declares a drop) until TX-02 gives every
+  technique its declarations. The set gates apply to sets of at least 12 transitions and are
+  reported, not asserted, until TX-03 turns them on.
+- **Why a family lost.** For each transition the audit asks the planner for the cheapest
+  option of every technique into the same song (`Planner::techniques`, the HU-04 trace) and
+  names, for every family not chosen, what made it lose: the part of its cost that exceeds
+  the chosen step's the most (base cost, key clash or unknown key, no phrase point, overlap,
+  level, predicted hole, predicted jump, tempo gap, energy), "look-ahead" when it was cheaper
+  as a step and what followed decided, or, when the pair did not allow it at all: not
+  beat-matchable, tempo gap, tempos already match (a tempo ramp), no beatless passage (a
+  filter fade), no phrase point. Per transition in the report; counts only in the summary.

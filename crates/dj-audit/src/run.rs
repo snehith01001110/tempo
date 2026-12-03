@@ -14,8 +14,11 @@ use dj_engine::{EngineError, RenderRange, TrackLoader, render_range, timeline_le
 use dj_planner::{Compiled, PlacedTransition};
 use serde::{Deserialize, Serialize};
 
+use crate::causes::Alternative;
 use crate::meter::{Curves, Meter};
 use crate::metrics::{self, Gates, Scorecard, TransitionMeasure};
+use crate::set::{self, SetEntry, SetGates, SetScorecard};
+use dj_core::transition::TransitionSpec;
 
 /// Seconds rendered after a clip's audio ends, so effect tails are measured.
 const TAIL_S: f64 = 12.0;
@@ -88,6 +91,41 @@ pub struct AuditTransition {
     pub clip: Option<String>,
     /// Output time the clip starts, seconds.
     pub clip_start_s: f64,
+    /// Its variant: family, length and parameters (V2).
+    #[serde(default)]
+    pub variant: String,
+    /// The cheapest option of every other family into the same song, and why it lost.
+    #[serde(default)]
+    pub alternatives: Vec<Alternative>,
+}
+
+/// Vocal lines: (start, end) in seconds.
+pub type Lines = Vec<(f64, f64)>;
+
+/// What an audit knows beside the compiled set (M10).
+#[derive(Clone, Debug, Default)]
+pub struct AuditExtras {
+    /// Each transition's spec, in order, for variant names (V2); empty when unknown.
+    pub specs: Vec<TransitionSpec>,
+    /// Songs' vocal lines, in each song's own time, when known (S6, S11): fixture truth now,
+    /// the analysis later (AN-03).
+    pub vocal_lines: HashMap<TrackId, Vec<(f64, f64)>>,
+    /// The style the set was planned with, when it had one (V4's band).
+    pub style: Option<f64>,
+    /// Stems were ready (V3's gate).
+    pub stems: bool,
+    /// Per transition, the other families and why they lost, from the planner's trace.
+    pub alternatives: Vec<Vec<Alternative>>,
+}
+
+/// A transition's variant: its family, its length in beats, and whether it is an express one.
+pub fn variant(spec: &TransitionSpec) -> String {
+    format!(
+        "{}/{}{}",
+        set::family(spec.template),
+        spec.length_beats,
+        if spec.express { "/express" } else { "" }
+    )
 }
 
 /// A whole audit.
@@ -103,6 +141,9 @@ pub struct Audit {
     pub mix: Curves,
     /// Loudest sample of the mix, dBFS.
     pub mix_peak_dbfs: f32,
+    /// The set scorecard, V1 to V8 (M10).
+    #[serde(default)]
+    pub set: SetScorecard,
 }
 
 /// One transition's audio clip being written while the mix renders.
@@ -175,7 +216,8 @@ fn is_synced(t: TemplateKind) -> bool {
 /// Audits `compiled`: renders the mix and each song alone, measures every transition.
 /// `analyses` gives each song's analysis (for downbeats, phrases and keys); `names` their
 /// display names; `load` decodes a song. With `out`, a 16-bit WAV clip of the mix around each
-/// transition is written into `out/clips/`.
+/// transition is written into `out/clips/`. `extras` adds what the compiled set does not say
+/// (specs, vocal lines, style, why other families lost).
 ///
 /// # Errors
 ///
@@ -187,6 +229,7 @@ pub fn audit(
     names: &HashMap<TrackId, String>,
     load: &mut TrackLoader<'_>,
     out: Option<&Path>,
+    extras: &AuditExtras,
 ) -> Result<Audit, AuditError> {
     let sr_u = config.engine.sample_rate_hz;
     let sr = f64::from(sr_u);
@@ -356,11 +399,20 @@ pub fn audit(
             t,
             (ca, cb),
             (analyses.get(&t.from), analyses.get(&t.to)),
+            (
+                extras.vocal_lines.get(&t.from),
+                extras.vocal_lines.get(&t.to),
+            ),
             &mix,
             (&tracks[ai].curves, &tracks[bi].curves),
             &gates,
         );
         let clip_start_s = (t.start_s - CLIP_MARGIN_S).max(0.0);
+        let variant = extras
+            .specs
+            .get(i)
+            .filter(|s| s.template == t.template)
+            .map_or_else(|| set::family(t.template), variant);
         transitions.push(AuditTransition {
             index: i,
             template: t.template,
@@ -373,16 +425,60 @@ pub fn audit(
             scorecard,
             clip: out.map(|_| format!("clips/{:02}.wav", i + 1)),
             clip_start_s,
+            variant,
+            alternatives: extras.alternatives.get(i).cloned().unwrap_or_default(),
         });
     }
 
+    let entries: Vec<SetEntry> = transitions
+        .iter()
+        .map(|t| SetEntry {
+            family: set::family(t.template),
+            variant: t.variant.clone(),
+            moment: declares_moment_for_variety(t.template),
+        })
+        .collect();
+    let bodies: Vec<f32> = tracks.iter().map(|t| t.body_lufs).collect();
+    let set = set::score_set(
+        &entries,
+        &bodies,
+        extras.style,
+        extras.stems,
+        &SetGates::default(),
+    );
     Ok(Audit {
         gates,
         tracks,
         transitions,
         mix,
         mix_peak_dbfs: 20.0 * peak.max(1e-9).log10(),
+        set,
     })
+}
+
+/// V4 counts a technique as a moment when it declares one. Until TX-02 gives every technique
+/// its declarations, the cut on the one (which declares a drop) is the only one.
+fn declares_moment_for_variety(t: TemplateKind) -> bool {
+    t == TemplateKind::CutOnOne
+}
+
+/// Vocal `lines` of a song (its own time) in output time through `warp`: each line clipped to
+/// what the clip plays.
+fn lines_out(warp: &WarpMap, lines: &[(f64, f64)], sr: f64) -> Vec<(f64, f64)> {
+    let (Some(first), Some(last)) = (warp.anchors.first(), warp.anchors.last()) else {
+        return Vec::new();
+    };
+    let (lo, hi) = (first.source_frame / sr, last.source_frame / sr);
+    lines
+        .iter()
+        .filter_map(|&(s, e)| {
+            let (s, e) = (s.max(lo), e.min(hi));
+            if e <= s {
+                return None;
+            }
+            Some((output_of(warp, s, sr)?, output_of(warp, e, sr)?))
+        })
+        .collect()
 }
 
 /// Seconds of the mix rendered before a transition's start and after its end when one
@@ -471,6 +567,7 @@ pub fn score_transition(
         t,
         (&timeline.clips[ka], &timeline.clips[kb]),
         (analyses.get(&t.from), analyses.get(&t.to)),
+        (None, None),
         &mix,
         (&curves_a, &curves_b),
         &Gates::default(),
@@ -485,11 +582,13 @@ pub fn score_transition(
 /// The scorecard of one transition `t`, played by clips `ca` (outgoing) and `cb` (incoming),
 /// from the mix and each song alone. The one definition: [`audit`] and [`score_transition`]
 /// both use it.
+#[allow(clippy::too_many_arguments)]
 fn scorecard(
     config: &Config,
     t: &PlacedTransition,
     (ca, cb): (&Clip, &Clip),
     (aa, ab): (Option<&Arc<TrackAnalysis>>, Option<&Arc<TrackAnalysis>>),
+    (va, vb): (Option<&Lines>, Option<&Lines>),
     mix: &Curves,
     (curves_a, curves_b): (&Curves, &Curves),
     gates: &Gates,
@@ -571,6 +670,11 @@ fn scorecard(
         max_stretch,
         max_pitch,
         predicted: t.predicted,
+        declares_moment: false,
+        echoes_out: t.template == TemplateKind::EchoOut,
+        a_vocal_lines: va.map(|l| lines_out(&ca.warp, l, sr)),
+        b_vocal_lines: vb.map(|l| lines_out(&cb.warp, l, sr)),
+        seam_rises_db: Vec::new(),
     };
     metrics::score(&measure, mix, curves_a, curves_b, gates)
 }
