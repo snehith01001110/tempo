@@ -51,7 +51,7 @@ test("the Next panel names each song title over artist, the whole name in a tool
     tracks: recordedLibrary.tracks.map((t, i) => ({
       ...t,
       title: `The Grand Long Title Of Song Number ${i} (Extended Club Mix)`,
-      artist: "Daft Punk",
+      artist: "Fixture Ensemble",
     })),
   };
   const c = fakeClient({
@@ -68,13 +68,13 @@ test("the Next panel names each song title over artist, the whole name in a tool
   const { socket } = renderApp(c);
   act(() => socket().send(status()));
   const next = screen.getByRole("region", { name: "Next" });
-  const takes = await within(next).findAllByRole("button", { name: /^Take Daft Punk – The Grand/ });
+  const takes = await within(next).findAllByRole("button", { name: /^Take Fixture Ensemble – The Grand/ });
   expect(takes.length).toBeGreaterThan(0);
-  const named = next.querySelectorAll('[title^="Daft Punk – The Grand Long Title"]');
+  const named = next.querySelectorAll('[title^="Fixture Ensemble – The Grand Long Title"]');
   expect(named.length).toBe(takes.length);
   for (const n of named) {
     expect(n.firstElementChild?.textContent).toMatch(/^The Grand Long Title/);
-    expect(n.lastElementChild?.textContent).toBe("Daft Punk");
+    expect(n.lastElementChild?.textContent).toBe("Fixture Ensemble");
   }
 });
 

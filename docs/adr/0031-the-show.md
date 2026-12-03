@@ -286,7 +286,7 @@ simplicity) and are constants in `ui/src/show/`:
   choice, so the digits that follow are the reasons', not Take's. The region keeps its name
   "Rate the transition"; the pill and Hide are buttons with `aria-expanded`.
 - **The Next panel names songs whole.** The owner: the Next panel "is getting cut off" (names
-  cut to "Daft Pu…" beside wide Take buttons). In the show's panel a song is named title over
+  cut to a few letters beside wide Take buttons). In the show's panel a song is named title over
   artist: the title on up to two lines (then an ellipsis), the artist on one, the whole
   "Artist – Title" in a tooltip. Take is a narrow button (its name stays "Take <song>") and the
   score is small tabular digits. The chosen song's title wraps the same way instead of being
