@@ -1,3 +1,4 @@
+import { shellBridge } from "../host/shell.ts";
 import { ApiError, createClient, newId } from "./client.ts";
 import type { Ack } from "./types.gen.ts";
 
@@ -192,4 +193,30 @@ test("a folder is chosen by path", async () => {
   const { fetch, sent } = scripted([json(ack)]);
   await expect(createClient({ fetch }).chooseFolder("/m")).resolves.toEqual(ack);
   expect(sent[0]).toEqual({ url: "/v1/library/folder", body: { folder: "/m" } });
+});
+
+test("inside the app the folder comes from its open panel, then goes by path", async () => {
+  const asked: unknown[] = [];
+  const shell = {
+    postMessage: async (m: unknown) => {
+      asked.push(m);
+      return asked.length === 1 ? null : "/Music/set";
+    },
+  };
+  const ack = { accepted: true, cancelled: false, folder: "/Music/set", message: "analysing" };
+  const { fetch, sent } = scripted([json(ack)]);
+  const client = createClient({ fetch, shell });
+  // Closed without choosing: nothing is sent to the engine.
+  await expect(client.pickFolder()).resolves.toMatchObject({ cancelled: true, accepted: false });
+  expect(sent).toHaveLength(0);
+  await expect(client.pickFolder()).resolves.toEqual(ack);
+  expect(asked).toEqual([{ op: "pickFolder" }, { op: "pickFolder" }]);
+  expect(sent).toEqual([{ url: "/v1/library/folder", body: { folder: "/Music/set" } }]);
+});
+
+test("the app's bridge is found only where the app put it", () => {
+  expect(shellBridge({})).toBeNull();
+  expect(shellBridge({ webkit: { messageHandlers: {} } })).toBeNull();
+  const handler = { postMessage: async () => null };
+  expect(shellBridge({ webkit: { messageHandlers: { djShell: handler } } })).toBe(handler);
 });

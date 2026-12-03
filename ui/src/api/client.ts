@@ -6,6 +6,7 @@
 //   server's session id has changed.
 // - A refused command (`accepted: false`) is a normal result with a reason, not an error.
 
+import { type ShellBridge, shellBridge, shellPickFolder } from "../host/shell.ts";
 import { withAuth } from "./token.ts";
 import type {
   Ack,
@@ -70,6 +71,8 @@ export interface ClientOptions {
   fetch?: typeof fetch;
   /** Waits between retries (replaceable in tests). */
   sleep?: (ms: number) => Promise<void>;
+  /** The app's bridge (RL-06): its native folder picker. Default: the page's, if any. */
+  shell?: ShellBridge | null;
 }
 
 /**
@@ -161,6 +164,25 @@ export function createClient(options: ClientOptions = {}): Client {
   const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, withAuth(init)));
   const sleep = options.sleep ?? defaultSleep;
   const session = options.sessionId ?? (() => null);
+  const shell = options.shell === undefined ? shellBridge() : options.shell;
+
+  /** Plays the music in a folder, by path. */
+  async function chooseFolder(folder: string): Promise<FolderAck> {
+    const body = await request("/v1/library/folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder }),
+    });
+    if (!isFolderAck(body)) {
+      throw new ApiError(
+        "malformed",
+        "The engine's answer was not understood.",
+        200,
+        JSON.stringify(body),
+      );
+    }
+    return body;
+  }
 
   /** One attempt: the response, or the reason it is worth trying again. */
   async function attempt(
@@ -312,6 +334,19 @@ export function createClient(options: ClientOptions = {}): Client {
     },
 
     async pickFolder() {
+      // Inside the app its own open panel asks (ADR 0040); the folder then goes by path.
+      if (shell) {
+        let folder: string | null;
+        try {
+          folder = await shellPickFolder(shell);
+        } catch (err) {
+          throw new ApiError("unavailable", `The folder picker did not open: ${String(err)}`);
+        }
+        if (folder === null) {
+          return { accepted: false, cancelled: true, folder: null, message: "no folder chosen" };
+        }
+        return chooseFolder(folder);
+      }
       const body = await request(
         "/v1/library/pick",
         { method: "POST" },
@@ -328,22 +363,7 @@ export function createClient(options: ClientOptions = {}): Client {
       return body;
     },
 
-    async chooseFolder(folder) {
-      const body = await request("/v1/library/folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folder }),
-      });
-      if (!isFolderAck(body)) {
-        throw new ApiError(
-          "malformed",
-          "The engine's answer was not understood.",
-          200,
-          JSON.stringify(body),
-        );
-      }
-      return body;
-    },
+    chooseFolder,
 
     async stop() {
       const body = await request("/v1/stop", { method: "POST" });
