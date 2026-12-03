@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Measures performance against the M10 budgets (PF-01): builds the set (scripts/perf-set),
+# runs every part of `dj bench` with --check, and prints one table.
+#
+#   scripts/perf [--label NAME] [--parts all|playback,startup,...] [--no-check]
+#
+# Output in target/perf/<date>-<label>/bench.json. DJ_HOME stays under target/perf/home.
+# Analysis numbers use the full beat model from models/ (fetched if missing).
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+label="run"
+parts="all"
+check="--check"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --label) label="$2"; shift 2 ;;
+    --parts) parts="$2"; shift 2 ;;
+    --no-check) check=""; shift ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    *) echo "perf: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+
+cd "$root"
+if [ ! -f models/beat_this.onnx ] || [ ! -f models/mel_spectrogram.onnx ]; then
+  scripts/fetch-models
+fi
+cargo build --quiet --release -p dj-cli
+scripts/perf-set target/perf/set
+out="target/perf/$(date +%Y-%m-%d-%H%M%S)-$label"
+mkdir -p "$out" target/perf/home
+started=$(date +%s)
+status=0
+IFS=',' read -r -a list <<< "$parts"
+for p in "${list[@]}"; do
+  # One output folder: `startup` analyses the library that `playback` then plays.
+  DJ_HOME="$root/target/perf/home" target/release/dj bench "$p" --set target/perf/set \
+    --out "$out" --models models $check || status=$?
+  [ "$p" = all ] || mv "$out/bench.json" "$out/bench-$p.json"
+done
+echo "perf: $(( $(date +%s) - started )) s; results in $out"
+exit "$status"

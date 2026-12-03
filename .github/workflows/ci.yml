@@ -146,6 +146,33 @@ jobs:
             ui/playwright-report
           retention-days: 14
 
+  perf:
+    name: Performance (dj bench playback, reported, not judged)
+    runs-on: macos-26 # the engine's only platform
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build dj and the fixture generator
+        run: cargo build --release --locked -p dj-cli -p dj-fixtures
+      - name: Build the set
+        run: scripts/perf-set target/perf/set --no-long
+      - name: Playback and engine (a shared runner cannot hold the budgets; reported only)
+        run: |
+          mkdir -p target/perf/home target/perf/no-models
+          for p in engine playback; do
+            DJ_HOME="$PWD/target/perf/home" target/release/dj bench "$p" --set target/perf/set \
+              --out "target/perf/ci/$p" --models target/perf/no-models
+          done
+      - name: bench.json
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf
+          path: target/perf/ci
+          retention-days: 14
+
   deny:
     name: cargo-deny (licenses, bans, advisories, sources)
     runs-on: ubuntu-latest # cargo-deny-action is a container action; it reads metadata only

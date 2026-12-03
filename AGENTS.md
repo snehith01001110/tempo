@@ -54,6 +54,9 @@ and M9).
 | Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open `http://127.0.0.1:7878/` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
+| Performance against the M10 budgets (all parts, one table, under 15 min) | `scripts/perf --label <name>` (results in `target/perf/<date>-<name>/`) |
+| One part of the bench | `scripts/perf-set target/perf/set`, then `DJ_HOME=$PWD/target/perf/home cargo run --release -p dj-cli -- bench <playback\|analysis\|startup\|scale\|engine> --set target/perf/set --out target/perf/<label> --check` |
+| Long fixtures (more bars, no seams) or a stop of silence | `cargo run --release -p dj-fixtures -- <dir> --length 240 [--stop 120:0.3] [--only <name>]` |
 | M7 acceptance | `cargo test -p dj-server && cargo test -p dj-cli --test live_cli`, then in `ui/`: `npm test && npm run e2e` |
 | M4 acceptance | `cargo test -p dj-server -p dj-engine && cargo test -p dj-cli --test live_cli` |
 | M3 acceptance | `cargo test -p dj-planner && cargo test -p dj-cli --test acceptance_m3 -- --nocapture` |

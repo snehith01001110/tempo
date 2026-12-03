@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 
 mod analyze;
 mod audit;
+mod bench;
 mod config_cmd;
 mod feedback;
 mod ffi;
@@ -61,6 +62,8 @@ enum Command {
     Serve(play::ServeArgs),
     /// Drive randomized commands against the live session on a virtual clock for hours.
     Soak(soak::SoakArgs),
+    /// Measure performance against the M10 budgets (PF-01) on a set made by `scripts/perf-set`.
+    Bench(bench::BenchArgs),
     /// Inspect and check configuration.
     #[command(subcommand)]
     Config(config_cmd::ConfigCommand),
@@ -75,6 +78,7 @@ fn main() -> ExitCode {
         Command::Render(args) => render::run(args),
         Command::Audit(args) => audit::run(args),
         Command::Soak(args) => soak::run(args),
+        Command::Bench(args) => bench::run(args),
         Command::Play(args) => play::run(args),
         Command::Serve(args) => play::serve(args),
         Command::Config(cmd) => config_cmd::run(cmd),
