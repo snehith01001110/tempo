@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { startEngine, workspace } from "./engine.ts";
-import { faults, textBoxes } from "./text.ts";
+import { faults, textBoxes, truncated } from "./text.ts";
 
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
 const KIT_DIST = process.env.DJ_UI_KIT_DIST ?? join(import.meta.dirname, "..", "dist-kit");
@@ -110,8 +110,15 @@ test("the live console: no text overlaps at three sizes", async ({ browser }) =>
       ).toHaveText("house_124_am");
       await page.waitForTimeout(1500);
       const name = `console-${size.width}x${size.height}`;
+      // The Next panel shows with the controls; every name in it is read whole.
+      await page.mouse.move(size.width / 2, size.height / 2);
+      await expect(page.locator("#show-next-panel")).toBeVisible();
       await page.screenshot({ path: join(SHOTS, `${name}.png`) });
-      report[name] = faults(await textBoxes(page), size.width, size.height);
+      await page.locator("#show-next-panel").screenshot({ path: join(SHOTS, `next-${name}.png`) });
+      report[name] = [
+        ...faults(await textBoxes(page), size.width, size.height),
+        ...(await truncated(page, "#show-next-panel")),
+      ];
       await ctx.close();
     }
   } finally {

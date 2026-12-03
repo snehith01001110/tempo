@@ -151,6 +151,27 @@ function Transition() {
 /** What comes next and why, the shortlist with Take, the technique; on the show's Next panel. */
 /** `compact`: as the show's Next panel draws it (SH-06): flat, no Not this one or Technique
  * (they sit beside Skip), and each song also considered on one short row with Take 1 to 3. */
+/**
+ * A song's name in a narrow place: the title (up to two lines, then an ellipsis) over the
+ * artist, the whole name in a tooltip. Read as one name: "Title, Artist".
+ */
+function Named({
+  t,
+  strong = false,
+}: {
+  t: Pick<TrackView, "name" | "title" | "artist">;
+  strong?: boolean;
+}) {
+  const title = t.title?.trim() || t.name;
+  const artist = t.artist?.trim();
+  return (
+    <span className={s.named} title={trackLabel(t)}>
+      <span className={strong ? `${s.namedTitle} ${s.namedStrong}` : s.namedTitle}>{title}</span>
+      {artist && <span className={s.namedArtist}>{artist}</span>}
+    </span>
+  );
+}
+
 export function NextCard({ compact = false }: { compact?: boolean } = {}) {
   const pending = useStatus((st) => st.status?.pending_skip ?? null, shallowEqual);
   const next = useStatus(
@@ -211,7 +232,11 @@ export function NextCard({ compact = false }: { compact?: boolean } = {}) {
           size="56px"
         />
         <div className={s.pickText}>
-          <strong className={s.pickTitle}>{trackLabel(next.to)}</strong>
+          {compact ? (
+            <Named t={next.to} strong />
+          ) : (
+            <strong className={s.pickTitle}>{trackLabel(next.to)}</strong>
+          )}
           <span>
             {technique(next.template)}
             {length ? `, ${length} ${length === 1 ? "bar" : "bars"}` : ""}
@@ -277,10 +302,23 @@ export function NextCard({ compact = false }: { compact?: boolean } = {}) {
                     art={d?.art ?? false}
                     size="32px"
                   />
-                  <span className={s.candidateName}>
-                    {named ? trackLabel(named) : c.track.slice(0, 8)}
+                  {compact ? (
+                    named ? (
+                      <Named t={named} />
+                    ) : (
+                      <span className={s.candidateName}>{c.track.slice(0, 8)}</span>
+                    )
+                  ) : (
+                    <span className={s.candidateName}>
+                      {named ? trackLabel(named) : c.track.slice(0, 8)}
+                    </span>
+                  )}
+                  <span
+                    className={compact ? s.scoreCompact : s.mono}
+                    title="Score (lower is better)"
+                  >
+                    {c.cost.toFixed(2)}
                   </span>
-                  <span className={s.mono}>{c.cost.toFixed(2)}</span>
                   {!compact && (
                     <>
                       <span className={s.bar} aria-hidden="true">
@@ -296,6 +334,7 @@ export function NextCard({ compact = false }: { compact?: boolean } = {}) {
                     pending={take.pending}
                     disabled={!live}
                     aria-label={`Take ${named ? trackLabel(named) : c.track.slice(0, 8)}`}
+                    {...(compact ? { className: s.takeCompact } : {})}
                   >
                     Take
                   </Button>

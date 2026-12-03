@@ -17,6 +17,11 @@ test("a cover, and the tile when it fails to load", () => {
   expect(screen.getByRole("img", { name: "No cover; key 8A" })).toHaveTextContent("8A");
 });
 
+test("no cover and no key: a plain tile, no dash", () => {
+  render(<Artwork id="x" camelot={null} art={false} />);
+  expect(screen.getByRole("img", { name: "No cover" })).toHaveTextContent("");
+});
+
 test("no cover to ask for: the tile at once, the same every time", () => {
   const a = render(<Artwork id="x" camelot="3B" art={false} />);
   const first = a.getByTestId("art-tile").getAttribute("style");

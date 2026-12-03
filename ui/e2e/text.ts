@@ -81,6 +81,29 @@ export async function textBoxes(page: Page, onTop = false): Promise<TextBox[]> {
   }, onTop);
 }
 
+/**
+ * Text cut short inside `scope` (a CSS selector): an element that ends in an ellipsis or is
+ * clamped to some lines, and whose text does not fit (owner request: the names in the Next
+ * panel must be readable).
+ */
+export async function truncated(page: Page, scope: string): Promise<string[]> {
+  return page.evaluate((scope) => {
+    const out: string[] = [];
+    for (const root of document.querySelectorAll(scope)) {
+      for (const el of root.querySelectorAll<HTMLElement>("*")) {
+        const cs = getComputedStyle(el);
+        const clamps = cs.webkitLineClamp !== "none" && cs.webkitLineClamp !== "";
+        if (cs.textOverflow !== "ellipsis" && !clamps) continue;
+        const text = el.textContent?.trim() ?? "";
+        if (!text) continue;
+        if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+          out.push(`cut short: "${text.slice(0, 40)}"`);
+      }
+    }
+    return out;
+  }, scope);
+}
+
 /** Pairs of text that overlap by more than a pixel each way, and text outside the window. */
 export function faults(boxes: TextBox[], width: number, height: number): string[] {
   const out: string[] = [];

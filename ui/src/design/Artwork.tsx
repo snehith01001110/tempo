@@ -45,7 +45,8 @@ export function Artwork({ id, camelot, art = true, size = "64px", base = "" }: A
       role="img"
       aria-label={camelot ? `No cover; key ${camelot}` : "No cover"}
     >
-      <span className={s.code}>{camelot ?? "—"}</span>
+      {/* No key known: a plain tile, no stray dash (owner request, ADR 0031). */}
+      {camelot && <span className={s.code}>{camelot}</span>}
     </div>
   );
   if (!art || failed === id) return tile;

@@ -190,3 +190,40 @@
   align-items: center;
   gap: var(--space-2);
 }
+/* A name in a narrow place (owner request): the title on up to two lines, the artist under. */
+.named {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.namedTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.namedStrong {
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+.namedArtist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.scoreCompact {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.takeCompact {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+}

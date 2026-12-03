@@ -270,6 +270,13 @@ Frames: `ui/test-results/screens/show/rate-{collapsed,open,gone}-1440x900.png` a
 - [ ] Opened, the card's Hide button reads as the way to put it away again.
 - [ ] The "Saved: rated good." pill is quiet, and its going after 1.2 s does not feel abrupt.
 
+Next panel frames: `ui/test-results/screens/show/next-console-{1280x720,1440x900,1728x1117}.png`
+(`e2e/showscreen.spec.ts`).
+
+- [ ] Each "Also considered" row reads as one song: title, artist under it, the small score
+      and Take, with the key at its left.
+- [ ] A tile with no cover and no key reads as "no picture", not as a missing value.
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).
