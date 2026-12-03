@@ -1,6 +1,7 @@
 # ADR 0030: The host UI: two surfaces, drawing, time
 
-Status: Accepted (2026-12-02), pending the owner's look at the mock-ups (plan section 8).
+Status: Accepted (2026-12-02). Amended by ADR 0031 (2026-12-03): one screen, the show, a
+pulse within limits, one theme.
 Amends ADR 0018. Plan: `docs/host/plan.md`, section 4, HU-08 to HU-21.
 
 ## Context

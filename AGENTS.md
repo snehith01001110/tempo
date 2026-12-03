@@ -83,10 +83,13 @@ templates state their musical intent.
 **Determinism.** The planner and analysis are deterministic: same inputs, same outputs.
 Golden files (schemas, example timeline, default fingerprint) change only deliberately.
 
-**The host UI** (ADR 0030). The room display never shows a control, a rating or an error other
-than a lost connection. Display scenes and the waveform renderer are pure functions of data
-and an output time; keep them so (the mock-ups and tests depend on it). One colour means one
-kind of sound everywhere; numbers have units, tabular digits and "—" when unknown.
+**The show** (ADR 0030, 0031). One screen: the show carries the controls, which appear on
+input and fade. The clean display route (`#/display`) never shows a control, a rating or an
+error other than a lost connection. The scene description, its projection and the renderers
+are pure functions of data and an output time; keep them so (frozen frames, mock-ups and tests
+depend on it). Nothing moves for decoration; the only beat pulse is the now line's, within
+ADR 0031's limits. One dark theme. One colour means one kind of sound everywhere; numbers have
+units, tabular digits and "—" when unknown.
 
 **Feedback data stays home.** `transitions.jsonl`, `feedback.jsonl`, `signals.jsonl`, feedback
 reports and replay clips name the owner's music: they stay in the state directory or under

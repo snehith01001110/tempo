@@ -35,4 +35,5 @@ Superseded records stay, with their status updated.
 | [0027](0027-transition-records-and-feedback.md) | Transition ids, records and feedback | Accepted |
 | [0028](0028-track-visuals.md) | Track visuals: waveform, detail, artwork | Accepted |
 | [0029](0029-steering.md) | Steering the DJ's choices: take, veto, technique | Accepted |
-| [0030](0030-host-ui.md) | The host UI: two surfaces, pure scenes, one encoding, drawing, time | Accepted |
+| [0030](0030-host-ui.md) | The host UI: two surfaces, pure scenes, one encoding, drawing, time | Accepted; amended by 0031 |
+| [0031](0031-the-show.md) | The show: one screen, the music as a landscape, a pulse within limits, one theme (amends 0018, 0030) | Accepted |

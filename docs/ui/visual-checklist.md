@@ -16,7 +16,7 @@ Record each check with the date, the build (commit) and who checked.
 - [ ] Nothing on the Now Playing screen moves when nothing is happening: the position bar and
       the clock move, the rest stays still.
 - [ ] With "reduce motion" on in macOS, the spinner and the progress bar stop animating.
-- [ ] The light theme (macOS in light mode) is readable in daylight.
+- The light theme was retired in M10 (ADR 0031): there is nothing to check in light mode.
 
 ## States
 
@@ -121,3 +121,26 @@ violation in either scheme; the rest needs eyes:
       phone width (resize the window to about 400 px).
 - [ ] Every placeholder in square brackets is replaced before it is published, and the
       privacy, licence and notices pages exist.
+
+## The show (M10, ADR 0031)
+
+Frozen frames: `ui/test-results/screens/show/` (the look book, SH-03). Check on the DJ Mac's
+own screen, in a dark room and in daylight. SH-04 to SH-11 add their items here.
+
+- [ ] The development build (`cd ui && VITE_MOCK=1 npm run dev`) shows the console and the
+      display, not a blank page (SH-01).
+- [ ] With macOS in light mode the console stays dark and readable; nothing renders as dark
+      text on a dark surface.
+- [ ] The terrain reads as the music: louder passages are taller, a drop is visible coming, the
+      bass shoulders and the vocal spine can be told apart.
+- [ ] The glow is pleasant, not tiring, after ten minutes; with bloom off (the Canvas 2D
+      fallback) the picture is still clear.
+- [ ] Nothing shimmers or crawls: the far field (beat and bar lines only) stays calm while the
+      terrain travels.
+- [ ] Two terrains in a blend are tellable apart, and their bar lines visibly coincide when the
+      blend is beat-matched.
+- [ ] The pulse at the now line feels on the beat (the sync offset of M9 still applies), stays
+      inside its region, and is not felt as flashing.
+- [ ] Bands of colour do not show in the dark gradient of the plain (8-bit banding).
+- [ ] A window covered by another (not minimised): what Chrome does with the drawing, and that
+      the audio stays clean (`xruns` stays 0).
