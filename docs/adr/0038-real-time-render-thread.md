@@ -44,7 +44,11 @@ over the run.
 ## Consequences
 
 - A time-constraint thread that overruns its computation for long is demoted by the kernel
-  to an ordinary thread; the render thread does a block's work in well under half a block
-  (p99 128 µs of 2,666), so this happens only under the load that the policy is for.
+  to an ordinary thread. With two decks a block takes p99 128 µs of its 2,666 (PF-01); with
+  four stretched decks with stems and effects, p99 942 µs and at worst 1,701 µs over 30
+  minutes (`dj bench engine`, PF-05). The scheduling keeps the tail close to the p99 (an
+  ordinary thread, unpaced, at load 55: 25 to 39 ms at worst); what is left is the stretcher,
+  whose work on four decks lands in the same blocks (with every deck at rate 1, p99 520 µs).
+  Spreading it is engine work, recorded under PF-05's "Not met".
 - Locking the engine's memory and pre-touching the next 30 s of clips is done only if the page
   faults rise during `dj bench playback` (PF-05's rule); see the PF-05 record.
