@@ -32,10 +32,10 @@ and M9).
 | Per-fixture analysis metrics | `PROBE_MODE=small cargo test --release -p dj-analysis --test probe_all -- --ignored --nocapture` |
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
 | M8 acceptance (transition scorecard on fixture sets) | `cargo test --release -p dj-cli --test acceptance_m8 -- --nocapture` (add `DJ_MODELS_DIR=$PWD/models` for the small-model record) |
-| Audit real music (aggregate only is recorded) | `DJ_EVAL_MUSIC=<folder> scripts/eval-real 1,2,3` |
+| Audit real music by the M10 protocol (aggregate only is recorded) | `scripts/eval-real --label <name>` (seeds 1 to 5; music from `DJ_EVAL_MUSIC` or `~/.config/dj/eval-music`; `--compare target/eval/<older run>` prints before and after) |
 | Audit transitions (scorecard, report, clips) | `cargo run --release -p dj-cli -- audit <dir> --out target/eval/<name>` (`--seed N` for another set; open `report.html`) |
 | Feedback report (approval, reasons, blind spots) from the ratings in a state directory | `cargo run --release -p dj-cli -- feedback report --state-dir <dir> --out target/feedback` (open `report.html`; it names songs, never commit it) |
-| Feedback benchmark: replay every rated transition with this build | `DJ_FEEDBACK_HOME=<state dir> DJ_EVAL_MUSIC=<folder> scripts/feedback-replay` |
+| Feedback benchmark: replay every rated transition with this build | `scripts/feedback-replay` (ratings from `DJ_FEEDBACK_HOME` or `~/.config/dj/feedback-home`, music as for `eval-real`) |
 | Re-record the feedback sample log (after changing records, ratings or signals) | `scripts/record-feedback-sample` |
 | Measure played transitions the live process missed | `cargo run --release -p dj-cli -- feedback measure <music dir> --state-dir <dir>` |
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
@@ -99,8 +99,9 @@ reports and replay clips name the owner's music: they stay in the state director
 
 **Feedback benchmark.** A change to `dj-planner` (templates, prediction, compile, sequence)
 is committed with the benchmark's aggregate before and after (`scripts/feedback-replay`) in
-its message or in `docs/acceptance/m9.md`, when a feedback log is available
-(`DJ_FEEDBACK_HOME`, like `DJ_EVAL_MUSIC`, never a default). Bump
+its message or in the milestone's acceptance record, when a feedback log is available
+(`DJ_FEEDBACK_HOME`, like `DJ_EVAL_MUSIC`, is never a default in the repository; a file
+under `~/.config/dj/` on the owner's Mac may name them: `feedback-home`, `eval-music`). Bump
 `dj_planner::PLANNER_VERSION` when what is played changes.
 
 **Fixtures** describe music as it exists. Never change a fixture to make an analyzer pass; fix

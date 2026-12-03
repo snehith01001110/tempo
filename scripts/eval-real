@@ -1,34 +1,105 @@
 #!/usr/bin/env bash
-# Audits real music: several automatic sets through the folder in DJ_EVAL_MUSIC, each scored
-# on the transition scorecard (ADR 0022), with one aggregate summary.
+# Audits real music by one fixed protocol (M10, GW-04): automatic sets through the owner's
+# music, each scored on the transition scorecard and the set scorecard (ADR 0022), with one
+# aggregate summary.
 #
-#   DJ_EVAL_MUSIC=~/path/to/music scripts/eval-real [seeds, default 1,2,3] [extra dj audit args]
+#   scripts/eval-real [--label NAME] [--seeds 1,2,3,4,5] [--compare <older run dir>] [dj audit args]
+#   scripts/eval-real --compare <older run dir> --only-compare <newer run dir>
 #
-# Everything goes under target/eval/<date>/: per-seed reports (they name your files, so they
-# stay out of the repository) and summary.json (aggregate numbers only, safe to record).
-# The analysis cache is kept in target/eval/library.sqlite, so later runs are quick.
-# Uses the beat model from models/ (fetched if missing).
+# The music folder is $DJ_EVAL_MUSIC or, when that is unset, the first line of
+# ~/.config/dj/eval-music. The script says which source it used and never prints the path.
+# The protocol: seeds 1 to 5; DJ_HOME and the analysis cache under target/eval/home; the full
+# beat model from models/ (fetched if missing); output under target/eval/<date>-<label>/.
+# Per-seed reports name the owner's files and stay there; summary.json and the printed
+# aggregate have no names and are the only things copied into docs/. Extra arguments go to
+# `dj audit` (for example `--style 0.5` once the planner has a style).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-music="${DJ_EVAL_MUSIC:?set DJ_EVAL_MUSIC to a folder of music (it is read, never copied)}"
-seeds="${1:-1,2,3}"
-shift || true
+label="run"
+seeds="1,2,3,4,5"
+compare=""
+only_compare=""
+extra=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --label) label="$2"; shift 2 ;;
+    --seeds) seeds="$2"; shift 2 ;;
+    --compare) compare="$2"; shift 2 ;;
+    --only-compare) only_compare="$2"; shift 2 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    [0-9]*) seeds="$1"; shift ;; # the old form: a seed list first
+    *) extra+=("$1"); shift ;;
+  esac
+done
+
+# Prints the aggregates of two runs side by side (each a run directory with summary.json).
+side_by_side() {
+  local old="$1/summary.json" new="$2/summary.json"
+  for f in "$old" "$new"; do
+    [ -f "$f" ] || { echo "eval-real: no summary.json in $(dirname "$f")" >&2; exit 1; }
+  done
+  jq -rn --slurpfile a "$old" --slurpfile b "$new" '
+    def r1: (. * 10 | round) / 10;
+    def row(name; f): [name, (($a[0] | f) // "—" | tostring), (($b[0] | f) // "—" | tostring)];
+    def pct: if . == null then null else ((. * 1000 | round) / 10 | tostring) + " %" end;
+    [
+      ["", "before", "after"],
+      row("transitions"; .transitions),
+      row("meet every gate"; .passing),
+      row("median score"; .median_score | r1),
+      row("hole LU (median / worst)"; "\(.hole_lu[0] | r1) / \(.hole_lu[1] | r1)"),
+      row("jump dB (median / worst)"; "\(.jump_db[0] | r1) / \(.jump_db[1] | r1)"),
+      row("S15 p90 hole LU / jump dB"; if .prediction_p90 then "\(.prediction_p90[0] | r1) / \(.prediction_p90[1] | r1)" else null end),
+      row("V1 spread, worst set"; .sets.spread_worst | pct),
+      row("V2 family runs / variant repeats"; if .sets then "\(.sets.family_runs) / \(.sets.variant_repeats)" else null end),
+      row("V3 range, poorest set"; .sets.range_min),
+      row("V4 moments"; .sets.moments_share | pct),
+      row("V6 level steps over 3 LU"; .sets.level_steps_over)
+    ]
+    + [(($a[0].failing // []) + ($b[0].failing // []) | map(.[0]) | unique[]) as $g
+        | row("failing: " + $g; (.failing // [] | map(select(.[0] == $g)) | .[0][1]) // 0)]
+    + [(($a[0].techniques // []) + ($b[0].techniques // []) | map(.[0]) | unique[]) as $t
+        | row("technique: " + $t; (.techniques // [] | map(select(.[0] == $t)) | .[0][1]) // 0)]
+    | .[] | @tsv' | column -t -s $'\t'
+}
+
+if [ -n "$only_compare" ]; then
+  [ -n "$compare" ] || { echo "eval-real: --only-compare needs --compare <older run>" >&2; exit 2; }
+  side_by_side "$compare" "$only_compare"
+  exit 0
+fi
+
+if [ -n "${DJ_EVAL_MUSIC:-}" ]; then
+  music="$DJ_EVAL_MUSIC"
+  echo "eval-real: music from DJ_EVAL_MUSIC"
+elif [ -f "$HOME/.config/dj/eval-music" ]; then
+  music="$(head -n 1 "$HOME/.config/dj/eval-music")"
+  echo "eval-real: music from ~/.config/dj/eval-music"
+else
+  echo "eval-real: set DJ_EVAL_MUSIC to a folder of music (it is read, never copied), or name it on the first line of ~/.config/dj/eval-music" >&2
+  exit 1
+fi
 [ -d "$music" ] || {
-  echo "eval-real: no such folder: $music" >&2
+  echo "eval-real: the music folder does not exist" >&2
   exit 1
 }
-if ! compgen -G "$root/models/*.onnx" >/dev/null; then
+if [ ! -f "$root/models/beat_this.onnx" ] || [ ! -f "$root/models/mel_spectrogram.onnx" ]; then
   "$root/scripts/fetch-models"
 fi
 cargo build --quiet --release -p dj-cli
-out="$root/target/eval/$(date +%Y-%m-%d-%H%M%S)"
-mkdir -p "$out"
-DJ_HOME="$root/target/eval" "$root/target/release/dj" audit "$music" \
-  --db "$root/target/eval/library.sqlite" \
+home="$root/target/eval/home"
+out="$root/target/eval/$(date +%Y-%m-%d-%H%M%S)-$label"
+mkdir -p "$home" "$out"
+DJ_HOME="$home" "$root/target/release/dj" audit "$music" \
+  --db "$home/library.sqlite" \
   --models "$root/models" \
   --out "$out" \
   --seeds "$seeds" \
   --summary "$out/summary.json" \
-  "$@"
-echo "eval-real: reports and summary in $out"
+  ${extra[@]+"${extra[@]}"}
+echo "eval-real: reports and summary in target/eval/$(basename "$out")"
+if [ -n "$compare" ]; then
+  echo
+  side_by_side "$compare" "$out"
+fi

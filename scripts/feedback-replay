@@ -1,13 +1,35 @@
 #!/usr/bin/env bash
-# The feedback benchmark (FB-07): replays every transition the host rated, as recorded in
-# $DJ_FEEDBACK_HOME (a state directory: transitions.jsonl, feedback.jsonl), through this build's
-# planner over the music in $DJ_EVAL_MUSIC, and prints the benchmark. Neither has a default.
-# Reports and clips name songs and stay under target/feedback/; record only the aggregate.
+# The feedback benchmark (FB-07): replays every transition the host rated, as recorded in a
+# state directory (transitions.jsonl, feedback.jsonl), through this build's planner over the
+# music the sets were played from, and prints the benchmark. Reports and clips name songs and
+# stay under target/feedback/; record only the aggregate.
 #
-#   DJ_FEEDBACK_HOME=<state dir> DJ_EVAL_MUSIC=<folder> scripts/feedback-replay
+#   scripts/feedback-replay
+#
+# The state directory is $DJ_FEEDBACK_HOME or, when that is unset, the first line of
+# ~/.config/dj/feedback-home if that file exists. The music is $DJ_EVAL_MUSIC or, when unset,
+# the first line of ~/.config/dj/eval-music. Neither has a default in the repository; the
+# script says which source it used and never prints a path.
 set -euo pipefail
-: "${DJ_FEEDBACK_HOME:?set DJ_FEEDBACK_HOME to the state directory with the ratings}"
-: "${DJ_EVAL_MUSIC:?set DJ_EVAL_MUSIC to the music folder the sets were played from}"
+
+# Resolves a location from an environment variable or a file under ~/.config/dj/.
+from() {
+  local var="$1" file="$HOME/.config/dj/$2" what="$3"
+  if [ -n "${!var:-}" ]; then
+    echo "feedback-replay: $what from $var" >&2
+    printf '%s' "${!var}"
+  elif [ -f "$file" ]; then
+    echo "feedback-replay: $what from ~/.config/dj/$2" >&2
+    head -n 1 "$file"
+  else
+    echo "feedback-replay: set $var, or name it on the first line of ~/.config/dj/$2" >&2
+    return 1
+  fi
+}
+state="$(from DJ_FEEDBACK_HOME feedback-home "the ratings")"
+music="$(from DJ_EVAL_MUSIC eval-music "the music")"
+[ -d "$state" ] || { echo "feedback-replay: the state directory does not exist" >&2; exit 1; }
+[ -d "$music" ] || { echo "feedback-replay: the music folder does not exist" >&2; exit 1; }
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 cargo build --quiet --release -p dj-cli
@@ -15,7 +37,7 @@ home="$root/target/feedback/home"
 mkdir -p "$home"
 out="$root/target/feedback/replay-$(date +%Y-%m-%d-%H%M%S)"
 models="${DJ_MODELS_DIR:-$root/models}"
-DJ_HOME="$home" ./target/release/dj feedback replay "$DJ_EVAL_MUSIC" \
-  --state-dir "$DJ_FEEDBACK_HOME" --models "$models" --out "$out"
-DJ_HOME="$home" ./target/release/dj feedback report --state-dir "$DJ_FEEDBACK_HOME" \
+DJ_HOME="$home" ./target/release/dj feedback replay "$music" \
+  --state-dir "$state" --models "$models" --out "$out"
+DJ_HOME="$home" ./target/release/dj feedback report --state-dir "$state" \
   --out "$out/report" | tail -n 2
