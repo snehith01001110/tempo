@@ -128,6 +128,36 @@ simplicity) and are constants in `ui/src/show/`:
 - **The room display** draws the same stage with no control; the director still names the
   moment (`data-scene`) for its tests and the perf record.
 
+## Decisions made while building it (SH-05)
+
+- **Moments are a pure function** (`ui/src/show/moments.ts`) of the transitions the status
+  names, their details, the heard time and when the next transition's current recipe was first
+  seen, as M9's director is. Timings: the candidate tiles for 6 s from the choice (2 s rising,
+  2 s with the others sinking, 2 s the chosen one alone); the technique and why 20 s before the
+  gate for 6 s, or after the tiles when the choice came later; with less than 8 s of warning no
+  tiles and the caption at once until the gate; the result chip for 6 s after a transition.
+  One caption at a time: the mix running, else a pending skip, else why. The link caption
+  waits for TX-11.
+- **Requests and host picks** show one tile that says so ("Requested", "Host pick"), skips
+  none (their caption says "Skipping … in m:ss"). "Chosen for what follows" when the chosen
+  song was not the cheapest single step (`chosen_rank` above 0).
+- **The mixing caption** shows from the moment the status names a transition running (bar 1
+  until it is heard): "Mixing · technique · bar k of N", both titles, the incoming one's size
+  growing with its share of the faders.
+- **A moment landing** (the techniques that declare one: the cut on the one until TX-02): the now
+  line goes to full light and up to three times its width, falling back over one beat of the
+  incoming song. It happens once per transition, not on the beat, and not with Reduce Motion.
+- **Echo** from the lanes: repeats every 0.75 beat (the planner's `echo_delay_beats`; the
+  transition detail does not carry the delay), each the line times the send and the feedback so
+  far, up to six, until fainter than 8 %. **Filters** from the lanes: each zone times a
+  second-order high- or low-pass gain at its lane's centre (low and bass 90 Hz, mid and other
+  900 Hz, vocals 1.5 kHz, drums 3 kHz, high 6 kHz), so a sweep closes the zones from the
+  outside in.
+- **The gate** says "Skipping · technique · in m:ss" for a skip and "technique · in N bars" for
+  a planned mix.
+- **Pass and miss in words**, not in green and amber: those are lane colours in the show.
+- **The result chip** is a plain status until the inspector exists (SH-07 makes it open it).
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

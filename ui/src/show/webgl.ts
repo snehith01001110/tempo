@@ -11,6 +11,8 @@ import {
   GATE,
   horizonAlpha,
   NOW_LINE,
+  nowAlpha,
+  nowWidth,
   PULSE_RGB,
   type ShowRenderer,
   SOFT_ALPHA,
@@ -387,8 +389,8 @@ export function webglRenderer(
       0,
       [f.now.x0, f.now.y, f.now.x1, f.now.y],
       NOW_LINE.rgb,
-      NOW_LINE.alpha,
-      NOW_LINE.width,
+      nowAlpha(f.now.light),
+      nowWidth(f.now.light),
     );
     if (f.gate) {
       const pts: number[] = [];

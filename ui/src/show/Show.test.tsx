@@ -164,3 +164,17 @@ test("an empty plain has no now line", () => {
   expect(f.now.x1 - f.now.x0).toBe(0);
   expect(f.ridges).toHaveLength(0);
 });
+
+test("a cut's first moment: the incoming song's tempo and time left are known; no countdown once the mix began", () => {
+  const cut = storyTransition(v, "cut");
+  const t = cut.pivot_s + 0.05;
+  const m = hudOf(glance(storyInput(v, "cut", t)), v, {
+    t,
+    next: { start_s: cut.start_s, skipping: false },
+    fallback: null,
+  });
+  expect(m.track?.name).toBe("hiphop_85");
+  expect(m.bpm).not.toBeNull();
+  expect(m.leftS).not.toBeNull();
+  expect(m.next).toEqual({ inS: null, bars: null, skipping: false });
+});

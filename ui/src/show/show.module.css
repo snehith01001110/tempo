@@ -244,10 +244,6 @@
   text-overflow: ellipsis;
 }
 .rate {
-  position: absolute;
-  left: 24px;
-  bottom: 96px;
-  max-width: min(560px, 45%);
   padding: 12px 16px;
 }
 .rate:empty {
@@ -277,4 +273,97 @@
   gap: 12px;
   padding: 12px;
   overflow: auto;
+}
+
+/* The moments (SH-05). Tiles rise at the horizon, right of the road. */
+.tiles {
+  position: absolute;
+  left: calc(50% + 120px);
+  bottom: calc(60% + 12px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.tile {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.72);
+}
+.tile[data-chosen="true"] {
+  border-color: var(--color-text-muted);
+}
+.tileText {
+  display: grid;
+  min-width: 0;
+}
+.tileTitle {
+  max-width: 260px;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tileFacts {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.tileNote {
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+.captionTitles {
+  margin-left: 12px;
+  font-size: 18px;
+  color: var(--color-text-muted);
+}
+.captionTail {
+  margin-left: 12px;
+  font-size: 16px;
+  color: var(--color-text-muted);
+}
+.bottomLeft {
+  position: absolute;
+  left: 24px;
+  bottom: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: min(560px, 45%);
+}
+.chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.72);
+  backdrop-filter: blur(12px);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+}
+button.chip {
+  cursor: pointer;
+}
+/* Pass and miss in words, not colour: green and amber are lane colours in the show. */
+.pass {
+  color: var(--color-text-muted);
+}
+.miss {
+  color: var(--color-text);
+  font-weight: 600;
 }

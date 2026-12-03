@@ -175,3 +175,26 @@ build:kit`).
       window until SH-06; whether the show still reads as the main thing.
 - [ ] Skip and "Next and requests" sit over the near part of the road, bottom right; whether
       they hide anything that matters.
+
+### The DJ's choices as moments (SH-05)
+
+Frames: `ui/test-results/screens/show/moment-*.png` and `mix-*.png` (`e2e/showscreen.spec.ts`).
+
+- [ ] The candidate tiles rise at the horizon right of the road and read as "the songs it could
+      play next", not as buttons; the two that sink leave without a jump.
+- [ ] The "why" caption reads in one glance at the top centre and is gone before the gate.
+- [ ] "Mixing · technique · bar k of N" with the incoming title growing: the growth is felt over
+      the blend, not seen as a jitter.
+- [ ] An echo-out: the fainter repeats behind each line read as echo, not as a second song or
+      as a rendering fault; they stop where the send closes.
+- [ ] A filter sweep closes the zones from the outside in, and that reads as "filtered".
+- [ ] A cut: the now line's flash across the road for one beat is noticed and is not harsh;
+      nothing flashes on a blend.
+- [ ] The result chip (pass and miss in words) is readable from the operator's chair and not
+      from the room.
+- [ ] The gate's "Skipping · technique · in 0:10" is clear against the warning colour.
+- [ ] An echo-out once the incoming song holds the mix: the outgoing song and its repeats are
+      pushed to the left edge, small (`mix-echo-50`). Is the echo still read as the old song
+      leaving, or is it lost?
+- [ ] On the live console the notifications (toasts) sit over the left of the song strip
+      (`live-skip`).

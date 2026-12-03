@@ -200,6 +200,7 @@ function placeWords(el: HTMLDivElement | null, f: Frame, scene: Scene) {
     opacity: number;
     cls: string;
     align: string;
+    kind: string;
   }[] = f.labels.map((l) => ({
     text: l.text,
     x: l.x,
@@ -208,19 +209,27 @@ function placeWords(el: HTMLDivElement | null, f: Frame, scene: Scene) {
     opacity: l.opacity,
     cls: (l.kind === "bar" ? s.bar : s.section) ?? "",
     align: l.align,
+    kind: l.kind,
   }));
   if (f.gate && scene.gate) {
     const g = scene.gate;
-    const bars =
-      g.barsUntil === null ? "" : ` · in ${g.barsUntil} ${g.barsUntil === 1 ? "bar" : "bars"}`;
+    const left = Math.ceil(g.inS);
+    const time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    // A skip says so and counts down in time; a planned mix counts in bars (section 2.3).
+    const when = g.skipping
+      ? ` · in ${time}`
+      : g.barsUntil === null
+        ? ""
+        : ` · in ${g.barsUntil} ${g.barsUntil === 1 ? "bar" : "bars"}`;
     items.push({
-      text: `${g.skipping ? "Skipping · " : ""}${g.label}${bars}`,
+      text: `${g.skipping ? "Skipping · " : ""}${g.label}${when}`,
       x: (f.gate.x0 + f.gate.x1) / 2,
       y: f.gate.y - f.gate.height - 6,
       size: Math.max(12, Math.min(18, f.gate.height / 8)),
       opacity: 1,
       cls: (g.skipping ? `${s.gate} ${s.warn}` : s.gate) ?? "",
       align: "center",
+      kind: "gate",
     });
   }
   while (el.childElementCount < items.length) el.appendChild(document.createElement("span"));
@@ -233,6 +242,7 @@ function placeWords(el: HTMLDivElement | null, f: Frame, scene: Scene) {
     }
     if (node.textContent !== it.text) node.textContent = it.text;
     if (node.className !== it.cls) node.className = it.cls;
+    if (node.dataset.kind !== it.kind) node.dataset.kind = it.kind;
     const shift = it.align === "right" ? "-100%" : it.align === "center" ? "-50%" : "0";
     node.style.display = "";
     node.style.fontSize = `${it.size.toFixed(1)}px`;

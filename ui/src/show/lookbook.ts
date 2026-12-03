@@ -8,6 +8,7 @@ import type { DeckView, TemplateKind, TransitionDetailView } from "../api/types.
 import type { Visuals } from "../display/model.ts";
 import { fromBase64, recordedVisuals } from "../test/recording.ts";
 import { parseWaveform } from "../waveform/data.ts";
+import { fromDetail, type Moments, moments } from "./moments.ts";
 import type { SceneInput } from "./scene.ts";
 
 /** The recorded songs, by the start of their ids (`dj-fixtures` names). */
@@ -73,6 +74,7 @@ export function makeTransition(
   const start = barTime(v, out, opts.fromBar);
   const beats = opts.bars * 4;
   const cut = opts.template === "cut_on_one";
+  const echo = opts.template === "echo_out";
   const end = cut ? start : barTime(v, out, opts.fromBar + opts.bars);
   const pivot = cut ? start : barTime(v, out, opts.fromBar + Math.floor(opts.bars / 2));
   const entry = barTime(v, into, 1);
@@ -90,60 +92,91 @@ export function makeTransition(
   const last = warp[warp.length - 1] ?? [start, entry];
   const songEnd = id.track.duration_s ?? 60;
   warp.push([last[0] + (songEnd - last[1]), songEnd]);
-  const outLanes: DeckView["lanes"] = cut
+  // An echo-out: the send rises over the bar before the pivot, the dry signal stops there and
+  // the echo carries on; the incoming song comes in at the pivot.
+  const outLanes: DeckView["lanes"] = echo
     ? [
         {
           param: "gain",
           points: [
-            [start - 0.01, 1],
-            [start, 0],
-          ],
-        },
-      ]
-    : [
-        {
-          param: "gain",
-          points: [
-            [start, 1],
-            [pivot, 0.9],
-            [end, 0],
-          ],
-        },
-        {
-          param: "eq_low",
-          points: [
-            [pivot - 0.02, 1],
+            [pivot - 0.01, 1],
             [pivot, 0],
           ],
         },
-      ];
-  const inLanes: DeckView["lanes"] = cut
+        {
+          param: "echo_send",
+          points: [
+            [barTime(v, out, opts.fromBar + Math.floor(opts.bars / 2) - 1), 0],
+            [pivot, 0.8],
+            [end, 0.8],
+          ],
+        },
+        { param: "echo_feedback", points: [[start, 0.55]] },
+      ]
+    : cut
+      ? [
+          {
+            param: "gain",
+            points: [
+              [start - 0.01, 1],
+              [start, 0],
+            ],
+          },
+        ]
+      : [
+          {
+            param: "gain",
+            points: [
+              [start, 1],
+              [pivot, 0.9],
+              [end, 0],
+            ],
+          },
+          {
+            param: "eq_low",
+            points: [
+              [pivot - 0.02, 1],
+              [pivot, 0],
+            ],
+          },
+        ];
+  const inLanes: DeckView["lanes"] = echo
     ? [
         {
           param: "gain",
           points: [
-            [start - 0.01, 0],
-            [start, 1],
-          ],
-        },
-      ]
-    : [
-        {
-          param: "gain",
-          points: [
-            [start, 0],
-            [pivot, 0.9],
-            [end, 1],
-          ],
-        },
-        {
-          param: "eq_low",
-          points: [
-            [pivot - 0.02, 0],
+            [pivot - 0.01, 0],
             [pivot, 1],
           ],
         },
-      ];
+      ]
+    : cut
+      ? [
+          {
+            param: "gain",
+            points: [
+              [start - 0.01, 0],
+              [start, 1],
+            ],
+          },
+        ]
+      : [
+          {
+            param: "gain",
+            points: [
+              [start, 0],
+              [pivot, 0.9],
+              [end, 1],
+            ],
+          },
+          {
+            param: "eq_low",
+            points: [
+              [pivot - 0.02, 0],
+              [pivot, 1],
+            ],
+          },
+        ];
   const t = base();
   const bpm = (d: typeof od) => {
     const n = d.beats.length;
@@ -198,8 +231,8 @@ export function makeTransition(
   return t;
 }
 
-/** The look book's two timelines: a 16-bar bass-swap blend, and a cut on the one. */
-export type Story = "blend" | "cut";
+/** The look book's timelines: a 16-bar bass-swap blend, a cut on the one, a 4-bar echo-out. */
+export type Story = "blend" | "cut" | "echo";
 
 export interface StoryOpts {
   /** Into the 170 BPM song at its own speed: a blend that is not beat-matched. */
@@ -208,10 +241,20 @@ export interface StoryOpts {
   meterLufs?: number | null;
   levelLufs?: number | null;
   reduceMotion?: boolean;
+  /** The transition is a pending skip (the gate in the warning colour). */
+  skipping?: boolean;
 }
 
 /** The transition a fixture story turns on. */
 export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): TransitionDetailView {
+  if (story === "echo")
+    return makeTransition(v, {
+      template: "echo_out",
+      into: SONGS.house48,
+      fromBar: 73,
+      bars: 4,
+      matched: false,
+    });
   return story === "blend"
     ? makeTransition(v, {
         template: "blend_bass_swap",
@@ -233,7 +276,7 @@ export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): Tr
 export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number) => SceneInput {
   const tr = storyTransition(v, story, o);
   const house = songId(v, SONGS.house);
-  const next = { id: tr.id, skipping: false };
+  const next = { id: tr.id, skipping: o.skipping ?? false };
   const playing = { track: house, position: 0, rate: 1, at: 0 };
   const transitions = [tr];
   return (t) => ({
@@ -273,4 +316,66 @@ export function lookbook(v: Visuals): { name: string; story: Story; at: number }
 /** Output time of a bar's first beat in the blend story while the first song plays alone. */
 export function onTheBar(v: Visuals, bar = 38): number {
   return barTime(v, songId(v, SONGS.house), bar);
+}
+
+/** Five points through each story's transition (SH-05): its start, a quarter, half, three
+ * quarters and its end; around the pivot for the cut. */
+export function mixFrames(v: Visuals): { name: string; story: Story; at: number }[] {
+  const out: { name: string; story: Story; at: number }[] = [];
+  for (const story of ["blend", "echo"] as const) {
+    const tr = storyTransition(v, story);
+    const span = tr.end_s - tr.start_s;
+    for (const k of [0, 0.25, 0.5, 0.75, 1])
+      out.push({ name: `${story}-${Math.round(k * 100)}`, story, at: tr.start_s + span * k });
+  }
+  const cut = storyTransition(v, "cut");
+  for (const [k, dt] of [
+    ["before-1s", -1],
+    ["before-quarter", -0.25],
+    ["on", 0.05],
+    ["after-quarter", 0.25],
+    ["after-1s", 1],
+  ] as const)
+    out.push({ name: `cut-${k}`, story: "cut", at: cut.pivot_s + dt });
+  return out;
+}
+
+/** A measured result for the result chip's frames (made up, inside the gates). */
+export const MEASURED_OK = {
+  beat_median_ms: 4,
+  failures: [],
+  hole_lu: 1.2,
+  jump_db: 0.4,
+  mix_lufs: [],
+  mix_start_s: 0,
+  passed: true,
+};
+
+/** The moments of a fixture story at output time `t` (SH-05). */
+export function storyMoments(
+  v: Visuals,
+  story: Story,
+  o: StoryOpts & {
+    /** Output time the choice was made (or last changed); 40 s before the start if left out. */
+    since?: number;
+    cause?: TransitionDetailView["cause"];
+    /** Rank of the chosen song by step cost (0: the cheapest). */
+    rank?: number;
+  } = {},
+): (t: number) => Moments {
+  const tr = storyTransition(v, story, o);
+  if (o.cause) tr.cause = o.cause;
+  if (o.rank !== undefined) tr.chosen_rank = o.rank;
+  const done = { ...tr, measured: MEASURED_OK };
+  const since = o.since ?? tr.start_s - 40;
+  return (t) =>
+    moments({
+      t,
+      next: t < tr.start_s ? fromDetail(tr) : null,
+      skip: o.skipping ? { sooner: false } : null,
+      running: t >= tr.start_s && t < tr.end_s ? fromDetail(tr) : null,
+      last: t >= tr.end_s ? fromDetail(done) : null,
+      recipeSince: t < tr.start_s ? since : null,
+      details: v.details,
+    });
 }

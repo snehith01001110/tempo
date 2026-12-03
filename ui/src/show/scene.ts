@@ -105,6 +105,8 @@ export interface Ridge {
   offset: number;
   /** Bar lines span the road even where the terrain is flat. */
   fullWidth: boolean;
+  /** 0 for the sound itself; k for its k-th echo repeat (section 2.3). */
+  echo: number;
 }
 
 /** Where the next transition starts: an arch across the road. */
@@ -118,6 +120,8 @@ export interface Gate {
   label: string;
   /** Bars of the playing song until the gate. */
   barsUntil: number | null;
+  /** Seconds until it, 0 once passed. */
+  inS: number;
   /** A pending skip (ADR 0026): drawn in the warning colour, says "Skipping". */
   skipping: boolean;
 }
@@ -165,6 +169,9 @@ export interface Scene {
   pulse: Pulse;
   /** The horizon band's light, 0..1, from the output level over 3 s. */
   horizon: number;
+  /** A moment landing (a cut, a drop): the now line's light across the road for one beat,
+   * 1 at the pivot falling to 0 (section 2.4). 0 with Reduce Motion. */
+  landing: number;
   strip: Strip | null;
 }
 
@@ -249,9 +256,40 @@ function fader(d: DeckState, u: number): number {
   return clamp01(laneAt(src.deck.lanes.find((l) => l.param === "gain")?.points, u, 1));
 }
 
-/** What the mixer lets through of `lane` at `u`. */
+/** Where each lane's sound mostly lies, Hz: how a filter sweep closes the zones (section 2.3). */
+const LANE_HZ: Record<LaneKind, number> = {
+  low: 90,
+  bass: 90,
+  mid: 900,
+  other: 900,
+  vocals: 1500,
+  high: 6000,
+  drums: 3000,
+};
+
+/** A second-order filter's gain at `hz` for the deck's high- and low-pass lanes at `u`. */
+export function filterGain(deck: DeckView, u: number, hz: number): number {
+  const at = (p: string) => {
+    const pts = deck.lanes.find((l) => l.param === p)?.points;
+    return pts && pts.length > 0 ? laneAt(pts, u, 0) : null;
+  };
+  let g = 1;
+  const hp = at("hpf_hz");
+  if (hp !== null && hp > 20) {
+    const r = (hz / hp) ** 2;
+    g *= r / Math.sqrt(1 + r * r);
+  }
+  const lp = at("lpf_hz");
+  if (lp !== null && lp > 0 && lp < 20_000) {
+    const r = (hz / lp) ** 2;
+    g *= 1 / Math.sqrt(1 + r * r);
+  }
+  return g;
+}
+
+/** What the mixer lets through of `lane` at `u`: fader, band or stem, and filter. */
 function through(src: Source, u: number, lane: LaneKind): number {
-  return src.deck ? mixerGain(src.deck, u, lane) : 1;
+  return src.deck ? mixerGain(src.deck, u, lane) * filterGain(src.deck, u, LANE_HZ[lane]) : 1;
 }
 
 /**
@@ -428,6 +466,61 @@ function brightness(kind: LineKind, z: number): number {
   return BASE[kind] * along * lod;
 }
 
+/** The echo's delay, in beats of the song (the planner's default, `echo_delay_beats`). */
+export const ECHO_DELAY_BEATS = 0.75;
+/** Repeats fainter than this are not drawn. */
+const ECHO_FLOOR = 0.08;
+/** At most this many repeats of one line. */
+const ECHO_REPEATS = 6;
+
+/**
+ * The echo of one line: fainter copies trailing it at the echo's spacing, each the line times
+ * the send and the feedback so far, placed in output time where they will sound (section 2.3:
+ * computed from the timeline's lanes, not animated).
+ */
+function echoesOf(
+  states: DeckState[],
+  k: number,
+  src: Source,
+  g: GridPoint,
+  u: number,
+  t: number,
+  zones: Zones,
+): Ridge[] {
+  const deck = src.deck;
+  if (!deck) return [];
+  const sendPts = deck.lanes.find((l) => l.param === "echo_send")?.points;
+  if (!sendPts || sendPts.length === 0) return [];
+  const send = clamp01(laneAt(sendPts, u, 0));
+  if (send < ECHO_FLOOR) return [];
+  const fb = clamp01(laneAt(deck.lanes.find((l) => l.param === "echo_feedback")?.points, u, 0.5));
+  const bpm = deck.played_bpm ?? deck.native_bpm ?? 120;
+  const delay = (ECHO_DELAY_BEATS * 60) / Math.max(40, bpm);
+  const out: Ridge[] = [];
+  let amp = send;
+  for (let n = 1; n <= ECHO_REPEATS && amp >= ECHO_FLOOR; n++, amp *= fb) {
+    const v = u + n * delay;
+    const z = v - t;
+    if (z > AHEAD_S) break;
+    const light = brightness(g.kind, z) * amp;
+    if (light <= 0) continue;
+    out.push({
+      deck: k,
+      u: v,
+      z,
+      s: g.s,
+      kind: g.kind,
+      bar: null,
+      zones: zones.map((h) => h * amp) as Zones,
+      brightness: light,
+      offset: offsets(states, v)[k] ?? 0,
+      fullWidth: false,
+      echo: n,
+    });
+  }
+  return out;
+}
+
 /** "intro", "full", "quiet", "outro": the section roles the analysis has today (AN-02 adds more). */
 export const SECTION_WORDS: Record<SectionRole, string> = {
   intro: "intro",
@@ -560,6 +653,7 @@ export function describeScene(input: SceneInput): Scene {
       if (!src) continue;
       const offs = offsets(states, u);
       const offset = offs[k] ?? 0;
+      const zones = zoneHeights(d.waveform, deck.zones, src, u, g.s, g.next);
       ridges.push({
         deck: k,
         u,
@@ -567,12 +661,14 @@ export function describeScene(input: SceneInput): Scene {
         s: g.s,
         kind: g.kind,
         bar: g.bar,
-        zones: zoneHeights(d.waveform, deck.zones, src, u, g.s, g.next),
+        zones,
         brightness: light,
         offset,
         // A silent song's bar lines do not cross the road.
         fullWidth: g.kind === "bar" && fader(d, u) > 0.02,
+        echo: 0,
       });
+      ridges.push(...echoesOf(states, k, src, g, u, t, zones));
       // Words for the song that holds most of the mix there (two sets would cross the road).
       const leads = leadsAt(offs, k);
       if (leads && g.kind === "bar" && g.bar !== null && (g.bar - 1) % BAR_LABEL_EVERY === 0) {
@@ -618,8 +714,24 @@ export function describeScene(input: SceneInput): Scene {
     labels,
     pulse: pulseOf(input, states),
     horizon: level01(input.levelLufs),
+    landing: landingOf(input),
     strip: stripOf(input, states),
   };
+}
+
+/** Techniques that declare a moment (TX-02 makes this part of every technique). */
+const MOMENT_TEMPLATES: TemplateKind[] = ["cut_on_one"];
+
+function landingOf(input: SceneInput): number {
+  if (input.reduceMotion) return 0;
+  for (const tr of input.transitions) {
+    if (!MOMENT_TEMPLATES.includes(tr.template)) continue;
+    const bpm = tr.decks[1]?.played_bpm ?? tr.decks[1]?.native_bpm ?? 120;
+    const beat = 60 / Math.max(40, bpm);
+    const dt = input.t - tr.pivot_s;
+    if (dt >= 0 && dt < beat) return 1 - dt / beat;
+  }
+  return 0;
 }
 
 /** The deck with the largest fader at `t`, if any plays. */
@@ -689,6 +801,7 @@ function gateOf(input: SceneInput, states: DeckState[]): Gate | null {
     template: tr.template,
     label: TEMPLATE_LABELS[tr.template],
     barsUntil: z >= 0 ? bars : null,
+    inS: Math.max(0, z),
     skipping: n.skipping,
   };
 }
@@ -732,9 +845,13 @@ export function glance(input: SceneInput): Glance {
   const position = src?.map.song(t) ?? null;
   let lead: Glance["lead"] = null;
   if (d && src && position !== null) {
-    const a = src.map.song(t - 0.25);
-    const b = src.map.song(t + 0.25);
-    lead = { track: d.track, position, rate: a !== null && b !== null ? (b - a) / 0.5 : null };
+    // A one-sided difference at the song's first or last moment (a cut lands at its start).
+    const before = src.map.song(t - 0.25);
+    const after = src.map.song(t + 0.25);
+    const a = before ?? position;
+    const b = after ?? position;
+    const span = (before === null ? 0 : 0.25) + (after === null ? 0 : 0.25);
+    lead = { track: d.track, position, rate: span > 0 ? (b - a) / span : null };
   }
   const gains = states.map((x) => (sourceAt(x, t) ? fader(x, t) : 0));
   const sum = gains.reduce((x, y) => x + y, 0);

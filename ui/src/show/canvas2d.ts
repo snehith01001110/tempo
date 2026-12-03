@@ -22,6 +22,9 @@ export interface DrawOptions {
 
 /** Light on the plain: lines, the now line and the gate. Shared by both renderers. */
 export const NOW_LINE = { rgb: [0.93, 0.95, 0.97] as const, alpha: 0.75, width: 1.5 };
+/** A moment landing brightens the now line to full and makes it up to three times as thick. */
+export const nowAlpha = (light: number) => NOW_LINE.alpha + (1 - NOW_LINE.alpha) * light;
+export const nowWidth = (light: number) => NOW_LINE.width * (1 + 2 * light);
 export const GATE = {
   rgb: [0.93, 0.95, 0.97] as const,
   warn: [0.96, 0.75, 0.31] as const,
@@ -120,8 +123,8 @@ export function canvasRenderer(canvas: HTMLCanvasElement): ShowRenderer | null {
         ctx.stroke();
       }
       // The now line.
-      ctx.strokeStyle = css(NOW_LINE.rgb, NOW_LINE.alpha);
-      ctx.lineWidth = NOW_LINE.width;
+      ctx.strokeStyle = css(NOW_LINE.rgb, nowAlpha(f.now.light));
+      ctx.lineWidth = nowWidth(f.now.light);
       ctx.beginPath();
       ctx.moveTo(f.now.x0, f.now.y);
       ctx.lineTo(f.now.x1, f.now.y);

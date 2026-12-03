@@ -2,6 +2,7 @@
 // SH-04): `#/mock/show` in a kit build. The query sets what is drawn:
 // `?story=blend|cut&at=<output s>&hold=1&renderer=webgl|canvas&level=<0..5>&pulse=0&unmatched=1&reduce=1`.
 // With `hold=1` it draws the frame at `at` and stops; without, it plays on from `at`.
+// `moments=1` (with `since`, `cause`, `rank`, `skip=1`) adds the DJ's choices as moments;
 // `hud=1` adds the words over the show (title, countdown, song strip) as the console shows
 // them; `tags=1` gives the songs a long title and an artist; `state=empty|analysing|ready|
 // failed|stopped|lost` shows a still state (stopped and lost over the picture at `at`).
@@ -9,7 +10,15 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { LostVeil } from "../display/Other.tsx";
 import { plainInput } from "./live.ts";
-import { fixtureVisuals, lookbook, onTheBar, type Story, storyAt } from "./lookbook.ts";
+import {
+  fixtureVisuals,
+  lookbook,
+  mixFrames,
+  onTheBar,
+  type Story,
+  storyAt,
+  storyMoments,
+} from "./lookbook.ts";
 import { ShowCanvas } from "./ShowCanvas.tsx";
 import { Stage } from "./Stage.tsx";
 import { Still, type StillKind } from "./Still.tsx";
@@ -38,15 +47,32 @@ function tagged() {
 export function ShowFrame({ search }: { search: string }) {
   const q = useMemo(() => new URLSearchParams(search), [search]);
   const { at, hold } = frozenAt(search);
-  const story: Story = q.get("story") === "cut" ? "cut" : "blend";
+  const st = q.get("story");
+  const story: Story = st === "cut" || st === "echo" ? st : "blend";
+  const skipping = q.get("skip") === "1";
   const input = useMemo(
     () =>
       storyAt(q.get("tags") === "1" ? tagged() : fixtureVisuals(), story, {
         unmatched: q.get("unmatched") === "1",
         reduceMotion: q.get("reduce") === "1",
+        skipping,
       }),
-    [story, q],
+    [story, q, skipping],
   );
+  // The moments (SH-05): `moments=1`, with `since=<output s>` when the choice was made,
+  // `cause=request|nudge|skip`, `rank=<n>` for the chosen song's rank by step cost.
+  const momentsFn = useMemo(() => {
+    if (q.get("moments") !== "1") return undefined;
+    const since = q.get("since");
+    const cause = q.get("cause");
+    const rank = q.get("rank");
+    return storyMoments(q.get("tags") === "1" ? tagged() : fixtureVisuals(), story, {
+      skipping,
+      ...(since === null ? {} : { since: Number(since) }),
+      ...(cause === "request" || cause === "nudge" || cause === "skip" ? { cause } : {}),
+      ...(rank === null ? {} : { rank: Number(rank) }),
+    });
+  }, [q, story, skipping]);
   const clock = useMemo(() => {
     const from = at ?? 0;
     if (hold) return () => from;
@@ -58,6 +84,7 @@ export function ShowFrame({ search }: { search: string }) {
     const v = fixtureVisuals();
     (window as unknown as { __djLookbook: unknown }).__djLookbook = {
       frames: lookbook(v),
+      mix: mixFrames(v),
       bar: onTheBar(v),
     };
   }, []);
@@ -113,6 +140,8 @@ export function ShowFrame({ search }: { search: string }) {
           renderer={renderer}
           level={Number.isFinite(level) ? level : 0}
           noPulse={q.get("pulse") === "0"}
+          reduceMotion={q.get("reduce") === "1"}
+          {...(momentsFn ? { moments: momentsFn } : {})}
         />
       </main>
     );

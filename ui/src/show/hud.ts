@@ -64,10 +64,12 @@ export function hudOf(g: Glance, visuals: Visuals, facts: HudFacts): HudModel {
       : fb && fb.position !== null && fb.duration !== null
         ? Math.max(0, fb.duration - fb.position)
         : null;
-  const inS = facts.next ? Math.max(0, facts.next.start_s - facts.t) : null;
+  // Once the mix has begun there is no "next mix" to count to until the status names one.
+  const next = facts.next && facts.next.start_s > facts.t ? facts.next : null;
+  const inS = next ? next.start_s - facts.t : null;
   // Bars until the mix: from the gate when it is in view, else from where this song leaves.
   let bars: number | null = g.gate && g.gate.barsUntil !== null ? g.gate.barsUntil : null;
-  if (bars === null && detail && position !== null && g.strip?.exit != null && facts.next) {
+  if (bars === null && detail && position !== null && g.strip?.exit != null && next) {
     bars = g.strip.exit >= position ? barsBetween(detail, position, g.strip.exit) : null;
   }
   return {
@@ -76,7 +78,7 @@ export function hudOf(g: Glance, visuals: Visuals, facts: HudFacts): HudModel {
     bpm: Number.isFinite(bpm) ? bpm : null,
     key: d?.track.key ?? null,
     leftS,
-    next: { inS, bars: facts.next ? bars : null, skipping: facts.next?.skipping ?? false },
+    next: { inS, bars: next ? bars : null, skipping: next?.skipping ?? false },
     strip:
       detail && g.strip && g.strip.track === detail.track.id
         ? {

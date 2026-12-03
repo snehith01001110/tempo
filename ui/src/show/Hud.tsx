@@ -43,7 +43,8 @@ export function Hud({ model: m, waveform, children }: HudProps) {
         <div className={s.countdown} data-skipping={m.next.skipping}>
           <span className={s.countLabel}>{m.next.skipping ? "Skipping" : "Next mix"}</span>
           <span className={s.countValue} role="timer" aria-label="Next mix in">
-            {m.next.inS === null ? "—" : mss(m.next.inS)}
+            {/* Whole seconds rounded up, as the gate and the skip caption count. */}
+            {m.next.inS === null ? "—" : mss(Math.ceil(m.next.inS))}
           </span>
           <span className={s.countBars}>
             {bars === null ? " " : `in ${bars} ${bars === 1 ? "bar" : "bars"}`}

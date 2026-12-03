@@ -182,16 +182,21 @@ export function Display() {
   if (!kind) {
     scene = (
       <Stage
+        key="live"
         input={input}
         clock={clock}
         next={show.next}
         fallback={show.fallback}
         xruns={show.xruns}
+        moments={show.moments}
+        mixingTail={show.mixingTail}
+        reduceMotion={show.reduceMotion}
       />
     );
   } else if (pic) {
     scene = (
       <Stage
+        key="stopped"
         input={() => pic.input}
         clock={() => pic.t}
         hold
@@ -202,7 +207,16 @@ export function Display() {
       />
     );
   } else {
-    scene = <Stage input={plainFn} clock={zero} hold next={null} hudChildren={still} />;
+    scene = (
+      <Stage
+        key={`still-${kind}`}
+        input={plainFn}
+        clock={zero}
+        hold
+        next={null}
+        hudChildren={still}
+      />
+    );
   }
   return (
     <div

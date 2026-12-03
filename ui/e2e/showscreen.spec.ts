@@ -218,3 +218,92 @@ test("the live console: no text overlaps at three sizes", async ({ browser }) =>
   for (const [k, v] of Object.entries(report)) expect(v, k).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+// SH-05: frozen frames of each moment and of five points through a bass-swap blend, an
+// echo-out and a cut, with the words over them; no text overlaps in any of them.
+test("the mix: frames of each moment and five points through three transitions", async ({
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  mkdirSync(SHOTS, { recursive: true });
+  const engine = await startEngine({ home: workspace().home, port: 7997, ui: KIT_DIST });
+  const errors: string[] = [];
+  const report: Record<string, string[]> = {};
+  try {
+    const size = { width: 1440, height: 900 };
+    const { ctx, page } = await newPage(browser, size, errors);
+    await open(page, engine.url, "?at=1&hold=1");
+    const book = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __djLookbook: Frames & { mix: { name: string; story: string; at: number }[] };
+          }
+        ).__djLookbook,
+    );
+    const start = (book.frames.find((f) => f.name === "before-gate")?.at ?? 0) + 10;
+    const since = start - 40;
+    const moments = [
+      { name: "tiles-rise", q: `story=blend&at=${since + 1}` },
+      { name: "tiles-choose", q: `story=blend&at=${since + 3}` },
+      { name: "tiles-stay", q: `story=blend&at=${since + 5}` },
+      { name: "tiles-for-what-follows", q: `story=blend&at=${since + 5}&rank=1` },
+      { name: "tiles-request", q: `story=blend&at=${since + 3}&cause=request` },
+      { name: "why", q: `story=blend&at=${start - 17}` },
+      { name: "skip", q: `story=blend&at=${start - 10}&skip=1&cause=skip` },
+      { name: "mixing", q: `story=blend&at=${start + 12}` },
+      {
+        name: "landing",
+        q: `story=cut&at=${(book.mix.find((f) => f.name === "cut-on")?.at ?? 0).toFixed(3)}`,
+      },
+      { name: "chip", q: `story=blend&at=${start + 33}` },
+    ];
+    const frames = [
+      ...moments.map((m) => ({ name: `moment-${m.name}`, q: m.q })),
+      ...book.mix.map((f) => ({
+        name: `mix-${f.name}`,
+        q: `story=${f.story}&at=${f.at.toFixed(3)}`,
+      })),
+    ];
+    for (const f of frames) {
+      await open(page, engine.url, `?${f.q}&hold=1&hud=1&moments=1`);
+      await page.screenshot({ path: join(SHOTS, `${f.name}-1440x900.png`) });
+      report[f.name] = faults(await textBoxes(page), size.width, size.height);
+    }
+    // The skip's caption and the gate's countdown are words a test can read.
+    await open(
+      page,
+      engine.url,
+      `?story=blend&at=${start - 10}&skip=1&cause=skip&hold=1&hud=1&moments=1`,
+    );
+    await expect(page.locator("[data-caption='skip']")).toContainText("Skipping");
+    await expect(page.locator("[data-kind='gate']")).toHaveText(/^Skipping · .* · in 0:10$/);
+    await ctx.close();
+  } finally {
+    await engine.stop();
+  }
+  writeFileSync(join(OUT, "show-overlap-mix.json"), `${JSON.stringify(report, null, 2)}\n`);
+  for (const [k, v] of Object.entries(report)) expect(v, k).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("the live console: a skip's caption, and the gate counting down to it", async ({ page }) => {
+  test.setTimeout(180_000);
+  const engine = await startEngine({ ...workspace(), port: 7998, ui: DIST });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${engine.url}/`);
+    await expect(page.getByText("Engine connection: live")).toBeVisible();
+    await page.getByRole("button", { name: "Skip" }).click();
+    await page.getByRole("button", { name: "Skip" }).click();
+    const caption = page.locator("[data-caption='skip']");
+    await expect(caption).toContainText(/Skipping( sooner)? · .* in \d:\d\d/, { timeout: 30_000 });
+    const gate = page.locator("[data-kind='gate']");
+    await expect(gate).toHaveText(/^Skipping · .* · in \d:\d\d$/, { timeout: 30_000 });
+    await page.screenshot({ path: join(SHOTS, "live-skip-1440x900.png") });
+    await expect(page.locator("[data-caption='mixing']")).toBeVisible({ timeout: 60_000 });
+    await page.screenshot({ path: join(SHOTS, "live-mixing-1440x900.png") });
+  } finally {
+    await engine.stop();
+  }
+});

@@ -5,10 +5,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatus, useStore } from "../api/hooks.tsx";
 import type { TransitionDetailView, TransitionView } from "../api/types.gen.ts";
+import { countdown } from "../design/format.ts";
 import { HeardClock } from "../host/clock.ts";
 import { useTransitionDetail, useVisuals } from "../host/visuals.tsx";
 import type { HudFacts } from "./hud.ts";
 import { LEVEL_WINDOW_S, type LevelSample, liveInput } from "./live.ts";
+import { fromView, type Moments, moments } from "./moments.ts";
 import type { SceneInput } from "./scene.ts";
 
 const same = (a: TransitionView | null, b: TransitionView | null) =>
@@ -58,6 +60,9 @@ export function useHeardClock(syncOffsetMs = 0): () => number {
 
 export interface LiveShow {
   input: (t: number) => SceneInput;
+  moments: (t: number) => Moments;
+  mixingTail: (t: number) => string;
+  reduceMotion: boolean;
   clock: () => number;
   next: HudFacts["next"];
   fallback: () => HudFacts["fallback"];
@@ -86,7 +91,8 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
   );
   const runningDetail = useTransitionDetail(running?.id ?? null, running?.recipe ?? null);
   const nextDetail = useTransitionDetail(next?.id ?? null, next?.recipe ?? null);
-  const lastDetail = useTransitionDetail(last?.id ?? null, last?.recipe ?? null);
+  // The last one until it is measured: the result chip says how it went.
+  const lastDetail = useTransitionDetail(last?.id ?? null, last?.recipe ?? null, true);
   const ids = useMemo(
     () =>
       [
@@ -97,8 +103,10 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
         next?.to.id,
         last?.from.id,
         last?.to.id,
+        // The candidates' tiles.
+        ...(nextDetail?.shortlist.map((c) => c.track) ?? []),
       ].filter((x): x is string => Boolean(x)),
-    [playing, running, next, last],
+    [playing, running, next, last, nextDetail],
   );
   const visuals = useVisuals(ids);
 
@@ -120,8 +128,18 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
     return store.subscribe(take);
   }, [store]);
 
-  const facts = useRef({ visuals, details: [] as TransitionDetailView[], reduceMotion });
+  const facts = useRef({
+    visuals,
+    details: [] as TransitionDetailView[],
+    reduceMotion,
+    runningDetail: null as TransitionDetailView | null,
+    nextDetail: null as TransitionDetailView | null,
+    lastDetail: null as TransitionDetailView | null,
+  });
   facts.current = {
+    runningDetail,
+    nextDetail,
+    lastDetail,
     visuals,
     details: [runningDetail, nextDetail, lastDetail].filter(
       (d, i, all): d is TransitionDetailView => d !== null && all.indexOf(d) === i,
@@ -160,8 +178,43 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
     return { track: p.track, position, duration: p.duration_s };
   }, [store, clock]);
   const xruns = useCallback(() => store.getSnapshot().status?.metrics.xruns ?? null, [store]);
+
+  // The moments (SH-05): when the next transition's current recipe was first seen, and the
+  // pure function at a heard time.
+  const recipe = useRef<{ key: string; at: number } | null>(null);
+  const momentsAt = useCallback(
+    (t: number): Moments => {
+      const st = store.getSnapshot().status;
+      const f = facts.current;
+      const n = st?.pending_skip?.transition ?? st?.upcoming[0] ?? null;
+      const key = n ? `${n.id}:${n.recipe}` : "";
+      if (recipe.current?.key !== key) recipe.current = { key, at: t };
+      return moments({
+        t,
+        next: fromView(n, f.nextDetail),
+        skip: st?.pending_skip ? { sooner: st.pending_skip.sooner } : null,
+        running: fromView(st?.transition ?? null, f.runningDetail),
+        last: fromView(st?.last_transition ?? null, f.lastDetail),
+        recipeSince: n ? recipe.current.at : null,
+        details: f.visuals.details,
+      });
+    },
+    [store],
+  );
+  /** "house_124_am is out in 12 s", for the mixing caption. */
+  const mixingTail = useCallback(
+    (t: number) => {
+      const r = store.getSnapshot().status?.transition;
+      if (!r) return "";
+      return `${r.from.name} is out ${countdown(r.outgoing_end_s, Math.min(t, r.outgoing_end_s))}`;
+    },
+    [store],
+  );
   return {
     input,
+    moments: momentsAt,
+    mixingTail,
+    reduceMotion,
     clock,
     next: nextFacts,
     fallback,

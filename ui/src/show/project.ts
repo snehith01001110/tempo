@@ -106,8 +106,8 @@ export interface Frame {
   /** The horizon band's light, 0..1. */
   horizon: number;
   ridges: ProjectedRidge[];
-  /** The now line across the road. */
-  now: { x0: number; x1: number; y: number };
+  /** The now line across the road; `light` 0..1 is a moment landing (section 2.4). */
+  now: { x0: number; x1: number; y: number; light: number };
   gate: { x0: number; x1: number; y: number; height: number; skipping: boolean } | null;
   labels: ProjectedLabel[];
   /** The pulse: a soft light inside this box, at most PULSE_MAX_W × PULSE_MAX_H. */
@@ -257,8 +257,8 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
     // No song, no now line: the still states are the plain alone (section 2.8).
     now:
       scene.decks.length === 0
-        ? { x0: v.width / 2, x1: v.width / 2, y: ny }
-        : { x0: v.width / 2 - road / 2, x1: v.width / 2 + road / 2, y: ny },
+        ? { x0: v.width / 2, x1: v.width / 2, y: ny, light: 0 }
+        : { x0: v.width / 2 - road / 2, x1: v.width / 2 + road / 2, y: ny, light: scene.landing },
     gate,
     labels,
     pulse: {

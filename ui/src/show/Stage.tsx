@@ -8,6 +8,8 @@ import type { Waveform } from "../waveform/data.ts";
 import type { RendererKind } from "./governor.ts";
 import { Hud } from "./Hud.tsx";
 import { type HudFacts, type HudModel, hudOf } from "./hud.ts";
+import { Caption, ResultChip, Tiles } from "./MomentsView.tsx";
+import type { Moments } from "./moments.ts";
 import { ShowCanvas } from "./ShowCanvas.tsx";
 import { glance, type SceneInput } from "./scene.ts";
 import s from "./show.module.css";
@@ -33,9 +35,35 @@ export interface StageProps {
   words?: boolean;
   /** Inside the "Now playing" region (still states). */
   hudChildren?: ReactNode;
-  /** Over the show (controls, captions). */
+  /** The DJ's choices as moments (SH-05), at a heard time. */
+  moments?: (t: number) => Moments;
+  /** More words for the mixing caption at a heard time (the console's "… is out in 12 s"). */
+  mixingTail?: (t: number) => string;
+  /** A click on the result chip (the console opens the inspector; the display has none). */
+  onChip?: (id: string) => void;
+  reduceMotion?: boolean;
+  /** Bottom left, above the song strip, over the result chip (the console's rate card). */
+  bottomLeft?: ReactNode;
+  /** Over the show (controls). */
   children?: ReactNode;
 }
+
+/** The moments as shown, as a string: progress in twentieths. */
+const momentsKey = (m: Moments | null, tail: string) =>
+  m
+    ? JSON.stringify([
+        m.tiles && [
+          m.tiles.phase,
+          Math.round(m.tiles.progress * 20),
+          m.tiles.tiles.length,
+          m.tiles.note,
+        ],
+        m.caption,
+        m.mixing && [m.mixing.bar, Math.round(m.mixing.share * 20)],
+        m.chip,
+        tail,
+      ])
+    : "";
 
 /** What the words show, as a string: they are set again only when it changes. */
 const keyOf = (m: HudModel) =>
@@ -58,6 +86,8 @@ export function Stage(p: StageProps) {
   const props = useRef(p);
   props.current = p;
   const [words, setWords] = useState<{ m: HudModel; w: Waveform | null } | null>(null);
+  const [shown2, setMoments] = useState<{ m: Moments; tail: string } | null>(null);
+  const momentsShown = useRef("");
   const shown = useRef("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: new inputs are worked out at once
   useEffect(() => {
@@ -76,6 +106,13 @@ export function Stage(p: StageProps) {
       if (k !== shown.current) {
         shown.current = k;
         setWords({ m, w });
+      }
+      const mo = pr.moments?.(t) ?? null;
+      const tail = mo?.mixing ? (pr.mixingTail?.(t) ?? "") : "";
+      const mk = momentsKey(mo, tail);
+      if (mk !== momentsShown.current) {
+        momentsShown.current = mk;
+        setMoments(mo ? { m: mo, tail } : null);
       }
     };
     work();
@@ -103,6 +140,20 @@ export function Stage(p: StageProps) {
         <section className={s.hud} aria-label="Now playing">
           {p.hudChildren}
         </section>
+      )}
+      {shown2 && p.words !== false && (
+        <>
+          <Tiles m={shown2.m} reduceMotion={p.reduceMotion ?? false} />
+          <Caption m={shown2.m} {...(shown2.tail ? { mixingTail: shown2.tail } : {})} />
+        </>
+      )}
+      {(p.bottomLeft || shown2?.m.chip) && (
+        <div className={s.bottomLeft}>
+          {p.bottomLeft}
+          {shown2 && p.words !== false && (
+            <ResultChip m={shown2.m} {...(p.onChip ? { onOpen: p.onChip } : {})} />
+          )}
+        </div>
       )}
       {p.children}
     </div>

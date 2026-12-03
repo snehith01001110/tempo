@@ -1,17 +1,15 @@
 // The console's main route (SH-04, ADR 0031): the show, with the controls of the M9 control
 // screen over it. While a set plays: the landscape, the words over it, Skip, the transition
-// running, the rate card, and the Next panel (the shortlist with Take, requests) one press away.
+// running and the DJ's other moments (SH-05), the rate card, and the Next panel (the shortlist with Take, requests) one press away.
 // Before and after: the still states over the plain, or over the last picture, dimmed.
 // Keys: S skip, N not this one, / search the library. Nothing fires while typing.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useClock, useStatus } from "../api/hooks.tsx";
+import { useStatus } from "../api/hooks.tsx";
 import { useCommand } from "../app/commands.ts";
 import { useLibraryStatus, useMusicAction, usePickFolder } from "../app/music.tsx";
 import { editing, NextCard, Requests } from "../control/ControlScreen.tsx";
-import { countdown, trackLabel } from "../design/format.ts";
 import { Button } from "../design/primitives.tsx";
-import { technique } from "../display/words.ts";
 import { KeyHint } from "../host/kit.tsx";
 import { RateCard } from "../screens/now/RateCard.tsx";
 import { plainInput } from "./live.ts";
@@ -20,30 +18,6 @@ import { Still, type StillKind } from "./Still.tsx";
 import type { SceneInput } from "./scene.ts";
 import s from "./show.module.css";
 import { useLiveShow, useReducedMotion } from "./useLiveShow.ts";
-
-/** The transition running, in words: what it is and when the outgoing song is out. */
-function Running() {
-  const t = useStatus(
-    (st) => st.status?.transition ?? null,
-    (a, b) => a?.id === b?.id && a?.recipe === b?.recipe && a?.outgoing_end_s === b?.outgoing_end_s,
-  );
-  const { now_s } = useClock();
-  if (!t) return null;
-  return (
-    <section className={s.caption} aria-label="Transition">
-      <span>{technique(t.template)}</span>
-      <span aria-hidden="true"> · </span>
-      <span>
-        {trackLabel(t.from)} <span aria-hidden="true">→</span>
-        <span className="visually-hidden"> into </span> {trackLabel(t.to)}
-      </span>
-      <span aria-hidden="true"> · </span>
-      <span>
-        {t.from.name} is out {countdown(t.outgoing_end_s, now_s ?? t.outgoing_end_s)}
-      </span>
-    </section>
-  );
-}
 
 /** The buttons of a still state. */
 function StillActions({ kind }: { kind: StillKind }) {
@@ -166,8 +140,11 @@ export function Show() {
     );
     return (
       <div className={s.screen}>
+        {/* Keyed by state: a Stage starts with no words, so a still never shows beside the
+            last title for the one render before its words are worked out again. */}
         {pic ? (
           <Stage
+            key="stopped"
             input={() => pic.input}
             clock={() => pic.t}
             hold
@@ -177,7 +154,14 @@ export function Show() {
             hudChildren={still}
           />
         ) : (
-          <Stage input={plainFn} clock={zero} hold next={null} hudChildren={still} />
+          <Stage
+            key={`still-${stillKind}`}
+            input={plainFn}
+            clock={zero}
+            hold
+            next={null}
+            hudChildren={still}
+          />
         )}
       </div>
     );
@@ -186,16 +170,21 @@ export function Show() {
   return (
     <div className={s.screen}>
       <Stage
+        key="live"
         input={input}
         clock={show.clock}
         next={show.next}
         fallback={show.fallback}
         xruns={show.xruns}
+        moments={show.moments}
+        mixingTail={show.mixingTail}
+        reduceMotion={show.reduceMotion}
+        bottomLeft={
+          <div className={s.rate}>
+            <RateCard />
+          </div>
+        }
       >
-        <Running />
-        <div className={s.rate}>
-          <RateCard />
-        </div>
         <div className={s.controls}>
           <Button
             aria-expanded={panel}
