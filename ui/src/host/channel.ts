@@ -12,8 +12,42 @@ export type HostMessage =
 
 const NAME = "dj-host";
 
-export function channel(): BroadcastChannel | null {
-  return typeof BroadcastChannel === "function" ? new BroadcastChannel(NAME) : null;
+/** One window's end of the channel. Posting after `close` does nothing. */
+export interface HostLink {
+  post(message: HostMessage): void;
+  close(): void;
+}
+
+/**
+ * Opens the channel, calling `onMessage` for each message from another window; null where
+ * the browser has no BroadcastChannel. Open it inside an effect and close that same link in
+ * the effect's clean-up: under React's StrictMode an effect runs, is cleaned up and runs
+ * again, and a channel kept across that is closed and then posted to ("Channel is closed"),
+ * which left the development build blank (SH-01).
+ */
+export function openLink(onMessage: (message: HostMessage) => void): HostLink | null {
+  if (typeof BroadcastChannel !== "function") return null;
+  const ch = new BroadcastChannel(NAME);
+  let open = true;
+  ch.onmessage = (e: MessageEvent<HostMessage>) => {
+    if (open) onMessage(e.data);
+  };
+  return {
+    post(message) {
+      if (!open) return;
+      try {
+        ch.postMessage(message);
+      } catch {
+        // Closed underneath us (the page is going away): nothing to tell.
+      }
+    },
+    close() {
+      if (!open) return;
+      open = false;
+      ch.onmessage = null;
+      ch.close();
+    },
+  };
 }
 
 export interface HostSettings {

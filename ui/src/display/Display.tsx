@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shallowEqual, useStatus, useStore } from "../api/hooks.tsx";
 import type { TrackView, TransitionView } from "../api/types.gen.ts";
 import { useLibrary } from "../app/library.tsx";
-import { channel, type HostMessage, loadSettings } from "../host/channel.ts";
+import { loadSettings, openLink } from "../host/channel.ts";
 import { HeardClock } from "../host/clock.ts";
 import { setPerfScene } from "../host/perf.ts";
 import { useTransitionDetail, useVisuals } from "../host/visuals.tsx";
@@ -120,23 +120,22 @@ export function Display() {
 
   // The link to the control screen.
   useEffect(() => {
-    const ch = channel();
+    const ch = openLink((m) => {
+      if (m.kind === "identify") {
+        setIdentify(true);
+        setTimeout(() => setIdentify(false), 3000);
+      } else if (m.kind === "settings") {
+        setSettings({ syncOffsetMs: m.syncOffsetMs, calm: m.calm });
+      } else if (m.kind === "ask") presence();
+    });
     if (!ch) return;
     const presence = () =>
-      ch.postMessage({
+      ch.post({
         kind: "presence",
         fullscreen: document.fullscreenElement !== null,
         width: window.innerWidth,
         height: window.innerHeight,
-      } satisfies HostMessage);
-    ch.onmessage = (e: MessageEvent<HostMessage>) => {
-      if (e.data.kind === "identify") {
-        setIdentify(true);
-        setTimeout(() => setIdentify(false), 3000);
-      } else if (e.data.kind === "settings") {
-        setSettings({ syncOffsetMs: e.data.syncOffsetMs, calm: e.data.calm });
-      } else if (e.data.kind === "ask") presence();
-    };
+      });
     presence();
     const onFs = () => {
       setFullscreen(document.fullscreenElement !== null);
