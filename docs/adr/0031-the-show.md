@@ -217,7 +217,8 @@ simplicity) and are constants in `ui/src/show/`:
   17.5 ms, with the governor's level (the frame loop keeps them in fixed rings,
   `ui/src/show/stats.ts`). Memory and start-up times are measured from outside the engine by
   `dj bench`; the sheet names the command instead of a number it does not have. What runs in
-  the background is the analysis line until PF-07 gives the scheduler a state of its own. The
+  the background is the analysis line, then the scheduler's heavy jobs in order of right of
+  way with each one's state (PF-07's `work`). The
   build (personal or sellable) waits for ST-01, which creates the personal build: until then
   there is one build and nothing to label.
 

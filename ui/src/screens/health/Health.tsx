@@ -132,6 +132,7 @@ export function background(lib: LibraryStatus | null): string {
     return lib.pending === null
       ? "Analysing the music folder."
       : `Analysing the music folder: ${lib.pending} ${lib.pending === 1 ? "track" : "tracks"} to go.`;
+  if (lib.work.length > 0) return "The engine's heavy jobs, in order of right of way:";
   return "Nothing: every track is analysed.";
 }
 
@@ -173,6 +174,16 @@ function Budgets() {
       </Panel>
       <Panel title="In the background" flat>
         <p>{background(lib)}</p>
+        {lib && lib.work.length > 0 && (
+          <ol className={s.work} aria-label="Heavy jobs, by right of way">
+            {lib.work.map((w) => (
+              <li key={w.what}>
+                {w.what}:{" "}
+                <span className={w.state === "running" ? undefined : s.muted}>{w.state}</span>
+              </li>
+            ))}
+          </ol>
+        )}
       </Panel>
     </>
   );

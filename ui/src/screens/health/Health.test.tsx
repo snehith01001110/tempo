@@ -44,4 +44,9 @@ test("what runs in the background, in a line", () => {
   expect(background({ ...lib, state: "ready", pending: null })).toBe(
     "Nothing: every track is analysed.",
   );
+  // What the scheduler is doing (PF-07) follows the line, one job a row.
+  const work = [{ what: "Measuring transitions", state: "running" }];
+  expect(background({ ...lib, work, state: "ready", pending: null })).toBe(
+    "The engine's heavy jobs, in order of right of way:",
+  );
 });
