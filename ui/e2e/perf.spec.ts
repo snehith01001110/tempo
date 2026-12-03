@@ -5,7 +5,7 @@
 // real check is on the TV, with a real browser window (docs/ui/visual-checklist.md).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { chromium, expect, test } from "@playwright/test";
 import { startEngine, workspace } from "./engine.ts";
 
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
@@ -91,4 +91,69 @@ test("the display stays within its frame budget", async ({ page, context }) => {
   }
   expect(hd.draw_ms_p95).toBeLessThanOrEqual(4);
   expect(hd.frame_ms_p95).toBeLessThanOrEqual(20);
+});
+
+// The show's frame budget (SH-03, `docs/m10/1-groundwork-performance.md`): the fixture story's
+// bass-swap blend, played (not held) in a kit build at 1728 × 1117 CSS pixels with pixel ratio 2
+// (3456 × 2234 device pixels), WebGL2 at full quality. Budget: draw time p95 ≤ 6 ms (describe,
+// project and draw: the main thread's work per frame) and frame interval p95 ≤ 17.5 ms, with
+// the governor never stepping down. Written to test-results/perf-show.json. Headless Chromium
+// draws WebGL in software (SwiftShader) unless told otherwise; on a Mac this test asks for the
+// real GPU through Metal, as the browser on the DJ Mac uses it, and records which it got.
+const KIT_DIST = process.env.DJ_UI_KIT_DIST ?? join(import.meta.dirname, "..", "dist-kit");
+
+test("the show stays within its frame budget at 3456 × 2234", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const engine = await startEngine({ home: workspace().home, port: 7989, ui: KIT_DIST });
+  const gpu =
+    process.platform === "darwin" ? await chromium.launch({ args: ["--use-angle=metal"] }) : null;
+  try {
+    const ctx = await (gpu ?? browser).newContext({
+      viewport: { width: 1728, height: 1117 },
+      deviceScaleFactor: 2,
+      colorScheme: "dark",
+    });
+    await ctx.addInitScript(() => {
+      (window as unknown as { __djPerf: object }).__djPerf = {};
+    });
+    const page = await ctx.newPage();
+    // Six seconds before the blend, through all 16 bars of it.
+    await page.goto(`${engine.url}/?story=blend&at=133&renderer=webgl#/mock/show`);
+    await expect(page.locator("[data-renderer]")).toHaveAttribute("data-renderer", "webgl");
+    await page.waitForTimeout(36_000);
+    const perf =
+      (await page.evaluate(() => (window as unknown as { __djPerf: Perf }).__djPerf)) ?? {};
+    const level = await page.locator("[data-level]").getAttribute("data-level");
+    const gl = await page.evaluate(() => {
+      const c = document.createElement("canvas").getContext("webgl2");
+      const e = c?.getExtension("WEBGL_debug_renderer_info");
+      return e && c ? String(c.getParameter(e.UNMASKED_RENDERER_WEBGL)) : null;
+    });
+    const d = perf.draws?.show ?? [];
+    const f = perf.frames?.show ?? [];
+    const row = {
+      size: "3456x2234",
+      draws: d.length,
+      draw_ms: { median: q(d, 0.5), p95: q(d, 0.95), worst: q(d, 1) },
+      frame_ms: { median: q(f, 0.5), p95: q(f, 0.95), worst: q(f, 1) },
+      level,
+      gl,
+    };
+    mkdirSync(OUT, { recursive: true });
+    writeFileSync(join(OUT, "perf-show.json"), `${JSON.stringify(row, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(row)}\n`);
+    await ctx.close();
+    if (process.env.AUDIO_CHECK_ENFORCE === "0") {
+      test
+        .info()
+        .annotations.push({ type: "show budget (report only)", description: JSON.stringify(row) });
+      return;
+    }
+    expect(level).toBe("full");
+    expect(row.draw_ms.p95 ?? 99).toBeLessThanOrEqual(6);
+    expect(row.frame_ms.p95 ?? 99).toBeLessThanOrEqual(17.5);
+  } finally {
+    await gpu?.close();
+    await engine.stop();
+  }
 });

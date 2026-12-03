@@ -1,0 +1,48 @@
+/*
+ * The show (ADR 0031): a canvas filling its box, and the words over it. Words are DOM so they
+ * stay sharp and readable by assistive technology where they matter (SH-04 adds those).
+ */
+.show {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #05060a;
+}
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.words {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.words > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  will-change: transform;
+  color: var(--color-text);
+}
+.words > span.bar {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.section {
+  font-family: var(--font-sans);
+  letter-spacing: 0.04em;
+}
+.gate {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 8px #05060a;
+}
+.words > span.warn {
+  color: var(--color-warn);
+}

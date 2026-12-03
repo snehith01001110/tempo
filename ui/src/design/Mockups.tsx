@@ -16,6 +16,7 @@ import type { Visuals } from "../display/model.ts";
 import { Analysing, Idle, LostVeil, SettleLine } from "../display/Other.tsx";
 import { Reveal, type RevealStep } from "../display/Reveal.tsx";
 import { Solo } from "../display/Solo.tsx";
+import { ShowFrame } from "../show/ShowFrame.tsx";
 import {
   fromBase64,
   recordedLibrary,
@@ -38,6 +39,7 @@ export const MOCKUPS = [
   "analysing",
   "lost",
   "control",
+  "show",
 ] as const;
 
 function useFixtures() {
@@ -70,6 +72,7 @@ function Screen({ children }: { children: ReactNode }) {
 export function Mockup({ name }: { name: string }) {
   const f = useFixtures();
   if (name === "control") return <ControlMock />;
+  if (name === "show") return <ShowFrame search={window.location.search} />;
   const step = name.startsWith("reveal-") ? (name.slice(7) as RevealStep) : null;
   if (name === "solo" && f.solo?.playing) {
     const p = f.solo.playing;
