@@ -46,6 +46,8 @@
           "min_vote_margin": 0.30000001192092896
         },
         "mix_map": {
+          "drums_max_low_below_body_db": 25.0,
+          "drums_min_pulse": 0.30000001192092896,
           "drums_min_strong_share": 0.6000000238418579,
           "fade_min_drop_db": 20.0,
           "fade_min_fit": 0.75,
@@ -369,6 +371,8 @@
           "description": "The mix map: level beat by beat, how a track opens and ends, mix points (M8, TR-08).",
           "$ref": "#/$defs/MixMapConfig",
           "default": {
+            "drums_max_low_below_body_db": 25.0,
+            "drums_min_pulse": 0.30000001192092896,
             "drums_min_strong_share": 0.6000000238418579,
             "fade_min_drop_db": 20.0,
             "fade_min_fit": 0.75,
@@ -1024,6 +1028,18 @@
       "description": "The mix map (TR-08): what the planner reads to choose where and how to mix.",
       "type": "object",
       "properties": {
+        "drums_max_low_below_body_db": {
+          "description": "...and the low band (below 150 Hz) is no more than this far below its level in the\nbody of the track, in dB: kicks fill it, hats alone (a hats-and-chords intro) do not\n(fixtures: drums -12 dB and up, intros without drums -44 dB and below).",
+          "type": "number",
+          "format": "float",
+          "default": 25.0
+        },
+        "drums_min_pulse": {
+          "description": "Drums also play, whatever the grid says, where attacks pulse and the low band sounds\n(below). A grid on the wrong tempo or half a beat off (the DSP tracker on swing) puts\nits beats between the attacks; the pulse does not depend on the grid. At some beat\nperiod (0.25 to 1.2 s) the normalized autocorrelation of the attack strength stands at\nleast this far above its lowest value from half that period on: drums repeat; pads,\nvoices and risers do not (fixtures: drums 0.54 and up, pads 0.13 and below).",
+          "type": "number",
+          "format": "float",
+          "default": 0.30000001192092896
+        },
         "drums_min_strong_share": {
           "description": "Drums play where at least this share of the grid's beats land on a strong attack.",
           "type": "number",

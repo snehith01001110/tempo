@@ -72,6 +72,8 @@ fade_min_slope_db_per_s = 0.5
 fade_min_fit = 0.75
 quiet_outro_lu = 6.0
 drums_min_strong_share = 0.6
+drums_min_pulse = 0.3
+drums_max_low_below_body_db = 25.0
 pitched_min_harmonic_share = 0.35
 
 [planner.tempo]

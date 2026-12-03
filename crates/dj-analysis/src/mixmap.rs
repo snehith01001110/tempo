@@ -13,6 +13,10 @@ use crate::onset::{ONSET_FPS, OnsetEnvelope};
 
 /// A grid beat counts as a strong attack from this support weight (as in grid refinement).
 const STRONG_BEAT: f32 = 0.5;
+/// The shortest beat period the attack pulse is looked for at, in seconds (240 BPM).
+const PULSE_MIN_LAG_S: f64 = 0.25;
+/// The longest beat period the attack pulse is looked for at, in seconds (50 BPM).
+const PULSE_MAX_LAG_S: f64 = 1.2;
 /// Seconds between samples of the smoothed level used to find a fade-out.
 const LEVEL_STEP_S: f64 = 0.5;
 /// The smoothed level averages this many seconds.
@@ -149,7 +153,20 @@ pub(crate) fn build(
     let body_low = quantile(&beat_low, 0.7);
     let beat_bass_db: Vec<f32> = beat_low.iter().map(|v| (v - body_low).max(-40.0)).collect();
 
-    // Drums and pitched content over spans of beats.
+    // Drums and pitched content over spans of beats. Drums play where the grid's beats land on
+    // strong attacks, or, when the grid is wrong (a tempo or phase the attacks do not follow),
+    // where the attacks pulse at a beat period over a sounding low band.
+    let body_low_power = {
+        let (fa, fb) = (
+            (start * ONSET_FPS).max(0.0) as usize,
+            ((end * ONSET_FPS) as usize).min(onset.low_power.len()),
+        );
+        let mut v: Vec<f32> = onset.low_power.get(fa..fb).unwrap_or_default().to_vec();
+        v.sort_by(f32::total_cmp);
+        v.get(((v.len().saturating_sub(1)) as f64 * 0.7).round() as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
     let drums = |from: usize, to: usize| {
         let to = to.min(grid.beats.len());
         let from = from.min(to);
@@ -159,7 +176,13 @@ pub(crate) fn build(
                 .iter()
                 .filter(|b| b.weight >= STRONG_BEAT)
                 .count();
-            strong as f32 >= cfg.drums_min_strong_share * n as f32
+            strong as f32 >= cfg.drums_min_strong_share * n as f32 || {
+                let t1 = times
+                    .get(to)
+                    .copied()
+                    .unwrap_or(times[to - 1] + period(to - 1));
+                pulses(onset, times[from], t1, body_low_power, cfg)
+            }
         }
     };
     let pitched = |t0: f64, t1: f64| {
@@ -264,6 +287,66 @@ pub(crate) fn build(
         ending,
         points,
     })
+}
+
+/// Whether drums play from `t0` to `t1` (seconds) by evidence that needs no beat grid: the
+/// attack strength repeats at some beat period between `PULSE_MIN_LAG_S` and `PULSE_MAX_LAG_S`
+/// (its normalized autocorrelation there stands at least `drums_min_pulse` above its lowest
+/// value from half that period on), and the low band is within `drums_max_low_below_body_db`
+/// of `body_low_power`.
+fn pulses(
+    onset: &OnsetEnvelope,
+    t0: f64,
+    t1: f64,
+    body_low_power: f32,
+    cfg: &MixMapConfig,
+) -> bool {
+    let n_all = onset.strength.len().min(onset.low_power.len());
+    let fa = ((t0 * ONSET_FPS).max(0.0) as usize).min(n_all);
+    let fb = ((t1 * ONSET_FPS).max(0.0) as usize).min(n_all).max(fa);
+    let min_lag = (PULSE_MIN_LAG_S * ONSET_FPS).round() as usize;
+    // At least two periods of the longest lag looked at must fit in the span.
+    let max_lag = ((PULSE_MAX_LAG_S * ONSET_FPS).round() as usize).min((fb - fa) / 2);
+    if max_lag < min_lag || body_low_power <= 0.0 {
+        return false;
+    }
+    let low = onset.low_power[fa..fb]
+        .iter()
+        .map(|p| f64::from(*p))
+        .sum::<f64>()
+        / (fb - fa) as f64;
+    if db(low) < db(f64::from(body_low_power)) - cfg.drums_max_low_below_body_db {
+        return false;
+    }
+    let s = &onset.strength[fa..fb];
+    let mean = s.iter().map(|x| f64::from(*x)).sum::<f64>() / s.len() as f64;
+    let d: Vec<f64> = s.iter().map(|x| f64::from(*x) - mean).collect();
+    let c0: f64 = d.iter().map(|x| x * x).sum();
+    if c0 <= 1e-12 {
+        return false;
+    }
+    // A repeat stands out: at its period the autocorrelation is well above where it was half a
+    // period earlier. A slowly changing strength (a swell, a riser) correlates at every lag
+    // and stands out at none.
+    let first = min_lag / 2;
+    let ac: Vec<f64> = (first..=max_lag)
+        .map(|lag| {
+            d[..d.len() - lag]
+                .iter()
+                .zip(&d[lag..])
+                .map(|(x, y)| x * y)
+                .sum::<f64>()
+                / c0
+        })
+        .collect();
+    let at = |lag: usize| ac[lag - first];
+    let best = (min_lag..=max_lag)
+        .map(|lag| {
+            let valley = (lag / 2..=lag).map(at).fold(f64::INFINITY, f64::min);
+            at(lag) - valley
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    best >= f64::from(cfg.drums_min_pulse)
 }
 
 /// Least-squares line through `(x, y)`: slope and the share of variance it explains.
@@ -379,4 +462,84 @@ fn ending(
         }
     }
     Ending::Cold
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    const SR: u32 = 44_100;
+
+    /// `seconds` of signal with `hit(t_since_onset)` added at every multiple of `every_s`.
+    fn train(seconds: f64, every_s: f64, hit: impl Fn(f64) -> f64) -> Vec<f32> {
+        let n = (seconds * f64::from(SR)) as usize;
+        (0..n)
+            .map(|i| {
+                let t = i as f64 / f64::from(SR);
+                hit(t % every_s) as f32
+            })
+            .collect()
+    }
+
+    fn kick(t: f64) -> f64 {
+        0.8 * (-t * 25.0).exp() * (std::f64::consts::TAU * 55.0 * t).sin()
+    }
+
+    fn body_low(onset: &OnsetEnvelope) -> f32 {
+        let mut v = onset.low_power.clone();
+        v.sort_by(f32::total_cmp);
+        v[(v.len() - 1) * 7 / 10]
+    }
+
+    #[test]
+    fn kicks_pulse_without_a_grid() {
+        let cfg = MixMapConfig::default();
+        let onset = OnsetEnvelope::new(&train(8.0, 0.5, kick), SR);
+        let body = body_low(&onset);
+        assert!(pulses(&onset, 0.0, 8.0, body, &cfg));
+    }
+
+    #[test]
+    fn pads_risers_and_hats_alone_do_not() {
+        let cfg = MixMapConfig::default();
+        let full = OnsetEnvelope::new(&train(8.0, 0.5, kick), SR);
+
+        // A pad: one held note, swelling slowly, against the low band of a full mix.
+        let pad = train(8.0, 8.0, |t| {
+            0.3 * (0.5 - 0.5 * (std::f64::consts::TAU * t / 8.0).cos())
+                * (std::f64::consts::TAU * 220.0 * t).sin()
+        });
+        let onset = OnsetEnvelope::new(&pad, SR);
+        assert!(!pulses(&onset, 0.0, 8.0, body_low(&full), &cfg));
+
+        // A riser: noise swelling over eight seconds, low band included. Its attack strength
+        // changes slowly and repeats at no period.
+        let mut seed = 0x2545_f491_u32;
+        let riser: Vec<f32> = (0..8 * SR as usize)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = f64::from(seed >> 8) / f64::from(1u32 << 24) * 2.0 - 1.0;
+                (0.5 * noise * i as f64 / (8.0 * f64::from(SR))) as f32
+            })
+            .collect();
+        let onset = OnsetEnvelope::new(&riser, SR);
+        assert!(!pulses(&onset, 0.0, 8.0, body_low(&onset), &cfg));
+
+        // Hats: high, short and regular, but nothing in the low band. Measured against the
+        // low band of a full mix (kicks at body level).
+        let hats = train(8.0, 0.25, |t| {
+            0.3 * (-t * 200.0).exp() * (std::f64::consts::TAU * 9_000.0 * t).sin()
+        });
+        let onset = OnsetEnvelope::new(&hats, SR);
+        assert!(!pulses(&onset, 0.0, 8.0, body_low(&full), &cfg));
+    }
+
+    #[test]
+    fn a_span_too_short_for_two_periods_is_not_judged() {
+        let cfg = MixMapConfig::default();
+        let onset = OnsetEnvelope::new(&train(8.0, 0.5, kick), SR);
+        assert!(!pulses(&onset, 1.0, 1.4, body_low(&onset), &cfg));
+    }
 }

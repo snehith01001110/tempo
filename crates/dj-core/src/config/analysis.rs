@@ -283,6 +283,18 @@ impl AnalysisConfig {
             "analysis.mix_map.drums_min_strong_share",
         )?;
         in_range(
+            f64::from(m.drums_min_pulse),
+            0.0,
+            2.0,
+            "analysis.mix_map.drums_min_pulse",
+        )?;
+        in_range(
+            f64::from(m.drums_max_low_below_body_db),
+            0.0,
+            120.0,
+            "analysis.mix_map.drums_max_low_below_body_db",
+        )?;
+        in_range(
             f64::from(m.pitched_min_harmonic_share),
             0.0,
             1.0,
@@ -584,6 +596,17 @@ pub struct MixMapConfig {
     pub quiet_outro_lu: f32,
     /// Drums play where at least this share of the grid's beats land on a strong attack.
     pub drums_min_strong_share: f32,
+    /// Drums also play, whatever the grid says, where attacks pulse and the low band sounds
+    /// (below). A grid on the wrong tempo or half a beat off (the DSP tracker on swing) puts
+    /// its beats between the attacks; the pulse does not depend on the grid. At some beat
+    /// period (0.25 to 1.2 s) the normalized autocorrelation of the attack strength stands at
+    /// least this far above its lowest value from half that period on: drums repeat; pads,
+    /// voices and risers do not (fixtures: drums 0.54 and up, pads 0.13 and below).
+    pub drums_min_pulse: f32,
+    /// ...and the low band (below 150 Hz) is no more than this far below its level in the
+    /// body of the track, in dB: kicks fill it, hats alone (a hats-and-chords intro) do not
+    /// (fixtures: drums -12 dB and up, intros without drums -44 dB and below).
+    pub drums_max_low_below_body_db: f32,
     /// Something pitched plays (bass, chords, voice) where the harmonic share of the energy is
     /// at least this (drums alone are mostly percussive).
     pub pitched_min_harmonic_share: f32,
@@ -599,6 +622,8 @@ impl Default for MixMapConfig {
             fade_min_fit: 0.75,
             quiet_outro_lu: 6.0,
             drums_min_strong_share: 0.6,
+            drums_min_pulse: 0.3,
+            drums_max_low_below_body_db: 25.0,
             pitched_min_harmonic_share: 0.35,
         }
     }

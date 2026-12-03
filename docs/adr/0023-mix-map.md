@@ -29,7 +29,12 @@ this with stems; stems wait on the owner (TR-07), and level, drums and endings d
     the point is inside a fade-out.
 - **Definitions:**
   - drums play where at least 60 % of the grid's beats land on a strong attack (the
-    periodicity-based "has a beat" flag misses drums on real music);
+    periodicity-based "has a beat" flag misses drums on real music), **or** (amended in M10,
+    GW-02), whatever the grid says, where the attack strength repeats at a beat period and
+    the low band is within 25 dB of its body level. A grid on the wrong tempo or half a beat
+    off (the DSP tracker on `swing_96` and `hiphop_cold_90`) puts its beats between the
+    attacks and called those drum intros beatless; the pulse needs no grid, and the low-band
+    condition keeps a hats-and-chords intro beatless (analyzer version 8);
   - something is pitched where the harmonic share of the energy is at least 0.35 (drums alone
     measure 0.13 to 0.19 on the fixtures, any bass or chords 0.5 and up);
   - a fade-out is a ramp: the best flat-then-ramp fit of the last minute's level gives a knee
