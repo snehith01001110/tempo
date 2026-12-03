@@ -317,9 +317,9 @@
           "format": "double",
           "type": "number"
         },
-        "predicted_bass": {
+        "predicted_gates": {
           "default": 0.0,
-          "description": "The predicted bass clash beyond its tolerance, and the gate cost when it fails S5.",
+          "description": "The predicted bass clash beyond its tolerance, and the gate cost for each gate the\nprediction fails: S5 (bass clash) and the key clash (TX-01).",
           "format": "double",
           "type": "number"
         },
@@ -354,7 +354,7 @@
         "predicted_jump",
         "tempo",
         "energy",
-        "predicted_bass"
+        "predicted_gates"
       ],
       "type": "object"
     },

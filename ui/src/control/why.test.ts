@@ -9,6 +9,7 @@ const parts = (over: Partial<CostParts> = {}): CostParts => ({
   level: 0,
   predicted_hole: 0,
   predicted_jump: 0,
+  predicted_gates: 0,
   tempo: 0,
   energy: 0,
   ...over,

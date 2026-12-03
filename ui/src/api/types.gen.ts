@@ -167,8 +167,11 @@ export type CostParts = {
   moment: number;
   /** Two bodies (or two vocals) playing over each other. */
   overlap: number;
-  /** The predicted bass clash beyond its tolerance, and the gate cost when it fails S5. */
-  predicted_bass: number;
+  /**
+   * The predicted bass clash beyond its tolerance, and the gate cost for each gate the
+   * prediction fails: S5 (bass clash) and the key clash (TX-01).
+   */
+  predicted_gates: number;
   /** The predicted hole beyond its tolerance. */
   predicted_hole: number;
   /** The predicted jump beyond its tolerance. */

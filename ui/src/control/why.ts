@@ -14,6 +14,7 @@ const HURT: Record<keyof CostParts, string> = {
   level: "the level drops",
   predicted_hole: "a dip is likely",
   predicted_jump: "a jump is likely",
+  predicted_gates: "a gate would fail",
   tempo: "tempos far apart",
   energy: "the energy jumps",
 };
@@ -47,11 +48,12 @@ export function why(
   if (ea != null && eb != null) {
     facts.push(eb > ea + 0.05 ? "energy up" : eb < ea - 0.05 ? "energy down" : "energy level");
   }
-  const total = PART_ORDER.reduce((s, k) => s + Math.max(0, parts[k]), 0);
+  const total = PART_ORDER.reduce((s, k) => s + Math.max(0, parts[k] ?? 0), 0);
   const worst = PART_ORDER.reduce(
-    (m, k) => (parts[k] > parts[m] ? k : m),
+    (m, k) => ((parts[k] ?? 0) > (parts[m] ?? 0) ? k : m),
     PART_ORDER[0] ?? "tempo",
   );
-  if (parts[worst] >= HURT_MIN && parts[worst] >= HURT_SHARE * total) facts.push(HURT[worst]);
+  if ((parts[worst] ?? 0) >= HURT_MIN && (parts[worst] ?? 0) >= HURT_SHARE * total)
+    facts.push(HURT[worst]);
   return facts.join(" · ");
 }

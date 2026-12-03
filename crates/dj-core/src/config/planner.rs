@@ -238,6 +238,7 @@ impl PlannerConfig {
                 sel.predicted_gate_cost,
                 "planner.selection.predicted_gate_cost",
             ),
+            (sel.key_clash_max_s, "planner.selection.key_clash_max_s"),
             (sel.level_step_weight, "planner.selection.level_step_weight"),
             (
                 sel.level_step_tolerance_lu,
@@ -672,6 +673,10 @@ pub struct SelectionConfig {
     /// A predicted bass clash longer than this fails the scorecard's gate (S5, one beat): the
     /// option pays `predicted_gate_cost` on top, so anything that passes wins.
     pub bass_clash_max_beats: f64,
+    /// Longest time both songs may sound within 15 dB of their bodies when their analysed
+    /// keys clash, seconds: the scorecard's key-clash gate. Longer pays
+    /// `predicted_gate_cost` (TX-01).
+    pub key_clash_max_s: f64,
     /// What an option pays for a predicted gate failure, on top of its other costs: more than
     /// any other part of a transition's cost, so it is chosen only when nothing else is left.
     pub predicted_gate_cost: f64,
@@ -705,6 +710,7 @@ impl Default for SelectionConfig {
             bass_clash_weight: 0.2,
             bass_clash_tolerance_beats: 0.25,
             bass_clash_max_beats: 1.0,
+            key_clash_max_s: 2.0,
             predicted_gate_cost: 3.0,
             level_step_weight: 0.15,
             level_step_tolerance_lu: 2.0,

@@ -232,6 +232,7 @@
           "hole_weight": 0.2,
           "jump_tolerance_db": 3.5,
           "jump_weight": 0.15,
+          "key_clash_max_s": 2.0,
           "key_weight": 0.6,
           "level_step_tolerance_lu": 2.0,
           "level_step_weight": 0.15,
@@ -1351,6 +1352,7 @@
             "hole_weight": 0.2,
             "jump_tolerance_db": 3.5,
             "jump_weight": 0.15,
+            "key_clash_max_s": 2.0,
             "key_weight": 0.6,
             "level_step_tolerance_lu": 2.0,
             "level_step_weight": 0.15,
@@ -1605,6 +1607,12 @@
           "type": "number",
           "format": "double",
           "default": 0.15
+        },
+        "key_clash_max_s": {
+          "description": "Longest time both songs may sound within 15 dB of their bodies when their analysed\nkeys clash, seconds: the scorecard's key-clash gate. Longer pays\n`predicted_gate_cost` (TX-01).",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
         },
         "key_weight": {
           "description": "Weight of the key-clash cost.",

@@ -93,9 +93,10 @@ pub struct CostParts {
     /// Distance from the set's energy arc, any drop it does not ask for, and a step between
     /// the songs' body levels beyond its tolerance (V6).
     pub energy: f64,
-    /// The predicted bass clash beyond its tolerance, and the gate cost when it fails S5.
+    /// The predicted bass clash beyond its tolerance, and the gate cost for each gate the
+    /// prediction fails: S5 (bass clash) and the key clash (TX-01).
     #[serde(default)]
-    pub predicted_bass: f64,
+    pub predicted_gates: f64,
 }
 
 impl CostParts {
@@ -108,7 +109,7 @@ impl CostParts {
             + self.level
             + self.predicted_hole
             + self.predicted_jump
-            + self.predicted_bass
+            + self.predicted_gates
             + self.tempo
             + self.energy
     }
@@ -381,7 +382,8 @@ fn level_cost(cfg: &PlannerConfig, p: &PairInput<'_>, a_changes_s: f64, b_alone_
 }
 
 /// The cost of the predicted hole and jump (TR-09) and bass clash (TX-01), beyond their
-/// tolerances; a bass clash beyond its gate also pays `predicted_gate_cost`.
+/// tolerances; each predicted gate failure (bass clash, key clash) also pays
+/// `predicted_gate_cost`.
 fn predicted_cost(
     cfg: &PlannerConfig,
     p: &PairInput<'_>,
@@ -396,11 +398,18 @@ fn predicted_cost(
     } else {
         sel.jump_tolerance_db
     };
-    let gate = if pr.bass_clash_beats > sel.bass_clash_max_beats {
-        sel.predicted_gate_cost
-    } else {
-        0.0
+    // The audit's key-clash gate takes the analysed keys at their word, sure or not: keys that
+    // clash, both audible longer than the gate allows, fail it.
+    let keys_clash = match (
+        shifted(p.a.key(), p.a_pitch),
+        shifted(p.b.key(), spec.pitch_shift_semitones),
+    ) {
+        (Some((ka, _)), Some((kb, _))) => ka.relation(kb) == dj_core::music::KeyRelation::Clash,
+        _ => false,
     };
+    let fails = usize::from(pr.bass_clash_beats > sel.bass_clash_max_beats)
+        + usize::from(keys_clash && pr.both_audible_s > sel.key_clash_max_s);
+    let gate = sel.predicted_gate_cost * fails as f64;
     (
         sel.hole_weight * (pr.hole_lu - sel.hole_tolerance_lu).max(0.0),
         sel.jump_weight * (pr.jump_db - jump_tolerance).max(0.0),
@@ -418,11 +427,11 @@ fn offer(out: &mut Best, cfg: &PlannerConfig, p: &PairInput<'_>, mut choice: Cho
     {
         return;
     }
-    let (hole, jump, bass) = predicted_cost(cfg, p, &choice.spec);
-    choice.cost += hole + jump + bass;
+    let (hole, jump, gates) = predicted_cost(cfg, p, &choice.spec);
+    choice.cost += hole + jump + gates;
     choice.parts.predicted_hole = hole;
     choice.parts.predicted_jump = jump;
-    choice.parts.predicted_bass = bass;
+    choice.parts.predicted_gates = gates;
     out.offer(choice);
 }
 

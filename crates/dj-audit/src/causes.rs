@@ -41,6 +41,8 @@ pub enum Cause {
     PredictedHole,
     /// The predicted jump.
     PredictedJump,
+    /// A predicted bass clash, or a gate the prediction fails (bass clash, key clash).
+    PredictedGate,
     /// The technique's own cost.
     BaseCost,
     /// Two bodies or vocals over each other.
@@ -65,6 +67,7 @@ impl Cause {
             Cause::NoBeatlessPassage => "no beatless passage",
             Cause::PredictedHole => "predicted hole",
             Cause::PredictedJump => "predicted jump",
+            Cause::PredictedGate => "predicted gate failure",
             Cause::BaseCost => "base cost",
             Cause::Overlap => "overlap",
             Cause::Level => "level",
@@ -128,6 +131,10 @@ fn worst_part(alt: &CostParts, chosen: &CostParts) -> Cause {
         (
             alt.predicted_jump - chosen.predicted_jump,
             Cause::PredictedJump,
+        ),
+        (
+            alt.predicted_gates - chosen.predicted_gates,
+            Cause::PredictedGate,
         ),
         (alt.tempo - chosen.tempo, Cause::TempoGap),
         (alt.energy - chosen.energy, Cause::Energy),

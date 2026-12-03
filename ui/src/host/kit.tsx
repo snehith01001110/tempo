@@ -92,6 +92,7 @@ export const PART_LABELS: Record<keyof CostParts, string> = {
   level: "level",
   predicted_hole: "dip",
   predicted_jump: "jump",
+  predicted_gates: "gate",
   tempo: "tempo",
   energy: "energy",
 };
@@ -107,12 +108,13 @@ export const PART_ORDER: (keyof CostParts)[] = [
   "overlap",
   "predicted_hole",
   "predicted_jump",
+  "predicted_gates",
 ];
 
 /** A score split into its named parts, on a common scale `max`. Lower is better. */
 export function PartsBar({ parts, max }: { parts: CostParts; max: number }) {
-  const total = PART_ORDER.reduce((a, k) => a + Math.max(0, parts[k]), 0);
-  const shown = PART_ORDER.filter((k) => parts[k] > 0.001);
+  const total = PART_ORDER.reduce((a, k) => a + Math.max(0, parts[k] ?? 0), 0);
+  const shown = PART_ORDER.filter((k) => (parts[k] ?? 0) > 0.001);
   return (
     <div className={s.parts}>
       <div

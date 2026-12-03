@@ -207,6 +207,7 @@ drop_jump_tolerance_db = 7.0
 bass_clash_weight = 0.2
 bass_clash_tolerance_beats = 0.25
 bass_clash_max_beats = 1.0
+key_clash_max_s = 2.0
 predicted_gate_cost = 3.0
 level_step_weight = 0.15
 level_step_tolerance_lu = 2.0

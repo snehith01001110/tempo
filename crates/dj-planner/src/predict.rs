@@ -28,6 +28,8 @@ const JUMP_AFTER_S: f64 = 2.0;
 const FLOOR_DB: f64 = -70.0;
 /// S5 counts time both bass bands are within this of their body level, dB (as the audit).
 const BASS_CLASH_DB: f64 = -6.0;
+/// The audit's key-clash gate counts time both songs are within this of their body, dB.
+const AUDIBLE_DB: f64 = 15.0;
 /// The engine EQ's three bands for the filter model, Hz: low, mid and high, each as the range
 /// its power is assumed to spread over evenly on a log scale.
 const BAND_RANGES_HZ: [(f64, f64); 3] = [(30.0, 250.0), (250.0, 4_000.0), (4_000.0, 16_000.0)];
@@ -90,6 +92,9 @@ pub struct Prediction {
     /// S5: beats inside the transition during which both songs' bass sounds within 6 dB of
     /// its body level, through the faders and the EQ (0 without the bass levels).
     pub bass_clash_beats: f64,
+    /// Seconds inside the transition during which both songs sound within 15 dB of their
+    /// bodies: what the scorecard's key-clash gate counts when the keys clash.
+    pub both_audible_s: f64,
     /// Time of the curves' first value, seconds from the pivot.
     pub from_s: f64,
     /// Seconds between values.
@@ -576,7 +581,10 @@ pub(crate) fn predict(
             }
         };
     // The mix's momentary loudness from before S2's span to after it.
-    let (from, to) = (window.0 - JUMP_BEFORE_S, window.1 + JUMP_AFTER_S);
+    // One step earlier than the audit's window: the audit samples on the output's 0.1 s grid,
+    // these samples sit anywhere against it, and a song's own stop just before the window
+    // would otherwise fall between them (TX-01).
+    let (from, to) = (window.0 - JUMP_BEFORE_S - STEP_S, window.1 + JUMP_AFTER_S);
     let n = ((to - from) / STEP_S).round() as usize + 1;
     let mut curve_a = Vec::with_capacity(n);
     let mut curve_b = Vec::with_capacity(n);
@@ -629,10 +637,19 @@ pub(crate) fn predict(
                 && part_b.bass_db(*u).is_some_and(|x| x >= BASS_CLASH_DB)
         })
         .count();
+    // What the audit's key-clash gate counts: time both songs sound within 15 dB of their
+    // bodies.
+    let audible_steps = mix
+        .iter()
+        .zip(curve_a.iter().zip(&curve_b))
+        .filter(|((u, _), _)| *u >= window.0 - STEP_S / 2.0 && *u <= window.1 + STEP_S / 2.0)
+        .filter(|(_, (la, lb))| **la >= body_a - AUDIBLE_DB && **lb >= body_b - AUDIBLE_DB)
+        .count();
     Some(Prediction {
         hole_lu: body_a.min(body_b) - lowest,
         jump_db,
         bass_clash_beats: clash_steps as f64 * STEP_S / period.max(1e-3),
+        both_audible_s: audible_steps as f64 * STEP_S,
         from_s: from,
         step_s: STEP_S,
         mix: levels,
