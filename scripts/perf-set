@@ -4,7 +4,9 @@
 # (MP3 for eight, AAC for two, FLAC for two), plus one 10-minute and one 15-minute track
 # (FLAC), and one 4-minute track with a 0.3 s stop of digital silence in its middle (MP3).
 #
-#   scripts/perf-set <out dir> [--no-long] [--no-stop]
+#   scripts/perf-set <out dir> [--no-long] [--no-stop] [--wav]
+#
+# --wav keeps 16-bit WAV instead of encoding (no ffmpeg; CI runners have none).
 #
 # Needs ffmpeg. The tracks are synthetic fixtures only (`dj-fixtures` is never a dependency of
 # the `dj` binary, so `dj bench` reads a folder this script made rather than rendering one).
@@ -15,16 +17,18 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 out=""
 long=1
 stop=1
+wav_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-long) long=0; shift ;;
     --no-stop) stop=0; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    --wav) wav_only=1; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) out="$1"; shift ;;
   esac
 done
 [ -n "$out" ] || { echo "perf-set: give an output folder" >&2; exit 2; }
-command -v ffmpeg >/dev/null || { echo "perf-set: needs ffmpeg" >&2; exit 1; }
+[ "$wav_only" -eq 1 ] || command -v ffmpeg >/dev/null || { echo "perf-set: needs ffmpeg" >&2; exit 1; }
 
 mp3=(house_124_am edm_drop_128 house_48k_124 hiphop_cold_90 rnb_halftime_70 ballad_beatless_76
   pop_fade_100 irregular_structure_124)
@@ -33,7 +37,7 @@ flac=(hiphop_85 halftime_140)
 
 mkdir -p "$out"
 want=$(( ${#mp3[@]} + ${#aac[@]} + ${#flac[@]} + 2 * long + stop ))
-have=$(find "$out" -maxdepth 1 -type f \( -name '*.mp3' -o -name '*.m4a' -o -name '*.flac' \) | wc -l)
+have=$(find "$out" -maxdepth 1 -type f \( -name '*.mp3' -o -name '*.m4a' -o -name '*.flac' -o -name '*.wav' \) | wc -l)
 if [ "$have" -eq "$want" ]; then
   echo "perf-set: $out already has $have tracks"
   exit 0
@@ -58,6 +62,7 @@ fi
 
 enc() { # <name> <ext> <ffmpeg codec args...>
   local name="$1" ext="$2"; shift 2
+  if [ "$wav_only" -eq 1 ]; then mv "$wav/$name.wav" "$out/$name.wav"; return; fi
   ffmpeg -nostdin -loglevel error -y -i "$wav/$name.wav" "$@" "$out/$name.$ext"
 }
 for n in "${mp3[@]}"; do enc "${n}_240s" mp3 -c:a libmp3lame -q:a 0; done

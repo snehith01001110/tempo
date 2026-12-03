@@ -157,7 +157,7 @@ jobs:
       - name: Build dj and the fixture generator
         run: cargo build --release --locked -p dj-cli -p dj-fixtures
       - name: Build the set
-        run: scripts/perf-set target/perf/set --no-long
+        run: scripts/perf-set target/perf/set --no-long --wav # no ffmpeg on the runner
       - name: Playback and engine (a shared runner cannot hold the budgets; reported only)
         run: |
           mkdir -p target/perf/home target/perf/no-models
