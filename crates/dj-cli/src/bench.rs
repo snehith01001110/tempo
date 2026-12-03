@@ -196,9 +196,20 @@ fn serve(
     state: &Path,
     models: &Path,
 ) -> anyhow::Result<(Child, String)> {
+    serve_with(dir, db, state, models, &[])
+}
+
+/// As [`serve`], with more arguments.
+fn serve_with(
+    dir: Option<&Path>,
+    db: &Path,
+    state: &Path,
+    models: &Path,
+    extra: &[&str],
+) -> anyhow::Result<(Child, String)> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(exe);
-    cmd.arg("serve");
+    cmd.arg("serve").args(extra);
     if let Some(d) = dir {
         cmd.arg(d);
     }
@@ -830,13 +841,147 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn scale(r: &mut Report) {
-    r.not_measured(
-        "start-up memory at 5,000 / 20,000 tracks",
-        "+ ≤ 150 MB / + ≤ 400 MB",
-    );
-    r.not_measured("warm start at 5,000 tracks", "≤ 5 s");
+/// Library sizes the scale part measures; the first is the reference the others add to.
+const SCALE_SIZES: [usize; 3] = [12, 5_000, 20_000];
+/// Start-up to first audio, warm: at 5,000 tracks and at 20,000, seconds.
+pub(crate) const SCALE_START_S: [f64; 2] = [5.0, 10.0];
+/// Memory over the reference library: at 5,000 tracks and at 20,000, MB.
+pub(crate) const SCALE_EXTRA_MB: [f64; 2] = [150.0, 400.0];
+
+/// A library of `n` tracks without `n` songs: one real track from the set, analysed the
+/// normal way, and `n - 1` short distinct WAV files, each given a copy of its analysis, stored
+/// straight into the library under this build's cache key. What start-up reads, plans and
+/// lists is what `n` analysed songs would give; the set starts on the real one.
+fn scale_library(
+    out: &Path,
+    real: &Path,
+    n: usize,
+    models: &Path,
+) -> anyhow::Result<(PathBuf, PathBuf)> {
+    let dir = out.join(format!("music-{n}"));
+    let db = out.join(format!("lib-{n}.sqlite"));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::copy(
+        real,
+        dir.join(real.file_name().context("a set file has a name")?),
+    )?;
+    let status = Command::new(std::env::current_exe()?)
+        .arg("analyze")
+        .arg(&dir)
+        .arg("--db")
+        .arg(&db)
+        .arg("--models")
+        .arg(models)
+        .stdout(Stdio::null())
+        .status()?;
+    anyhow::ensure!(status.success(), "analysing the scale set's real track");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 8_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    for i in 1..n {
+        let mut w = hound::WavWriter::create(dir.join(format!("t{i:05}.wav")), spec)?;
+        // Distinct content, so a distinct track: the index in the first two samples.
+        w.write_sample((i % 30_000) as i16)?;
+        w.write_sample((i / 30_000) as i16)?;
+        for k in 0..798usize {
+            w.write_sample((k % 2_000) as i16)?;
+        }
+        w.finalize()?;
+    }
+    let config = crate::analyze::load_config(None)?;
+    let decoder = dj_analysis::decode::SymphoniaDecoder;
+    let analyzer = dj_analysis::Analyzer::new(config.analysis.clone(), Some(models));
+    let key = crate::analyze::cache_key(&analyzer, &decoder)?;
+    let mut lib = dj_library::Library::open(&db)?;
+    let template = lib
+        .tracks()?
+        .into_iter()
+        .find_map(|r| match r.outcome {
+            Some(dj_core::analysis::AnalysisOutcome::Complete(a)) => Some(a),
+            _ => None,
+        })
+        .context("the real track did not analyse")?;
+    lib.scan(&dir, &|p: &Path| p.extension().is_some_and(|e| e == "wav"))?;
+    lib.enqueue_stale(&key, &dir)?;
+    while let Some(job) = lib.claim_job(1)? {
+        let mut a = template.clone();
+        a.track_id = job.track_id;
+        lib.complete_job(&job, &dj_core::analysis::AnalysisOutcome::Complete(a))?;
+    }
+    Ok((dir, db))
+}
+
+/// Start-up with large libraries (PF-06): warm start to first audio and memory at 5,000 and
+/// 20,000 tracks, against a library of 12.
+fn scale(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
+    let out = args.out.join("scale");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out)?;
+    // The DSP tracker (no model): the library's size is measured, not the model.
+    let models = out.join("no-models");
+    std::fs::create_dir_all(&models)?;
+    let real = tracks_in(&args.set)?
+        .into_iter()
+        .find(|p| plain_four_minutes(p))
+        .context("the set has no four-minute track")?;
+    let first = real
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("a set file has a name")?
+        .to_owned();
+    let mut runs = Vec::new();
+    let mut reference_mb = 0.0;
+    for (i, n) in SCALE_SIZES.into_iter().enumerate() {
+        let built = Instant::now();
+        let (dir, db) = scale_library(&out, &real, n, &models)?;
+        let built_s = built.elapsed().as_secs_f64();
+        let started = Instant::now();
+        let (child, addr) = serve_with(
+            Some(&dir),
+            &db,
+            &out.join(format!("state-{n}")),
+            &models,
+            &["--first", &first],
+        )?;
+        let start_s = first_audio(&addr, started, 600.0);
+        // Memory once playing has settled.
+        std::thread::sleep(Duration::from_secs(5));
+        let mb = rss_mb(child.id()).0;
+        stop(child);
+        if i == 0 {
+            reference_mb = mb;
+        }
+        let extra = mb - reference_mb;
+        runs.push(serde_json::json!({
+            "tracks": n,
+            "library_built_s": built_s,
+            "start_to_first_audio_s": start_s,
+            "rss_mb": mb,
+            "over_reference_mb": extra,
+        }));
+        if i > 0 {
+            let (limit_s, limit_mb) = (SCALE_START_S[i - 1], SCALE_EXTRA_MB[i - 1]);
+            r.verdict(
+                &format!("warm start at {n} tracks"),
+                &format!("≤ {limit_s} s"),
+                start_s.map_or_else(|| "no audio".to_owned(), |t| format!("{t:.1} s")),
+                Some(start_s.is_some_and(|t| t <= limit_s)),
+            );
+            r.verdict(
+                &format!("memory at {n} tracks, over 12"),
+                &format!("+ ≤ {limit_mb} MB"),
+                format!("+ {extra:.0} MB ({mb:.0} MB)"),
+                Some(extra <= limit_mb),
+            );
+        }
+    }
+    r.parts
+        .insert("scale".into(), serde_json::json!({ "runs": runs }));
     r.not_measured("replan on the control thread", "≤ 100 ms p99");
+    Ok(())
 }
 
 #[allow(clippy::print_stdout)] // the table is the command's output
@@ -861,7 +1006,7 @@ pub(crate) fn run(args: BenchArgs) -> anyhow::Result<ExitCode> {
         analysis(&args, &mut r)?;
     }
     if all || args.what == Part::Scale {
-        scale(&mut r);
+        scale(&args, &mut r)?;
     }
     r.load_after = load();
     let path = args.out.join("bench.json");

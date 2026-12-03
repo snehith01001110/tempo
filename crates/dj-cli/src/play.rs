@@ -650,11 +650,14 @@ impl LiveSet {
             dj_core::visuals::LaneKind::Mid,
             dj_core::visuals::LaneKind::High,
         ];
+        // By id: finding each track's entry by formatting ids was quadratic (PF-06).
+        let by_id: HashMap<&str, &dj_server::LibraryTrack> =
+            listed.iter().map(|l| (l.id.as_str(), l)).collect();
         let details: HashMap<TrackId, Arc<dj_server::TrackDetailView>> = library
             .plan
             .iter()
             .filter_map(|t| {
-                let entry = listed.iter().find(|l| l.id == t.id.to_string())?.clone();
+                let entry = (*by_id.get(t.id.to_string().as_str())?).clone();
                 let info = dj_server::WaveformInfo {
                     key: waveforms.key(),
                     lanes: lanes.clone(),

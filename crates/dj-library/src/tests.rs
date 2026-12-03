@@ -77,6 +77,14 @@ fn stale_tracks_are_queued_once_and_requeued_when_the_key_changes() {
         lib.complete_job(&job, &failed_outcome()).unwrap();
     }
     assert_eq!(lib.job_counts().unwrap(), JobCounts::default());
+    assert_eq!(
+        lib.outcome_counts().unwrap(),
+        OutcomeCounts {
+            complete: 0,
+            failed: 2
+        },
+        "counted in the database as reading every analysis would"
+    );
     let before = lib.total_changes();
     assert_eq!(lib.enqueue_stale(&key("dsp:1"), dir.path()).unwrap(), 0);
     assert_eq!(lib.total_changes(), before, "nothing stale: no writes");
@@ -236,4 +244,102 @@ fn waveforms_are_kept_per_track_and_key() {
     lib.store_waveform(id, "v1", &[3]).unwrap();
     assert_eq!(lib.waveform(id, "v1").unwrap(), Some(vec![3]));
     assert_eq!(lib.waveform(id, "v2").unwrap(), None);
+}
+
+#[test]
+fn a_failure_that_only_lost_its_file_is_queued_again() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();
+    std::fs::write(dir.path().join("b.mp3"), b"bbbb").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(dir.path(), &audio).unwrap();
+    let k = key("dsp:1");
+    lib.enqueue_stale(&k, dir.path()).unwrap();
+    let a = lib.claim_job(1).unwrap().unwrap();
+    lib.fail_job(
+        &a,
+        "cannot read file: No such file or directory (os error 2)",
+        1,
+        &k,
+    )
+    .unwrap();
+    let b = lib.claim_job(1).unwrap().unwrap();
+    lib.fail_job(&b, "corrupt", 1, &k).unwrap();
+    assert_eq!(lib.outcome_counts().unwrap().failed, 2);
+    // Only the one whose file was missing is tried again.
+    assert_eq!(lib.enqueue_stale(&k, dir.path()).unwrap(), 1);
+    assert_eq!(lib.claim_job(1).unwrap().unwrap().track_id, a.track_id);
+}
+
+#[test]
+fn a_library_written_before_the_kind_column_is_read_and_filled() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("music");
+    std::fs::create_dir(&music).unwrap();
+    for (name, body) in [("a.mp3", "aaaa"), ("b.mp3", "bbbb"), ("c.mp3", "cccc")] {
+        std::fs::write(music.join(name), body).unwrap();
+    }
+    let db = dir.path().join("library.sqlite");
+    let k = key("dsp:1");
+    // The tables as the build before PF-06 made them, and its rows: no `kind`.
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version', '1');
+             CREATE TABLE tracks (track_id TEXT PRIMARY KEY, path TEXT NOT NULL,
+                 added_at INTEGER NOT NULL);
+             CREATE TABLE files (path TEXT PRIMARY KEY, size INTEGER NOT NULL,
+                 mtime_ns INTEGER NOT NULL, track_id TEXT NOT NULL REFERENCES tracks(track_id));
+             CREATE TABLE analyses (track_id TEXT PRIMARY KEY REFERENCES tracks(track_id),
+                 cache_key TEXT NOT NULL, outcome TEXT NOT NULL, analyzed_at INTEGER NOT NULL);",
+        )
+        .unwrap();
+        for (name, outcome) in [
+            ("a.mp3", r#"{"outcome":"complete","track_id":"x"}"#),
+            ("b.mp3", r#"{"outcome":"failed","reason":"corrupt"}"#),
+            (
+                "c.mp3",
+                r#"{"outcome":"failed","reason":"No such file or directory (os error 2)"}"#,
+            ),
+        ] {
+            let path = music.join(name);
+            let id = hash_file(&path).unwrap().to_string();
+            let meta = std::fs::metadata(&path).unwrap();
+            conn.execute(
+                "INSERT INTO tracks VALUES (?1, ?2, 0)",
+                params![id, path.to_string_lossy()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO files VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    path.to_string_lossy(),
+                    meta.len() as i64,
+                    mtime_ns(&meta),
+                    id
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO analyses VALUES (?1, ?2, ?3, 0)",
+                params![id, k.key(), outcome],
+            )
+            .unwrap();
+        }
+    }
+    let mut lib = Library::open(&db).unwrap();
+    assert_eq!(
+        lib.outcome_counts().unwrap(),
+        OutcomeCounts {
+            complete: 1,
+            failed: 2
+        }
+    );
+    assert_eq!(lib.scan(&music, &audio).unwrap().hashed, 0);
+    assert_eq!(
+        lib.enqueue_stale(&k, &music).unwrap(),
+        1,
+        "only the lost file"
+    );
 }

@@ -167,21 +167,15 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     }
 
     let counts = lib.job_counts()?;
-    let rows = lib.tracks()?;
-    let complete = rows
-        .iter()
-        .filter(|r| matches!(r.outcome, Some(AnalysisOutcome::Complete(_))))
-        .count();
-    let failed = rows
-        .iter()
-        .filter(|r| matches!(r.outcome, Some(AnalysisOutcome::Failed(_))))
-        .count();
+    // Counted in the database: the caller (`dj play`, `dj serve`) reads the analyses it needs
+    // itself, so they are not read twice at every start (PF-06).
+    let outcomes = lib.outcome_counts()?;
     println!(
-        "library: {complete} analyzed, {failed} failed for good (playable with a plain crossfade), {} still queued",
-        counts.queued
+        "library: {} analyzed, {} failed for good (playable with a plain crossfade), {} still queued",
+        outcomes.complete, outcomes.failed, counts.queued
     );
     if let Some(dir) = &args.report {
-        crate::report::write(&rows, dir, &config, &models)?;
+        crate::report::write(&lib.tracks()?, dir, &config, &models)?;
         println!("report written to {}", dir.display());
     }
     Ok(if counts.queued > 0 {

@@ -124,6 +124,15 @@ pub struct JobCounts {
     pub failed: usize,
 }
 
+/// Stored analyses by outcome.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutcomeCounts {
+    /// Tracks with a complete analysis.
+    pub complete: usize,
+    /// Tracks whose analysis failed for good.
+    pub failed: usize,
+}
+
 /// A track row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackRow {
@@ -222,6 +231,7 @@ impl Library {
                  data BLOB NOT NULL,
                  PRIMARY KEY (track_id, key));",
         )?;
+        Self::add_outcome_kind(&conn)?;
         let stored: Option<String> = conn
             .query_row(
                 "SELECT value FROM meta WHERE key = 'schema_version'",
@@ -240,6 +250,31 @@ impl Library {
             }
         }
         Ok(Self { conn })
+    }
+
+    /// The analyses' `kind` column (PF-06): `complete`, `failed`, or `missing` (a failure that
+    /// only says the file was not found, retried when its folder is chosen again), in an index
+    /// with the track and cache key. Start-up asks only these, and an analysis is about 150 KB
+    /// of JSON: reading the outcomes to ask them took 40 s at 20,000 tracks.
+    ///
+    /// Added to a library made before it, and filled for rows written without it (by a build
+    /// before it, which can still read and write the library: the column is only added).
+    fn add_outcome_kind(conn: &Connection) -> Result<()> {
+        let has_kind = conn
+            .prepare("SELECT 1 FROM pragma_table_info('analyses') WHERE name = 'kind'")?
+            .exists([])?;
+        if !has_kind {
+            conn.execute("ALTER TABLE analyses ADD COLUMN kind TEXT", [])?;
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS analyses_kind ON analyses (track_id, cache_key, kind);
+             UPDATE analyses SET kind = CASE
+                 WHEN json_extract(outcome, '$.outcome') = 'complete' THEN 'complete'
+                 WHEN outcome LIKE '%No such file or directory%' THEN 'missing'
+                 ELSE 'failed' END
+             WHERE kind IS NULL;",
+        )?;
+        Ok(())
     }
 
     /// Total row changes made through this connection (for no-op checks).
@@ -341,8 +376,7 @@ impl Library {
                  LEFT JOIN analyses a ON a.track_id = f.track_id
                  LEFT JOIN jobs j ON j.track_id = f.track_id
                  WHERE substr(f.path, 1, length(?2)) = ?2
-                   AND (a.cache_key IS NULL OR a.cache_key != ?1
-                        OR a.outcome LIKE '%No such file or directory%')
+                   AND (a.cache_key IS NULL OR a.cache_key != ?1 OR a.kind = 'missing')
                    AND (j.cache_key IS NULL OR j.cache_key != ?1 OR j.state = 'failed')
                  GROUP BY f.track_id",
             )?;
@@ -441,9 +475,17 @@ impl Library {
         let json = serde_json::to_string(outcome)?;
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4",
-            params![job.track_id.to_string(), job.cache_key, json, now_unix()],
+            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4,
+                 kind = ?5",
+            params![
+                job.track_id.to_string(),
+                job.cache_key,
+                json,
+                now_unix(),
+                outcome_kind(outcome)
+            ],
         )?;
         tx.execute(
             "DELETE FROM jobs WHERE track_id = ?1",
@@ -479,9 +521,17 @@ impl Library {
         let json = serde_json::to_string(&outcome)?;
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4",
-            params![job.track_id.to_string(), job.cache_key, json, now_unix()],
+            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4,
+                 kind = ?5",
+            params![
+                job.track_id.to_string(),
+                job.cache_key,
+                json,
+                now_unix(),
+                outcome_kind(&outcome)
+            ],
         )?;
         tx.execute(
             "UPDATE jobs SET state = 'failed', worker = NULL, last_error = ?2 WHERE track_id = ?1",
@@ -550,6 +600,29 @@ impl Library {
         Ok(counts)
     }
 
+    /// How many tracks some current file points to have a complete stored analysis, and how
+    /// many failed for good: counted in the database, without reading the analyses.
+    pub fn outcome_counts(&self) -> Result<OutcomeCounts> {
+        let mut counts = OutcomeCounts::default();
+        let mut stmt = self.conn.prepare(
+            "SELECT a.kind, COUNT(DISTINCT f.track_id)
+             FROM files f JOIN analyses a ON a.track_id = f.track_id
+             GROUP BY 1",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (outcome, n) = row?;
+            match outcome.as_deref() {
+                Some("complete") => counts.complete += n as usize,
+                Some("failed" | "missing") => counts.failed += n as usize,
+                _ => {}
+            }
+        }
+        Ok(counts)
+    }
+
     /// Every track some current file points to, with its stored analysis, ordered by path.
     pub fn tracks(&self) -> Result<Vec<TrackRow>> {
         let mut stmt = self.conn.prepare(
@@ -575,25 +648,36 @@ impl Library {
     /// analysis, ordered by path. A track also found elsewhere (a copy, or its old place
     /// before a move) is listed with its file under `root`.
     pub fn tracks_under(&self, root: &Path) -> Result<Vec<TrackRow>> {
+        // Only files under `root` are read (an analysis is about 150 KB of JSON: a library
+        // with other folders in it would otherwise parse all of them, PF-06).
         let mut stmt = self.conn.prepare(
             "SELECT f.track_id, f.path, a.outcome FROM files f
              LEFT JOIN analyses a ON a.track_id = f.track_id
+             WHERE substr(f.path, 1, length(?1)) = ?1
              ORDER BY f.path",
         )?;
-        let rows: Vec<(String, String, Option<String>)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<std::result::Result<_, _>>()?;
+        // Each analysis is parsed as its row arrives and its text dropped: collecting every
+        // row's JSON first held all of it at once (750 MB at 5,000 tracks), and a track found
+        // twice is parsed once.
+        let mut rows = stmt.query(params![root_prefix(root)])?;
         let mut seen = std::collections::BTreeSet::new();
         let mut out = Vec::new();
-        for (id, path, outcome) in rows {
-            let path = PathBuf::from(path);
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let path = PathBuf::from(row.get::<_, String>(1)?);
             if !path.starts_with(root) || !seen.insert(id.clone()) {
                 continue;
             }
+            let outcome = match row.get_ref(2)? {
+                rusqlite::types::ValueRef::Text(t) | rusqlite::types::ValueRef::Blob(t) => {
+                    Some(serde_json::from_slice(t)?)
+                }
+                _ => None,
+            };
             out.push(TrackRow {
                 track_id: parse_id(&id)?,
                 path,
-                outcome: outcome.map(|o| serde_json::from_str(&o)).transpose()?,
+                outcome,
             });
         }
         Ok(out)
@@ -659,6 +743,15 @@ pub fn hash_file(path: &Path) -> Result<TrackId> {
         hasher.update(&buf[..n]);
     }
     Ok(TrackId(Digest::from_bytes(*hasher.finalize().as_bytes())))
+}
+
+/// The `kind` column's value for an outcome (see `Library::add_outcome_kind`).
+fn outcome_kind(outcome: &AnalysisOutcome) -> &'static str {
+    match outcome {
+        AnalysisOutcome::Complete(_) => "complete",
+        AnalysisOutcome::Failed(f) if f.reason.contains("No such file or directory") => "missing",
+        AnalysisOutcome::Failed(_) => "failed",
+    }
 }
 
 /// `root` as a path prefix that matches only paths inside it (`/a/b/`, not `/a/bc`).
