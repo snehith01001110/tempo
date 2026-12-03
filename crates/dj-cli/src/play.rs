@@ -90,6 +90,11 @@ pub(crate) struct ServeArgs {
     /// development and tests only; never in the app.
     #[arg(long)]
     pub(crate) no_token: bool,
+    /// Quit when standard input closes, ending the analysis workers too. The app starts the
+    /// engine with a pipe on its standard input, so the engine never outlives the app, even
+    /// when the app is killed (RL-06, ADR 0040).
+    #[arg(long, conflicts_with = "console")]
+    pub(crate) quit_when_stdin_closes: bool,
 }
 
 /// The API's token: none with `--no-token`; `DJ_API_TOKEN` when a script that starts the
@@ -257,12 +262,21 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     } else {
         mpsc::channel().1
     };
+    let parent = args.quit_when_stdin_closes.then(stdin_closed);
+    let mut parent_left = false;
     // `--seconds` counts from when the set starts (as it did when analysis ran before
     // anything else), so a slow analysis does not eat the time. With no folder to load, it
     // counts from now.
     let mut started = sup.folder.is_none().then(Instant::now);
     let mut seq = 0u64;
     'run: loop {
+        if let Some(rx) = &parent
+            && !matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty))
+        {
+            println!("standard input closed: quitting");
+            parent_left = true;
+            break 'run;
+        }
         while let Ok(line) = lines.try_recv() {
             match sup.set.as_mut() {
                 Some(set) => {
@@ -355,7 +369,21 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     if let Some(set) = sup.set.take() {
         set.stop()?;
     }
+    if parent_left {
+        // Analysis workers are processes of their own; they leave with the engine.
+        crate::ffi::end_own_process_group();
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Signals once standard input reaches its end (or fails): whoever started the engine is gone.
+fn stdin_closed() -> mpsc::Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        let _ = tx.send(());
+    });
+    rx
 }
 
 fn state_dir(args: &PlayArgs) -> anyhow::Result<PathBuf> {

@@ -255,3 +255,22 @@ pub(crate) fn pause_process(pid: u32, stop: bool) -> bool {
     // holds (not yet waited for), so it cannot name another process.
     unsafe { libc::kill(pid, signal) == 0 }
 }
+
+/// Ends every other process in this process's group (its analysis workers, paused or not)
+/// with SIGTERM, when this process leads the group, as it does when the app starts it. Then
+/// this process ends too (it is in the group). Does nothing when it does not lead its group,
+/// so it never signals a terminal's job or a test runner.
+pub(crate) fn end_own_process_group() {
+    // SAFETY: getpgrp and getpid take no arguments and touch no memory.
+    let (group, me) = unsafe { (libc::getpgrp(), libc::getpid()) };
+    if group != me {
+        return;
+    }
+    // SAFETY: killpg takes plain integers; `group` is this process's own group, which it
+    // leads, so only processes this one started (or theirs) are in it. SIGCONT first wakes
+    // workers stopped by the scheduler, which would otherwise hold SIGTERM pending.
+    unsafe {
+        libc::killpg(group, libc::SIGCONT);
+        libc::killpg(group, libc::SIGTERM);
+    }
+}

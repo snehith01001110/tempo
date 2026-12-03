@@ -1124,3 +1124,74 @@ fn serve_makes_a_token_and_the_api_needs_it() {
     child.kill().unwrap();
     child.wait().unwrap();
 }
+
+/// RL-06: the app starts the engine in a process group of its own with a pipe on its standard
+/// input. When the pipe closes (the app quit or was killed) the engine stops, and so do its
+/// analysis workers: nothing of it is left running.
+#[test]
+fn serve_quits_with_its_workers_when_stdin_closes() {
+    use std::io::BufRead;
+    use std::os::unix::process::CommandExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dj"))
+        .arg("serve")
+        .env("DJ_API_TOKEN", TOKEN)
+        .arg("--db")
+        .arg(tmp.path().join("lib.sqlite"))
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .arg("--state-dir")
+        .arg(tmp.path().join("state"))
+        .args(["--mock", "--listen", "127.0.0.1:0", "--workers", "2"])
+        .arg("--quit-when-stdin-closes")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let group = child.id().to_string();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let addr = loop {
+        let line = lines.next().expect("serve exited early").unwrap();
+        if let Some(rest) = line.strip_prefix("API on http://") {
+            break rest.trim_end_matches("/v1/").to_owned();
+        }
+    };
+    std::thread::spawn(move || lines.for_each(drop));
+    let in_group = || {
+        let out = Command::new("pgrep").args(["-g", &group]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count()
+    };
+    // Analysis starts: workers join the engine's group.
+    let choose = format!(r#"{{"folder":{}}}"#, serde_json::json!(music));
+    let (code, body) = http(&addr, "POST", "/v1/library/folder", &choose);
+    assert_eq!(code, 200, "{body}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while in_group() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no analysis worker started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // The app goes away: its end of the pipe closes.
+    drop(child.stdin.take());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if child.try_wait().unwrap().is_some() && in_group() == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} processes of the engine's group still running",
+            in_group()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
