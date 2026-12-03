@@ -1,6 +1,7 @@
 # ADR 0009: Decoder abstraction
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); amended by ADR 0039 (AAC and ALAC through AudioToolbox, no AAC
+decoder compiled into the sellable build, protected files refused)
 
 ## Context
 

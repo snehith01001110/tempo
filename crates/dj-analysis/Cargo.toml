@@ -15,6 +15,9 @@ beat-this = ["dep:beat-this"]
 # that use it. The personal build only; never in anything distributed. Even with it, the
 # setting analysis.stems.allow_research_models must be on.
 research-models = ["dep:rten"]
+# symphonia's own AAC decoder, for a system without AudioToolbox (ADR 0039). Off by default and
+# never in the sellable build: there AAC is decoded by the operating system only.
+symphonia-aac = ["symphonia/aac"]
 
 [dependencies]
 beat-this = { workspace = true, optional = true }

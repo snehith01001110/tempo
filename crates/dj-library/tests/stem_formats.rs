@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_core::decode::{DecodedAudio, Decoder};
 use dj_core::ids::{Digest, TrackId};
 use dj_core::stems::{Stem, StemAudio, StemStore};
@@ -55,7 +55,7 @@ fn residual_db(a: &StemAudio, mix: &[Vec<f32>]) -> f64 {
 
 /// Stores, loads and checks; returns the entry's bytes on disk.
 fn check(store: &FsStemStore, label: &str, rendered: &Rendered, file: &Path) -> u64 {
-    let decoded = SymphoniaDecoder.decode(file).unwrap();
+    let decoded = file_decoder().decode(file).unwrap();
     let stems = stems_for(rendered, &decoded);
     let track = TrackId(Digest::of_bytes(label.as_bytes()));
     store.save(track, "fixture:1", &stems).unwrap();
@@ -123,7 +123,7 @@ fn stems_sum_to_the_decoded_file_in_every_format() {
     check(&store, "wav", &rendered, &wav);
 
     // FLAC, written here with the same encoder the store uses.
-    let decoded = SymphoniaDecoder.decode(&wav).unwrap();
+    let decoded = file_decoder().decode(&wav).unwrap();
     let flac = tmp.path().join("song.flac");
     let mut interleaved: Vec<i32> = (0..decoded.frames())
         .flat_map(|i| {

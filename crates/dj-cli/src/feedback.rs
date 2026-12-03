@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use clap::{Args, Subcommand};
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_core::ids::TrackId;
 use dj_engine::{EngineError, TrackBuffer};
 use dj_planner::PlacedTransition;
@@ -196,7 +196,7 @@ fn measure(args: MeasureArgs) -> anyhow::Result<ExitCode> {
         .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
         .collect();
     let sr = config.engine.sample_rate_hz;
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let mut cache: HashMap<TrackId, TrackBuffer> = HashMap::new();
     let mut out = std::fs::OpenOptions::new()
         .create(true)

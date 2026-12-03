@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_analysis::stem_layer::stem_layer;
 use dj_core::config::Config;
 use dj_core::decode::{DecodedAudio, Decoder};
@@ -258,7 +258,7 @@ fn folder_stems(dir: &Path, file: &Path, audio: &DecodedAudio) -> anyhow::Result
     let mut stems = Vec::new();
     for stem in dj_library::stems::STORED_STEMS {
         let path = dir.join(&name).join(format!("{}.wav", stem.name()));
-        let decoded = SymphoniaDecoder
+        let decoded = file_decoder()
             .decode(&path)
             .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
         anyhow::ensure!(
@@ -759,7 +759,7 @@ impl Job {
         lib: &mut dj_library::Library,
         ticket: &Ticket,
     ) -> anyhow::Result<bool> {
-        let audio = SymphoniaDecoder
+        let audio = file_decoder()
             .decode(&t.path)
             .map_err(|e| anyhow::anyhow!("{}: {e}", t.path.display()))?;
         if !self.store.contains(t.id, &self.separator) {

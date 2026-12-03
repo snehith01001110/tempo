@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::Args;
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_core::ids::TrackId;
 use dj_engine::{EngineError, TrackBuffer};
 use dj_planner::{Planner, SetPlan, SetState, compile};
@@ -155,7 +155,7 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         .map(|t| (t.id, library.name(t.id)))
         .collect();
     let sr = config.engine.sample_rate_hz;
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let mut load = |id: TrackId| -> Result<TrackBuffer, EngineError> {
         let path = library
             .paths

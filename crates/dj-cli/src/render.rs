@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use anyhow::{Context, bail};
 use clap::{ArgGroup, Args};
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::{Timeline, TimelineLimits};
@@ -77,7 +77,7 @@ pub(crate) fn run(args: RenderArgs) -> anyhow::Result<ExitCode> {
     let sr = config.engine.sample_rate_hz;
     let started = Instant::now();
     let mut sink = WavSink::create(&args.output, sr)?;
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let mut load = |id: TrackId| -> Result<TrackBuffer, EngineError> {
         let path = paths
             .get(&id)

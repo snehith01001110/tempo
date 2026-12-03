@@ -37,7 +37,9 @@ rten = "0.24.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 sha2 = "0.11.3"
 signalsmith-stretch = "0.1.3"
-symphonia = { version = "0.6.1", features = ["mp3", "aac", "isomp4", "alac", "aiff"] }
+# No "aac": AAC is decoded by the system (ADR 0039); dj-analysis's `symphonia-aac` feature adds
+# symphonia's own decoder for systems without one, never in the sellable build.
+symphonia = { version = "0.6.1", features = ["mp3", "isomp4", "alac", "aiff"] }
 axum = { version = "0.8.9", features = ["ws"] }
 blake3 = "1.8.9"
 cpal = "0.18.2"

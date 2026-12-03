@@ -107,6 +107,49 @@ fn analyze_fills_the_library_and_reruns_are_noops() {
     }
 }
 
+/// RL-01: AAC, HE-AAC and ALAC through the system decoder; a protected file is listed with a
+/// plain reason, failed for good at once, and never offered for playing.
+#[cfg(target_os = "macos")]
+#[test]
+fn m4a_files_analyze_and_a_protected_one_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("music");
+    std::fs::create_dir_all(&dir).unwrap();
+    let m4a = repo().join("fixtures/m4a");
+    for name in [
+        "mp3_source_124.aac128.m4a",
+        "mp3_source_124.heaac48.m4a",
+        "mp3_source_124.alac.m4a",
+    ] {
+        std::fs::copy(m4a.join(name), dir.join(name)).unwrap();
+    }
+    // The same audio, its sample entry marked as FairPlay's, as a store-bought protected file
+    // carries it.
+    let mut bytes = std::fs::read(m4a.join("mp3_source_124.aac128.m4a")).unwrap();
+    let stsd = bytes.windows(4).position(|w| w == b"stsd").unwrap();
+    let at = stsd + bytes[stsd..].windows(4).position(|w| w == b"mp4a").unwrap();
+    bytes[at..at + 4].copy_from_slice(b"drms");
+    std::fs::write(dir.join("bought.m4a"), &bytes).unwrap();
+    let db = tmp.path().join("library.sqlite");
+    let out = analyze(&dir, &db, &tmp.path().join("no-models"));
+    assert!(out.contains("4 audio files, 4 tracks"), "{out}");
+    let lib = Library::open(&db).unwrap();
+    for row in lib.tracks().unwrap() {
+        let name = row.path.file_name().unwrap().to_string_lossy().into_owned();
+        match (&row.outcome, name.as_str()) {
+            (Some(AnalysisOutcome::Failed(f)), "bought.m4a") => {
+                assert_eq!(f.reason, "protected by DRM; cannot be played");
+                assert_eq!(f.attempts, 1, "never retried");
+            }
+            (Some(AnalysisOutcome::Complete(a)), n) if n != "bought.m4a" => {
+                assert!(a.grid.is_some(), "{n}");
+                assert!(a.provenance.decoder.contains("+audiotoolbox-"), "{n}");
+            }
+            (other, n) => panic!("{n}: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn a_different_beat_tracker_reanalyzes() {
     let models = repo().join("models");

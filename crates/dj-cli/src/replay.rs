@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use clap::Args;
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_audit::Scorecard;
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
@@ -258,7 +258,7 @@ pub(crate) fn run(args: ReplayArgs) -> anyhow::Result<ExitCode> {
         .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
         .collect();
     let sr = config.engine.sample_rate_hz;
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let mut cache: HashMap<TrackId, TrackBuffer> = HashMap::new();
     let clips_dir = args.out.join("clips");
     if !args.no_clips {

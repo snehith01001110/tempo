@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Regenerates the committed AAC and ALAC fixtures in fixtures/m4a/ from the synthetic source
+# fixture (the one the MP3 fixtures are made from), with the system's own encoder.
+#
+# Needs macOS (`afconvert` ships with it). Nothing here is linked into or shipped with the
+# product; the files are encodes of our own synthetic audio. See fixtures/m4a/README.md and
+# ADR 0039.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/fixtures/m4a"
+command -v afconvert >/dev/null || { echo "afconvert not found (macOS only)" >&2; exit 1; }
+mkdir -p "$out"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+cargo run -q --release -p dj-fixtures -- "$work" --mp3-sources --only mp3_source_124 --pcm16 >/dev/null
+src="$work/mp3_source_124.wav"
+
+# 1. AAC-LC, 128 kbps constant bit rate, in an MPEG-4 file: the common store-bought shape.
+afconvert -f m4af -d aac -b 128000 -s 0 "$src" "$out/mp3_source_124.aac128.m4a"
+
+# 2. HE-AAC (AAC with spectral band replication), 48 kbps: what symphonia cannot decode.
+afconvert -f m4af -d aach -b 48000 -s 0 "$src" "$out/mp3_source_124.heaac48.m4a"
+
+# 3. ALAC (lossless), mono to keep the file small; the beats and the key are unchanged by the
+#    mixdown.
+afconvert -f m4af -d alac -c 1 "$src" "$out/mp3_source_124.alac.m4a"
+
+cp "$work/mp3_source_124.truth.json" "$out/"
+echo "afconvert of macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))" > "$out/ENCODER.txt"
+ls -l "$out"

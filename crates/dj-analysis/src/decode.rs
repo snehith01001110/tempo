@@ -1,4 +1,5 @@
-//! The symphonia-based [`Decoder`].
+//! Decoding: which decoder reads which file ([`ROUTES`], ADR 0039), symphonia for most formats,
+//! the system's AudioToolbox for AAC and ALAC, and protected files refused.
 
 use std::fs::File;
 use std::path::Path;
@@ -13,12 +14,156 @@ use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, RawValue, StandardTag, Tag};
 
-/// Extensions this decoder accepts.
-const EXTENSIONS: &[&str] = &[
-    "mp3", "wav", "wave", "flac", "ogg", "oga", "m4a", "mp4", "aac", "alac", "aif", "aiff",
+mod ffi;
+mod protected;
+mod system;
+
+pub use protected::is_protected;
+pub use system::AudioToolboxDecoder;
+
+/// Who reads a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// symphonia, compiled into the binary (MP3, WAV, FLAC, Ogg Vorbis, AIFF).
+    Symphonia,
+    /// The operating system's decoder (AudioToolbox): AAC-LC, HE-AAC, ALAC. Never compiled in.
+    System,
+    /// Refused without decoding: protected by DRM.
+    Protected,
+}
+
+/// Which decoder handles which file, by extension (lowercase, without the dot): the one table
+/// (ADR 0039). AAC goes to the system in every build; symphonia's own AAC decoder is compiled
+/// in only with the `symphonia-aac` feature, for systems without AudioToolbox, and never in
+/// the sellable build.
+pub const ROUTES: &[(&str, Route)] = &[
+    ("mp3", Route::Symphonia),
+    ("wav", Route::Symphonia),
+    ("wave", Route::Symphonia),
+    ("flac", Route::Symphonia),
+    ("ogg", Route::Symphonia),
+    ("oga", Route::Symphonia),
+    ("aif", Route::Symphonia),
+    ("aiff", Route::Symphonia),
+    ("m4a", Route::System),
+    ("mp4", Route::System),
+    ("aac", Route::System),
+    ("alac", Route::System),
+    ("m4p", Route::Protected),
 ];
 
-/// Decodes with symphonia 0.6 (gapless trimming on).
+/// The route for an extension (any case), if the file is audio we know.
+pub fn route(extension: &str) -> Option<Route> {
+    let ext = extension.to_ascii_lowercase();
+    ROUTES.iter().find(|(e, _)| *e == ext).map(|&(_, r)| r)
+}
+
+/// The route for a path, by its extension.
+fn route_of(path: &Path) -> Option<Route> {
+    path.extension().and_then(|e| e.to_str()).and_then(route)
+}
+
+/// The decoder of this build and system: [`ROUTES`] applied. Analysis and playback both use
+/// it, so they see identical PCM. Its id names both decoders (and the OS build), so a system
+/// update re-analyses (ADR 0009, 0039).
+#[derive(Debug, Clone)]
+pub struct FileDecoder {
+    id: String,
+    system: Option<AudioToolboxDecoder>,
+}
+
+impl Default for FileDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FileDecoder {
+    /// The decoder for this machine: AudioToolbox for the system route where it exists.
+    pub fn new() -> Self {
+        Self::with_system(AudioToolboxDecoder::new())
+    }
+
+    /// With an explicit system decoder (`None`: the system route is unavailable, and AAC
+    /// files are decoded by symphonia only with the `symphonia-aac` feature).
+    pub fn with_system(system: Option<AudioToolboxDecoder>) -> Self {
+        let id = match &system {
+            Some(s) => format!("{}+{}", SymphoniaDecoder::ID, s.id()),
+            None if cfg!(feature = "symphonia-aac") => format!("{}+aac", SymphoniaDecoder::ID),
+            None => SymphoniaDecoder::ID.to_owned(),
+        };
+        Self { id, system }
+    }
+
+    /// The id of the decoder that reads `path`: symphonia's or the system's. Cached beat-model
+    /// output is keyed by it, so a file the system decodes gets the model run again after a
+    /// system update.
+    pub fn decoder_id_for(&self, path: &Path) -> &str {
+        match (route_of(path), &self.system) {
+            (Some(Route::System), Some(s)) => s.id(),
+            _ => SymphoniaDecoder::ID,
+        }
+    }
+
+    fn pick(&self, path: &Path) -> Result<&dyn Decoder, DecodeError> {
+        match route_of(path) {
+            Some(Route::Protected) => Err(DecodeError::Protected),
+            Some(Route::System) => match &self.system {
+                Some(s) => Ok(s),
+                None if cfg!(feature = "symphonia-aac") => {
+                    if is_protected(path)? {
+                        Err(DecodeError::Protected)
+                    } else {
+                        Ok(&SymphoniaDecoder)
+                    }
+                }
+                None => Err(DecodeError::Unsupported(
+                    "AAC and ALAC need the system's decoder (macOS)".to_owned(),
+                )),
+            },
+            Some(Route::Symphonia) => Ok(&SymphoniaDecoder),
+            None => Err(DecodeError::Unsupported(format!(
+                "not an audio file we read: {}",
+                path.display()
+            ))),
+        }
+    }
+}
+
+/// The process's [`FileDecoder`], made once (reading the OS build is a system call).
+pub fn file_decoder() -> &'static FileDecoder {
+    static DECODER: std::sync::OnceLock<FileDecoder> = std::sync::OnceLock::new();
+    DECODER.get_or_init(FileDecoder::new)
+}
+
+impl Decoder for FileDecoder {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn handles_extension(&self, extension: &str) -> bool {
+        route(extension).is_some()
+    }
+
+    fn decode(&self, path: &Path) -> Result<DecodedAudio, DecodeError> {
+        self.pick(path)?.decode(path)
+    }
+
+    fn decode_pieces(
+        &self,
+        path: &Path,
+        sink: &mut PieceSink<'_>,
+    ) -> Result<StreamInfo, DecodeError> {
+        self.pick(path)?.decode_pieces(path, sink)
+    }
+
+    fn read_tags(&self, path: &Path) -> Result<TrackTags, DecodeError> {
+        self.pick(path)?.read_tags(path)
+    }
+}
+
+/// Decodes with symphonia 0.6 (gapless trimming on). On its own it reads whatever its compiled
+/// features allow; [`FileDecoder`] decides which files it gets.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SymphoniaDecoder;
 
@@ -109,7 +254,7 @@ impl Decoder for SymphoniaDecoder {
     }
 
     fn handles_extension(&self, extension: &str) -> bool {
-        EXTENSIONS.contains(&extension)
+        route(extension) == Some(Route::Symphonia)
     }
 
     fn decode(&self, path: &Path) -> Result<DecodedAudio, DecodeError> {

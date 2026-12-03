@@ -278,6 +278,35 @@ fn mp3_files_analyze_against_the_source_truth() {
     );
 }
 
+/// AAC-LC, HE-AAC and ALAC through the system decoder (RL-01, ADR 0039): beats land where the
+/// source's truth says, within the same tolerances as the MP3 encodes, which proves the
+/// encoder delay is trimmed.
+#[cfg(target_os = "macos")]
+#[test]
+fn m4a_files_analyze_against_the_source_truth() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/m4a");
+    let truth: dj_fixtures::GroundTruth = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("mp3_source_124.truth.json")).unwrap(),
+    )
+    .unwrap();
+    let decoder = dj_analysis::decode::FileDecoder::new();
+    let mut analyzer = support::analyzer(false, BeatTrackerChoice::Dsp);
+    let id = dj_core::ids::TrackId(dj_core::ids::Digest::of_bytes(b"m4a"));
+    for name in [
+        "mp3_source_124.aac128.m4a",
+        "mp3_source_124.heaac48.m4a",
+        "mp3_source_124.alac.m4a",
+    ] {
+        let (a, _) = analyzer
+            .analyze_file(&decoder, &dir.join(name), id)
+            .unwrap();
+        let e = support::evaluate(&a, &truth, true);
+        println!("{name}: {}", e.line());
+        assert!(e.passes(), "{name}: {}", e.line());
+        assert_eq!(a.provenance.decoder, decoder.id());
+    }
+}
+
 #[test]
 fn corrupt_model_files_fall_back_to_dsp() {
     let dir = tempfile::tempdir().unwrap();

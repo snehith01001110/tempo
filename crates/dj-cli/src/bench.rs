@@ -991,7 +991,7 @@ fn scale_library(
         w.finalize()?;
     }
     let config = crate::analyze::load_config(None)?;
-    let decoder = dj_analysis::decode::SymphoniaDecoder;
+    let decoder = dj_analysis::decode::file_decoder().clone();
     let analyzer = dj_analysis::Analyzer::new(config.analysis.clone(), Some(models));
     let key = crate::analyze::cache_key(&analyzer, &decoder)?;
     let mut lib = dj_library::Library::open(&db)?;

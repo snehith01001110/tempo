@@ -10,7 +10,7 @@ features, aarch64-apple-darwin), ui/third-party-notices.txt, notices/hand-kept.t
 models/MANIFEST.toml. Do not edit: run `DJ_UPDATE_GOLDEN=1 cargo test -p dj-cli --test notices`.
 
 
-== 1. Rust crates compiled into the dj binary (223) ==
+== 1. Rust crates compiled into the dj binary (222) ==
 
 aho-corasick 1.1.5
   Licence: Unlicense OR MIT (used under MIT)
@@ -1111,13 +1111,6 @@ symphonia-bundle-mp3 0.6.1
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
   Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-bundle-mp3/0.6.1 and https://github.com/pdeljanov/Symphonia
-
-symphonia-codec-aac 0.6.1
-  Licence: MPL-2.0
-  Source: https://github.com/pdeljanov/Symphonia
-  Copyright: Philip Deljanov <philip.deljanov@gmail.com>, Kostya Shishkov <kostya.shiskov@gmail.com> (from the package's metadata)
-  Licence text: [80] (LICENSE)
-  MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-codec-aac/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-codec-adpcm 0.6.1
   Licence: MPL-2.0

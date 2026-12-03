@@ -64,11 +64,13 @@ assumption, not a legal conclusion):
 (b) it decodes AAC only through the decoder that ships with macOS?
 
 **Facts.**
-- Today every build bundles an AAC-LC decoder: the Rust crate `symphonia` with its `aac`
-  feature (`Cargo.toml`, workspace dependencies).
-- RL-01 (planned, not done) moves AAC decoding to Apple's AudioToolbox in every build and
-  compiles symphonia without `aac` in the sellable build, so that no AAC decoder is in the
-  binary. Whether RL-01 has landed is recorded in `docs/acceptance/m10.md`.
+- Until RL-01 every build bundled an AAC-LC decoder: the Rust crate `symphonia` with its
+  `aac` feature.
+- Since RL-01 (ADR 0039) every build decodes AAC (and ALAC) through Apple's AudioToolbox, the
+  decoder that ships with macOS, and symphonia is compiled without `aac`: no AAC decoder is in
+  the binary of the sellable build, and a test reads the build's dependency features to keep it
+  so. A feature that adds symphonia's AAC decoder back exists for systems without AudioToolbox;
+  no distributed build enables it.
 - Via LA's AAC FAQ (read at the source, `https://www.via-la.com/licensing-2/aac/aac-faq/`): "An
   AAC patent license is needed by manufacturers or developers of end-user encoder and/or
   decoder products", and incorporating a component or implementation "would require that the
@@ -77,7 +79,9 @@ assumption, not a legal conclusion):
   system on Apple platforms. Per-unit fees are on Via LA's AAC programme page, starting at
   US$0.98 a unit for the first 500,000 units a year (as summarised from that page; counsel
   should read the table).
-- The product never decodes files protected by DRM; RL-01 makes it detect and refuse them.
+- The product never decodes files protected by DRM: since RL-01 it recognises them from their
+  own bytes (`.m4p`, or an MP4 audio sample description of type `drms` or `enca`) and refuses
+  them before any decoder reads them.
 
 ## 4. The EULA, the privacy statement and the terms of sale
 

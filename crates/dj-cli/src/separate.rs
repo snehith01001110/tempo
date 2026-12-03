@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::Args;
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_analysis::htdemucs::{HtDemucs, SAMPLE_RATE_HZ};
 use dj_analysis::models::ModelStore;
 use dj_analysis::{StemSeparator, hash_file};
@@ -55,7 +55,7 @@ pub(crate) fn run(args: SeparateArgs) -> anyhow::Result<ExitCode> {
     for file in &args.files {
         let track = hash_file(file)?;
         let started = Instant::now();
-        let audio = SymphoniaDecoder
+        let audio = file_decoder()
             .decode(file)
             .with_context(|| format!("decoding {}", file.display()))?;
         let decoded_s = started.elapsed().as_secs_f64();

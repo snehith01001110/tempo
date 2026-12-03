@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use dj_analysis::Analyzer;
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::{FileDecoder, file_decoder};
 use dj_core::analysis::{AnalysisOutcome, BeatGrid, TrackAnalysis};
 use dj_core::config::{BeatTrackerChoice, Config};
 use dj_core::decode::Decoder;
@@ -55,7 +55,7 @@ pub(crate) fn write(
     models: &Path,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let both_models = Analyzer::new(
         dj_core::config::AnalysisConfig {
             beat_tracker: BeatTrackerChoice::BeatThisFull,
@@ -243,7 +243,7 @@ fn compare(full: &TrackAnalysis, small: &TrackAnalysis) -> Option<ModelCompariso
 /// Writes the track at -6 dB with a click per beat (accented on downbeats) and a low tone at
 /// each section start, as 16-bit stereo at the file's rate.
 fn write_click_overlay(
-    decoder: &SymphoniaDecoder,
+    decoder: &FileDecoder,
     path: &Path,
     analysis: &TrackAnalysis,
     out: &Path,

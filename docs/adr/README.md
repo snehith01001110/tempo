@@ -14,7 +14,7 @@ Superseded records stay, with their status updated.
 | [0006](0006-config-split.md) | Split configuration; only analysis parameters key the cache | Accepted |
 | [0007](0007-beat-grid.md) | Beat-grid policy: downbeat vote, continuous grid, tempo octave, attack invariance | Accepted |
 | [0008](0008-structure-prior.md) | Phrase lengths are a prior, not a rule | Accepted |
-| [0009](0009-decoder.md) | Decoder trait; identical decoding for analysis and playback | Accepted |
+| [0009](0009-decoder.md) | Decoder trait; identical decoding for analysis and playback | Accepted; amended by 0039 |
 | [0010](0010-timeline-format.md) | Timeline JSON format | Accepted |
 | [0011](0011-library-identity.md) | Track identity, cache key, tag hints, permanent failures | Accepted |
 | [0012](0012-analysis-evaluation.md) | How analysis is judged against fixtures (alternate octave, DSP abstention) | Accepted, needs review |
@@ -40,6 +40,7 @@ Superseded records stay, with their status updated.
 | [0032](0032-musical-events.md) | Musical events in the analysis: breakdowns, builds, drops, section labels, the hook (amends 0008, 0023) | Accepted |
 | [0037](0037-memory-and-background-work.md) | Memory and background work on an 8 GB Mac: analysis in pieces, workers by memory, priority by what plays, a set that starts on the first tracks (amends 0011, 0015, 0021) | Accepted |
 | [0038](0038-real-time-render-thread.md) | Real-time scheduling for the render thread: a time-constraint policy, the device's audio workgroup, an explicit device buffer (amends 0015) | Accepted |
+| [0039](0039-decoders-in-the-sellable-build.md) | Decoders in the sellable build: one routing table, AAC and ALAC through AudioToolbox, no AAC decoder compiled in, protected files refused (amends 0009) | Accepted |
 | [0041](0041-key-notation-and-product-vocabulary.md) | Key notation (Open Key and names; letter codes off in the sellable build), and one place for the product's name (amends 0016, 0022) | Accepted |
 | [0043](0043-stems-in-the-background.md) | Stems in the background: one job under the scheduler, arrival as a logged input, the stems layer, stem waveforms (extends 0024, 0037; amends 0017, 0028) | Accepted |
 | [0044](0044-output-device-format.md) | The output device's own rate and channels, a converter in the callback, paced reopens (amends 0015, 0038) | Accepted |

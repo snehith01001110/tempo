@@ -62,6 +62,10 @@ pub enum DecodeError {
     /// The file is damaged or decodes inconsistently.
     #[error("corrupt or undecodable audio: {0}")]
     Corrupt(String),
+    /// The file is protected by DRM (FairPlay, encrypted MP4). Such files are refused before
+    /// any decoder reads their audio (ADR 0039).
+    #[error("protected by DRM; cannot be played")]
+    Protected,
 }
 
 /// Where [`Decoder::decode_pieces`] hands each piece: the sample rate and one slice per channel.

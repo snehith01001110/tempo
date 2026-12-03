@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::Args;
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_analysis::{ANALYZER_VERSION, Analyzer};
 use dj_core::analysis::AnalysisOutcome;
 use dj_core::config::Config;
@@ -112,12 +112,19 @@ pub(crate) fn cache_key(
 const MODEL_OUTPUT_VERSION: u32 = 1;
 
 /// The key a beat model's cached output is stored under: the model's identity, the analysis
-/// sample rate it ran at, and [`MODEL_OUTPUT_VERSION`].
-fn model_key(tracker: &str, config: &dj_core::config::Config) -> String {
-    format!(
+/// sample rate it ran at, [`MODEL_OUTPUT_VERSION`], and the decoder of the file when it is not
+/// symphonia (the system's decoder changes with the system, ADR 0039; outputs stored before
+/// keep their keys).
+fn model_key(tracker: &str, config: &dj_core::config::Config, decoder: &str) -> String {
+    let key = format!(
         "{tracker}@{}:v{MODEL_OUTPUT_VERSION}",
         config.analysis.sample_rate_hz
-    )
+    );
+    if decoder == dj_analysis::decode::SymphoniaDecoder::ID {
+        key
+    } else {
+        format!("{key}:{decoder}")
+    }
 }
 
 /// Most workers that may crash and be replaced in one run before giving up.
@@ -136,7 +143,7 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
         .clone()
         .unwrap_or_else(crate::paths::default_db);
     let models = crate::paths::models_dir(args.common.models.clone());
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let analyzer = Analyzer::new(config.analysis.clone(), Some(&models));
     let key = cache_key(&analyzer, &decoder)?;
     let mut lib = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;
@@ -477,7 +484,7 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
         .clone()
         .unwrap_or_else(crate::paths::default_db);
     let models = crate::paths::models_dir(args.common.models.clone());
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let mut analyzer = Analyzer::new(config.analysis.clone(), Some(&models));
     let key = cache_key(&analyzer, &decoder)?;
     let mut lib = Library::open(&db)?;
@@ -489,7 +496,8 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
         }
         // The beat model's earlier output on this audio, if any: an analysis change elsewhere
         // need not run the model again.
-        let model = model_key(&key.beat_tracker, &config);
+        let file_decoder = decoder.decoder_id_for(&job.path).to_owned();
+        let model = model_key(&key.beat_tracker, &config, &file_decoder);
         if let Some(raw) = lib
             .model_output(job.track_id, &model)?
             .and_then(|json| serde_json::from_str(&json).ok())
@@ -504,13 +512,26 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
                 if let Some((tracker, raw)) = diagnostics.model_beats
                     && let Ok(json) = serde_json::to_string(&raw)
                 {
-                    lib.store_model_output(job.track_id, &model_key(&tracker, &config), &json)?;
+                    lib.store_model_output(
+                        job.track_id,
+                        &model_key(&tracker, &config, &file_decoder),
+                        &json,
+                    )?;
                 }
                 lib.complete_job(&job, &AnalysisOutcome::Complete(Box::new(analysis)))?;
             }
             Ok(Err(e)) => {
                 tracing::warn!("{}: {e}", job.path.display());
-                lib.fail_job(&job, &e.to_string(), config.library.max_attempts, &key)?;
+                // A protected file never decodes: it fails for good at once, saying why.
+                let attempts = if matches!(
+                    e,
+                    dj_analysis::AnalysisError::Decode(dj_core::decode::DecodeError::Protected)
+                ) {
+                    1
+                } else {
+                    config.library.max_attempts
+                };
+                lib.fail_job(&job, &e.to_string(), attempts, &key)?;
             }
             Err(_) => {
                 tracing::error!("{}: analysis panicked", job.path.display());

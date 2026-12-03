@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_core::analysis::AnalysisOutcome;
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
@@ -178,7 +178,7 @@ pub(crate) fn playable(
     rows: impl IntoIterator<Item = (TrackId, PathBuf, AnalysisOutcome)>,
     config: &Config,
 ) -> Tracks {
-    let decoder = SymphoniaDecoder;
+    let decoder = file_decoder().clone();
     let sr = config.engine.sample_rate_hz;
     let mut plan = Vec::new();
     let mut paths = HashMap::new();
@@ -314,7 +314,7 @@ impl MediaCache {
                 let (loaded, stems) = match stems {
                     Some(source) => load_with_stems(id, &path, sample_rate_hz, &source),
                     None => (
-                        TrackBuffer::load(&SymphoniaDecoder, &path, sample_rate_hz)
+                        TrackBuffer::load(file_decoder(), &path, sample_rate_hz)
                             .map_err(|e| format!("{}: {e}", path.display())),
                         None,
                     ),
@@ -383,7 +383,7 @@ impl MediaCache {
                 }
                 Some(path) => {
                     // The loader is gone (it never panics on a bad file): decode here.
-                    match TrackBuffer::load(&SymphoniaDecoder, path, self.sample_rate_hz) {
+                    match TrackBuffer::load(file_decoder(), path, self.sample_rate_hz) {
                         Ok(track) => self.media.insert(id, track),
                         Err(e) => failed.push((id, format!("{}: {e}", path.display()))),
                     }
@@ -469,7 +469,7 @@ fn load_with_stems(
 ) -> (Result<TrackBuffer, String>, Option<StemBuffers>) {
     use dj_core::decode::Decoder;
     use dj_core::stems::StemStore;
-    let decoded = match SymphoniaDecoder.decode(path) {
+    let decoded = match file_decoder().decode(path) {
         Ok(d) => d,
         Err(e) => return (Err(format!("{}: {e}", path.display())), None),
     };
