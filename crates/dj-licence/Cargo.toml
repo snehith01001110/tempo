@@ -1,0 +1,21 @@
+[package]
+name = "dj-licence"
+description = "The licence file and the trial (RL-08, ADR 0040): offline Ed25519 verification, switched off by default."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dj-core.workspace = true
+ed25519-dalek.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

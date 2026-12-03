@@ -15,6 +15,9 @@ path = "src/main.rs"
 # The personal build (ADR 0024): research-only models such as the htdemucs splitter. Never
 # distributed; the release scripts refuse it. `scripts/console --research` builds with it.
 research-models = ["dj-analysis/research-models"]
+# The licence check (RL-08, ADR 0040). Off by default: without it the app is fully unlocked and
+# no licence code is compiled in. `docs/release/licensing.md` says how to switch it on.
+licence-check = ["dep:dj-licence"]
 
 [dependencies]
 anyhow.workspace = true
@@ -24,6 +27,7 @@ dj-audit.workspace = true
 dj-core.workspace = true
 dj-engine.workspace = true
 dj-library.workspace = true
+dj-licence = { workspace = true, optional = true }
 dj-planner.workspace = true
 dj-server.workspace = true
 hound.workspace = true

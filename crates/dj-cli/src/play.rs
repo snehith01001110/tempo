@@ -123,8 +123,10 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
         .clone()
         .context("dj play needs a folder of music")?;
     let config = load_config(args.common.config.as_deref())?;
-    let library = tracks(&dir, &args.common, args.workers, &config, false, None)?;
     let state_dir = state_dir(&args)?;
+    // With the licence check built in (off by default, RL-08).
+    crate::licence::may_start_set(&state_dir).map_err(|why| anyhow::anyhow!(why))?;
+    let library = tracks(&dir, &args.common, args.workers, &config, false, None)?;
     let db = args
         .common
         .db
@@ -466,6 +468,11 @@ impl Supervisor<'_> {
         if !folder.is_dir() {
             return FolderAck::refused(shown, "no such folder on the engine's machine");
         }
+        // With the licence check built in (off by default, RL-08): no new set after the trial
+        // without a licence; the set playing goes on.
+        if let Err(why) = crate::licence::may_start_set(&self.state_dir) {
+            return FolderAck::refused(shown, why);
+        }
         let folder = folder.canonicalize().unwrap_or(folder);
         // One analysis at a time: the run of the folder chosen before stops, and the tracks it
         // was on are queued again.
@@ -689,6 +696,12 @@ impl Supervisor<'_> {
         };
         let folder = path.display().to_string();
         // Tracks whose stems are stored and measured have them from the start (ST-04).
+        // Checked again before the set playing stops (RL-08): refused, it plays on.
+        if let Err(why) = crate::licence::may_start_set(&self.state_dir) {
+            self.cancel_analysis();
+            self.fail(folder, why);
+            return Ok(());
+        }
         let mut tracks = tracks;
         let models = crate::paths::models_dir(self.args.common.models.clone());
         tracks.mark_stems(&self.config, &models, &self.db);

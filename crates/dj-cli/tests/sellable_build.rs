@@ -45,3 +45,26 @@ fn the_sellable_build_has_no_aac_decoder() {
     assert!(with.contains("symphonia-codec-aac"));
 }
 
+/// RL-08: the licence check is built and switched off. The default build carries none of it:
+/// not in the dependency tree, and nothing of the licence format in the binary.
+#[test]
+fn the_default_build_has_no_licence_check() {
+    let tree = features(&[]);
+    assert!(
+        !tree.contains("dj-licence"),
+        "the licence crate is compiled in"
+    );
+    assert!(!tree.contains("ed25519"), "signature code is compiled in");
+    let with = features(&["--features", "licence-check"]);
+    assert!(with.contains("dj-licence"));
+    // The binary these tests run, when built with default features.
+    if cfg!(feature = "licence-check") {
+        return;
+    }
+    let binary = std::fs::read(env!("CARGO_BIN_EXE_dj")).unwrap();
+    let marker = b"BEGIN DJ LICENCE";
+    assert!(
+        !binary.windows(marker.len()).any(|w| w == marker),
+        "the dj binary contains the licence format"
+    );
+}

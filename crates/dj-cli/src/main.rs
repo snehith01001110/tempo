@@ -15,6 +15,7 @@ mod feedback;
 mod ffi;
 mod jobs;
 mod library;
+mod licence;
 mod measure;
 mod paths;
 mod play;

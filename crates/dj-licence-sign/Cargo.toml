@@ -1,0 +1,25 @@
+[package]
+name = "dj-licence-sign"
+description = "Writes licence files (RL-08): the owner's tool, never part of the app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dj-licence-sign"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+dj-core.workspace = true
+dj-licence.workspace = true
+ed25519-dalek.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
