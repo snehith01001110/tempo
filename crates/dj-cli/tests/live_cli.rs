@@ -156,7 +156,11 @@ fn play_takes_console_commands() {
 /// starts the engine would (RL-05).
 const TOKEN: &str = "live-cli-test-token-0123456789";
 
-/// A bare HTTP/1.1 exchange with the token; returns (status code, body).
+/// A bare HTTP/1.1 exchange with the token; returns (status code, body). Under load (other
+/// builds and tests on the machine) a connection can take seconds to be accepted and an answer
+/// seconds to come (GW-06: this test failed with a connect timeout under load and passed
+/// alone), so connecting is retried for 30 s and an answer is waited for 30 s. What is checked
+/// is the same.
 fn http(addr: &str, method: &str, path: &str, body: &str) -> (u16, String) {
     http_as(addr, method, path, body, Some(TOKEN))
 }
@@ -164,8 +168,19 @@ fn http(addr: &str, method: &str, path: &str, body: &str) -> (u16, String) {
 /// A bare HTTP/1.1 exchange, with `token` or without one.
 fn http_as(addr: &str, method: &str, path: &str, body: &str, token: Option<&str>) -> (u16, String) {
     use std::io::Read;
-    let mut s = std::net::TcpStream::connect(addr).unwrap();
-    s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let sock: std::net::SocketAddr = addr.parse().unwrap();
+    let mut s = loop {
+        match std::net::TcpStream::connect_timeout(&sock, std::time::Duration::from_secs(5)) {
+            Ok(s) => break s,
+            Err(e) if std::time::Instant::now() < deadline => {
+                println!("connecting to {addr}: {e}; trying again");
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(e) => panic!("connecting to {addr} for 30 s: {e}"),
+        }
+    };
+    s.set_read_timeout(Some(std::time::Duration::from_secs(30)))
         .unwrap();
     let req = format!(
         "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -190,7 +205,8 @@ fn status(addr: &str) -> serde_json::Value {
 
 /// Waits until the folder is analysed and its set is playing.
 fn wait_ready(addr: &str) -> serde_json::Value {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    // Analysis of four tracks takes seconds alone and can take minutes under load.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     loop {
         let s = status(addr);
         match s["library"]["state"].as_str() {
@@ -200,7 +216,7 @@ fn wait_ready(addr: &str) -> serde_json::Value {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "not ready in 120 s: {s}"
+            "not ready in 300 s: {s}"
         );
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
@@ -249,7 +265,10 @@ fn serve_starts_without_music_and_plays_the_folder_a_client_chooses() {
         state.clone().into(),
         "--mock".into(),
         "--seconds".into(),
-        "60".into(),
+        // A bound so a failed test leaves no engine running, not a deadline for the test: under
+        // load its steps took longer than 60 s, the engine left, and the next request could
+        // not connect (GW-06).
+        "900".into(),
     ];
     let args: Vec<&std::ffi::OsStr> = common.iter().map(|s| s.as_os_str()).collect();
 
@@ -497,7 +516,20 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     let resumed = status(&addr);
     let id = resumed["session_id"].as_str().unwrap();
     assert!(!id.is_empty() && id != session, "{resumed}");
+    // A command retried across the restart with its idempotency key gets its first answer
+    // and is not applied again (GW-06): the keys come back from the command log.
+    let (code, body) = http(
+        &addr,
+        "POST",
+        "/v1/commands",
+        r#"{"caller":"booth","request_id":"r-1b","idempotency_key":"k-1","kind":"play_next","track":"drift"}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    assert!(body.contains("\"request_id\":\"r-1b\""), "{body}");
+    assert!(body.contains("\"accepted\":true"), "{body}");
     assert!(child.wait().unwrap().success());
+    let log = std::fs::read_to_string(state.join("commands.jsonl")).unwrap();
+    assert_eq!(log.matches("\"caller\":\"booth\"").count(), 2, "{log}");
 }
 
 #[test]
