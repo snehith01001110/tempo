@@ -92,7 +92,7 @@ test("live: the card while the controls rest, the mix panel through a skip; acce
   const engine = await startEngine({ ...workspace(), port: 8012, ui: DIST });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     const card = page.getByRole("region", { name: "Up next" });
     // The controls rest 3 s after the last input; then the card stands where the panel was.

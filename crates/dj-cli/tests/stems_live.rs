@@ -17,6 +17,9 @@ const TRACKS: [&str; 4] = [
     "edm_drop_128",
 ];
 
+/// The API token the engine is started with (RL-05).
+const TOKEN: &str = "stems-live-test-token-0123456789";
+
 /// Writes the fixtures into `music` and their exact stems into `stems/<name>/`.
 fn library(music: &Path, stems: &Path) {
     std::fs::create_dir_all(music).unwrap();
@@ -33,7 +36,10 @@ fn library(music: &Path, stems: &Path) {
 fn get(addr: &str, path: &str) -> (u16, Vec<u8>) {
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {TOKEN}\r\nConnection: \
+         close\r\n\r\n"
+    );
     s.write_all(req.as_bytes()).unwrap();
     let mut out = Vec::new();
     s.read_to_end(&mut out).unwrap();
@@ -46,8 +52,8 @@ fn post(addr: &str, path: &str, body: &str) -> String {
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: \
-         application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {TOKEN}\r\nConnection: \
+         close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     s.write_all(req.as_bytes()).unwrap();
@@ -105,6 +111,7 @@ fn stems_separated_behind_a_playing_set_are_stored_announced_and_used() {
         .arg(&state)
         .args(["--mock", "--first", "house_124_am", "--seconds", "25"])
         .args(["--listen", "127.0.0.1:0"])
+        .env("DJ_API_TOKEN", TOKEN)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
