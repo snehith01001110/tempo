@@ -9,7 +9,9 @@ An automatic DJ: it analyzes a folder of music, sequences a set, and mixes it li
 Apple Silicon Mac, steered from a browser console in `ui/`. Milestones: M0 skeleton,
 M1 analysis, M2 offline engine, M3 planner, M4 live playback (groundwork done at M4), M5 API,
 M6 stem interfaces, M7 UI groundwork, M8 transitions and skip (`docs/transitions/plan.md`),
-M9 the feedback loop and the host UI (`docs/host/plan.md`).
+M9 the feedback loop and the host UI (`docs/host/plan.md`), M10 the show, transitions,
+performance and a sellable build (`docs/m10/plan.md`; it continues the open tickets of M8
+and M9).
 
 ## Commands
 
@@ -151,4 +153,5 @@ ui/                 the operator console and room display: React + TypeScript on
                     0030), not a crate: src/control (control screen), src/display (display
                     scenes, director), src/waveform (renderer), src/host (kit, clock, fetching)
 docs/               architecture, ADRs, listening and visual checklists, backlog, API
+docs/m10/           the M10 plan and its ticket files (GW, PF, AN, ST, EN, TX, SH, RL, FIN)
 ```

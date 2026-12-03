@@ -29,6 +29,8 @@ Superseded records stay, with their status updated.
 | [0021](0021-music-at-run-time.md) | Music is chosen at run time, from the console (amends 0016) | Accepted |
 | [0022](0022-transition-audit.md) | The transition audit and its scorecard | Accepted |
 | [0023](0023-mix-map.md) | The mix map | Accepted |
+| 0024 | Stem separators, research-only models and the two builds (amends 0002, 0003, 0005, 0017) | Reserved: to be written in M10 (ST-01) |
+| 0025 | Loops and jumps, stem-source clips, varispeed and effects (amends 0010, 0013, 0015) | Reserved: to be written in M10 (EN-01) |
 | [0026](0026-skip-as-a-request.md) | Skip asks; the DJ answers | Accepted |
 | [0027](0027-transition-records-and-feedback.md) | Transition ids, records and feedback | Accepted |
 | [0028](0028-track-visuals.md) | Track visuals: waveform, detail, artwork | Accepted |

@@ -1,5 +1,12 @@
 # Transitions and skip: plan (M8)
 
+> **Continued in M10 (2026-12-03).** Done: TR-00 to TR-06, TR-08 without stems, TR-09,
+> TR-10, TR-14 step 1 and TR-15 (results: `docs/acceptance/m8.md`); TR-16 to TR-18 were
+> replaced by M9 (`docs/host/plan.md`). The open tickets continue in `docs/m10/` under the ids
+> of `docs/m10/plan.md` section 6: TR-07 as ST-01 to ST-05, the stem half of TR-08 as AN-03,
+> TR-11 as TX-06, TR-12 as EN-01 to EN-03, TR-13 as TX-10, the rest of TR-14 as TX-12, TR-19
+> as TX-13. The text below is kept for the record.
+
 Status: proposed, 2026-12-01. Nothing here is built. Written for another engineer or model to
 execute, so it states current behaviour with file references, what to build, and how each
 piece is proved.

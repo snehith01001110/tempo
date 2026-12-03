@@ -1,5 +1,12 @@
 # Feedback loop and host UI: plan (M9)
 
+> **Continued in M10 (2026-12-03).** Done: FB-01 to FB-08, HU-01 to HU-21, HU-23 and the
+> display half of HU-22 (results: `docs/acceptance/m9.md`). The engine half of HU-22 (stem
+> lanes in the waveform data) continues as ST-04, and stems on screen as SH-10, in
+> `docs/m10/`. The M10 show (`docs/m10/4-show.md`, ADR 0031) replaces decisions D5 and D7 and
+> the "nothing pulses on the beat" rule (`docs/m10/plan.md` section 1). The text below is kept
+> for the record.
+
 Status: executed 2026-12-02 except HU-22's engine half, which waits for stem separation
 (TR-07). Results: `docs/acceptance/m9.md`. Written to be executed ticket by ticket by a coding
 agent. Read `AGENTS.md`, `docs/architecture.md`, `docs/transitions/plan.md` (M8) and ADRs 0016,
