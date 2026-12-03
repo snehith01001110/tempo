@@ -49,6 +49,7 @@ and M9).
 | UI: mock mode (recorded set, no engine) | `cd ui && VITE_MOCK=1 npm run dev` |
 | UI: host UI mock-ups (every display scene and the control screen, frozen on recorded data) | `npm run build:kit`, then `npx playwright test e2e/mockups.spec.ts` (screens in `test-results/screens/mockups/`), or open `#/mock` in a kit build |
 | UI: the display's frame budget (writes `test-results/perf.json`) | `npx playwright test e2e/perf.spec.ts` (in `ui/`) |
+| UI: the show's look book and checks (frozen frames in `test-results/screens/show/`) | `npm run build:kit`, then `npx playwright test e2e/show.spec.ts` (in `ui/`); one frame: `?story=blend&at=72&hold=1#/mock/show` in a kit build |
 | The room display | Click "Open display" in the console header, drag the window to the TV, press F (or open `http://127.0.0.1:7878/#/display`) |
 | Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open `http://127.0.0.1:7878/` |

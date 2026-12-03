@@ -144,3 +144,13 @@ own screen, in a dark room and in daylight. SH-04 to SH-11 add their items here.
 - [ ] Bands of colour do not show in the dark gradient of the plain (8-bit banding).
 - [ ] A window covered by another (not minimised): what Chrome does with the drawing, and that
       the audio stays clean (`xruns` stays 0).
+- [ ] The look book (SH-03, `ui/test-results/screens/show/<moment>-<renderer>-<size>.png`):
+      WebGL and Canvas 2D frames read as the same picture; the Canvas 2D one is acceptable as a
+      fallback.
+- [ ] A song at 170 BPM (`moment-*.png`): its sixteenth lines are about 5 px apart at the now
+      line and nearly merge into bands; whether that reads as texture or as noise.
+- [ ] During a blend, the song with little share is partly outside the window (by design:
+      1.2 road widths); whether that reads as arriving and leaving, or as clipped.
+- [ ] Bar numbers near the gate sit on the gate's posts (`before-gate-*.png`); whether that
+      hinders reading either.
+- [ ] The empty upper 40 % of the window (sky) before SH-04 puts the title and countdown there.

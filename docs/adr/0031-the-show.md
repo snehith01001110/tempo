@@ -69,6 +69,36 @@ connection (ADR 0030's rule for that surface holds there).
   20 s clean. Drawing stops while the window is hidden. A lost WebGL context falls back to
   Canvas 2D.
 
+## Decisions made while building it (SH-02, SH-03)
+
+Where `4-show.md` gives no number, these were chosen (audio first, then determinism, then
+simplicity) and are constants in `ui/src/show/`:
+
+- **Perspective.** A cross-section `z` seconds ahead is drawn at `6 / (6 + z)` of its size at the
+  now line. Behind the now line the size grows along that curve's tangent (`1 - z / 6`, 1.5 at
+  3 s) and the ground falls linearly to 90 % of the way to the bottom over the 3 s, so played
+  music stays inside the window as it fades (true perspective would throw it off screen).
+- **Sideways offset** is `±1.2 × (1 − share)²` road widths: the song holding most of the mix
+  stays near the centre and two equal songs overlap (slide through each other). A song at
+  little share is partly outside the window, as the specification's 1.2 road widths imply.
+- **Words** (bar numbers, section names) are shown for the song holding most of the mix only,
+  so two sets never cross the road. A silent song's bar lines do not span the road.
+- **A song without a beat grid** is cut every 8 ms; for level of detail, every 0.5 s counts as
+  a beat and every 2 s as a bar. Past the analysed grid, beats continue at the end tempo.
+- **Lines** are 1.8 / 2.4 / 3 CSS px (sixteenth, beat, bar) at the now line, thinner with
+  distance, with a soft edge of 3 px at 25 % of their light in both renderers (not the bloom:
+  the Canvas 2D fallback keeps it). Brightness 0.5 / 0.75 / 1, fading to 25 % at the horizon;
+  levels of detail fade over 2 s instead of popping.
+- **Section names** use the roles the analysis has today: intro, full (`high`), quiet (`low`),
+  outro, until AN-02 adds more (SH-10).
+- **The pulse** light is half the meter's level plus the kick; it is drawn after the bloom so
+  it cannot spread outside its box.
+- **The horizon band** is 2 % to 10 % white with the 3 s level, 1.2 % of the height wide.
+- **Measuring.** Headless Chromium draws WebGL in software (SwiftShader); the frame-budget
+  test asks for the Mac's GPU (`--use-angle=metal`), as the browser on the DJ Mac uses it, and
+  records which renderer it got. "Brighter than the background" in the look-book check means
+  more than 12 of 255 levels above the median of the pixel's row.
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show
