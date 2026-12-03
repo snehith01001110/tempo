@@ -229,6 +229,11 @@ else
 fi
 args+=(${extra[@]+"${extra[@]}"})
 
+# The API's token (RL-05): made here and given to the engine, so this script can put it in
+# the console's address. The page moves it out of the address bar at once. Never logged.
+token="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+export DJ_API_TOKEN="$token"
+
 log="$home/serve.log"
 : >"$log"
 pids=()
@@ -270,8 +275,12 @@ if [ "$dev" = 1 ]; then
   done
 fi
 
-say "ready: $url"
+say "ready: $url (opened with the API token, which the console needs)"
 say "the music plays from this engine, not the browser: Stop in the console, or Ctrl-C here to quit"
 [ "$dev" = 1 ] && say "editing ui/src reloads the page; editing Rust needs a restart of this command"
-[ "$open_browser" = 1 ] && open "$url"
+if [ "$open_browser" = 1 ]; then
+  open "${url}?token=$token"
+else
+  say "open ${url}?token=$token"
+fi
 wait "$engine"

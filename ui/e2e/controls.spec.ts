@@ -39,7 +39,7 @@ test("Skip, take a shortlisted song, not this one, rate the transition", async (
   const ms: Record<string, number> = {};
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     const next = page.getByRole("region", { name: "Next" });
     const take = next.getByRole("button", { name: /^Take / }).first();
@@ -93,7 +93,7 @@ test("every control by keyboard alone, with a visible focus; the controls fade a
   const engine = await startEngine({ ...workspace(), port: 7994, ui: DIST });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     await expect(
       page

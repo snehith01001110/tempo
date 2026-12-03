@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createClient } from "./api/client.ts";
 import { eventsUrl, StatusStore } from "./api/status.ts";
+import { takeToken } from "./api/token.ts";
 import { App } from "./app/App.tsx";
 
 async function start(el: HTMLElement) {
@@ -45,6 +46,8 @@ async function start(el: HTMLElement) {
     store = new StatusStore({ url: "mock", createSocket: replaySocket(recordedSet) });
     client = replayClient(recordedSet, recordedLibrary);
   } else {
+    // The engine's token: out of the address bar, into memory, before the first request.
+    takeToken();
     store = new StatusStore({ url: eventsUrl() });
     client = createClient({ sessionId: () => store.getSnapshot().status?.session_id ?? null });
   }

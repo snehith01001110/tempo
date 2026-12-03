@@ -71,7 +71,7 @@ test("live: I, the gate, the caption and the set log open it; the show never res
   const engine = await startEngine({ ...workspace(), port: 8006, ui: DIST });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     await expect.poll(async () => (await showClock(page)).frames).toBeGreaterThan(10);
     const panel = page.getByRole("complementary", { name: /→|Inspector/ });
@@ -132,7 +132,7 @@ test("live: I, the gate, the caption and the set log open it; the show never res
 
     // From the set log, once a transition has played: the sheet closes, the inspector opens.
     await page.getByRole("button", { name: "Skip", exact: true }).click();
-    await page.goto(`${engine.url}/#/log`);
+    await page.goto(engine.console("#/log"));
     const sheet = page.getByRole("dialog", { name: "Set log" });
     const row = sheet.getByRole("button", { name: /→/ }).first();
     await expect(row).toBeVisible({ timeout: 60_000 });

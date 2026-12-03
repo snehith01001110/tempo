@@ -81,7 +81,7 @@ test("the library and the set log over the live show; Health; accessibility", as
   page.on("pageerror", (e) => errors.push(e.message));
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     await expect(page.getByRole("button", { name: "Skip" })).toBeVisible();
 

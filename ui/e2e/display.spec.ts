@@ -21,7 +21,7 @@ test("the display opens from the control screen and follows the set", async ({ p
   test.setTimeout(180_000);
   const engine = await startEngine({ ...workspace(), port: 7986, ui: DIST });
   try {
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     const [display] = await Promise.all([
       context.waitForEvent("page"),

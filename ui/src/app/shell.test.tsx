@@ -47,6 +47,13 @@ test("an engine that cannot be reached at all says so", () => {
   expect(screen.getByText("offline")).toBeInTheDocument();
 });
 
+// RL-05: an engine that restarted has a new token; the page says so instead of "cannot reach".
+test("an engine that refuses this page's key says to open the console again", async () => {
+  const { socket } = renderApp(fakeClient({ checkKey: async () => "refused" }));
+  act(() => socket().drop());
+  expect(await screen.findByText(/did not accept this page's key/)).toBeInTheDocument();
+});
+
 test("a stalled engine shows a warning, not a lost connection", () => {
   let now = 0;
   vi.useFakeTimers();

@@ -14,7 +14,7 @@ test("Health shows the third-party notices on demand", async ({ page }) => {
   const { home } = workspace();
   const engine = await startEngine({ home, port: 7991, ui: DIST });
   try {
-    await page.goto(`${engine.url}/#/health`);
+    await page.goto(engine.console("#/health"));
     await page.getByRole("button", { name: "Show licences" }).click();
     const notices = page.getByRole("region", { name: "Third-party notices" });
     await expect(notices).toContainText("THIRD-PARTY NOTICES");

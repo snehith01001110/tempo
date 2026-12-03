@@ -33,7 +33,7 @@ test("the display stays within its frame budget", async ({ page, context }) => {
   ] as const) {
     const engine = await startEngine({ ...workspace(), port, ui: DIST });
     try {
-      await page.goto(`${engine.url}/`);
+      await page.goto(engine.console());
       await expect(page.getByText("Engine connection: live")).toBeVisible();
       await context.addInitScript(() => {
         (window as unknown as { __djPerf: object }).__djPerf = {};

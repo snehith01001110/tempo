@@ -314,3 +314,12 @@ Screenshot `ui/test-results/screens/sheet-library-live-1440x900.png` (from `npx 
       (names and Open Key, names, Open Key) fits the Key column (`F♯m · 12m` is the longest)
       without clipping or wrapping.
 - [ ] The artwork tiles keep their colours from before; the code on a tile is readable.
+
+## M10: the API token (RL-05)
+
+Screenshot `ui/test-results/screens/5b-key-refused.png` (from `npx playwright test e2e/console.spec.ts`).
+
+- [ ] After an engine restart with a new token, the red banner ("did not accept this page's
+      key") reads clearly above the other banners and says what to do.
+- [ ] `scripts/console` opens the console with the token, and the address bar shows no token
+      a moment later.

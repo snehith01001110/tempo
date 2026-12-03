@@ -15,6 +15,7 @@
 // and otherwise every 500 ms, so the file stays small and still shows every state.
 
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +47,11 @@ function shape(s) {
   });
 }
 
+// The engine runs with its API token on, as the app does (RL-05); this script chooses it.
+const token = randomBytes(32).toString("hex");
+const authFetch = (url, init = {}) =>
+  fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } });
+
 async function main() {
   const home = mkdtempSync(join(tmpdir(), "dj-record-"));
   mkdirSync(join(home, "no-models"));
@@ -62,7 +68,10 @@ async function main() {
       "--listen",
       "127.0.0.1:0",
     ],
-    { env: { ...process.env, DJ_HOME: home }, stdio: ["ignore", "pipe", "inherit"] },
+    {
+      env: { ...process.env, DJ_HOME: home, DJ_API_TOKEN: token },
+      stdio: ["ignore", "pipe", "inherit"],
+    },
   );
   const lines = createInterface({ input: child.stdout });
   const base = await new Promise((resolve, reject) => {
@@ -74,7 +83,7 @@ async function main() {
   });
   // The API answers before the folder is analysed; the scenario starts once the set plays.
   for (let i = 0; ; i++) {
-    const st = await (await fetch(`${base}/v1/status`)).json();
+    const st = await (await authFetch(`${base}/v1/status`)).json();
     if (st.library.state === "ready" && st.playing) break;
     if (st.library.state === "failed") throw new Error(`the folder failed: ${st.library.message}`);
     if (i > 600) throw new Error("the set did not start in 2 minutes");
@@ -85,7 +94,7 @@ async function main() {
   const t = () => Math.round(performance.now() - started);
   let lastShape = "";
   let lastKept = -Infinity;
-  const ws = new WebSocket(`${base.replace("http", "ws")}/v1/events`);
+  const ws = new WebSocket(`${base.replace("http", "ws")}/v1/events?token=${token}`);
   ws.onmessage = (ev) => {
     const status = JSON.parse(ev.data);
     const now = t();
@@ -110,7 +119,7 @@ async function main() {
       idempotency_key: `rec-key-${n}`,
       ...kind,
     };
-    const res = await fetch(`${base}/v1/commands`, {
+    const res = await authFetch(`${base}/v1/commands`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(command),
@@ -130,7 +139,7 @@ async function main() {
     throw new Error("no transition started");
   }
   async function rate(feedback) {
-    const res = await fetch(`${base}/v1/feedback`, {
+    const res = await authFetch(`${base}/v1/feedback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -151,7 +160,7 @@ async function main() {
   // Transition details as planned (with the shortlist and every technique) and as running.
   const transitions = { planned: {}, running: {} };
   async function keepTransition(id, when) {
-    const res = await fetch(`${base}/v1/transitions/${encodeURIComponent(id)}`);
+    const res = await authFetch(`${base}/v1/transitions/${encodeURIComponent(id)}`);
     if (res.ok) transitions[when][id] = await res.json();
   }
   await sleep(3000); // playing
@@ -177,11 +186,11 @@ async function main() {
   await rate({ transition: second, verdict: "up", reasons: ["smooth"] });
   await sleep(20_000); // through it, and the rated card after it ends
 
-  const library = await (await fetch(`${base}/v1/library`)).json();
+  const library = await (await authFetch(`${base}/v1/library`)).json();
   const tracks = {};
   for (const t of library.tracks) {
-    const detail = await (await fetch(`${base}/v1/tracks/${t.id}`)).json();
-    const wf = await fetch(`${base}/v1/tracks/${t.id}/waveform`);
+    const detail = await (await authFetch(`${base}/v1/tracks/${t.id}`)).json();
+    const wf = await authFetch(`${base}/v1/tracks/${t.id}/waveform`);
     const waveform = wf.ok ? Buffer.from(await wf.arrayBuffer()).toString("base64") : null;
     tracks[t.id] = { detail, waveform };
   }

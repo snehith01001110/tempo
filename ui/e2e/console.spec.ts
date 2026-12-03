@@ -25,7 +25,7 @@ test("loads from dj serve, skips, rates, survives a crash and resumes", async ({
   let engine = await startEngine({ ...ws, port: PORT, ui: DIST });
   try {
     // 1. The page comes from dj serve itself and shows the --first track.
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(heading(page)).toHaveText("house_124_am");
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     await expect(page.getByRole("progressbar", { name: "Position in the track" })).toBeVisible();
@@ -81,9 +81,19 @@ test("loads from dj serve, skips, rates, survives a crash and resumes", async ({
     await expect(heading(page)).toHaveText(playing);
     await shot(page, "5-engine-down");
 
-    // A restart with --resume on the same port: the page reconnects by itself, sees a new
-    // session, and shows the resumed track.
+    // A restart with a new token (RL-05): the page cannot reconnect, and says why.
+    const token = engine.token;
     engine = await startEngine({ ...ws, port: PORT, ui: DIST, resume: true });
+    await expect(page.getByText(/did not accept this page's key/)).toBeVisible({
+      timeout: 30_000,
+    });
+    await shot(page, "5b-key-refused");
+    await engine.stop();
+
+    // A restart with --resume on the same port and the same token (as whoever starts the
+    // engine can do): the page reconnects by itself, sees a new session, and shows the
+    // resumed track.
+    engine = await startEngine({ ...ws, port: PORT, ui: DIST, resume: true, token });
     await expect(page.getByText("Engine connection: live")).toBeVisible({ timeout: 30_000 });
     await expect(lost).toHaveCount(0);
     const resumed = await page.locator("[data-session]").getAttribute("data-session");
@@ -101,7 +111,7 @@ test("the library view lists the tracks", async ({ page }) => {
   const ws = workspace();
   const engine = await startEngine({ ...ws, port: PORT + 1, ui: DIST });
   try {
-    await page.goto(`${engine.url}/#/library`);
+    await page.goto(engine.console("#/library"));
     await expect(page.getByText("4 playable tracks")).toBeVisible();
     await shot(page, "7-library");
     // Open a song: its shape, facts and why it is limited, if it is.

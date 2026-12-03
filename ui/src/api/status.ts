@@ -9,6 +9,7 @@
 //   but not advancing (a lost output device) → `stalled`, keep the connection;
 // - the socket closed or could not open → `offline`, reconnect with capped backoff and jitter.
 
+import { withToken } from "./token.ts";
 import type { StatusView } from "./types.gen.ts";
 
 export type Connection = "connecting" | "live" | "stalled" | "stale" | "offline";
@@ -43,9 +44,9 @@ export interface StatusStoreOptions {
   backoffMaxMs?: number;
 }
 
-/** The events URL on the page's own origin. */
+/** The events URL on the page's own origin, with the API token (a WebSocket has no headers). */
 export function eventsUrl(loc: Pick<Location, "protocol" | "host"> = window.location): string {
-  return `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/v1/events`;
+  return withToken(`${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/v1/events`);
 }
 
 function isStatus(x: unknown): x is StatusView {

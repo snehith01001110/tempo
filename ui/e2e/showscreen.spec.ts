@@ -103,7 +103,7 @@ test("the live console: no text overlaps at three sizes", async ({ browser }) =>
   try {
     for (const size of SIZES) {
       const { ctx, page } = await newPage(browser, size, errors);
-      await page.goto(`${engine.url}/`);
+      await page.goto(engine.console());
       await expect(page.getByText("Engine connection: live")).toBeVisible();
       await expect(
         page.getByRole("region", { name: "Now playing" }).getByRole("heading", { level: 3 }),
@@ -202,7 +202,7 @@ test("the live console: a skip's caption, and the gate counting down to it", asy
   const engine = await startEngine({ ...workspace(), port: 7998, ui: DIST });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     await page.getByRole("button", { name: "Skip" }).click();
     await page.getByRole("button", { name: "Skip" }).click();

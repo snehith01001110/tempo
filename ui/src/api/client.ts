@@ -6,6 +6,7 @@
 //   server's session id has changed.
 // - A refused command (`accepted: false`) is a normal result with a reason, not an error.
 
+import { withAuth } from "./token.ts";
 import type {
   Ack,
   ApiCommand,
@@ -140,6 +141,11 @@ export interface Client {
   stop(): Promise<FolderAck>;
   /** Plays the current folder again: resumed where it stopped, or from the start. */
   play(resume: boolean): Promise<FolderAck>;
+  /**
+   * Whether the engine accepts this page's API token (RL-05): `refused` when it answers 401,
+   * as a restarted engine with a new token does; `unreachable` when it does not answer.
+   */
+  checkKey?(): Promise<"ok" | "refused" | "unreachable">;
 }
 
 /** The picker waits for a person; never time it out or send it twice. */
@@ -151,7 +157,8 @@ export function createClient(options: ClientOptions = {}): Client {
   const timeoutMs = options.timeoutMs ?? 4000;
   const retries = options.retries ?? 3;
   const retryDelayMs = options.retryDelayMs ?? 250;
-  const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  // The engine's token rides on every request (RL-05, `token.ts`).
+  const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, withAuth(init)));
   const sleep = options.sleep ?? defaultSleep;
   const session = options.sessionId ?? (() => null);
 
@@ -368,6 +375,14 @@ export function createClient(options: ClientOptions = {}): Client {
       return body;
     },
 
+    async checkKey() {
+      try {
+        const res = await doFetch(`${base}/v1/status`, { method: "GET" });
+        return res.status === 401 ? "refused" : "ok";
+      } catch {
+        return "unreachable";
+      }
+    },
     async getLibrary() {
       const body = await request("/v1/library", { method: "GET" });
       if (!isLibrary(body)) {

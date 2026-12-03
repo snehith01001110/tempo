@@ -2,6 +2,7 @@
 // fifths, showing its key (ADR 0041). The same song always gets the same tile.
 
 import { useState } from "react";
+import { withToken } from "../api/token.ts";
 import s from "./artwork.module.css";
 import {
   DEFAULT_KEY_NOTATION,
@@ -77,7 +78,7 @@ export function Artwork({
   return (
     <img
       className={s.image}
-      src={`${base}/v1/tracks/${id}/art`}
+      src={withToken(`${base}/v1/tracks/${id}/art`)}
       alt=""
       width={undefined}
       style={{ width: size, height: size }}

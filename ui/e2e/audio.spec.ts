@@ -30,7 +30,7 @@ test(`an open console and display do not disturb the engine (${SECONDS} s each)`
   await quiet.stop();
 
   const watched = await startEngine({ ...workspace(), port: 7984, ui: DIST });
-  await page.goto(`${watched.url}/`);
+  await page.goto(watched.console());
   await expect(page.getByText("Engine connection: live")).toBeVisible();
   // The room display too, drawing its waveform every frame (HU-21).
   const [display] = await Promise.all([

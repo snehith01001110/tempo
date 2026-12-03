@@ -2,6 +2,7 @@
 // fixtures, a temporary DJ_HOME and no models, so it never touches the operator's data.
 
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -32,7 +33,15 @@ export function workspace(): { music: string; home: string } {
 }
 
 export interface Engine {
+  /** The API's origin, `http://127.0.0.1:PORT`. */
   url: string;
+  /** The API token the engine was started with (RL-05). */
+  token: string;
+  /**
+   * The console's address with the token, as `scripts/console` opens it: `rest` is a hash
+   * route such as `#/library` (the page moves the token out of the address bar).
+   */
+  console(rest?: string): string;
   process: ChildProcess;
   /** Ends the engine: SIGINT for a clean stop, SIGKILL for a crash. */
   stop(signal?: NodeJS.Signals): Promise<void>;
@@ -46,6 +55,8 @@ export async function startEngine(opts: {
   ui?: string;
   resume?: boolean;
   env?: Record<string, string>;
+  /** The API token to start with; a new random one when omitted (RL-05). */
+  token?: string;
 }): Promise<Engine> {
   if (!existsSync(DJ))
     throw new Error(`${DJ} is missing; build it: cargo build --release -p dj-cli`);
@@ -61,8 +72,10 @@ export async function startEngine(opts: {
   if (opts.ui) args.push("--ui", opts.ui);
   if (opts.resume) args.push("--resume");
   else if (opts.music) args.push("--first", "house_124_am");
+  // The engine runs with its API token on, as the app does (RL-05).
+  const token = opts.token ?? randomBytes(32).toString("hex");
   const child = spawn(DJ, args, {
-    env: { ...process.env, DJ_HOME: opts.home, ...opts.env },
+    env: { ...process.env, DJ_HOME: opts.home, DJ_API_TOKEN: token, ...opts.env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stderr = "";
@@ -90,9 +103,11 @@ export async function startEngine(opts: {
   // Keep draining output so the engine never blocks on a full pipe.
   lines.on("line", () => {});
   // With a folder, the API answers at once and the set starts after analysis.
-  if (opts.music) await waitReady(url);
+  if (opts.music) await waitReady(url, token);
   return {
     url,
+    token,
+    console: (rest = "") => `${url}/?token=${token}${rest}`,
     process: child,
     stop: (signal = "SIGINT") =>
       new Promise<void>((done) => {
@@ -104,10 +119,12 @@ export async function startEngine(opts: {
 }
 
 /** Waits until the folder is analysed and its set is playing. */
-export async function waitReady(url: string, timeoutMs = 120_000): Promise<void> {
+export async function waitReady(url: string, token: string, timeoutMs = 120_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const st = await (await fetch(`${url}/v1/status`)).json();
+    const st = await (
+      await fetch(`${url}/v1/status`, { headers: { Authorization: `Bearer ${token}` } })
+    ).json();
     if (st.library.state === "ready" && st.playing) return;
     if (st.library.state === "failed") throw new Error(`the folder failed: ${st.library.message}`);
     if (Date.now() > deadline) throw new Error("the set did not start in time");

@@ -4,6 +4,8 @@
 // `localhost` and `127.0.0.1` are different origins: the channel only links windows opened
 // from each other. The display works without it, on defaults.
 
+import { withToken } from "../api/token.ts";
+
 export type HostMessage =
   | { kind: "presence"; fullscreen: boolean; width: number; height: number }
   | { kind: "identify" }
@@ -78,7 +80,8 @@ export function saveSettings(s: HostSettings) {
 
 /** Opens the display (or brings it forward), on another screen when the browser can. */
 export async function openDisplay(): Promise<"opened" | "placed"> {
-  const url = `${window.location.pathname}#/display`;
+  // A new page: it gets the API token in its address and moves it out at once (RL-05).
+  const url = withToken(`${window.location.pathname}#/display`);
   const w = window as unknown as {
     getScreenDetails?: () => Promise<{
       screens: {

@@ -20,7 +20,7 @@ async function violations(page: Page) {
 test("the console has no WCAG A or AA violations", async ({ page }) => {
   const engine = await startEngine({ ...workspace(), port: 7981, ui: DIST });
   try {
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(page.getByText("Engine connection: live")).toBeVisible();
     await page.waitForTimeout(1000);
     expect(await violations(page)).toEqual([]);
@@ -34,7 +34,7 @@ test("the component kit has no WCAG A or AA violations", async ({ page }) => {
   const engine = await startEngine({ ...workspace(), port: 7982, ui: KIT_DIST });
   try {
     await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    await page.goto(`${engine.url}/#/kit`);
+    await page.goto(engine.console("#/kit"));
     await expect(page.getByRole("heading", { name: "Component kit" })).toBeVisible();
     const path = join(import.meta.dirname, "..", "test-results", "screens", "kit.png");
     await page.screenshot({ path, fullPage: true });

@@ -26,7 +26,7 @@ test("starts with no music, plays the folder chosen, stops and resumes", async (
     env: { DJ_FOLDER_PICKER: `printf '%s' '${ws.music}'` },
   });
   try {
-    await page.goto(`${engine.url}/`);
+    await page.goto(engine.console());
     await expect(now(page).getByRole("heading", { level: 3 })).toHaveText("No music yet");
     await shot(page, "m1-no-music");
 

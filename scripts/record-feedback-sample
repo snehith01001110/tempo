@@ -13,20 +13,23 @@ trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
 DJ_WRITE_LIBRARY="$work/music" cargo test --quiet -p dj-cli --test live_cli write_the_live_library -- --ignored >/dev/null
 mkdir -p "$work/no-models" "$work/state"
 port=7993
+# The engine runs with its API token on (RL-05); this script chooses it.
+export DJ_API_TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+auth="Authorization: Bearer $DJ_API_TOKEN"
 DJ_HOME="$work" ./target/release/dj serve "$work/music" --mock --first house_124_am \
   --models "$work/no-models" --db "$work/lib.sqlite" --state-dir "$work/state" \
   --listen "127.0.0.1:$port" --seconds 150 >/dev/null 2>&1 &
-until curl -sf "localhost:$port/v1/status" | grep -q '"state":"ready"'; do sleep 0.5; done
+until curl -sf -H "$auth" "localhost:$port/v1/status" | grep -q '"state":"ready"'; do sleep 0.5; done
 sleep 3
-field() { curl -s "localhost:$port/v1/status" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);$1})"; }
+field() { curl -s -H "$auth" "localhost:$port/v1/status" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);$1})"; }
 rate() {
   id=$(field 'const t=j.transition??j.last_transition;console.log(t?t.id:"")')
-  curl -s -X POST "localhost:$port/v1/feedback" -H 'Content-Type: application/json' \
+  curl -s -X POST "localhost:$port/v1/feedback" -H "$auth" -H 'Content-Type: application/json' \
     -d "{\"transition\":\"$id\",\"verdict\":\"$1\",\"reasons\":$2}" >/dev/null
 }
 for round in 1 2 3; do
   for _ in 1 2; do
-    curl -s -X POST "localhost:$port/v1/commands" -H 'Content-Type: application/json' \
+    curl -s -X POST "localhost:$port/v1/commands" -H "$auth" -H 'Content-Type: application/json' \
       -d '{"caller":"recorder","request_id":"s","kind":"skip"}' >/dev/null
   done
   for _ in $(seq 1 60); do
