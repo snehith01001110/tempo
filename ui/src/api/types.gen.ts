@@ -443,6 +443,12 @@ export type MixPoint = {
   drums_after: boolean;
   /** Drums play in the 2 bars before. */
   drums_before: boolean;
+  /**
+   * The point is halfway into a phrase (AN-01): four bars into an eight-bar phrase counted
+   * from its section's start (`analysis.structure.phrase_bars`), not a phrase start. Short
+   * techniques may use these; others keep to phrase starts.
+   */
+  half_phrase: boolean;
   /** The point lies inside (or within two bars of) a recorded fade-out. */
   in_fade_out: boolean;
   /**

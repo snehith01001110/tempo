@@ -116,6 +116,12 @@ impl Config {
         self.library.validate()?;
         self.feedback.validate()?;
         self.visuals.validate()?;
+        check::ensure(
+            self.analysis.mix_map.band_low_mid_hz == self.engine.eq.low_mid_hz
+                && self.analysis.mix_map.band_mid_high_hz == self.engine.eq.mid_high_hz,
+            "analysis.mix_map.band_low_mid_hz",
+            "the band crossovers must equal engine.eq.low_mid_hz and engine.eq.mid_high_hz",
+        )?;
         Ok(())
     }
 }

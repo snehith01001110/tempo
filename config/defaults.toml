@@ -51,6 +51,7 @@ novelty_kernel_bars = 4
 boundary_threshold = 0.3
 novelty_floor = 0.2
 min_section_bars = 2
+repeat_min_similarity = 0.5
 
 [analysis.descriptors]
 low_band_max_hz = 150.0
@@ -75,6 +76,8 @@ drums_min_strong_share = 0.6
 drums_min_pulse = 0.3
 drums_max_low_below_body_db = 25.0
 pitched_min_harmonic_share = 0.35
+band_low_mid_hz = 250.0
+band_mid_high_hz = 4000.0
 
 [analysis.stems]
 allow_research_models = false

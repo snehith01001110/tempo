@@ -46,6 +46,8 @@
           "min_vote_margin": 0.30000001192092896
         },
         "mix_map": {
+          "band_low_mid_hz": 250.0,
+          "band_mid_high_hz": 4000.0,
           "drums_max_low_below_body_db": 25.0,
           "drums_min_pulse": 0.30000001192092896,
           "drums_min_strong_share": 0.6000000238418579,
@@ -73,7 +75,8 @@
           "phrase_bars": 8,
           "prior_multiple_of_4": 0.699999988079071,
           "prior_multiple_of_8": 1.0,
-          "prior_other": 0.3499999940395355
+          "prior_other": 0.3499999940395355,
+          "repeat_min_similarity": 0.5
         },
         "tempo": {
           "alternate_tempo_min_ratio": 0.5,
@@ -377,6 +380,8 @@
           "description": "The mix map: level beat by beat, how a track opens and ends, mix points (M8, TR-08).",
           "$ref": "#/$defs/MixMapConfig",
           "default": {
+            "band_low_mid_hz": 250.0,
+            "band_mid_high_hz": 4000.0,
             "drums_max_low_below_body_db": 25.0,
             "drums_min_pulse": 0.30000001192092896,
             "drums_min_strong_share": 0.6000000238418579,
@@ -422,7 +427,8 @@
             "phrase_bars": 8,
             "prior_multiple_of_4": 0.699999988079071,
             "prior_multiple_of_8": 1.0,
-            "prior_other": 0.3499999940395355
+            "prior_other": 0.3499999940395355,
+            "repeat_min_similarity": 0.5
           }
         },
         "tempo": {
@@ -1048,8 +1054,20 @@
       "description": "The mix map (TR-08): what the planner reads to choose where and how to mix.",
       "type": "object",
       "properties": {
+        "band_low_mid_hz": {
+          "description": "Crossover between the low and mid bands of the per-beat band levels, in Hz. Must equal\n`engine.eq.low_mid_hz`, so the planner can predict an EQ move exactly as the engine\napplies it.",
+          "type": "number",
+          "format": "double",
+          "default": 250.0
+        },
+        "band_mid_high_hz": {
+          "description": "Crossover between the mid and high bands, in Hz. Must equal `engine.eq.mid_high_hz`.",
+          "type": "number",
+          "format": "double",
+          "default": 4000.0
+        },
         "drums_max_low_below_body_db": {
-          "description": "...and the low band (below 150 Hz) is no more than this far below its level in the\nbody of the track, in dB: kicks fill it, hats alone (a hats-and-chords intro) do not\n(fixtures: drums -12 dB and up, intros without drums -44 dB and below).",
+          "description": "...and, for either test, the low band (below 150 Hz) is no more than this far below its\nlevel in the body of the track, in dB: kicks fill it, hats alone (a hats-and-chords\nintro) or a sung line over chords do not (fixtures: drums -12 dB and up, passages\nwithout drums or bass -39 dB and below).",
           "type": "number",
           "format": "float",
           "default": 25.0
@@ -1061,7 +1079,7 @@
           "default": 0.30000001192092896
         },
         "drums_min_strong_share": {
-          "description": "Drums play where at least this share of the grid's beats land on a strong attack.",
+          "description": "Drums play where at least this share of the grid's beats land on a strong attack and\nthe low band sounds (`drums_max_low_below_body_db`): rhythmic syllables or hats over\nchords land on the beats too, without a kick (AN-01).",
           "type": "number",
           "format": "float",
           "default": 0.6000000238418579
@@ -1673,6 +1691,12 @@
           "type": "number",
           "format": "float",
           "default": 0.3499999940395355
+        },
+        "repeat_min_similarity": {
+          "description": "Two sections are the same material (their bars join one repetition group, AN-01) when\ntheir bars, compared in step from each section's start, are at least this similar on\naverage (the self-similarity of instrumentation and rhythm, 0..1).",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
         }
       },
       "additionalProperties": false

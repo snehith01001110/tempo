@@ -13,10 +13,10 @@ use crate::models::ModelStore;
 use crate::onset::{AttackEnvelopes, OnsetEnvelope};
 use crate::tracker::DspBeatTracker;
 use crate::traits::{AnalysisError, BeatTracker, RawBeats};
-use crate::{describe, key, loudness, mixmap, signal, structure};
+use crate::{bands, describe, key, loudness, mixmap, signal, structure};
 
 /// Version of the analysis code. Bump when results change for the same inputs and config.
-pub const ANALYZER_VERSION: u32 = 8;
+pub const ANALYZER_VERSION: u32 = 9;
 
 /// Shortest track worth analyzing, in seconds.
 const MIN_DURATION_S: f64 = 4.0;
@@ -110,6 +110,14 @@ impl Analyzer {
         }
     }
 
+    /// The EQ crossovers the band levels are split at, Hz.
+    fn crossovers(&self) -> (f64, f64) {
+        (
+            self.cfg.mix_map.band_low_mid_hz,
+            self.cfg.mix_map.band_mid_high_hz,
+        )
+    }
+
     /// Identity of the key detector.
     pub fn key_detector_id(&self) -> String {
         key::key_detector_id(&self.cfg.key)
@@ -123,7 +131,10 @@ impl Analyzer {
         path: &Path,
         track_id: TrackId,
     ) -> Result<(TrackAnalysis, Diagnostics), AnalysisError> {
-        let mut front = Front::default();
+        let mut front = Front {
+            crossovers: self.crossovers(),
+            ..Front::default()
+        };
         let mut failed = None;
         let decoded = decoder.decode_pieces(path, &mut |rate, piece| {
             front.push(rate, piece).map_err(|e| {
@@ -157,6 +168,7 @@ impl Analyzer {
     ) -> Result<(TrackAnalysis, Diagnostics), AnalysisError> {
         let mut front = Front {
             channels: audio.channels.len(),
+            crossovers: self.crossovers(),
             ..Front::default()
         };
         let channels: Vec<&[f32]> = audio.channels.iter().map(Vec::as_slice).collect();
@@ -180,6 +192,7 @@ impl Analyzer {
             });
         }
         let rate = self.cfg.sample_rate_hz;
+        let band_blocks = front.bands.map(bands::BandMeter::finish);
         let loud = match front.meter {
             Some(m) => m.finish()?,
             None => loudness::Meter::new(source_channels, source_rate)?.finish()?,
@@ -225,7 +238,7 @@ impl Analyzer {
         };
 
         let key = key::detect(&harmony, &self.cfg.key, grid.as_ref());
-        let (sections, cues) = match &grid {
+        let (sections, cues, repetition) = match &grid {
             Some(g) => {
                 let bars = structure::bars(g, bounds.end_s);
                 let beat_times: Vec<f64> = g.beats.iter().map(|b| b.time_s).collect();
@@ -234,19 +247,34 @@ impl Analyzer {
                     structure::boundaries(&bars, &onset, &harmony, &rhythm, &self.cfg.structure);
                 let sections = describe::sections(&bars, &boundaries, g, &onset, &self.cfg);
                 let cues = describe::cues(&sections, g, (bounds.start_s, bounds.end_s), &self.cfg);
-                (sections, cues)
+                let repetition = structure::repetition(
+                    &bars,
+                    &onset,
+                    &harmony,
+                    &rhythm,
+                    &sections,
+                    &self.cfg.structure,
+                );
+                (sections, cues, repetition)
             }
-            None => (Vec::new(), Vec::new()),
+            None => (Vec::new(), Vec::new(), None),
         };
         let energy = describe::track_energy(grid.as_ref(), &sections);
         let mix_map = grid.as_ref().and_then(|g| {
+            let beat_times: Vec<f64> = g.beats.iter().map(|b| b.time_s).collect();
             mixmap::build(
                 g,
                 &sections,
-                &loud,
-                &onset,
-                &harmony,
-                (bounds.start_s, bounds.end_s),
+                mixmap::Inputs {
+                    loudness: &loud,
+                    onset: &onset,
+                    harmony: &harmony,
+                    beat_band_lufs: band_blocks
+                        .as_ref()
+                        .map_or_else(Vec::new, |b| b.per_beat(&beat_times)),
+                    bounds: (bounds.start_s, bounds.end_s),
+                    phrase_bars: self.cfg.structure.phrase_bars,
+                },
                 &self.cfg.mix_map,
             )
         });
@@ -275,6 +303,7 @@ impl Analyzer {
             energy,
             tags,
             mix_map,
+            repetition,
         };
         Ok((
             analysis,
@@ -350,8 +379,9 @@ impl Analyzer {
     }
 }
 
-/// What analysis keeps of a file as it decodes: the mono mixdown at the file's rate and the
-/// loudness meter (which needs every channel). Fed in pieces, it holds no stereo copy.
+/// What analysis keeps of a file as it decodes: the mono mixdown at the file's rate, the
+/// loudness meter and the band meter (which need every channel). Fed in pieces, it holds no
+/// stereo copy.
 #[derive(Default)]
 struct Front {
     /// The file's sample rate (from its first piece).
@@ -361,6 +391,10 @@ struct Front {
     /// Mean of the channels, at `rate`.
     mono: Vec<f32>,
     meter: Option<loudness::Meter>,
+    /// The EQ's crossovers for the band meter, Hz.
+    crossovers: (f64, f64),
+    /// Band powers per block (AN-01), which also need every channel.
+    bands: Option<bands::BandMeter>,
 }
 
 impl Front {
@@ -371,6 +405,12 @@ impl Front {
             self.rate = rate;
             self.channels = piece.len();
             self.meter = Some(loudness::Meter::new(piece.len(), rate)?);
+            self.bands = Some(bands::BandMeter::new(
+                piece.len(),
+                rate,
+                self.crossovers.0,
+                self.crossovers.1,
+            ));
         }
         if rate != self.rate || piece.len() != self.channels {
             return Err(AnalysisError::Failed(
@@ -379,6 +419,9 @@ impl Front {
         }
         if let Some(m) = self.meter.as_mut() {
             m.push(piece)?;
+        }
+        if let Some(b) = self.bands.as_mut() {
+            b.push(piece)?;
         }
         let n = piece.len().max(1) as f32;
         let frames = piece.first().map_or(0, |c| c.len());

@@ -8,8 +8,9 @@ use crate::filters::{Biquad, Coefficients};
 /// Blocks per momentary window (4 × 100 ms).
 const BLOCKS: usize = 4;
 
-/// The two K-weighting stages at `sample_rate` (BS.1770 pre-filter and RLB high-pass).
-fn k_weighting(sample_rate: f64) -> (Coefficients, Coefficients) {
+/// The two K-weighting stages at `sample_rate` (BS.1770 pre-filter and RLB high-pass), in the
+/// order they are applied. The analysis weights its per-band beat levels with the same stages.
+pub fn k_weighting(sample_rate: f64) -> (Coefficients, Coefficients) {
     use std::f64::consts::PI;
     // Stage 1: high shelf.
     let (f0, g, q) = (

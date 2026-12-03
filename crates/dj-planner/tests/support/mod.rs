@@ -229,6 +229,7 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
             ..TrackTags::default()
         },
         mix_map: None,
+        repetition: None,
     }
 }
 

@@ -20,6 +20,7 @@ research-models = []
 beat-this = { workspace = true, optional = true }
 blake3.workspace = true
 dj-core.workspace = true
+dj-dsp.workspace = true
 ebur128.workspace = true
 realfft.workspace = true
 rubato.workspace = true

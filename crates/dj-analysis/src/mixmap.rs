@@ -86,16 +86,37 @@ fn level_at(l: &Loudness, t: f64) -> f32 {
     .unwrap_or(-70.0)
 }
 
-/// Builds the mix map. `bounds` is the audible span, in seconds.
+/// What the mix map is built from, besides the grid and the sections.
+pub(crate) struct Inputs<'a> {
+    /// The track's loudness series.
+    pub(crate) loudness: &'a Loudness,
+    /// Attack and band envelopes.
+    pub(crate) onset: &'a OnsetEnvelope,
+    /// Harmonic and percussive energy.
+    pub(crate) harmony: &'a Harmony,
+    /// Each beat's level in the EQ's three bands (`bands::per_beat`).
+    pub(crate) beat_band_lufs: Vec<[f32; 3]>,
+    /// The audible span, in seconds.
+    pub(crate) bounds: (f64, f64),
+    /// Bars per phrase, counted from a section's start.
+    pub(crate) phrase_bars: u32,
+}
+
+/// Builds the mix map.
 pub(crate) fn build(
     grid: &BeatGrid,
     sections: &[Section],
-    loudness: &Loudness,
-    onset: &OnsetEnvelope,
-    harmony: &Harmony,
-    bounds: (f64, f64),
+    inputs: Inputs<'_>,
     cfg: &MixMapConfig,
 ) -> Option<MixMap> {
+    let Inputs {
+        loudness,
+        onset,
+        harmony,
+        beat_band_lufs,
+        bounds,
+        phrase_bars,
+    } = inputs;
     if grid.beats.len() < 8 || loudness.momentary_lufs.is_empty() {
         return None;
     }
@@ -176,13 +197,15 @@ pub(crate) fn build(
                 .iter()
                 .filter(|b| b.weight >= STRONG_BEAT)
                 .count();
-            strong as f32 >= cfg.drums_min_strong_share * n as f32 || {
-                let t1 = times
-                    .get(to)
-                    .copied()
-                    .unwrap_or(times[to - 1] + period(to - 1));
-                pulses(onset, times[from], t1, body_low_power, cfg)
-            }
+            let t1 = times
+                .get(to)
+                .copied()
+                .unwrap_or(times[to - 1] + period(to - 1));
+            // Strong attacks on the beats count only over a sounding low band: rhythmic
+            // syllables or hats over chords land on the beats too (AN-01).
+            (strong as f32 >= cfg.drums_min_strong_share * n as f32
+                && low_sounds(onset, times[from], t1, body_low_power, cfg))
+                || pulses(onset, times[from], t1, body_low_power, cfg)
         }
     };
     let pitched = |t0: f64, t1: f64| {
@@ -272,6 +295,7 @@ pub(crate) fn build(
                     pitched_after: pitched(t, after_end),
                     low_after_db: low(i, i + after),
                     in_fade_out: fade_start.is_some_and(|f| t >= f - 2.0 * bpb as f64 * period(i)),
+                    half_phrase: !k.is_multiple_of(phrase_bars.max(1)),
                 });
             }
             k += cfg.point_every_bars.max(1);
@@ -282,11 +306,35 @@ pub(crate) fn build(
         body_lufs,
         beat_lufs,
         beat_bass_db,
+        beat_band_lufs,
         intro,
         drums_start_s,
         ending,
         points,
     })
+}
+
+/// Whether the low band (below 150 Hz) from `t0` to `t1` (seconds) is within
+/// `drums_max_low_below_body_db` of `body_low_power`.
+fn low_sounds(
+    onset: &OnsetEnvelope,
+    t0: f64,
+    t1: f64,
+    body_low_power: f32,
+    cfg: &MixMapConfig,
+) -> bool {
+    let n = onset.low_power.len();
+    let fa = ((t0 * ONSET_FPS).max(0.0) as usize).min(n);
+    let fb = ((t1 * ONSET_FPS).max(0.0) as usize).min(n);
+    if fb <= fa || body_low_power <= 0.0 {
+        return false;
+    }
+    let low = onset.low_power[fa..fb]
+        .iter()
+        .map(|p| f64::from(*p))
+        .sum::<f64>()
+        / (fb - fa) as f64;
+    db(low) >= db(f64::from(body_low_power)) - cfg.drums_max_low_below_body_db
 }
 
 /// Whether drums play from `t0` to `t1` (seconds) by evidence that needs no beat grid: the
@@ -310,20 +358,27 @@ fn pulses(
     if max_lag < min_lag || body_low_power <= 0.0 {
         return false;
     }
-    let low = onset.low_power[fa..fb]
-        .iter()
-        .map(|p| f64::from(*p))
-        .sum::<f64>()
-        / (fb - fa) as f64;
-    if db(low) < db(f64::from(body_low_power)) - cfg.drums_max_low_below_body_db {
+    if !low_sounds(onset, t0, t1, body_low_power, cfg) {
         return false;
     }
+    pulse_strength(onset, fa, fb, min_lag, max_lag) >= f64::from(cfg.drums_min_pulse)
+}
+
+/// How far the attack strength's autocorrelation over frames `fa..fb` stands above its valley
+/// at half the lag, at the best lag in `min_lag..=max_lag` (frames).
+fn pulse_strength(
+    onset: &OnsetEnvelope,
+    fa: usize,
+    fb: usize,
+    min_lag: usize,
+    max_lag: usize,
+) -> f64 {
     let s = &onset.strength[fa..fb];
     let mean = s.iter().map(|x| f64::from(*x)).sum::<f64>() / s.len() as f64;
     let d: Vec<f64> = s.iter().map(|x| f64::from(*x) - mean).collect();
     let c0: f64 = d.iter().map(|x| x * x).sum();
     if c0 <= 1e-12 {
-        return false;
+        return 0.0;
     }
     // A repeat stands out: at its period the autocorrelation is well above where it was half a
     // period earlier. A slowly changing strength (a swell, a riser) correlates at every lag
@@ -340,13 +395,12 @@ fn pulses(
         })
         .collect();
     let at = |lag: usize| ac[lag - first];
-    let best = (min_lag..=max_lag)
+    (min_lag..=max_lag)
         .map(|lag| {
             let valley = (lag / 2..=lag).map(at).fold(f64::INFINITY, f64::min);
             at(lag) - valley
         })
-        .fold(f64::NEG_INFINITY, f64::max);
-    best >= f64::from(cfg.drums_min_pulse)
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// Least-squares line through `(x, y)`: slope and the share of variance it explains.

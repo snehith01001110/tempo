@@ -81,3 +81,27 @@ this with stems; stems wait on the owner (TR-07), and level, drums and endings d
 - Analyses made before it have no mix map (`None`) and are redone (analyzer version 5; 6 for
   the body level of songs with long quiet stretches).
 - The planner reads it from TR-09 on; until then it changes nothing audible.
+
+## Amendment (M10, AN-01): band levels, repetition, half-phrase points
+
+- **Band levels per beat.** Each beat's loudness in the engine EQ's three bands
+  (`beat_band_lufs`: low below 250 Hz, mid, high above 4 kHz), measured at the file's own rate
+  through the engine's own isolator (`dj_dsp::Isolator`) after K-weighting, both channels
+  summed, as the file decodes (1 ms blocks; a beat's span starts 10 ms before its grid time
+  so its attack is inside it). The crossovers are analysis settings (`analysis.mix_map.band_low_mid_hz`,
+  `band_mid_high_hz`, they key the cache) and the configuration is refused unless they equal
+  `engine.eq`, so a predicted EQ kill is the kill the engine plays. On the fixtures the levels
+  agree with the stems split by the same crossovers within 1 dB.
+- **Repetition.** The bar similarity that sections are found from is kept as a group per bar
+  (`TrackAnalysis::repetition`): sections compared bar by bar in step join the group of the
+  most similar earlier section at a mean similarity of 0.5 or more
+  (`analysis.structure.repeat_min_similarity`); each bar's closeness is its similarity to the
+  same bar of the closest other occurrence. Hooks (AN-04) and teases (TX-08) read it.
+- **Half-phrase points.** Points four bars into an eight-bar phrase stay in the map, marked
+  `half_phrase`; the planner still uses phrase starts only until TX-02 decides which
+  techniques may use them.
+- **Drums need a low band.** Strong attacks on the grid's beats count as drums only where the
+  low band sounds (as the pulse test already required): rhythmic syllables or hats over chords
+  land on the beats too. The surfaced fields (drums before and after, pitched content, low band
+  after, where drums start, quiet outro) are tested against the fixture truth.
+- Analyzer version 9.

@@ -4,6 +4,7 @@
 //! stage sits behind a trait with a pure-DSP implementation, so the system builds, runs and
 //! passes its tests with no model files present.
 
+mod bands;
 mod chroma;
 pub mod decode;
 mod describe;

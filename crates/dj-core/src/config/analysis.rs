@@ -224,6 +224,10 @@ impl AnalysisConfig {
                 s.boundary_threshold,
                 "analysis.structure.boundary_threshold",
             ),
+            (
+                s.repeat_min_similarity,
+                "analysis.structure.repeat_min_similarity",
+            ),
         ] {
             in_range(f64::from(value), 0.0, 1.0, field)?;
         }
@@ -311,6 +315,16 @@ impl AnalysisConfig {
             0.0,
             1.0,
             "analysis.mix_map.pitched_min_harmonic_share",
+        )?;
+        ensure(
+            m.band_low_mid_hz > 20.0 && m.band_low_mid_hz < m.band_mid_high_hz,
+            "analysis.mix_map.band_low_mid_hz",
+            "must be above 20 Hz and below band_mid_high_hz",
+        )?;
+        ensure(
+            m.band_mid_high_hz < 20_000.0,
+            "analysis.mix_map.band_mid_high_hz",
+            "must be below 20 kHz",
         )?;
         let c = &self.cues;
         in_range(
@@ -537,6 +551,10 @@ pub struct StructureConfig {
     pub novelty_floor: f32,
     /// Shortest section, in bars.
     pub min_section_bars: u32,
+    /// Two sections are the same material (their bars join one repetition group, AN-01) when
+    /// their bars, compared in step from each section's start, are at least this similar on
+    /// average (the self-similarity of instrumentation and rhythm, 0..1).
+    pub repeat_min_similarity: f32,
 }
 
 impl Default for StructureConfig {
@@ -550,6 +568,7 @@ impl Default for StructureConfig {
             boundary_threshold: 0.3,
             novelty_floor: 0.2,
             min_section_bars: 2,
+            repeat_min_similarity: 0.5,
         }
     }
 }
@@ -606,7 +625,9 @@ pub struct MixMapConfig {
     pub fade_min_fit: f32,
     /// A last section this far below body level, without a fade, is a quiet outro, in LU.
     pub quiet_outro_lu: f32,
-    /// Drums play where at least this share of the grid's beats land on a strong attack.
+    /// Drums play where at least this share of the grid's beats land on a strong attack and
+    /// the low band sounds (`drums_max_low_below_body_db`): rhythmic syllables or hats over
+    /// chords land on the beats too, without a kick (AN-01).
     pub drums_min_strong_share: f32,
     /// Drums also play, whatever the grid says, where attacks pulse and the low band sounds
     /// (below). A grid on the wrong tempo or half a beat off (the DSP tracker on swing) puts
@@ -615,13 +636,20 @@ pub struct MixMapConfig {
     /// least this far above its lowest value from half that period on: drums repeat; pads,
     /// voices and risers do not (fixtures: drums 0.54 and up, pads 0.13 and below).
     pub drums_min_pulse: f32,
-    /// ...and the low band (below 150 Hz) is no more than this far below its level in the
-    /// body of the track, in dB: kicks fill it, hats alone (a hats-and-chords intro) do not
-    /// (fixtures: drums -12 dB and up, intros without drums -44 dB and below).
+    /// ...and, for either test, the low band (below 150 Hz) is no more than this far below its
+    /// level in the body of the track, in dB: kicks fill it, hats alone (a hats-and-chords
+    /// intro) or a sung line over chords do not (fixtures: drums -12 dB and up, passages
+    /// without drums or bass -39 dB and below).
     pub drums_max_low_below_body_db: f32,
     /// Something pitched plays (bass, chords, voice) where the harmonic share of the energy is
     /// at least this (drums alone are mostly percussive).
     pub pitched_min_harmonic_share: f32,
+    /// Crossover between the low and mid bands of the per-beat band levels, in Hz. Must equal
+    /// `engine.eq.low_mid_hz`, so the planner can predict an EQ move exactly as the engine
+    /// applies it.
+    pub band_low_mid_hz: f64,
+    /// Crossover between the mid and high bands, in Hz. Must equal `engine.eq.mid_high_hz`.
+    pub band_mid_high_hz: f64,
 }
 
 impl Default for MixMapConfig {
@@ -637,6 +665,8 @@ impl Default for MixMapConfig {
             drums_min_pulse: 0.3,
             drums_max_low_below_body_db: 25.0,
             pitched_min_harmonic_share: 0.35,
+            band_low_mid_hz: 250.0,
+            band_mid_high_hz: 4_000.0,
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Section boundaries: bar-synchronous features, a self-similarity matrix, checkerboard
 //! novelty, and boundary selection with a phrase-length prior (ADR 0008).
 
-use dj_core::analysis::BeatGrid;
+use dj_core::analysis::{BeatGrid, Repetition, Section};
 use dj_core::config::StructureConfig;
 
 use crate::chroma::Harmony;
@@ -386,6 +386,82 @@ pub(crate) fn boundaries(
         strength: nov[i].clamp(0.0, 1.0),
     }));
     out
+}
+
+/// Which bars repeat which (AN-01), from the same bar similarity the boundaries come from.
+///
+/// Sections are compared bar by bar in step from their starts (bar `k` of one with bar `k` of
+/// the other). In time order, a section joins the group of the earlier section it is most
+/// similar to, when that mean similarity reaches `repeat_min_similarity`; otherwise it starts a
+/// new group. Each bar's closeness is its similarity to the bar in the same place of the
+/// closest other occurrence of its group (any bar of it, past that occurrence's end).
+pub(crate) fn repetition(
+    bars: &[BarSpan],
+    onset: &OnsetEnvelope,
+    harmony: &Harmony,
+    rhythm: &[[f32; 3]],
+    sections: &[Section],
+    cfg: &StructureConfig,
+) -> Option<Repetition> {
+    let first = bars.first()?;
+    if sections.is_empty() {
+        return None;
+    }
+    let ssm = self_similarity(&bar_features(bars, onset, harmony, rhythm));
+    let n = bars.len();
+    // Each section as a range of bar indices.
+    let spans: Vec<(usize, usize)> = sections
+        .iter()
+        .filter_map(|s| {
+            let lo = bars.iter().position(|b| b.bar == s.start_bar)?;
+            Some((lo, (lo + s.bars as usize).min(n)))
+        })
+        .filter(|(lo, hi)| hi > lo)
+        .collect();
+    let aligned = |a: (usize, usize), b: (usize, usize)| {
+        let len = (a.1 - a.0).min(b.1 - b.0);
+        (0..len).map(|k| ssm[a.0 + k][b.0 + k]).sum::<f32>() / len.max(1) as f32
+    };
+    let mut section_group: Vec<u32> = Vec::with_capacity(spans.len());
+    let mut groups = 0u32;
+    for (i, &span) in spans.iter().enumerate() {
+        let best = (0..i)
+            .map(|j| (j, aligned(span, spans[j])))
+            .filter(|&(_, sim)| sim >= cfg.repeat_min_similarity)
+            .max_by(|x, y| x.1.total_cmp(&y.1).then(y.0.cmp(&x.0)));
+        match best {
+            Some((j, _)) => section_group.push(section_group[j]),
+            None => {
+                section_group.push(groups);
+                groups += 1;
+            }
+        }
+    }
+    // Bars outside every section (none in practice) form a group of their own.
+    let mut group = vec![groups; n];
+    let mut closeness = vec![0.0f32; n];
+    for (i, &(lo, hi)) in spans.iter().enumerate() {
+        for (k, bar) in (lo..hi).enumerate() {
+            group[bar] = section_group[i];
+            closeness[bar] = spans
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i && section_group[j] == section_group[i])
+                .map(|(_, &(olo, ohi))| {
+                    if olo + k < ohi {
+                        ssm[bar][olo + k]
+                    } else {
+                        (olo..ohi).map(|o| ssm[bar][o]).fold(0.0f32, f32::max)
+                    }
+                })
+                .fold(0.0f32, f32::max);
+        }
+    }
+    Some(Repetition {
+        first_bar: first.bar,
+        group,
+        closeness,
+    })
 }
 
 #[cfg(test)]

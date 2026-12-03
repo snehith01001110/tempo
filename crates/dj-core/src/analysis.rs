@@ -94,6 +94,47 @@ pub struct TrackAnalysis {
     /// or for a track without a beat grid.
     #[serde(default)]
     pub mix_map: Option<MixMap>,
+    /// Which bars repeat which (AN-01). `None` in analyses made before it existed or for a
+    /// track without a beat grid.
+    #[serde(default)]
+    pub repetition: Option<Repetition>,
+}
+
+/// Which bars repeat which (AN-01): the bar-to-bar similarity of instrumentation and rhythm
+/// that sections are found from, kept as a group per bar. Bars of sections that are the same
+/// material (two choruses, an intro and an outro made of the same loop) share a group.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Repetition {
+    /// Bar number of the first entry (bars run on from it, one entry per bar).
+    pub first_bar: i32,
+    /// The group of each bar: bars with the same number are the same material. Groups are
+    /// numbered in order of first appearance from 0.
+    pub group: Vec<u32>,
+    /// How closely each bar repeats another bar of its group, 0..1: its similarity to the bar in
+    /// the same place of the closest other occurrence (0 when the group occurs once).
+    pub closeness: Vec<f32>,
+}
+
+impl Repetition {
+    /// The group of `bar`, if it is covered.
+    pub fn group_of(&self, bar: i32) -> Option<u32> {
+        usize::try_from(bar - self.first_bar)
+            .ok()
+            .and_then(|i| self.group.get(i).copied())
+    }
+
+    /// In how many separate runs of bars `group` occurs (1 when it never repeats).
+    pub fn occurrences(&self, group: u32) -> usize {
+        let mut runs = 0;
+        let mut inside = false;
+        for &g in &self.group {
+            if g == group && !inside {
+                runs += 1;
+            }
+            inside = g == group;
+        }
+        runs
+    }
 }
 
 /// Where and how a track can be mixed (M8, ADR 0023): its level beat by beat, how it opens
@@ -111,6 +152,15 @@ pub struct MixMap {
     /// Level of the band below 150 Hz for each beat, relative to the track's body bass level,
     /// dB (0 is a full bassline, -20 is none).
     pub beat_bass_db: Vec<f32>,
+    /// Loudness of each beat in the three bands the engine's EQ splits at (AN-01): low, mid and
+    /// high, split by the same Linkwitz-Riley crossovers (`analysis.mix_map.band_low_mid_hz`
+    /// and `band_mid_high_hz`, equal to `engine.eq`), K-weighted, both channels summed, as
+    /// LUFS over the beat (from 10 ms before its grid time to 10 ms before the next, so its
+    /// attack is inside it), before normalization (-70 is silence). The three add up, as powers,
+    /// to about the beat's loudness, so the planner can predict a band's kill or a filter as
+    /// the engine applies it. Same length as the grid's beats; empty in analyses made before.
+    #[serde(default)]
+    pub beat_band_lufs: Vec<[f32; 3]>,
     /// What the track opens with.
     pub intro: IntroKind,
     /// Start of the first bar where drums play, in seconds (`None` if they never do).
@@ -180,6 +230,11 @@ pub struct MixPoint {
     pub low_after_db: f32,
     /// The point lies inside (or within two bars of) a recorded fade-out.
     pub in_fade_out: bool,
+    /// The point is halfway into a phrase (AN-01): four bars into an eight-bar phrase counted
+    /// from its section's start (`analysis.structure.phrase_bars`), not a phrase start. Short
+    /// techniques may use these; others keep to phrase starts.
+    #[serde(default)]
+    pub half_phrase: bool,
 }
 
 /// Audible extent after leading and trailing silence.

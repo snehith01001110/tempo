@@ -1211,6 +1211,11 @@
           "description": "Drums play in the 2 bars before.",
           "type": "boolean"
         },
+        "half_phrase": {
+          "default": false,
+          "description": "The point is halfway into a phrase (AN-01): four bars into an eight-bar phrase counted\nfrom its section's start (`analysis.structure.phrase_bars`), not a phrase start. Short\ntechniques may use these; others keep to phrase starts.",
+          "type": "boolean"
+        },
         "in_fade_out": {
           "description": "The point lies inside (or within two bars of) a recorded fade-out.",
           "type": "boolean"
@@ -1251,7 +1256,8 @@
         "drums_after",
         "pitched_after",
         "low_after_db",
-        "in_fade_out"
+        "in_fade_out",
+        "half_phrase"
       ],
       "type": "object"
     },
