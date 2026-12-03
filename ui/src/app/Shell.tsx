@@ -31,13 +31,15 @@ function SetClock() {
 }
 
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
+  // The show (ADR 0031) fills the window under the header; the other views scroll.
+  const show = route === "now";
   const connection = useStatus((st) => st.connection);
   // Exposed for end-to-end tests: a restart of the engine changes it.
   const session = useStatus((st) => st.status?.session_id ?? "");
   const main = useId();
   const c = CONNECTION[connection];
   return (
-    <div className={s.shell} data-session={session}>
+    <div className={show ? s.showShell : s.shell} data-session={session}>
       <a
         className={s.skip}
         href={`#${main}`}
@@ -77,13 +79,13 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
       <LibraryBanner />
       <main
         id={main}
-        className={s.main}
+        className={show ? s.showMain : s.main}
         tabIndex={-1}
         data-dimmed={connection !== "live" && connection !== "connecting"}
       >
         {children}
       </main>
-      <HealthStrip />
+      {!show && <HealthStrip />}
     </div>
   );
 }

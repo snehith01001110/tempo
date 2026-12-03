@@ -1,84 +1,34 @@
-// The room display (HU-09, HU-12): the same app at #/display, in its own window, on the TV.
-// It reads its own connection, keeps a steady clock of what is heard, and lets the director
-// pick the scene ten times a second; waveforms draw every frame from the clock.
+// The room display (HU-09, ADR 0031): the same app at #/display, in its own window, a clean
+// feed of the show (SH-04): the same scene as the console with no control, no rating and no
+// error other than a lost connection. It reads its own connection and keeps a steady clock of
+// what is heard; the director names the moment ten times a second (`data-scene`).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shallowEqual, useStatus, useStore } from "../api/hooks.tsx";
-import type { TrackView, TransitionView } from "../api/types.gen.ts";
-import { useLibrary } from "../app/library.tsx";
 import { loadSettings, openLink } from "../host/channel.ts";
-import { HeardClock } from "../host/clock.ts";
-import { setPerfScene } from "../host/perf.ts";
-import { useTransitionDetail, useVisuals } from "../host/visuals.tsx";
+import { plainInput } from "../show/live.ts";
+import { Stage } from "../show/Stage.tsx";
+import { Still, type StillKind } from "../show/Still.tsx";
+import type { SceneInput } from "../show/scene.ts";
+import { useLiveShow, useReducedMotion } from "../show/useLiveShow.ts";
 import { type Direction, direct } from "./director.ts";
 import s from "./display.module.css";
-import { Mix } from "./Mix.tsx";
-import { Analysing, Idle, LostVeil, SettleLine, Stopped } from "./Other.tsx";
-import { Reveal } from "./Reveal.tsx";
-import { Solo } from "./Solo.tsx";
-
-const same = (a: TransitionView | null, b: TransitionView | null) =>
-  a?.id === b?.id && a?.recipe === b?.recipe && a?.start_s === b?.start_s && a?.end_s === b?.end_s;
-
-/** The heard time, steady, read every frame. */
-function useHeardClock(syncOffsetMs: number) {
-  const store = useStore();
-  const clock = useRef(new HeardClock());
-  useEffect(() => {
-    let last: unknown = null;
-    const take = () => {
-      const st = store.getSnapshot();
-      if (st.status && st.status !== last && st.receivedAt !== null) {
-        last = st.status;
-        clock.current.push(st.status, st.receivedAt);
-      }
-    };
-    take();
-    return store.subscribe(take);
-  }, [store]);
-  return useCallback(() => {
-    const now = performance.now();
-    return (clock.current.time(now) ?? 0) - syncOffsetMs / 1000;
-  }, [syncOffsetMs]);
-}
+import { LostVeil } from "./Other.tsx";
 
 export function Display() {
   const [settings, setSettings] = useState(loadSettings);
   const [identify, setIdentify] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const clock = useHeardClock(settings.syncOffsetMs);
+  const show = useLiveShow(settings.syncOffsetMs);
+  const clock = show.clock;
+  const reduce = useReducedMotion();
   const store = useStore();
   const library = useStatus((st) => st.status?.library ?? null, shallowEqual);
-  const playing = useStatus((st) => st.status?.playing ?? null, shallowEqual);
-  const running = useStatus((st) => st.status?.transition ?? null, same);
-  const last = useStatus((st) => st.status?.last_transition ?? null, same);
-  const next = useStatus(
-    (st) => st.status?.pending_skip?.transition ?? st.status?.upcoming[0] ?? null,
-    same,
-  );
-  const outputLufs = useStatus((st) => st.status?.metrics.output_lufs ?? null);
-  const lib = useLibrary();
-  const tracks = useMemo(() => {
-    const m = new Map<string, TrackView>();
-    if (lib.kind === "ready") for (const t of lib.library.tracks) m.set(t.id, t);
-    return m;
-  }, [lib]);
-  const nextDetail = useTransitionDetail(next?.id ?? null, next?.recipe ?? null);
-  const runningDetail = useTransitionDetail(running?.id ?? null, running?.recipe ?? null);
-  const lastDetail = useTransitionDetail(last?.id ?? null, last?.recipe ?? null, true);
-  const ids = useMemo(
-    () =>
-      [
-        playing?.track.id,
-        next?.from.id,
-        next?.to.id,
-        running?.from.id,
-        running?.to.id,
-        ...(nextDetail?.shortlist.map((c) => c.track) ?? []),
-      ].filter((x): x is string => Boolean(x)),
-    [playing, next, running, nextDetail],
-  );
-  const visuals = useVisuals(ids);
+  const playing = useStatus((st) => st.status?.playing != null);
+  const running = show.running;
+  const last = show.last;
+  const next = show.upcoming;
+  const nextDetail = show.details.next;
 
   // When the next transition's current recipe was first seen (a change restarts the reveal).
   const recipeSeen = useRef<{ key: string; at: number } | null>(null);
@@ -97,7 +47,7 @@ export function Display() {
       const st = store.getSnapshot();
       const d = direct({
         library: library?.state ?? "empty",
-        playing: playing !== null,
+        playing,
         t,
         running,
         last,
@@ -197,68 +147,62 @@ export function Display() {
     };
   }, [playing]);
 
-  setPerfScene(direction.scene);
-  const t = clock();
-  let scene: React.ReactNode = null;
-  switch (direction.scene) {
-    case "idle":
-      scene = <Idle />;
-      break;
-    case "analysing":
-      scene = <Analysing left={library?.pending ?? null} />;
-      break;
-    case "stopped":
-      scene = <Stopped />;
-      break;
-    case "mix":
-      scene = runningDetail ? (
-        <Mix visuals={visuals} transition={runningDetail} tracks={tracks} clock={clock} time={t} />
-      ) : null;
-      break;
-    case "reveal":
-      scene =
-        nextDetail && playing ? (
-          <Reveal
-            visuals={visuals}
-            transition={nextDetail}
-            tracks={tracks}
-            step={settings.calm && direction.step === "align" ? "plan" : (direction.step ?? "hold")}
-            progress={settings.calm ? 1 : direction.progress}
-            time={nextDetail.pivot_s}
-            outgoingPosition={nextDetail.spec.outgoing_s}
-            startsIn={direction.startsIn ?? 0}
-          />
-        ) : null;
-      break;
-    default:
-      break;
-  }
-  if (!scene && playing) {
-    const at = store.getSnapshot().status?.heard_s ?? t;
+  // The last picture drawn, for Stopped (section 2.8).
+  const lastPicture = useRef<{ t: number; input: SceneInput } | null>(null);
+  const liveInput = show.input;
+  const input = useCallback(
+    (t: number) => {
+      const i = liveInput(t);
+      if (i.playing || i.transitions.length > 0) lastPicture.current = { t, input: i };
+      return i;
+    },
+    [liveInput],
+  );
+  const plain = useMemo(() => plainInput(reduce), [reduce]);
+  const plainFn = useCallback(() => plain, [plain]);
+  const zero = useCallback(() => 0, []);
+  const kind: StillKind | null = playing
+    ? null
+    : library?.state === "stopped" ||
+        library?.state === "analysing" ||
+        library?.state === "failed" ||
+        library?.state === "ready"
+      ? library.state
+      : "empty";
+  const pic = kind === "stopped" ? lastPicture.current : null;
+  const still = kind ? (
+    <Still
+      kind={kind}
+      folder={library?.folder ?? null}
+      pending={library?.pending ?? null}
+      message={library?.message ?? null}
+    />
+  ) : null;
+  let scene: React.ReactNode;
+  if (!kind) {
     scene = (
-      <>
-        <Solo
-          visuals={visuals}
-          track={playing.track}
-          position={playing.position_s ?? 0}
-          rate={playing.rate ?? 1}
-          at={at}
-          clock={clock}
-          nextMixIn={direction.startsIn}
-          exitS={nextDetail?.spec.outgoing_s ?? null}
-          outputLufs={outputLufs}
-        />
-        {direction.scene === "settle" && last && (
-          <div style={{ position: "absolute", left: "5vmin", bottom: "1.5vmin" }}>
-            <SettleLine
-              template={last.template}
-              seconds={last.end_s - last.start_s}
-              measured={lastDetail?.measured ?? null}
-            />
-          </div>
-        )}
-      </>
+      <Stage
+        input={input}
+        clock={clock}
+        next={show.next}
+        fallback={show.fallback}
+        xruns={show.xruns}
+      />
     );
+  } else if (pic) {
+    scene = (
+      <Stage
+        input={() => pic.input}
+        clock={() => pic.t}
+        hold
+        next={null}
+        dimmed
+        words={false}
+        hudChildren={still}
+      />
+    );
+  } else {
+    scene = <Stage input={plainFn} clock={zero} hold next={null} hudChildren={still} />;
   }
   return (
     <div

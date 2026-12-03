@@ -254,7 +254,11 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
     nowY: ny,
     horizon: scene.horizon,
     ridges,
-    now: { x0: v.width / 2 - road / 2, x1: v.width / 2 + road / 2, y: ny },
+    // No song, no now line: the still states are the plain alone (section 2.8).
+    now:
+      scene.decks.length === 0
+        ? { x0: v.width / 2, x1: v.width / 2, y: ny }
+        : { x0: v.width / 2 - road / 2, x1: v.width / 2 + road / 2, y: ny },
     gate,
     labels,
     pulse: {

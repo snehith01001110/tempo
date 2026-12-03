@@ -18,7 +18,8 @@ import { Overview } from "../waveform/Overview.tsx";
 import s from "./control.module.css";
 import { why } from "./why.ts";
 
-const editing = (el: Element | null) =>
+/** Whether `el` takes typing (keys never act there). */
+export const editing = (el: Element | null) =>
   el instanceof HTMLInputElement ||
   el instanceof HTMLTextAreaElement ||
   el instanceof HTMLSelectElement ||
@@ -32,7 +33,7 @@ const sameTransition = (a: TransitionView | null, b: TransitionView | null) =>
   a?.to.id === b?.to.id;
 
 /** Keys: N not this one, S skip. Nothing fires while typing. */
-function useKeys(veto: () => void, skip: () => void) {
+export function useKeys(veto: () => void, skip: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || editing(document.activeElement)) return;
@@ -147,7 +148,8 @@ function Transition() {
   );
 }
 
-function NextCard() {
+/** What comes next and why, the shortlist with Take, the technique; on the show's Next panel. */
+export function NextCard() {
   const pending = useStatus((st) => st.status?.pending_skip ?? null, shallowEqual);
   const next = useStatus(
     (st) => st.status?.pending_skip?.transition ?? st.status?.upcoming[0] ?? null,
@@ -172,12 +174,7 @@ function NextCard() {
   const take = useCommand("Take");
   const veto = useCommand("Not this one");
   const tech = useCommand("Technique");
-  const skip = useCommand("Skip");
   const live = useStatus((st) => st.connection === "live");
-  useKeys(
-    () => void veto.send({ kind: "veto" }),
-    () => void skip.send({ kind: "skip" }),
-  );
   if (!next) {
     return (
       <section className={s.card} aria-label="Next">
@@ -299,7 +296,8 @@ function NextCard() {
   );
 }
 
-function Requests() {
+/** Requests: search the library, play next or soon, and the queue. */
+export function Requests() {
   const requests = useStatus((st) => st.status?.requests ?? [], shallowEqual);
   const library = useLibrary();
   const [q, setQ] = useState("");
@@ -388,6 +386,12 @@ function Foot() {
 export function ControlScreen() {
   const next = useStatus((st) => st.status?.upcoming[0] ?? null, sameTransition);
   const detail = useTransitionDetail(next?.id ?? null, next?.recipe ?? null);
+  const veto = useCommand("Not this one");
+  const skip = useCommand("Skip");
+  useKeys(
+    () => void veto.send({ kind: "veto" }),
+    () => void skip.send({ kind: "skip" }),
+  );
   return (
     <div className={s.screen}>
       <NowStrip nextExit={detail?.spec.outgoing_s ?? null} />

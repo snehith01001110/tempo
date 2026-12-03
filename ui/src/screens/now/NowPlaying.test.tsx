@@ -6,6 +6,8 @@ import { status } from "../../test/status.ts";
 import { TEMPLATE_LABELS } from "./templates.ts";
 
 const panel = (name: string) => screen.getByRole("region", { name });
+/** The show keeps the Next card and requests on a panel one press away (SH-04). */
+const openNext = () => act(() => screen.getByRole("button", { name: /Next and requests/ }).click());
 
 test("playing: the track, its position, what is next", () => {
   const playing = find(
@@ -25,7 +27,9 @@ test("playing: the track, its position, what is next", () => {
     0,
   );
   expect(bar).toHaveAttribute("aria-valuetext", expect.stringMatching(/^0:0\d of 2:5\d$/));
-  expect(within(panel("Transition")).getByText("None running.")).toBeInTheDocument();
+  // No transition is running: the show has no caption for one (SH-04).
+  expect(screen.queryByRole("region", { name: "Transition" })).toBeNull();
+  openNext();
   // The next song, its technique in plain words, and when.
   const next = panel("Next");
   expect(next).toHaveTextContent(playing.upcoming[0]?.to.name ?? "");
@@ -41,6 +45,7 @@ test("a pending skip: what the DJ will do, and that pressing again means sooner"
   if (next === undefined) throw new Error("no upcoming transition recorded");
   const { socket } = renderApp();
   act(() => socket().send({ ...playing, pending_skip: { transition: next, sooner: false } }));
+  openNext();
   const t = panel("Next");
   expect(within(t).getByText("Skipping")).toBeInTheDocument();
   expect(within(t).getByText(next.to.name)).toBeInTheDocument();
@@ -55,6 +60,7 @@ test("requests: play_next and play_soon, in play order", () => {
   const withRequests = find((s) => s.requests.length >= 2);
   const { socket } = renderApp();
   act(() => socket().send(withRequests));
+  openNext();
   const items = within(panel("Requests")).getAllByRole("listitem");
   expect(items).toHaveLength(withRequests.requests.length);
   const soon = withRequests.requests.find((r) => r.within !== null);
@@ -77,6 +83,7 @@ test("mid-transition: the track heard keeps its position bar, the transition nam
   ).toBeInTheDocument();
   expect(within(t).getByText(/is out/)).toHaveTextContent(`${mid.transition?.from.name} is out`);
   // The running transition is not also listed as next.
+  openNext();
   for (const item of within(panel("Next")).queryAllByRole("listitem")) {
     expect(item).not.toHaveTextContent(mid.transition?.to.name ?? "");
   }

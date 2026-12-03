@@ -19,6 +19,9 @@ const status = () => {
   };
 };
 
+/** The show keeps the Next card on a panel one press away (SH-04). */
+const openNext = () => userEvent.click(screen.getByRole("button", { name: /Next and requests/ }));
+
 const client = () =>
   fakeClient({
     async getTransition(id) {
@@ -36,6 +39,7 @@ test("the shortlist offers Take for each song the DJ also considered", async () 
   const c = client();
   const { socket } = renderApp(c);
   act(() => socket().send(status()));
+  await openNext();
   const next = screen.getByRole("region", { name: "Next" });
   const takes = await within(next).findAllByRole("button", { name: /^Take / });
   expect(takes).toHaveLength(planned.shortlist.filter((x) => !x.chosen).length);
@@ -49,6 +53,7 @@ test("Not this one, a technique, and the keys", async () => {
   const c = client();
   const { socket } = renderApp(c);
   act(() => socket().send(status()));
+  await openNext();
   const next = screen.getByRole("region", { name: "Next" });
   await userEvent.click(within(next).getByRole("button", { name: /Not this one/ }));
   expect(c.sent).toContainEqual({ kind: "veto" });

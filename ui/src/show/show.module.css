@@ -46,3 +46,235 @@
 .words > span.warn {
   color: var(--color-warn);
 }
+
+/* The show on one screen (SH-04): the stage fills its box; the words and controls sit over it. */
+.screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: #05060a;
+}
+.stage {
+  position: absolute;
+  inset: 0;
+}
+.stage[data-dimmed="true"] > .show {
+  opacity: 0.4;
+}
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--color-text);
+}
+
+/* Top left: the song. */
+.song {
+  position: absolute;
+  left: 24px;
+  top: 24px;
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  max-width: calc(100% - 48px - 300px);
+  pointer-events: auto;
+}
+.songText {
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 0 12px #05060a;
+}
+.artist {
+  margin: 0;
+  font-size: 20px;
+  color: rgb(255 255 255 / 0.7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.facts {
+  display: flex;
+  gap: 16px;
+  margin: 8px 0 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+/* Top right: the countdown. */
+.countdown {
+  position: absolute;
+  right: 24px;
+  top: 24px;
+  display: grid;
+  justify-items: end;
+  text-align: right;
+}
+.countLabel {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--color-text-muted);
+}
+.countdown[data-skipping="true"] .countLabel {
+  color: var(--color-warn);
+}
+.countValue {
+  font-size: 72px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.countBars {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+/* Bottom: the whole song. */
+.stripBox {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 24px;
+  height: 56px;
+  pointer-events: auto;
+}
+.strip {
+  position: relative;
+  height: 100%;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.02);
+}
+.stripCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+}
+.playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--playhead);
+}
+.inspect {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: rgb(10 12 20 / 0.86);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Still states (section 2.8). */
+.still {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(640px, calc(100% - 48px));
+  text-align: center;
+  pointer-events: auto;
+}
+.brand {
+  font-size: 96px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.stillTitle {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 600;
+}
+.stillLine {
+  margin: 0;
+  font-size: 18px;
+  color: var(--color-text-muted);
+}
+.stillActions {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* Over the show: panels are dark, 72 % opaque, blurred, a hairline border, 12 px radius. */
+.caption,
+.rate,
+.panel {
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.72);
+  backdrop-filter: blur(12px);
+}
+.caption {
+  position: absolute;
+  top: 148px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(900px, calc(100% - 48px));
+  padding: 8px 16px;
+  font-size: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rate {
+  position: absolute;
+  left: 24px;
+  bottom: 96px;
+  max-width: min(560px, 45%);
+  padding: 12px 16px;
+}
+.rate:empty {
+  display: none;
+}
+.rate > section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.controls {
+  position: absolute;
+  right: 24px;
+  bottom: 96px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.panel {
+  position: absolute;
+  right: 24px;
+  top: 148px;
+  bottom: 168px;
+  width: 320px;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 12px;
+  overflow: auto;
+}

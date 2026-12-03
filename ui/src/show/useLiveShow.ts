@@ -1,0 +1,174 @@
+// The show's live input (SH-04): the heard clock, the status, the songs' visuals and the
+// transitions' details, gathered for `Stage`. The scene's input is read fresh from the status
+// store on every frame (no re-render ten times a second); `liveInput` does the rest, purely.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStatus, useStore } from "../api/hooks.tsx";
+import type { TransitionDetailView, TransitionView } from "../api/types.gen.ts";
+import { HeardClock } from "../host/clock.ts";
+import { useTransitionDetail, useVisuals } from "../host/visuals.tsx";
+import type { HudFacts } from "./hud.ts";
+import { LEVEL_WINDOW_S, type LevelSample, liveInput } from "./live.ts";
+import type { SceneInput } from "./scene.ts";
+
+const same = (a: TransitionView | null, b: TransitionView | null) =>
+  a?.id === b?.id && a?.recipe === b?.recipe && a?.start_s === b?.start_s && a?.end_s === b?.end_s;
+
+/** macOS Reduce Motion, followed as it changes. */
+export function useReducedMotion(): boolean {
+  const query = "(prefers-reduced-motion: reduce)";
+  const [reduce, setReduce] = useState(
+    () => typeof matchMedia === "function" && matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(query);
+    const on = () => setReduce(m.matches);
+    m.addEventListener?.("change", on);
+    return () => m.removeEventListener?.("change", on);
+  }, []);
+  return reduce;
+}
+
+/** The heard output time, steady, read every frame; `syncOffsetMs` is the display's sync. */
+export function useHeardClock(syncOffsetMs = 0): () => number {
+  const store = useStore();
+  const clock = useRef(new HeardClock());
+  const seen = useRef<unknown>(null);
+  const last = useRef(0);
+  const take = useCallback(() => {
+    const st = store.getSnapshot();
+    if (st.status && st.status !== seen.current && st.receivedAt !== null) {
+      seen.current = st.status;
+      clock.current.push(st.status, st.receivedAt);
+    }
+  }, [store]);
+  useEffect(() => {
+    take();
+    return store.subscribe(take);
+  }, [store, take]);
+  return useCallback(() => {
+    // Children read the clock before this hook's effect has run: take the status here too.
+    take();
+    const t = clock.current.time(performance.now());
+    if (t !== null) last.current = t - syncOffsetMs / 1000;
+    return last.current;
+  }, [syncOffsetMs, take]);
+}
+
+export interface LiveShow {
+  input: (t: number) => SceneInput;
+  clock: () => number;
+  next: HudFacts["next"];
+  fallback: () => HudFacts["fallback"];
+  xruns: () => number | null;
+  /** The transitions the show knows: running, next, last. */
+  running: TransitionView | null;
+  upcoming: TransitionView | null;
+  last: TransitionView | null;
+  details: { running: TransitionDetailView | null; next: TransitionDetailView | null };
+}
+
+export function useLiveShow(syncOffsetMs = 0): LiveShow {
+  const store = useStore();
+  const clock = useHeardClock(syncOffsetMs);
+  const reduceMotion = useReducedMotion();
+  const playing = useStatus(
+    (st) => st.status?.playing?.track ?? null,
+    (a, b) => a?.id === b?.id && a?.title === b?.title && a?.artist === b?.artist,
+  );
+  const running = useStatus((st) => st.status?.transition ?? null, same);
+  const last = useStatus((st) => st.status?.last_transition ?? null, same);
+  const skipping = useStatus((st) => st.status?.pending_skip != null);
+  const next = useStatus(
+    (st) => st.status?.pending_skip?.transition ?? st.status?.upcoming[0] ?? null,
+    same,
+  );
+  const runningDetail = useTransitionDetail(running?.id ?? null, running?.recipe ?? null);
+  const nextDetail = useTransitionDetail(next?.id ?? null, next?.recipe ?? null);
+  const lastDetail = useTransitionDetail(last?.id ?? null, last?.recipe ?? null);
+  const ids = useMemo(
+    () =>
+      [
+        playing?.id,
+        running?.from.id,
+        running?.to.id,
+        next?.from.id,
+        next?.to.id,
+        last?.from.id,
+        last?.to.id,
+      ].filter((x): x is string => Boolean(x)),
+    [playing, running, next, last],
+  );
+  const visuals = useVisuals(ids);
+
+  // The output meter, as heard, over the last few seconds.
+  const levels = useRef<LevelSample[]>([]);
+  useEffect(() => {
+    let seen: unknown = null;
+    const take = () => {
+      const st = store.getSnapshot().status;
+      if (!st || st === seen) return;
+      seen = st;
+      const l = levels.current;
+      const prev = l[l.length - 1];
+      if (prev && st.heard_s < prev.t) l.length = 0;
+      l.push({ t: st.heard_s, lufs: st.metrics.output_lufs });
+      while ((l[0]?.t ?? st.heard_s) < st.heard_s - LEVEL_WINDOW_S - 2) l.shift();
+    };
+    take();
+    return store.subscribe(take);
+  }, [store]);
+
+  const facts = useRef({ visuals, details: [] as TransitionDetailView[], reduceMotion });
+  facts.current = {
+    visuals,
+    details: [runningDetail, nextDetail, lastDetail].filter(
+      (d, i, all): d is TransitionDetailView => d !== null && all.indexOf(d) === i,
+    ),
+    reduceMotion,
+  };
+  const input = useCallback(
+    (t: number) => {
+      const st = store.getSnapshot().status;
+      const f = facts.current;
+      const n = st?.pending_skip?.transition ?? st?.upcoming[0] ?? null;
+      return liveInput(t, f.visuals, {
+        nowS: st?.now_s ?? null,
+        playing: st?.playing ?? null,
+        details: f.details,
+        next: n ? { id: n.id, skipping: st?.pending_skip != null } : null,
+        levels: levels.current,
+        reduceMotion: f.reduceMotion,
+      });
+    },
+    [store],
+  );
+  const nextFacts = useMemo(
+    () => (next ? { start_s: next.start_s, skipping } : null),
+    [next, skipping],
+  );
+  // The playing song as the status has it, moved on to the heard time.
+  const fallback = useCallback(() => {
+    const st = store.getSnapshot().status;
+    const p = st?.playing;
+    if (!st || !p) return null;
+    const position =
+      p.position_s === null || p.rate === null
+        ? null
+        : Math.max(0, p.position_s + (clock() - st.now_s) * p.rate);
+    return { track: p.track, position, duration: p.duration_s };
+  }, [store, clock]);
+  const xruns = useCallback(() => store.getSnapshot().status?.metrics.xruns ?? null, [store]);
+  return {
+    input,
+    clock,
+    next: nextFacts,
+    fallback,
+    xruns,
+    running,
+    upcoming: next,
+    last,
+    details: { running: runningDetail, next: nextDetail },
+  };
+}

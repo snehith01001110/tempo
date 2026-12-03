@@ -7,7 +7,7 @@ import { Display } from "../display/Display.tsx";
 import { Health } from "../screens/health/Health.tsx";
 import { Library } from "../screens/library/Library.tsx";
 import { SetLog } from "../screens/log/SetLog.tsx";
-import { NowPlaying } from "../screens/now/NowPlaying.tsx";
+import { Show } from "../show/Show.tsx";
 import { ClientProvider } from "./deps.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { useRoute } from "./route.ts";
@@ -27,7 +27,7 @@ function View() {
   return (
     <Shell route={route}>
       <ErrorBoundary key={route}>
-        {route === "now" && <NowPlaying />}
+        {route === "now" && <Show />}
         {route === "library" && <Library />}
         {route === "log" && <SetLog />}
         {route === "health" && <Health />}

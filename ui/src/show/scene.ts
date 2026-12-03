@@ -48,6 +48,9 @@ export const MAX_OFFSET = 1.2;
 /** Bar numbers every this many bars; labels drawn this far ahead, s. */
 const BAR_LABEL_EVERY = 4;
 const LABEL_AHEAD_S = 12;
+/** Words fade out over the last this many seconds before the now line and leave there (SH-04:
+ * past it they would run under the controls at the bottom of the window). */
+const LABEL_LEAVE_S = 0.5;
 /** The beat pulse (section 2.6): kick sizes, decay, and the fastest pulse rate. */
 export const PULSE_BEAT = 0.35;
 export const PULSE_BAR = 0.5;
@@ -169,8 +172,19 @@ export interface SceneInput {
   /** Output time drawn at the now line, s (the heard time). */
   t: number;
   visuals: Visuals;
-  /** The song playing at its steady rate: at song second `position` at output time `at`. */
-  playing: { track: string; position: number; rate: number; at: number } | null;
+  /**
+   * The song playing at its steady rate: at song second `position` at output time `at`, over
+   * output times `from` to `until` (unbounded when left out; a transition's warp takes over
+   * where one places the song).
+   */
+  playing: {
+    track: string;
+    position: number;
+    rate: number;
+    at: number;
+    from?: number;
+    until?: number;
+  } | null;
   /** Details of the transition running and of those planned, as far as they are known. */
   transitions: TransitionDetailView[];
   /** The transition the gate stands for (the pending skip's, or the next one). */
@@ -458,8 +472,8 @@ function decksOf(input: SceneInput): DeckState[] {
   if (p) {
     deck(p.track).sources.push({
       map: steady(p.at, p.position, p.rate),
-      from: Number.NEGATIVE_INFINITY,
-      to: Number.POSITIVE_INFINITY,
+      from: p.from ?? Number.NEGATIVE_INFINITY,
+      to: p.until ?? Number.POSITIVE_INFINITY,
       since: Number.NEGATIVE_INFINITY,
       deck: null,
       transition: null,
@@ -562,7 +576,7 @@ export function describeScene(input: SceneInput): Scene {
       // Words for the song that holds most of the mix there (two sets would cross the road).
       const leads = leadsAt(offs, k);
       if (leads && g.kind === "bar" && g.bar !== null && (g.bar - 1) % BAR_LABEL_EVERY === 0) {
-        if (z >= -1 && z <= LABEL_AHEAD_S)
+        if (z >= 0 && z <= LABEL_AHEAD_S)
           labels.push({
             kind: "bar",
             text: String(g.bar),
@@ -571,13 +585,13 @@ export function describeScene(input: SceneInput): Scene {
             z,
             offset,
             side: "left",
-            opacity: clamp01(light),
+            opacity: clamp01(light) * clamp01(z / LABEL_LEAVE_S),
           });
       }
     }
     for (const sec of d.detail?.sections ?? []) {
       const u = outputOf(d, sec.start_s);
-      if (u === null || u - t < -1 || u - t > LABEL_AHEAD_S) continue;
+      if (u === null || u - t < 0 || u - t > LABEL_AHEAD_S) continue;
       const offs = offsets(states, u);
       const offset = offs[k] ?? 0;
       if (!leadsAt(offs, k)) continue;
@@ -589,7 +603,8 @@ export function describeScene(input: SceneInput): Scene {
         z: u - t,
         offset,
         side: "right",
-        opacity: clamp01(1 - Math.max(0, u - t) / (LABEL_AHEAD_S + 2)),
+        opacity:
+          clamp01(1 - Math.max(0, u - t) / (LABEL_AHEAD_S + 2)) * clamp01((u - t) / LABEL_LEAVE_S),
       });
     }
   });
@@ -694,6 +709,44 @@ function stripOf(input: SceneInput, states: DeckState[]): Strip | null {
     duration,
     exit: leaving ? leaving.spec.outgoing_s : null,
   };
+}
+
+/** What the words over the show need at output time `input.t` (SH-04): no ridges, so it is
+ * cheap enough to ask for ten times a second beside the drawing. */
+export interface Glance {
+  /** The song holding most of the mix, its song time and how fast it plays (song s per output s). */
+  lead: { track: string; position: number; rate: number | null } | null;
+  strip: Strip | null;
+  gate: Gate | null;
+  /** Each song sounding now and its share of the mix (its fader against the sum), in deck order. */
+  shares: { track: string; share: number }[];
+}
+
+/** The facts the title block, the countdown and the song strip show. Pure. */
+export function glance(input: SceneInput): Glance {
+  const t = input.t;
+  const states = decksOf(input);
+  const k = loudest(states, t);
+  const d = k === null ? null : states[k];
+  const src = d ? sourceAt(d, t) : null;
+  const position = src?.map.song(t) ?? null;
+  let lead: Glance["lead"] = null;
+  if (d && src && position !== null) {
+    const a = src.map.song(t - 0.25);
+    const b = src.map.song(t + 0.25);
+    lead = { track: d.track, position, rate: a !== null && b !== null ? (b - a) / 0.5 : null };
+  }
+  const gains = states.map((x) => (sourceAt(x, t) ? fader(x, t) : 0));
+  const sum = gains.reduce((x, y) => x + y, 0);
+  const shares = states
+    .map((x, j) => ({
+      track: x.track,
+      share: sum > 0 ? (gains[j] ?? 0) / sum : 0,
+      on: !!sourceAt(x, t),
+    }))
+    .filter((x) => x.on)
+    .map(({ track, share }) => ({ track, share }));
+  return { lead, strip: stripOf(input, states), gate: gateOf(input, states), shares };
 }
 
 /** The frozen frame a URL asks for: `?at=<seconds>&hold=1` (section 3). */

@@ -1,0 +1,166 @@
+// The show as the console's screen (SH-04), on the recorded fixture songs: the words over the
+// show (title block, countdown, song strip) as data and as a view, the live input's bounds and
+// levels, and the still states.
+import { render, screen, within } from "@testing-library/react";
+import type { PlayingView } from "../api/types.gen.ts";
+import { Hud } from "./Hud.tsx";
+import { barsBetween, hudOf } from "./hud.ts";
+import { levelOver, liveInput, meterAt, plainInput, steadyWindow } from "./live.ts";
+import { fixtureVisuals, SONGS, songId, storyInput, storyTransition } from "./lookbook.ts";
+import { project } from "./project.ts";
+import { Still } from "./Still.tsx";
+import { describeScene, glance } from "./scene.ts";
+
+const v = fixtureVisuals();
+const house = songId(v, SONGS.house);
+const house48 = songId(v, SONGS.house48);
+const blend = storyTransition(v, "blend");
+const detail = v.details.get(house);
+if (!detail) throw new Error("no recorded house_124_am");
+
+const hudAt = (t: number) => {
+  const input = storyInput(v, "blend", t);
+  return hudOf(glance(input), v, {
+    t,
+    next: t < blend.start_s ? { start_s: blend.start_s, skipping: false } : null,
+    fallback: null,
+  });
+};
+
+test("the title block: the song holding the mix, its tempo as played, key and time left", () => {
+  const m = hudAt(72);
+  expect(m.track?.id).toBe(house);
+  expect(m.track?.name).toBe("house_124_am");
+  expect(m.bpm).toBeCloseTo(detail.track.bpm ?? 0, 3);
+  expect(m.key).toBe(detail.track.key);
+  // Playing at its own speed from 0 at output 0: song second 72 at output 72.
+  expect(m.leftS).toBeCloseTo(detail.track.duration_s - 72, 3);
+  expect(m.strip?.position).toBeCloseTo(72, 3);
+  expect(m.strip?.exit).toBeCloseTo(blend.spec.outgoing_s, 6);
+});
+
+test("the countdown: seconds and bars until the mix, far from the gate and near it", () => {
+  const far = hudAt(72);
+  expect(far.next.inS).toBeCloseTo(blend.start_s - 72, 6);
+  // Far away, bars come from where the song leaves.
+  expect(far.next.bars).toBe(barsBetween(detail, 72, blend.spec.outgoing_s));
+  expect(far.next.bars).toBeGreaterThan(20);
+  // Near the gate, from the gate itself: 124 BPM, 10 s is a little over 5 bars.
+  const near = hudAt(blend.start_s - 10);
+  expect(near.next.inS).toBeCloseTo(10, 6);
+  expect(near.next.bars).toBe(
+    describeScene(storyInput(v, "blend", blend.start_s - 10)).gate?.barsUntil,
+  );
+  expect(near.next.bars).toBe(6);
+  // During the blend the incoming song takes the title once it holds the mix.
+  const late = hudAt(blend.start_s + (blend.end_s - blend.start_s) * 0.9);
+  expect(late.track?.id).toBe(house48);
+  expect(late.next.inS).toBeNull();
+});
+
+test("the words as a view: the region, the heading, the facts, the timer, the progress bar", () => {
+  const m = hudAt(72);
+  render(<Hud model={m} waveform={v.waveforms.get(house) ?? null} />);
+  const now = screen.getByRole("region", { name: "Now playing" });
+  expect(within(now).getByRole("heading", { level: 3, name: "house_124_am" })).toBeInTheDocument();
+  expect(now).toHaveTextContent(`${(detail.track.bpm ?? 0).toFixed(1)} BPM`);
+  expect(within(now).getByRole("timer", { name: "Next mix in" })).toHaveTextContent(/^\d:\d\d$/);
+  expect(now).toHaveTextContent(`in ${m.next.bars} bars`);
+  const bar = within(now).getByRole("progressbar", { name: "Position in the track" });
+  expect(bar).toHaveAttribute("aria-valuetext", "1:12 of 2:51");
+  expect(Number(bar.getAttribute("aria-valuenow"))).toBeCloseTo(72, 1);
+});
+
+test("unknown numbers show a dash, never a made-up value", () => {
+  const input = plainInput();
+  const m = hudOf(glance(input), input.visuals, {
+    t: 0,
+    next: null,
+    fallback: {
+      track: { id: "x", name: "untagged", title: null, artist: null },
+      position: null,
+      duration: null,
+    },
+  });
+  render(<Hud model={m} waveform={null} />);
+  const now = screen.getByRole("region", { name: "Now playing" });
+  expect(within(now).getByRole("heading", { level: 3 })).toHaveTextContent("untagged");
+  expect(now).toHaveTextContent("— BPM");
+  expect(within(now).getByRole("timer")).toHaveTextContent("—");
+  expect(within(now).queryByRole("progressbar")).toBeNull();
+});
+
+test("the live input: the playing song plays steadily only until the transition that takes it out", () => {
+  const playing: PlayingView = {
+    track: { id: house, name: "house_124_am", title: null, artist: null },
+    position_s: 70,
+    duration_s: detail.track.duration_s,
+    rate: 1,
+  };
+  expect(steadyWindow(house, [blend])).toEqual({ until: blend.start_s });
+  expect(steadyWindow(house48, [blend])).toEqual({ from: blend.start_s });
+  const facts = {
+    nowS: 70,
+    playing,
+    details: [blend],
+    next: { id: blend.id, skipping: false },
+    levels: [],
+    reduceMotion: false,
+  };
+  const before = liveInput(72, v, facts);
+  expect(before.playing).toMatchObject({
+    track: house,
+    position: 70,
+    at: 70,
+    until: blend.start_s,
+  });
+  expect(glance(before).lead?.position).toBeCloseTo(72, 6);
+  // After the blend the outgoing song is not drawn on past its end.
+  const after = glance(liveInput(blend.end_s + 5, v, facts));
+  expect(after.lead?.track).toBe(house48);
+  expect(after.shares.map((x) => x.track)).toEqual([house48]);
+});
+
+test("levels: the meter as heard, and its power mean over 3 s", () => {
+  const levels = [
+    { t: 0, lufs: -30 },
+    { t: 1, lufs: -10 },
+    { t: 2, lufs: -10 },
+    { t: 3, lufs: -10 },
+  ];
+  expect(meterAt(levels, 2.05)).toBe(-10);
+  expect(meterAt(levels, -1)).toBe(-10);
+  // Readings in (0, 3]: three at -10 LUFS.
+  expect(levelOver(levels, 3)).toBeCloseTo(-10, 6);
+  // Readings in (-1, 2]: -30 and two at -10, as power.
+  const mean = 10 * Math.log10((10 ** -3 + 2 * 10 ** -1) / 3);
+  expect(levelOver(levels, 2)).toBeCloseTo(mean, 6);
+  expect(levelOver([], 2)).toBeNull();
+});
+
+test("still states: nothing chosen, analysing (it counts), failed, stopped", () => {
+  const { rerender } = render(
+    <Still
+      kind="empty"
+      folder={null}
+      pending={null}
+      message={null}
+      actions={<button type="button">Choose a music folder</button>}
+    />,
+  );
+  expect(screen.getByRole("heading", { level: 3, name: "No music yet" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Choose a music folder" })).toBeInTheDocument();
+  rerender(<Still kind="analysing" folder="/m/Friday" pending={12} message={null} />);
+  expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Getting Friday ready");
+  expect(screen.getByText(/12 songs left to analyse/)).toBeInTheDocument();
+  rerender(<Still kind="failed" folder="/m/empty" pending={null} message="no playable tracks" />);
+  expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("empty could not be played");
+  rerender(<Still kind="stopped" folder="/m/Friday" pending={null} message={null} />);
+  expect(screen.getByRole("heading", { level: 3, name: "Stopped" })).toBeInTheDocument();
+});
+
+test("an empty plain has no now line", () => {
+  const f = project(describeScene(plainInput()), { width: 1440, height: 900 });
+  expect(f.now.x1 - f.now.x0).toBe(0);
+  expect(f.ridges).toHaveLength(0);
+});

@@ -1,0 +1,67 @@
+// The words over the show (SH-04, `docs/m10/4-show.md` section 2.2): top left the song (its
+// artwork, title, artist and a row of facts), top right the countdown to the next mix in time
+// and in bars, along the bottom the whole song. A pure view of `HudModel`. The region is
+// "Now playing", its level-3 heading the title, as the console's tests know them.
+
+import type { ReactNode } from "react";
+import { Artwork } from "../design/Artwork.tsx";
+import { fixed, mss } from "../host/kit.tsx";
+import type { Waveform } from "../waveform/data.ts";
+import { type HudModel, titleOf } from "./hud.ts";
+import { SongStrip } from "./SongStrip.tsx";
+import s from "./show.module.css";
+
+export interface HudProps {
+  model: HudModel;
+  waveform: Waveform | null;
+  /** Anything else that belongs to "Now playing" (the console's still states). */
+  children?: ReactNode;
+}
+
+export function Hud({ model: m, waveform, children }: HudProps) {
+  const bars = m.next.bars;
+  return (
+    <section className={s.hud} aria-label="Now playing">
+      {m.track && (
+        <div className={s.song}>
+          {/* The tile is neutral: in the show no colour stands for a key (section 1). */}
+          <Artwork id={m.track.id} camelot={null} art={m.art} size="64px" />
+          <div className={s.songText}>
+            <h3 className={s.title} title={titleOf(m.track)}>
+              {titleOf(m.track)}
+            </h3>
+            {m.track.artist && <p className={s.artist}>{m.track.artist}</p>}
+            <p className={s.facts}>
+              <span>{fixed(m.bpm, 1)} BPM</span>
+              <span>{m.key ?? "—"}</span>
+              <span>{mss(m.leftS)} left</span>
+            </p>
+          </div>
+        </div>
+      )}
+      {m.track && (
+        <div className={s.countdown} data-skipping={m.next.skipping}>
+          <span className={s.countLabel}>{m.next.skipping ? "Skipping" : "Next mix"}</span>
+          <span className={s.countValue} role="timer" aria-label="Next mix in">
+            {m.next.inS === null ? "—" : mss(m.next.inS)}
+          </span>
+          <span className={s.countBars}>
+            {bars === null ? " " : `in ${bars} ${bars === 1 ? "bar" : "bars"}`}
+          </span>
+        </div>
+      )}
+      {m.strip && (
+        <div className={s.stripBox}>
+          <SongStrip
+            detail={m.strip.detail}
+            waveform={waveform}
+            position={m.strip.position}
+            exit={m.strip.exit}
+            duration={m.strip.duration}
+          />
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}

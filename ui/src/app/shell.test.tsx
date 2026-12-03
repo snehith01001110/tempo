@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { replayClient, replaySocket } from "../api/mock.ts";
 import { StatusStore } from "../api/status.ts";
@@ -59,7 +59,9 @@ test("a stalled engine shows a warning, not a lost connection", () => {
   expect(screen.getByText("stalled")).toBeInTheDocument();
 });
 
+// The show fills the Now view (SH-04); the health strip is on the other views.
 test("the health strip warns on faults", () => {
+  window.location.hash = "#/log";
   const { socket } = renderApp();
   act(() => socket().send(status({ metrics: { ...status().metrics, xruns: 2 } })));
   const strip = screen.getByRole("region", { name: "Engine health" });
@@ -178,11 +180,14 @@ test("the shell runs on the recorded set in mock mode", () => {
   act(() => vi.advanceTimersByTime(10));
   expect(screen.getByText("house_124_am")).toBeInTheDocument();
   act(() => vi.advanceTimersByTime(8000));
-  // By then the recording has asked for drift_linear next: it shows as requested and next.
+  // By then the recording has asked for drift_linear next: it shows as requested and next, on
+  // the show's Next panel.
+  fireEvent.click(screen.getByRole("button", { name: /Next and requests/ }));
   expect(screen.getAllByText("drift_linear_122_126").length).toBeGreaterThan(0);
 });
 
 test("with nothing playing the health strip shows idle, not alarming zeros", () => {
+  window.location.hash = "#/log";
   const { socket } = renderApp();
   act(() =>
     socket().send(

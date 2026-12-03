@@ -88,3 +88,20 @@
   white-space: nowrap;
   color: var(--color-text-muted);
 }
+
+/* The show (SH-04): the header, then the show filling the rest of the window. */
+.showShell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+.showMain {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  transition: opacity var(--motion-slow) var(--ease);
+}
+.showMain[data-dimmed="true"] {
+  opacity: 0.5;
+}

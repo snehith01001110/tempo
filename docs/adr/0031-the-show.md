@@ -99,6 +99,35 @@ simplicity) and are constants in `ui/src/show/`:
   records which renderer it got. "Brighter than the background" in the look-book check means
   more than 12 of 255 levels above the median of the pixel's row.
 
+## Decisions made while building it (SH-04)
+
+- **The words over the show** (title block, countdown, song strip) are worked out ten times a
+  second from a cheap `glance` of the same scene input (no ridges), not from the drawn frame,
+  so a frozen frame, a component test without a canvas and the live console show the same
+  words (`ui/src/show/hud.ts`, `Stage.tsx`).
+- **Which song the title block names:** the one holding most of the mix (the same rule as the
+  travelling words), the status's playing song until its detail has arrived. The large title
+  is the title tag, else the file name; the artist is its own line. The artwork's generated
+  tile is shown neutral in the show (no key hue: no colour stands for a key).
+- **The live input:** `playing.position_s` is at the status's `now_s`; the playing song plays
+  steadily only between the start of the transition that brought it in and the start of the
+  one that takes it out, so an outgoing song is not drawn on past its end. The horizon band
+  is the output meter as heard (`heard_s`), power-averaged over 3 s.
+- **Travelling words leave at the now line:** bar numbers and section names fade over the last
+  0.5 s before it and are not drawn behind it, where they would run under the controls at the
+  bottom of the window.
+- **An empty plain has no now line:** with no song there is nothing at the now line to mark.
+- **The song strip** lays the road's zones across its 56 px height (shoulders at the edges,
+  spine in the middle), each lit by its lane's level in the lane's colour; the played part
+  keeps 35 % of its light. Without the song's detail yet, it is a plain bar from the status.
+  It is the progress bar "Position in the track".
+- **Until SH-06** the show sits under the M9 header (views, folder, Stop, Open display, set
+  clock, connection), the engine-health strip moves to the other views, and the Next card and
+  requests open on a panel one press away ("Next and requests", or the key /). SH-06 replaces
+  all three with the controls that appear on input.
+- **The room display** draws the same stage with no control; the director still names the
+  moment (`data-scene`) for its tests and the perf record.
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

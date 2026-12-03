@@ -154,3 +154,24 @@ own screen, in a dark room and in daylight. SH-04 to SH-11 add their items here.
 - [ ] Bar numbers near the gate sit on the gate's posts (`before-gate-*.png`); whether that
       hinders reading either.
 - [ ] The empty upper 40 % of the window (sky) before SH-04 puts the title and countdown there.
+
+### The show as the console (SH-04)
+
+Frames: `ui/test-results/screens/show/hud-*.png`, `still-*.png` and `console-*.png` (written by
+`npx playwright test e2e/showscreen.spec.ts` in `ui/` after `npm run build && npm run
+build:kit`).
+
+- [ ] From the sofa: the title (44 px), the countdown (72 px) and "in N bars" can be read at a
+      glance; the facts row (BPM, key, time left) can be read up close.
+- [ ] A long title ends in an ellipsis before the countdown (`hud-*-tagged-*.png`).
+- [ ] The song strip reads as the song seen from above: red edges for bass, green for the
+      middle, the thin blue line of the highs in the centre; the played part reads as dimmed,
+      the leaving mark as where the DJ will leave.
+- [ ] Hovering the strip says bar, section and time, and clicking it does nothing.
+- [ ] The still states (`still-*.png`): the plain with the name and the button reads as a
+      start screen; Stopped shows the last picture dimmed behind the words; a lost connection
+      freezes and dims the picture.
+- [ ] On the live console (`console-*.png`) the M9 header and a banner take the top of the
+      window until SH-06; whether the show still reads as the main thing.
+- [ ] Skip and "Next and requests" sit over the near part of the road, bottom right; whether
+      they hide anything that matters.
