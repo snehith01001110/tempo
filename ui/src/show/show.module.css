@@ -561,3 +561,118 @@ button.chip {
   overflow: auto;
   padding: 16px 24px 20px;
 }
+
+/* The set as a journey (SH-09): 24 px above the song strip, neutral (lane colours mean sound). */
+.journeyBox {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 88px;
+  height: 24px;
+  pointer-events: auto;
+}
+.journey {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.segment {
+  position: absolute;
+  bottom: 0;
+  box-sizing: border-box;
+  border-right: 1px solid #05060a;
+  background: rgb(230 233 240 / 0.5);
+}
+.segment[data-when="played"] {
+  background: rgb(230 233 240 / 0.22);
+}
+.segment[data-when="now"] {
+  background: rgb(230 233 240 / 0.8);
+}
+.segment[data-when="ahead"] {
+  background: rgb(230 233 240 / 0.1);
+  border-top: 1px dashed rgb(230 233 240 / 0.5);
+}
+.segment[data-unknown="true"] {
+  background: none;
+  border-top: 1px dotted rgb(230 233 240 / 0.5);
+}
+.journeyNow {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--playhead);
+}
+.tick {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgb(230 233 240 / 0.45);
+  border-radius: 4px;
+  background: #05060a;
+  color: var(--color-text);
+  font: inherit;
+}
+button.tick {
+  cursor: pointer;
+}
+.tick[data-when="ahead"] {
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+/* The rating: a dot on the tick's corner, filled for good, a ring for bad. */
+.tick[data-rating="up"]::after,
+.tick[data-rating="down"]::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.tick[data-rating="up"]::after {
+  background: var(--color-text);
+}
+.tick[data-rating="down"]::after {
+  border: 1.5px solid var(--color-text);
+  background: #05060a;
+}
+.glyph {
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+.journeyLabel {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: rgb(10 12 20 / 0.86);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* With the journey the things above the song strip move up by its height and a gap. */
+.stage[data-journey="true"] .bottomLeft,
+.stage[data-journey="true"] .controls {
+  bottom: 128px;
+}
+.stage[data-journey="true"] .panel {
+  bottom: 200px;
+}
+.stage[data-journey="true"] .viewSheet {
+  bottom: 128px;
+}

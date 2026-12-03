@@ -17,10 +17,14 @@ import { ClientProvider } from "../app/deps.tsx";
 import { ToastProvider } from "../app/toasts.tsx";
 import { LostVeil } from "../display/Other.tsx";
 import { recordedLibrary, recordedSet, recordedVisuals } from "../test/recording.ts";
+import { JourneyStrip } from "./JourneyStrip.tsx";
+import { describeJourney } from "./journey.ts";
 import { plainInput } from "./live.ts";
 import {
   fixtureVisuals,
   lookbook,
+  manyEnergy,
+  manySongs,
   mixFrames,
   onTheBar,
   type Story,
@@ -187,10 +191,31 @@ export function ShowFrame({ search }: { search: string }) {
       </Recorded>
     );
   }
+  const songs = Number(q.get("journey") ?? "0");
+  const journey =
+    songs > 0 ? (
+      <JourneyStrip
+        journey={(() => {
+          const steps = manySongs(songs);
+          // The playing song is song k: k transitions played, the rest planned.
+          const k = Math.round(((songs - 1) * 2) / 3);
+          const track = steps[k - 1]?.to ?? steps[0]?.from;
+          return describeJourney({
+            played: steps.slice(0, k),
+            running: null,
+            upcoming: steps.slice(k),
+            playing: track ? { track, position_s: 40, duration_s: 120 } : null,
+            energy: manyEnergy,
+          });
+        })()}
+        onOpen={() => undefined}
+      />
+    ) : undefined;
   if (q.get("hud") === "1") {
     return (
       <main style={{ position: "fixed", inset: 0 }}>
         <Stage
+          {...(journey ? { journey, bar: false } : {})}
           input={input}
           clock={clock}
           hold={hold}

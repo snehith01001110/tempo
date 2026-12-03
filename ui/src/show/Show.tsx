@@ -16,6 +16,7 @@ import { Button } from "../design/primitives.tsx";
 import { KeyHint } from "../host/kit.tsx";
 import { RateCard } from "../screens/now/RateCard.tsx";
 import { useControls } from "./controls.ts";
+import { LiveJourney } from "./LiveJourney.tsx";
 import { plainInput } from "./live.ts";
 import { closeSheet, Sheet, type SheetKind } from "./Sheet.tsx";
 import { KeysSheet, TechniqueMenu, TopBar, toggleFullscreen } from "./ShowControls.tsx";
@@ -233,6 +234,7 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         mixingTail={show.mixingTail}
         reduceMotion={show.reduceMotion}
         bar
+        journey={<LiveJourney />}
         // The Next panel lists the same candidates as the tiles, with Take: one place at a time.
         noTiles={controls.shown}
         // While a sheet is open the rate card waits under it, keys and all, and comes back when

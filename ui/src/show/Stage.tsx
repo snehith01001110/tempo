@@ -46,6 +46,8 @@ export interface StageProps {
   bottomLeft?: ReactNode;
   /** The console's top bar sits above the words: they move down to leave it room. */
   bar?: boolean;
+  /** The set as a journey, above the song strip (the console's, SH-09). */
+  journey?: ReactNode;
   /** Leave the candidate tiles out (the console's Next panel shows the same songs). */
   noTiles?: boolean;
   /** Over the show (controls). */
@@ -125,7 +127,12 @@ export function Stage(p: StageProps) {
     return () => clearInterval(timer);
   }, [p.hold, p.input, p.next, p.fallback]);
   return (
-    <div className={s.stage} data-dimmed={p.dimmed ?? false} data-bar={p.bar ?? false}>
+    <div
+      className={s.stage}
+      data-dimmed={p.dimmed ?? false}
+      data-bar={p.bar ?? false}
+      data-journey={p.journey ? "true" : "false"}
+    >
       <ShowCanvas
         input={p.input}
         clock={p.clock}
@@ -151,6 +158,7 @@ export function Stage(p: StageProps) {
           <Caption m={shown2.m} {...(shown2.tail ? { mixingTail: shown2.tail } : {})} />
         </>
       )}
+      {p.journey && <div className={s.journeyBox}>{p.journey}</div>}
       {(p.bottomLeft || shown2?.m.chip) && (
         <div className={s.bottomLeft}>
           {p.bottomLeft}

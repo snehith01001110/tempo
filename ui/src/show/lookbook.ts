@@ -4,10 +4,11 @@
 // blend and a cut on the one are made here from the recorded songs, their beats and a
 // recorded transition's shape. Kit builds and tests only.
 
-import type { DeckView, TemplateKind, TransitionDetailView } from "../api/types.gen.ts";
+import type { DeckView, TemplateKind, TrackView, TransitionDetailView } from "../api/types.gen.ts";
 import type { Visuals } from "../display/model.ts";
 import { fromBase64, recordedVisuals } from "../test/recording.ts";
 import { parseWaveform } from "../waveform/data.ts";
+import type { JourneyStep } from "./journey.ts";
 import { fromDetail, type Moments, moments } from "./moments.ts";
 import type { SceneInput } from "./scene.ts";
 
@@ -378,4 +379,46 @@ export function storyMoments(
       recipeSince: t < tr.start_s ? since : null,
       details: v.details,
     });
+}
+
+/**
+ * A set of `n` songs as `n - 1` transitions (SH-09's frozen frames and tests): the recorded
+ * fixture songs in turn, each step a fictional song number so thirty can be told apart, the
+ * techniques in turn, some rated good, some bad, some not.
+ */
+export function manySongs(n: number): JourneyStep[] {
+  const names = ["house_124_am", "drift_linear_122_126", "house_48k_124", "hiphop_85"];
+  const templates: TemplateKind[] = [
+    "blend_bass_swap",
+    "echo_out",
+    "cut_on_one",
+    "filter_fade",
+    "quick_blend",
+    "tempo_ramp_blend",
+  ];
+  const song = (k: number): TrackView => {
+    const base = names[k % names.length] ?? "song";
+    return { id: `song-${k}`, name: `${base} (${k + 1})`, title: null, artist: null };
+  };
+  const out: JourneyStep[] = [];
+  for (let k = 0; k + 1 < n; k++) {
+    const r = k % 5;
+    out.push({
+      id: `set:${k + 1}`,
+      from: song(k),
+      to: song(k + 1),
+      template: templates[k % templates.length] ?? "echo_out",
+      start_s: 150 * (k + 1),
+      rating: r === 0 ? { verdict: "up" } : r === 2 ? { verdict: "down" } : null,
+    });
+  }
+  return out;
+}
+
+/** An energy arc for `manySongs`: waves of four songs rising, then a step down. */
+export function manyEnergy(id: string): number | null {
+  const k = Number(id.replace(/^song-/, ""));
+  if (!Number.isFinite(k)) return null;
+  if (k % 11 === 7) return null;
+  return 0.35 + 0.15 * (k % 4) + 0.1 * Math.sin(k / 5);
 }

@@ -221,6 +221,26 @@ simplicity) and are constants in `ui/src/show/`:
   build (personal or sellable) waits for ST-01, which creates the personal build: until then
   there is one build and nothing to label.
 
+## Decisions made while building it (SH-09)
+
+- **A song is one step of the journey.** Every song gets the same width, whatever its length:
+  thirty songs stay legible (41 px each on a 1280 px window) and nothing has to guess how long
+  the planned songs will play. The position inside the playing song's step is its share
+  played. The songs are the first transition's outgoing song, then each transition's incoming
+  song: played (from the set log), running, then planned (from the status), each drawn once.
+- **Height is the song's energy** from the library (the provisional number until AN-06), at
+  most the strip's 24 px; an unknown energy is a dotted hairline, not a guess. Played steps
+  are dimmed, the playing one lit, planned ones faint with a dashed top: neutral grey, since
+  lane colours mean sound.
+- **Ticks** sit on the boundaries, a 16 px chip with the family's glyph (blend ✕, echo three
+  falling bars, filter a falling curve, cut one bar; TX-02's families come with SH-10), a dot
+  on the corner for a rating (filled good, a ring bad); words on hover or focus ("a → b ·
+  technique · rated good"). A planned tick shows no rating. The ticks are one stop for Tab and
+  the arrows move between them; a click opens the inspector (SH-07).
+- **The console only.** The journey carries ratings, which the room display never shows.
+- **The things above the song strip move up** by the journey's height and a gap (the rate
+  card, the result chip, Skip and its cluster, the Next panel, the sheets).
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

@@ -227,6 +227,22 @@ kit) and `sheet-*-live-1440x900.png` (the live console) (`e2e/sheets.spec.ts`).
       and amber badges did, without colour.
 - [ ] The open view's link in the top bar reads as the current one.
 
+### The set as a journey (SH-09)
+
+Frames: `ui/test-results/screens/show/journey-{5,30}-<size>[-hover].png` and
+`journey-live-1440x900.png` (`e2e/journey.spec.ts`).
+
+- [ ] The strip above the song strip reads as the set: what was played, where it is now, what
+      is planned; it does not read as a second song strip.
+- [ ] The energy heights (8 to 21 px in the 30-song frame) can be told apart on the played,
+      dimmed steps; if not, the played steps are too dim.
+- [ ] At 30 songs the glyphs (✕ blend, bars echo, curve filter, bar cut) and the rating dots
+      can be told apart without hovering.
+- [ ] The hover words above a tick never cover anything that matters.
+- [ ] The playing step, lit near white, does not pull the eye from the show
+      (`journey-live-1440x900.png`, where the live songs have no energy yet and every step is
+      a hairline but that one).
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).
