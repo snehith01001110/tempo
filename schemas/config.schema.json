@@ -943,7 +943,7 @@
       "type": "object",
       "properties": {
         "cost_adjacent": {
-          "description": "±1 on the Camelot wheel, same letter.",
+          "description": "One step apart on the circle of fifths, same mode.",
           "type": "number",
           "format": "double",
           "default": 0.15
@@ -961,7 +961,7 @@
           "default": 0.2
         },
         "cost_same": {
-          "description": "Same Camelot code.",
+          "description": "The same key.",
           "type": "number",
           "format": "double",
           "default": 0.0

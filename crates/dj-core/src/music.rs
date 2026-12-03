@@ -1,4 +1,4 @@
-//! Keys, modes and Camelot notation.
+//! Keys, modes, and their places on the circle of fifths (key codes, ADR 0041).
 
 use std::fmt;
 use std::str::FromStr;
@@ -79,9 +79,9 @@ impl JsonSchema for PitchClass {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// Major (Camelot letter B).
+    /// Major (`d` in Open Key notation).
     Major,
-    /// Natural/harmonic minor (Camelot letter A).
+    /// Natural/harmonic minor (`m` in Open Key notation).
     Minor,
 }
 
@@ -100,36 +100,35 @@ impl Key {
         Self { tonic, mode }
     }
 
-    /// Camelot code of this key. 8B = C major, 8A = A minor.
-    pub fn camelot(self) -> Camelot {
-        // Moving one fifth up (7 semitones) moves one step clockwise. C major is 8B and A minor
-        // is 8A; a relative minor sits 3 semitones below its major.
+    /// Where this key sits on the circle of fifths, with its mode. C major and A minor are at
+    /// the top (step 0); a relative minor shares its major's step.
+    pub fn circle_position(self) -> CirclePosition {
+        // A relative minor sits 3 semitones below its major.
         let major_tonic = match self.mode {
             Mode::Major => self.tonic,
             Mode::Minor => self.tonic.transpose(3),
         };
         // Steps of fifths from C: 7 is self-inverse modulo 12 (7 * 7 = 49 = 1 mod 12).
-        let fifths_from_c = (u32::from(major_tonic.index()) * 7) % 12;
-        let number = ((fifths_from_c + 7) % 12) + 1; // C -> 8
-        let letter = match self.mode {
-            Mode::Major => CamelotLetter::B,
-            Mode::Minor => CamelotLetter::A,
-        };
-        // number is in 1..=12 by construction.
-        Camelot {
-            number: number as u8,
-            letter,
+        let fifths = (u32::from(major_tonic.index()) * 7) % 12;
+        // fifths is in 0..12 by construction.
+        CirclePosition {
+            fifths: fifths as u8,
+            mode: self.mode,
         }
     }
 
-    /// The key with the given Camelot code.
-    pub fn from_camelot(code: Camelot) -> Self {
-        let fifths_from_c = (i32::from(code.number) - 8).rem_euclid(12);
-        let major_tonic = PitchClass::wrapping(fifths_from_c * 7);
-        match code.letter {
-            CamelotLetter::B => Key::new(major_tonic, Mode::Major),
-            CamelotLetter::A => Key::new(major_tonic.transpose(-3), Mode::Minor),
+    /// The key at `position` on the circle of fifths.
+    pub fn from_circle_position(position: CirclePosition) -> Self {
+        let major_tonic = PitchClass::wrapping(i32::from(position.fifths % 12) * 7);
+        match position.mode {
+            Mode::Major => Key::new(major_tonic, Mode::Major),
+            Mode::Minor => Key::new(major_tonic.transpose(-3), Mode::Minor),
         }
+    }
+
+    /// How this key relates to `other` for harmonic mixing.
+    pub fn relation(self, other: Key) -> KeyRelation {
+        self.circle_position().relation(other.circle_position())
     }
 
     /// Transposes the key by `semitones`.
@@ -148,86 +147,109 @@ impl fmt::Display for Key {
     }
 }
 
-/// Camelot wheel letter.
+/// A key's place on the circle of fifths and its mode: what a key code such as Open Key's `1m`
+/// names (ADR 0041).
+///
+/// It is shown in Open Key notation (`1d` = C major, `1m` = A minor, each step a fifth up).
+/// It parses from Open Key and from the number-and-letter codes some DJ software writes into
+/// tags (`8B` = C major, `8A` = A minor), so tags and records written by earlier builds read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-pub enum CamelotLetter {
-    /// Minor keys.
-    A,
-    /// Major keys.
-    B,
-}
-
-/// A Camelot code such as `8A`: the circle of fifths numbered 1..=12, A for minor, B for major.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-pub struct Camelot {
-    /// Position on the wheel, 1..=12.
-    pub number: u8,
-    /// A (minor) or B (major).
-    pub letter: CamelotLetter,
+pub struct CirclePosition {
+    /// Fifths above C major (or A minor), 0..=11.
+    pub fifths: u8,
+    /// Major or minor.
+    pub mode: Mode,
 }
 
 /// How two keys relate for harmonic mixing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyRelation {
-    /// Same Camelot code.
+    /// The same key.
     Same,
-    /// ±1 on the wheel with the same letter (a fifth apart).
+    /// A fifth apart, same mode: one step on the circle of fifths.
     Adjacent,
-    /// Same number, other letter (relative major/minor).
+    /// The same step, other mode (relative major/minor).
     Relative,
     /// Anything else: overlapping tonal content will clash.
     Clash,
 }
 
-impl Camelot {
-    /// How `self` relates to `other` on the wheel.
-    pub fn relation(self, other: Camelot) -> KeyRelation {
-        let diff = (i32::from(self.number) - i32::from(other.number)).rem_euclid(12);
-        match (diff, self.letter == other.letter) {
+impl CirclePosition {
+    /// How `self` relates to `other` on the circle of fifths.
+    pub fn relation(self, other: CirclePosition) -> KeyRelation {
+        let diff = (i32::from(self.fifths) - i32::from(other.fifths)).rem_euclid(12);
+        match (diff, self.mode == other.mode) {
             (0, true) => KeyRelation::Same,
             (1 | 11, true) => KeyRelation::Adjacent,
             (0, false) => KeyRelation::Relative,
             _ => KeyRelation::Clash,
         }
     }
-}
 
-impl fmt::Display for Camelot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let letter = match self.letter {
-            CamelotLetter::A => 'A',
-            CamelotLetter::B => 'B',
+    /// The Open Key number, 1..=12 (1 = C major or A minor).
+    pub fn open_key_number(self) -> u8 {
+        self.fifths % 12 + 1
+    }
+
+    /// The number of the number-and-letter codes, 1..=12 (8 = C major or A minor).
+    pub fn letter_code_number(self) -> u8 {
+        (self.fifths % 12 + 7) % 12 + 1
+    }
+
+    /// The Open Key code, such as `1m` or `12d`. The same as `to_string()`.
+    pub fn open_key(self) -> String {
+        let mode = match self.mode {
+            Mode::Major => 'd',
+            Mode::Minor => 'm',
         };
-        write!(f, "{}{letter}", self.number)
+        format!("{}{mode}", self.open_key_number())
+    }
+
+    /// The number-and-letter code, such as `8A` (minor) or `8B` (major).
+    pub fn letter_code(self) -> String {
+        let letter = match self.mode {
+            Mode::Major => 'B',
+            Mode::Minor => 'A',
+        };
+        format!("{}{letter}", self.letter_code_number())
     }
 }
 
-/// Text that is not a Camelot code like `8A` or `12B`.
+impl fmt::Display for CirclePosition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.open_key())
+    }
+}
+
+/// Text that is not a key code like `1m`, `12d`, `8A` or `12B`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("not a Camelot code: {0:?}")]
-pub struct CamelotParseError(pub String);
+#[error("not a key code: {0:?}")]
+pub struct KeyCodeParseError(pub String);
 
-impl FromStr for Camelot {
-    type Err = CamelotParseError;
+impl FromStr for CirclePosition {
+    type Err = KeyCodeParseError;
 
+    /// Reads an Open Key code (`1m`, `1d`) or a number-and-letter code (`8A`, `8B`); case is
+    /// ignored.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let err = || CamelotParseError(s.to_owned());
+        let err = || KeyCodeParseError(s.to_owned());
         let s_trim = s.trim();
         let Some((split, last)) = s_trim.char_indices().last() else {
             return Err(err());
         };
-        let num = &s_trim[..split];
-        let letter = match last {
-            'A' | 'a' => CamelotLetter::A,
-            'B' | 'b' => CamelotLetter::B,
-            _ => return Err(err()),
-        };
-        let number: u8 = num.parse().map_err(|_| err())?;
+        let number: u8 = s_trim[..split].parse().map_err(|_| err())?;
         if !(1..=12).contains(&number) {
             return Err(err());
         }
-        Ok(Camelot { number, letter })
+        let (mode, fifths) = match last.to_ascii_lowercase() {
+            'm' => (Mode::Minor, number - 1),
+            'd' => (Mode::Major, number - 1),
+            'a' => (Mode::Minor, (number + 4) % 12),
+            'b' => (Mode::Major, (number + 4) % 12),
+            _ => return Err(err()),
+        };
+        Ok(CirclePosition { fifths, mode })
     }
 }
 
@@ -255,27 +277,38 @@ mod tests {
         PitchClass::try_from(i).unwrap()
     }
 
+    fn pos(s: &str) -> CirclePosition {
+        s.parse().unwrap()
+    }
+
     #[test]
-    fn reference_camelot_codes() {
+    fn reference_key_codes() {
+        // (key, Open Key, number-and-letter code)
         let cases = [
-            (Key::new(pc(0), Mode::Major), "8B"),  // C
-            (Key::new(pc(9), Mode::Minor), "8A"),  // Am
-            (Key::new(pc(7), Mode::Major), "9B"),  // G
-            (Key::new(pc(5), Mode::Major), "7B"),  // F
-            (Key::new(pc(4), Mode::Minor), "9A"),  // Em
-            (Key::new(pc(11), Mode::Major), "1B"), // B
-            (Key::new(pc(8), Mode::Minor), "1A"),  // Abm
-            (Key::new(pc(6), Mode::Major), "2B"),  // F#
-            (Key::new(pc(3), Mode::Minor), "2A"),  // Ebm
-            (Key::new(pc(1), Mode::Major), "3B"),  // Db
-            (Key::new(pc(5), Mode::Minor), "4A"),  // Fm
-            (Key::new(pc(2), Mode::Minor), "7A"),  // Dm
-            (Key::new(pc(4), Mode::Major), "12B"), // E
-            (Key::new(pc(1), Mode::Minor), "12A"), // C#m
+            (Key::new(pc(0), Mode::Major), "1d", "8B"),  // C
+            (Key::new(pc(9), Mode::Minor), "1m", "8A"),  // Am
+            (Key::new(pc(7), Mode::Major), "2d", "9B"),  // G
+            (Key::new(pc(5), Mode::Major), "12d", "7B"), // F
+            (Key::new(pc(4), Mode::Minor), "2m", "9A"),  // Em
+            (Key::new(pc(11), Mode::Major), "6d", "1B"), // B
+            (Key::new(pc(8), Mode::Minor), "6m", "1A"),  // Abm
+            (Key::new(pc(6), Mode::Major), "7d", "2B"),  // F#
+            (Key::new(pc(3), Mode::Minor), "7m", "2A"),  // Ebm
+            (Key::new(pc(1), Mode::Major), "8d", "3B"),  // Db
+            (Key::new(pc(5), Mode::Minor), "9m", "4A"),  // Fm
+            (Key::new(pc(2), Mode::Minor), "12m", "7A"), // Dm
+            (Key::new(pc(4), Mode::Major), "5d", "12B"), // E
+            (Key::new(pc(1), Mode::Minor), "5m", "12A"), // C#m
         ];
-        for (key, code) in cases {
-            assert_eq!(key.camelot().to_string(), code, "{key}");
-            assert_eq!(Key::from_camelot(code.parse().unwrap()), key, "{code}");
+        for (key, open, letter) in cases {
+            let p = key.circle_position();
+            assert_eq!(p.to_string(), open, "{key}");
+            assert_eq!(p.open_key(), open, "{key}");
+            assert_eq!(p.letter_code(), letter, "{key}");
+            assert_eq!(Key::from_circle_position(pos(open)), key, "{open}");
+            assert_eq!(Key::from_circle_position(pos(letter)), key, "{letter}");
+            assert_eq!(pos(&open.to_uppercase()), p);
+            assert_eq!(pos(&letter.to_lowercase()), p);
         }
     }
 
@@ -285,10 +318,14 @@ mod tests {
         for tonic in 0..12 {
             for mode in [Mode::Major, Mode::Minor] {
                 let key = Key::new(pc(tonic), mode);
-                let code = key.camelot();
-                assert!((1..=12).contains(&code.number));
-                assert_eq!(Key::from_camelot(code), key);
-                assert!(seen.insert(code));
+                let p = key.circle_position();
+                assert!(p.fifths < 12);
+                assert!((1..=12).contains(&p.open_key_number()));
+                assert!((1..=12).contains(&p.letter_code_number()));
+                assert_eq!(Key::from_circle_position(p), key);
+                assert_eq!(pos(&p.open_key()), p);
+                assert_eq!(pos(&p.letter_code()), p);
+                assert!(seen.insert(p));
             }
         }
         assert_eq!(seen.len(), 24);
@@ -296,20 +333,26 @@ mod tests {
 
     #[test]
     fn relations() {
-        let c8b: Camelot = "8B".parse().unwrap();
-        assert_eq!(c8b.relation("8B".parse().unwrap()), KeyRelation::Same);
-        assert_eq!(c8b.relation("9B".parse().unwrap()), KeyRelation::Adjacent);
-        assert_eq!(c8b.relation("7B".parse().unwrap()), KeyRelation::Adjacent);
-        assert_eq!(c8b.relation("8A".parse().unwrap()), KeyRelation::Relative);
-        assert_eq!(c8b.relation("9A".parse().unwrap()), KeyRelation::Clash);
-        let c12a: Camelot = "12A".parse().unwrap();
-        assert_eq!(c12a.relation("1A".parse().unwrap()), KeyRelation::Adjacent);
+        let c = pos("1d");
+        assert_eq!(c.relation(pos("1d")), KeyRelation::Same);
+        assert_eq!(c.relation(pos("2d")), KeyRelation::Adjacent);
+        assert_eq!(c.relation(pos("12d")), KeyRelation::Adjacent);
+        assert_eq!(c.relation(pos("1m")), KeyRelation::Relative);
+        assert_eq!(c.relation(pos("2m")), KeyRelation::Clash);
+        assert_eq!(pos("5m").relation(pos("6m")), KeyRelation::Adjacent);
+        // The two notations name the same places.
+        assert_eq!(c.relation(pos("8B")), KeyRelation::Same);
+        assert_eq!(pos("12A").relation(pos("1A")), KeyRelation::Adjacent);
+        let (am, em) = (Key::new(pc(9), Mode::Minor), Key::new(pc(4), Mode::Minor));
+        assert_eq!(am.relation(em), KeyRelation::Adjacent);
     }
 
     #[test]
-    fn camelot_parse_rejects_garbage() {
-        for s in ["", "A", "0A", "13B", "8C", "x8A", "8é", "é"] {
-            assert!(s.parse::<Camelot>().is_err(), "{s}");
+    fn key_code_parse_rejects_garbage() {
+        for s in [
+            "", "A", "0A", "13B", "8C", "x8A", "8é", "é", "0m", "13d", "1x", "m",
+        ] {
+            assert!(s.parse::<CirclePosition>().is_err(), "{s}");
         }
     }
 
@@ -318,10 +361,9 @@ mod tests {
         for tonic in 0..12 {
             for mode in [Mode::Major, Mode::Minor] {
                 let key = Key::new(pc(tonic), mode);
-                assert_eq!(
-                    key.camelot().relation(key.transpose(7).camelot()),
-                    KeyRelation::Adjacent
-                );
+                assert_eq!(key.relation(key.transpose(7)), KeyRelation::Adjacent);
+                let up = key.transpose(7).circle_position().fifths;
+                assert_eq!(up, (key.circle_position().fifths + 1) % 12);
             }
         }
     }

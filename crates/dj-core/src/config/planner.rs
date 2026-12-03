@@ -320,9 +320,9 @@ impl Default for TempoMatchConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct KeyMatchConfig {
-    /// Same Camelot code.
+    /// The same key.
     pub cost_same: f64,
-    /// ±1 on the Camelot wheel, same letter.
+    /// One step apart on the circle of fifths, same mode.
     pub cost_adjacent: f64,
     /// Same number, other letter (relative major/minor).
     pub cost_relative: f64,

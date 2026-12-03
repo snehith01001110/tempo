@@ -6,6 +6,7 @@
 import type { TrackView, TransitionDetailView } from "../api/types.gen.ts";
 import { Artwork } from "../design/Artwork.tsx";
 import { trackLabel } from "../design/format.ts";
+import { DEFAULT_KEY_NOTATION, keyText } from "../design/keys.ts";
 import { fixed, mss, PartsBar, Readout, signedPct } from "../host/kit.tsx";
 import { DeckCanvas } from "../waveform/DeckCanvas.tsx";
 import { laneAt } from "../waveform/data.ts";
@@ -46,15 +47,11 @@ function Candidates({ p, locked }: { p: RevealProps; locked: boolean }) {
               key={c.track}
               className={`${s.tile} ${locked && c.chosen ? s.tileChosen : ""} ${locked && !c.chosen ? s.tileFaded : ""}`}
             >
-              <Artwork
-                id={c.track}
-                camelot={d?.track.camelot ?? null}
-                art={d?.art ?? false}
-                size="9vh"
-              />
+              <Artwork id={c.track} musicKey={d?.track} art={d?.art ?? false} size="9vh" />
               <div className={s.tileTitle}>{name ? trackLabel(name) : c.track.slice(0, 8)}</div>
               <div className={s.tileFacts}>
-                {fixed(d?.track.bpm, 1)} BPM · {d?.track.camelot ?? "—"} · {technique(c.template)}
+                {fixed(d?.track.bpm, 1)} BPM · {keyText(d?.track, DEFAULT_KEY_NOTATION)} ·{" "}
+                {technique(c.template)}
               </div>
               <div className={s.score}>{c.cost.toFixed(2)}</div>
               <PartsBar parts={c.parts} max={max} />

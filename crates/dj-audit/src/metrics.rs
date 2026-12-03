@@ -29,7 +29,7 @@ pub struct Gates {
     pub beat_median_ms: f32,
     /// S7: worst bar's offset, ms.
     pub beat_worst_ms: f32,
-    /// S9: time clashing keys are both audible, seconds.
+    /// S9: time keys that clash on the circle of fifths are both audible, seconds.
     pub key_clash_s: f32,
     /// S12: tempo change applied to audible material.
     pub max_stretch: f64,
@@ -101,7 +101,7 @@ pub struct TransitionMeasure {
     pub exit_on_phrase: Option<bool>,
     /// The incoming song enters on one of its phrase boundaries.
     pub entry_on_phrase: Option<bool>,
-    /// Whether the two keys clash on the Camelot wheel (after any pitch shift); `None` when
+    /// Whether the two keys clash on the circle of fifths (after any pitch shift); `None` when
     /// either key is unknown.
     pub keys_clash: Option<bool>,
     /// Largest tempo change applied to either song while audible in the transition (0.03 is
@@ -157,7 +157,8 @@ pub struct Scorecard {
     pub beat_hits_db: Option<f32>,
     /// S8: the incoming song's downbeats land on the outgoing song's (synced techniques).
     pub downbeats_match: Option<bool>,
-    /// S9: time clashing keys are both audible, seconds (`None` when a key is unknown).
+    /// S9: time keys that clash on the circle of fifths are both audible, seconds (`None`
+    /// when a key is unknown).
     pub key_clash_s: Option<f32>,
     /// S10: exit and entry on phrase boundaries.
     pub on_phrase: Option<bool>,

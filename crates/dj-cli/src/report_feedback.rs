@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::Args;
 use dj_audit::report::escape;
-use dj_core::music::{Camelot, KeyRelation};
+use dj_core::music::{CirclePosition, KeyRelation};
 use dj_core::transition::TempoPlan;
 use dj_server::Reason;
 use dj_server::feedback::FeedbackLine;
@@ -158,8 +158,14 @@ fn tempo_bucket(r: &TransitionRecord) -> String {
 }
 
 fn key_bucket(r: &TransitionRecord) -> String {
-    let parse = |s: &Option<String>| s.as_deref().and_then(|c| c.parse::<Camelot>().ok());
-    match (parse(&r.from.camelot), parse(&r.to.camelot)) {
+    key_codes_bucket(r.from.key_code.as_deref(), r.to.key_code.as_deref())
+}
+
+/// How two recorded key codes relate: Open Key codes, or number-and-letter codes in records
+/// from before ADR 0041 (either may meet the other).
+fn key_codes_bucket(from: Option<&str>, to: Option<&str>) -> String {
+    let parse = |s: Option<&str>| s.and_then(|c| c.parse::<CirclePosition>().ok());
+    match (parse(from), parse(to)) {
         (Some(a), Some(b)) => match a.relation(b) {
             KeyRelation::Same => "same key".into(),
             KeyRelation::Adjacent => "adjacent".into(),
@@ -535,6 +541,15 @@ pub(crate) fn run(args: ReportArgs) -> anyhow::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_codes_of_old_and_new_records_compare() {
+        assert_eq!(key_codes_bucket(Some("1m"), Some("8A")), "same key");
+        assert_eq!(key_codes_bucket(Some("8A"), Some("10B")), "clash");
+        assert_eq!(key_codes_bucket(Some("1m"), Some("2m")), "adjacent");
+        assert_eq!(key_codes_bucket(Some("1d"), Some("8A")), "relative");
+        assert_eq!(key_codes_bucket(None, Some("1m")), "no key");
+    }
 
     #[test]
     fn wilson_matches_known_values() {

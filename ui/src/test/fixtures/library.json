@@ -1,6 +1,6 @@
 {
-  "session_id": "1a23d885eff-8dee",
-  "folder": "/private/var/folders/gw/hz66jds52jv5tnn8747s8_800000gn/T/tmp.ZVGldOtkll",
+  "session_id": "1a23db1e171-16599",
+  "folder": "/private/var/folders/gw/hz66jds52jv5tnn8747s8_800000gn/T/tmp.JUBhBeaRgH",
   "tracks": [
     {
       "id": "01fadf2ccdec3380dc3295c8751d79aba65454df0336721ac1917030b1f51c21",
@@ -10,7 +10,8 @@
       "duration_s": 93.66909297052155,
       "bpm": 122.85603811719946,
       "key": "D",
-      "camelot": "10B",
+      "key_code": "3d",
+      "key_notation": "open_key",
       "energy": 0.7362452,
       "capability": "full"
     },
@@ -22,7 +23,8 @@
       "duration_s": 68.51471655328798,
       "bpm": 170.00402316790908,
       "key": "Cm",
-      "camelot": "5A",
+      "key_code": "10m",
+      "key_notation": "open_key",
       "energy": 0.80484277,
       "capability": "unsynced_only"
     },
@@ -34,7 +36,8 @@
       "duration_s": 171.0725850340136,
       "bpm": 123.99995600506185,
       "key": "Am",
-      "camelot": "8A",
+      "key_code": "1m",
+      "key_notation": "open_key",
       "energy": 0.62600553,
       "capability": "full"
     },
@@ -46,9 +49,11 @@
       "duration_s": 140.10485416666666,
       "bpm": 123.999963396701,
       "key": "C#",
-      "camelot": "3B",
+      "key_code": "8d",
+      "key_notation": "open_key",
       "energy": 0.7298122,
       "capability": "full"
     }
-  ]
+  ],
+  "letter_key_codes": false
 }

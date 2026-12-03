@@ -4,6 +4,7 @@
 
 import type { TrackView, TransitionDetailView } from "../api/types.gen.ts";
 import { trackLabel } from "../design/format.ts";
+import { DEFAULT_KEY_NOTATION, keyText } from "../design/keys.ts";
 import { fixed, signedPct } from "../host/kit.tsx";
 import { DeckCanvas } from "../waveform/DeckCanvas.tsx";
 import s from "./display.module.css";
@@ -55,8 +56,8 @@ export function Mix(p: MixProps) {
         <span className={s.facts}>
           <span>{fixed(b?.played_bpm ?? a?.played_bpm, 1)} BPM</span>
           <span>
-            {da?.track.camelot ?? "—"} →{" "}
-            {p.visuals.details.get(b?.track ?? "")?.track.camelot ?? "—"}
+            {keyText(da?.track, DEFAULT_KEY_NOTATION)} →{" "}
+            {keyText(p.visuals.details.get(b?.track ?? "")?.track, DEFAULT_KEY_NOTATION)}
           </span>
         </span>
       </div>

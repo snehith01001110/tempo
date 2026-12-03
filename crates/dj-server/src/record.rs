@@ -68,9 +68,10 @@ pub struct RecordTrack {
     pub key: Option<String>,
     /// How sure the key detector was, 0 to 1.
     pub key_confidence: Option<f32>,
-    /// The key's Camelot code (for example `8A`).
-    #[serde(default)]
-    pub camelot: Option<String>,
+    /// The key's code: Open Key (`1m`), or a number-and-letter code (`8A`) in records
+    /// written before ADR 0041, read from the field's old name.
+    #[serde(default, alias = "camelot")]
+    pub key_code: Option<String>,
     /// Length of its audio, seconds.
     pub duration_s: f64,
 }
@@ -228,5 +229,18 @@ mod tests {
     #[test]
     fn ids_name_the_set_and_the_count() {
         assert_eq!(transition_id("abc-1", 3), "abc-1:3");
+    }
+
+    #[test]
+    fn tracks_recorded_before_key_codes_were_renamed_still_load() {
+        // Records before ADR 0041 named the field differently and wrote `8A`-style codes.
+        let old = r#"{"id":"ab","name":"a","title":null,"artist":null,"bpm":124.0,"key":"Am",
+            "key_confidence":1.0,"camelot":"8A","duration_s":60.0}"#;
+        let t: RecordTrack = serde_json::from_str(old).unwrap();
+        assert_eq!(t.key_code.as_deref(), Some("8A"));
+        let new = serde_json::to_string(&t).unwrap();
+        assert!(new.contains("\"key_code\":\"8A\""), "{new}");
+        let back: RecordTrack = serde_json::from_str(&new).unwrap();
+        assert_eq!(back, t);
     }
 }

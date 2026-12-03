@@ -46,7 +46,7 @@ export function Tiles({ m, reduceMotion }: { m: Moments; reduceMotion: boolean }
             data-chosen={tile.chosen}
             style={{ transform: `translateY(${y.toFixed(1)}px)`, opacity, order: k }}
           >
-            <Artwork id={tile.track} camelot={null} art={false} size="40px" />
+            <Artwork id={tile.track} art={false} size="40px" />
             <span className={s.tileText}>
               <span className={s.tileTitle}>{tile.title}</span>
               <span className={s.tileFacts}>

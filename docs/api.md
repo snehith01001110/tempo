@@ -228,16 +228,24 @@ control loop. It is not paginated.
   "folder": "/Users/me/Music/set",
   "tracks": [
     {"id": "5f81…", "name": "house_124_am", "title": "Morning", "artist": null,
-     "duration_s": 372.0, "bpm": 124.0, "key": "Am", "camelot": "8A", "energy": 0.62,
-     "capability": "full"}
-  ]
+     "duration_s": 372.0, "bpm": 124.0, "key": "Am", "key_code": "1m",
+     "key_notation": "open_key", "energy": 0.62, "capability": "full"}
+  ],
+  "letter_key_codes": false
 }
 ```
 
 - `id` and `name` are what commands accept as `track`.
 - `bpm` is `null` when the track has no beat grid: a beatless track, or one whose analysis
-  failed. `key` and `camelot` are `null` for atonal or percussive tracks too. `energy` is
+  failed. `key` and `key_code` are `null` for atonal or percussive tracks too. `energy` is
   `null` only when analysis failed.
+- `key_code` is the key's place on the circle of fifths in the notation `key_notation` names;
+  today always `open_key`: `1d` (C major) to `12d` and `1m` (A minor) to `12m`, one step a
+  fifth (ADR 0041). The console shows keys as names, Open Key codes or both, as its operator
+  chooses. Builds before ADR 0041 sent the code under another name, as a number-and-letter
+  code.
+- `letter_key_codes` says whether this build lets the console also offer number-and-letter
+  codes (`8A`); it is `false` in the sellable build (ADR 0041).
 - `capability` is what the planner may do with the track: `full` (any technique, including
   beat-synced blends), `unsynced_only` (the grid or meter is not trusted), or
   `plain_crossfade_only` (analysis failed).

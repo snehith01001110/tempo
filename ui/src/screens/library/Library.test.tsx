@@ -1,10 +1,13 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { LibraryTrack, LibraryView } from "../../api/types.gen.ts";
+import { resetKeyNotation } from "../../design/keys.ts";
 import { recordedLibrary, recordedVisuals } from "../../test/recording.ts";
 import { fakeClient, renderApp } from "../../test/render-app.tsx";
 import { status } from "../../test/status.ts";
 import { filterSort, ROW_PX } from "./Library.tsx";
+
+afterEach(resetKeyNotation);
 
 const many = (n: number): LibraryView => ({
   ...recordedLibrary,
@@ -89,5 +92,47 @@ test("rows in the sheet: mixing, stems, the strip; the quiet line counts the ana
   expect(row.querySelector("canvas")).not.toBeNull();
   // The songs in view were asked for (the show asks for the playing song on its own).
   expect(recordedLibrary.tracks.every((t) => asked.includes(t.id))).toBe(true);
+  window.location.hash = "";
+});
+
+// RL-04: keys as names and Open Key codes by default; the setting changes every row; the
+// number-and-letter codes are offered only when the engine's build allows them.
+test("the key notation setting", async () => {
+  window.location.hash = "#/library";
+  const lib = (letter: boolean): LibraryView => ({ ...recordedLibrary, letter_key_codes: letter });
+  const c = fakeClient({ getLibrary: async () => lib(false) });
+  const first = renderApp(c);
+  act(() => first.socket().send(status()));
+  let sheet = await screen.findByRole("dialog", { name: "Library" });
+  const am = recordedLibrary.tracks.find((t) => t.key === "Am");
+  if (!am?.key_code) throw new Error("no A minor track in the recording");
+  const row = () => {
+    const r = within(within(sheet).getByRole("list", { name: "Songs" }))
+      .getAllByRole("listitem")
+      .find((li) => li.textContent?.includes(am.name));
+    if (!r) throw new Error("no row");
+    return r;
+  };
+  expect(row()).toHaveTextContent(`Am · ${am.key_code}`);
+  const select = within(sheet).getByRole("combobox", { name: "Show keys as" });
+  expect(within(select).queryByRole("option", { name: /8A/ })).toBeNull();
+  await userEvent.selectOptions(select, "names");
+  expect(row()).not.toHaveTextContent(am.key_code);
+  await userEvent.selectOptions(select, "open_key");
+  expect(row()).toHaveTextContent(am.key_code);
+  expect(row()).not.toHaveTextContent("Am ·");
+  first.unmount();
+
+  // A build that allows them (the personal build).
+  const second = renderApp(fakeClient({ getLibrary: async () => lib(true) }));
+  act(() => second.socket().send(status()));
+  sheet = await screen.findByRole("dialog", { name: "Library" });
+  const offered = await within(sheet).findByRole("option", { name: /8A/ });
+  await userEvent.selectOptions(
+    within(sheet).getByRole("combobox", { name: "Show keys as" }),
+    offered,
+  );
+  expect(row()).toHaveTextContent("8A");
+  second.unmount();
   window.location.hash = "";
 });

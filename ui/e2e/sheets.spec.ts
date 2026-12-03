@@ -98,6 +98,16 @@ test("the library and the set log over the live show; Health; accessibility", as
     );
     await page.screenshot({ path: join(SHOTS, "sheet-library-live-1440x900.png") });
     expect(await violations(page)).toEqual([]);
+    // RL-04: keys as names and Open Key codes by default; the setting changes every row; the
+    // sellable build offers no number-and-letter codes.
+    const keys = lib.getByRole("combobox", { name: "Show keys as" });
+    await expect(keys).toHaveValue("names_and_open_key");
+    await expect(keys.locator("option")).toHaveCount(3);
+    await expect(lib.getByText(/^[A-G][#b]?m? · \d{1,2}[md]$/).first()).toBeVisible();
+    await keys.selectOption("open_key");
+    await expect(lib.getByText(/^\d{1,2}[md]$/).first()).toBeVisible();
+    await expect(lib.getByText(/^[A-G][#b]?m? · \d{1,2}[md]$/)).toHaveCount(0);
+    await keys.selectOption("names_and_open_key");
     await lib.getByRole("button", { name: "Play hiphop_85 next" }).click();
     await expect(
       page.getByRole("log", { name: "Notifications" }).getByText("Play next", { exact: true }),

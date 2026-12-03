@@ -176,7 +176,7 @@ fn summarize(
     let key_vs_tag = match (a.key.key, tag_key.and_then(|t| t.parsed)) {
         (_, None) => "no tag".to_owned(),
         (None, Some(_)) => "no key detected".to_owned(),
-        (Some(k), Some(t)) => match k.camelot().relation(t.camelot()) {
+        (Some(k), Some(t)) => match k.relation(t) {
             KeyRelation::Same => "agrees".to_owned(),
             KeyRelation::Relative => "relative".to_owned(),
             KeyRelation::Adjacent => "adjacent".to_owned(),
@@ -196,7 +196,7 @@ fn summarize(
         alt_bpm: alt,
         tag_bpm: tag_bpm.map(|t| format!("{} ({:?})", t.raw, t.source)),
         bpm_vs_tag,
-        key: a.key.key.map(|k| format!("{k} ({})", k.camelot())),
+        key: a.key.key.map(|k| format!("{k} ({})", k.circle_position())),
         key_confidence: a.key.confidence,
         tag_key: tag_key.map(|t| format!("{} ({:?})", t.raw, t.source)),
         key_vs_tag,

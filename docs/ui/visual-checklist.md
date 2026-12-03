@@ -290,3 +290,12 @@ Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e
 
 - [ ] Health → Show licences: the notices are readable, scroll inside their box, and the box
       does not push the rest of the page off screen.
+
+## M10: key notation (RL-04)
+
+Screenshot `ui/test-results/screens/sheet-library-live-1440x900.png` (from `npx playwright test e2e/sheets.spec.ts`).
+
+- [ ] Library: the "Keys" setting sits beside the search without crowding it; each choice
+      (names and Open Key, names, Open Key) fits the Key column (`F♯m · 12m` is the longest)
+      without clipping or wrapping.
+- [ ] The artwork tiles keep their colours from before; the code on a tile is readable.

@@ -320,6 +320,9 @@ pub struct ApiOptions {
     /// More origins whose pages may call the API, besides the API's own (for example the
     /// Vite dev server, `http://localhost:5173`).
     pub allow_origins: Vec<String>,
+    /// Whether the console may offer number-and-letter key codes
+    /// ([`LibraryView::letter_key_codes`]); the personal build only (ADR 0041).
+    pub letter_key_codes: bool,
 }
 
 /// The control loop's side of the API.
@@ -333,6 +336,7 @@ pub struct ControlLink {
     transitions: watch::Sender<Arc<TransitionMap>>,
     set_log: watch::Sender<Arc<crate::transition_detail::SetLogView>>,
     session_id: String,
+    letter_key_codes: bool,
 }
 
 /// Transition details by id.
@@ -388,6 +392,7 @@ impl ControlLink {
             session_id,
             folder,
             tracks,
+            letter_key_codes: self.letter_key_codes,
         }));
     }
 
@@ -464,6 +469,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         session_id: options.session_id.clone(),
         folder: None,
         tracks: options.library,
+        letter_key_codes: options.letter_key_codes,
     }));
     // Until the control loop first publishes, clients already see this process's id.
     let (status_tx, status_rx) = watch::channel(StatusView {
@@ -537,6 +543,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
             transitions: transitions_tx,
             set_log: set_log_tx,
             session_id: options.session_id,
+            letter_key_codes: options.letter_key_codes,
         },
     ))
 }

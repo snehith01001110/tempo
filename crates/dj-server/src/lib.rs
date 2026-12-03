@@ -34,7 +34,7 @@ pub use folder::{
     FolderAck, FolderCommand, LibraryState, LibraryStatus, MusicAction, MusicRequest, PlayCommand,
     WorkView, pick_folder,
 };
-pub use library::{LibraryTrack, LibraryView, library_tracks};
+pub use library::{KeyNotation, LibraryTrack, LibraryView, library_tracks};
 pub use record::{Cause, RecordContext, TransitionRecord};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};

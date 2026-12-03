@@ -13,24 +13,26 @@ const parts = (over: Partial<CostParts> = {}): CostParts => ({
   energy: 0,
   ...over,
 });
-const track = (bpm: number, camelot: string, energy: number) =>
-  ({ track: { bpm, camelot, energy } }) as unknown as TrackDetailView;
+const track = (bpm: number, key_code: string, energy: number) =>
+  ({ track: { bpm, key_code, energy } }) as unknown as TrackDetailView;
 
 test("keys in words", () => {
-  expect(keyRelation("8A", "8A")).toBe("same key");
-  expect(keyRelation("8A", "8B")).toBe("relative key");
-  expect(keyRelation("8A", "9A")).toBe("neighbouring key");
-  expect(keyRelation("12A", "1A")).toBe("neighbouring key");
-  expect(keyRelation("8A", "3B")).toBeNull();
+  expect(keyRelation("1m", "1m")).toBe("same key");
+  expect(keyRelation("1m", "1d")).toBe("relative key");
+  expect(keyRelation("1m", "2m")).toBe("neighbouring key");
+  expect(keyRelation("12m", "1m")).toBe("neighbouring key");
+  expect(keyRelation("1m", "8d")).toBeNull();
+  // Codes from records before ADR 0041 compare with today's.
+  expect(keyRelation("8A", "1m")).toBe("same key");
 });
 
 test("facts, then what hurt when it is a large share", () => {
-  expect(why(track(124, "8A", 0.5), track(126, "8A", 0.6), parts({ tempo: 0.02 }))).toBe(
+  expect(why(track(124, "1m", 0.5), track(126, "1m", 0.6), parts({ tempo: 0.02 }))).toBe(
     "same key · 2 BPM apart · energy up",
   );
-  expect(why(track(124, "8A", 0.5), track(124, "3B", 0.5), parts({ level: 0.3, key: 0.1 }))).toBe(
+  expect(why(track(124, "1m", 0.5), track(124, "8d", 0.5), parts({ level: 0.3, key: 0.1 }))).toBe(
     "same tempo · energy level · the level drops",
   );
   // Half and double time count as the same tempo.
-  expect(why(track(85, "1A", 0.5), track(170, "1A", 0.5), parts())).toContain("same tempo");
+  expect(why(track(85, "6m", 0.5), track(170, "6m", 0.5), parts())).toContain("same tempo");
 });

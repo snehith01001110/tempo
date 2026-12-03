@@ -786,23 +786,23 @@ fn house_48k_124() -> FixtureSpec {
     }
 }
 
-/// One short track per key (all 24), named by Camelot code.
+/// One short track per key (all 24), named by its number-and-letter key code (`08b` is C major).
 fn key_suite() -> Vec<FixtureSpec> {
     let mut out = Vec::with_capacity(24);
     for tonic in 0..12 {
         for mode in [Mode::Major, Mode::Minor] {
             let k = Key::new(PitchClass::wrapping(tonic), mode);
-            let code = k.camelot();
+            let number = k.circle_position().letter_code_number();
             let name = format!(
                 "key_{:02}{}_{}",
-                code.number,
+                number,
                 if mode == Mode::Major { 'b' } else { 'a' },
                 k.to_string().to_lowercase().replace('#', "s")
             );
             out.push(base(
                 &name,
                 "Key detection: one key, cadential progression, drums, bass, pads and lead.",
-                100 + u64::from(code.number) * 2 + u64::from(mode == Mode::Minor),
+                100 + u64::from(number) * 2 + u64::from(mode == Mode::Minor),
                 120.0,
                 Some(k),
                 vec![

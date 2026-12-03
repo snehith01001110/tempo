@@ -24,7 +24,7 @@ export function Hud({ model: m, children }: HudProps) {
       {m.track && (
         <div className={s.song}>
           {/* The tile is neutral: in the show no colour stands for a key (section 1). */}
-          <Artwork id={m.track.id} camelot={null} art={m.art} size="64px" />
+          <Artwork id={m.track.id} art={m.art} size="64px" />
           <div className={s.songText}>
             <h3 className={s.title} title={titleOf(m.track)}>
               {titleOf(m.track)}

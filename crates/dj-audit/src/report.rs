@@ -542,7 +542,7 @@ svg{{width:100%;height:auto;background:transparent}}.grid{{stroke:var(--line)}}.
              <tr><td>S3 exit below body</td><td>{:.1} LU</td><td>S4 entry below body</td><td>{:.1} LU</td></tr>\
              <tr><td>S5 bass clash</td><td>{:.1} beats</td><td>S6 vocal clash</td><td>{}</td></tr>\
              <tr><td>S7 beat offset</td><td>{} / {} ms</td><td>S8 downbeats match</td><td>{}</td></tr>\
-             <tr><td>S9 key clash</td><td>{} s</td><td>S10 on the phrase</td><td>{}</td></tr>\
+             <tr><td>S9 clash on the circle of fifths</td><td>{} s</td><td>S10 on the phrase</td><td>{}</td></tr>\
              <tr><td>S11 vocal cut</td><td>{}</td><td>S12 stretch / pitch</td><td>{:.1} % / {:.1} st</td></tr>\
              <tr><td>S16 impact</td><td>{}</td><td>S17 seams</td><td>{}</td></tr>\
              <tr><td>body levels</td><td>{:.1} / {:.1} LUFS</td><td>start · pivot · end</td><td>{:.1} · {:.1} · {:.1} s</td></tr></table>",

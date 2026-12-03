@@ -9,6 +9,7 @@ import { useCommand } from "../app/commands.ts";
 import { useLibrary } from "../app/library.tsx";
 import { Artwork } from "../design/Artwork.tsx";
 import { countdown, minutes, trackLabel } from "../design/format.ts";
+import { keyText, useKeyNotation } from "../design/keys.ts";
 import { Badge, Button, ProgressBar } from "../design/primitives.tsx";
 import { technique, where } from "../display/words.ts";
 import { fixed, KeyHint, mss, PART_LABELS, PART_ORDER } from "../host/kit.tsx";
@@ -52,6 +53,7 @@ function NowStrip({ nextExit }: { nextExit: number | null }) {
   const health = useStatus((st) => st.status?.metrics.xruns ?? 0);
   const connection = useStatus((st) => st.connection);
   const { position_s } = useClock();
+  const notation = useKeyNotation();
   const skip = useCommand("Skip");
   const ids = useMemo(() => (playing ? [playing.track.id] : []), [playing]);
   const visuals = useVisuals(ids);
@@ -63,7 +65,8 @@ function NowStrip({ nextExit }: { nextExit: number | null }) {
     <section className={s.strip} aria-label="Now playing">
       <Artwork
         id={playing.track.id}
-        camelot={d?.track.camelot ?? null}
+        musicKey={d?.track}
+        notation={notation}
         art={d?.art ?? false}
         size="44px"
       />
@@ -98,7 +101,7 @@ function NowStrip({ nextExit }: { nextExit: number | null }) {
       <span className={s.mono}>
         {fixed(d?.track.bpm == null ? null : d.track.bpm * (playing.rate ?? 1), 1)} BPM
       </span>
-      <span className={s.mono}>{d?.track.camelot ?? "—"}</span>
+      <span className={s.mono}>{keyText(d?.track, notation)}</span>
       <a
         href="#/health"
         className={`${s.dot} ${ok ? s.dotOk : s.dotWarn}`}
@@ -180,6 +183,7 @@ export function NextCard({ compact = false }: { compact?: boolean } = {}) {
   );
   const { now_s } = useClock();
   const detail = useTransitionDetail(next?.id ?? null, next?.recipe ?? null);
+  const notation = useKeyNotation();
   const library = useLibrary();
   const names = useMemo(() => {
     const m = new Map<string, TrackView>();
@@ -227,7 +231,8 @@ export function NextCard({ compact = false }: { compact?: boolean } = {}) {
       <div className={s.pick}>
         <Artwork
           id={next.to.id}
-          camelot={to?.track.camelot ?? null}
+          musicKey={to?.track}
+          notation={notation}
           art={to?.art ?? false}
           size="56px"
         />
@@ -298,7 +303,8 @@ export function NextCard({ compact = false }: { compact?: boolean } = {}) {
                   )}
                   <Artwork
                     id={c.track}
-                    camelot={d?.track.camelot ?? null}
+                    musicKey={d?.track}
+                    notation={notation}
                     art={d?.art ?? false}
                     size="32px"
                   />

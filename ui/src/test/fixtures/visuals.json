@@ -10,7 +10,8 @@
           "duration_s": 93.66909297052155,
           "bpm": 122.85603811719946,
           "key": "D",
-          "camelot": "10B",
+          "key_code": "3d",
+          "key_notation": "open_key",
           "energy": 0.7362452,
           "capability": "full"
         },
@@ -170,7 +171,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.6959438,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 5,
@@ -183,7 +185,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.6905054,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 9,
@@ -196,7 +199,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.6775498,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 13,
@@ -209,7 +213,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.676524,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 17,
@@ -222,7 +227,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.1803018,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 21,
@@ -235,7 +241,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.1761161,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 25,
@@ -248,7 +255,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.1603503,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 29,
@@ -261,7 +269,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.1466337,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 33,
@@ -274,7 +283,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.6081394,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 37,
@@ -287,7 +297,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.5985588,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 41,
@@ -300,7 +311,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.5908464,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 45,
@@ -313,7 +325,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -1.6029938,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             }
           ]
         },
@@ -395,7 +408,8 @@
           "duration_s": 68.51471655328798,
           "bpm": 170.00402316790908,
           "key": "Cm",
-          "camelot": "5A",
+          "key_code": "10m",
+          "key_notation": "open_key",
           "energy": 0.80484277,
           "capability": "unsynced_only"
         },
@@ -548,7 +562,8 @@
               "drums_after": false,
               "pitched_after": true,
               "low_after_db": -40,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 5,
@@ -561,7 +576,8 @@
               "drums_after": false,
               "pitched_after": true,
               "low_after_db": -38.507343,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 9,
@@ -574,7 +590,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.81288666,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 13,
@@ -587,7 +604,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.45354706,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 17,
@@ -600,7 +618,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.8021509,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 21,
@@ -613,7 +632,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.46705064,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 25,
@@ -626,7 +646,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.8019866,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 29,
@@ -639,7 +660,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.4664986,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 33,
@@ -652,7 +674,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.79404026,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 37,
@@ -665,7 +688,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.4596861,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 41,
@@ -678,7 +702,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.8003269,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 45,
@@ -691,7 +716,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.44551742,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             }
           ]
         },
@@ -759,7 +785,8 @@
           "duration_s": 171.0725850340136,
           "bpm": 123.99995600506185,
           "key": "Am",
-          "camelot": "8A",
+          "key_code": "1m",
+          "key_notation": "open_key",
           "energy": 0.62600553,
           "capability": "full"
         },
@@ -1022,7 +1049,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.1567476,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 5,
@@ -1035,7 +1063,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.1569629,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 9,
@@ -1048,7 +1077,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.1589944,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 13,
@@ -1061,7 +1091,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.1579256,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 17,
@@ -1074,7 +1105,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.14974402,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 21,
@@ -1087,7 +1119,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.14882979,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 25,
@@ -1100,7 +1133,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.14886789,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 29,
@@ -1113,7 +1147,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.15144646,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 33,
@@ -1126,7 +1161,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.110600434,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 37,
@@ -1139,7 +1175,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.11128261,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 41,
@@ -1152,7 +1189,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.11196454,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 45,
@@ -1165,7 +1203,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.11199451,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 49,
@@ -1178,7 +1217,8 @@
               "drums_after": false,
               "pitched_after": true,
               "low_after_db": -35.368465,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 53,
@@ -1191,7 +1231,8 @@
               "drums_after": false,
               "pitched_after": true,
               "low_after_db": -33.224155,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 57,
@@ -1204,7 +1245,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.14535762,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 61,
@@ -1217,7 +1259,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.1453102,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 65,
@@ -1230,7 +1273,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.14587946,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 69,
@@ -1243,7 +1287,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.14370185,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 73,
@@ -1256,7 +1301,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.158158,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 77,
@@ -1269,7 +1315,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.1577154,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 81,
@@ -1282,7 +1329,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.1574082,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 85,
@@ -1295,7 +1343,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.1573819,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             }
           ]
         },
@@ -1423,7 +1472,8 @@
           "duration_s": 140.10485416666666,
           "bpm": 123.999963396701,
           "key": "C#",
-          "camelot": "3B",
+          "key_code": "8d",
+          "key_notation": "open_key",
           "energy": 0.7298122,
           "capability": "full"
         },
@@ -1654,7 +1704,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.0259624,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 5,
@@ -1667,7 +1718,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.0261999,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 9,
@@ -1680,7 +1732,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.18230794,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 13,
@@ -1693,7 +1746,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.18016009,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 17,
@@ -1706,7 +1760,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.17990835,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 21,
@@ -1719,7 +1774,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": -0.17959231,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 25,
@@ -1732,7 +1788,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.0580543,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 29,
@@ -1745,7 +1802,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.05577145,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 33,
@@ -1758,7 +1816,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.057398498,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 37,
@@ -1771,7 +1830,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.057119437,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 41,
@@ -1784,7 +1844,8 @@
               "drums_after": false,
               "pitched_after": true,
               "low_after_db": -35.763866,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 45,
@@ -1797,7 +1858,8 @@
               "drums_after": false,
               "pitched_after": true,
               "low_after_db": -38.61507,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 49,
@@ -1810,7 +1872,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.08715722,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 53,
@@ -1823,7 +1886,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.08845652,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 57,
@@ -1836,7 +1900,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.08905355,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 61,
@@ -1849,7 +1914,8 @@
               "drums_after": true,
               "pitched_after": true,
               "low_after_db": 0.08910713,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             },
             {
               "bar": 65,
@@ -1862,7 +1928,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.0263289,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": false
             },
             {
               "bar": 69,
@@ -1875,7 +1942,8 @@
               "drums_after": true,
               "pitched_after": false,
               "low_after_db": -1.0312269,
-              "in_fade_out": false
+              "in_fade_out": false,
+              "half_phrase": true
             }
           ]
         },
@@ -1978,8 +2046,8 @@
   },
   "transitions": {
     "planned": {
-      "1a23d885eff-8dee:1": {
-        "id": "1a23d885eff-8dee:1",
+      "1a23db1e171-16599:1": {
+        "id": "1a23db1e171-16599:1",
         "recipe": "890a5c7df8105ff6",
         "template": "echo_out",
         "from": "0791f99d506404c24f92d1255bcc13abfd578f0ea2ca450b0954f9a6dbdf0eb8",
@@ -2224,7 +2292,8 @@
           "drums_after": true,
           "pitched_after": false,
           "low_after_db": -1.158158,
-          "in_fade_out": false
+          "in_fade_out": false,
+          "half_phrase": false
         },
         "entry_point": {
           "bar": 9,
@@ -2237,7 +2306,8 @@
           "drums_after": true,
           "pitched_after": true,
           "low_after_db": -0.18230794,
-          "in_fade_out": false
+          "in_fade_out": false,
+          "half_phrase": false
         },
         "prediction": {
           "start_s": 136.41951324035426,
@@ -2292,8 +2362,8 @@
       }
     },
     "running": {
-      "1a23d885eff-8dee:1": {
-        "id": "1a23d885eff-8dee:1",
+      "1a23db1e171-16599:1": {
+        "id": "1a23db1e171-16599:1",
         "recipe": "4b2f2a0dc3d3e3f5",
         "template": "echo_out",
         "from": "0791f99d506404c24f92d1255bcc13abfd578f0ea2ca450b0954f9a6dbdf0eb8",
@@ -2383,7 +2453,8 @@
           "drums_after": true,
           "pitched_after": true,
           "low_after_db": -1.6959438,
-          "in_fade_out": false
+          "in_fade_out": false,
+          "half_phrase": false
         },
         "prediction": {
           "start_s": 9.645274712735075,

@@ -283,6 +283,9 @@ export type FolderCommand = {
 /** What a track opens with. */
 export type IntroKind = "beatless" | "drums_only" | "full_band" | "vocal_first";
 
+/** A notation for key codes. */
+export type KeyNotation = "open_key";
+
 /** What a lane shows. */
 export type LaneKind = "low" | "mid" | "high" | "drums" | "bass" | "vocals" | "other";
 
@@ -328,8 +331,6 @@ export type LibraryTrack = {
   artist: string | null;
   /** Global tempo. `null` when the track has no beat grid (beatless, or analysis failed). */
   bpm: number | null;
-  /** The key's Camelot code such as `8A`, when the key is known. */
-  camelot: string | null;
   /** What the planner may do with the track. */
   capability: MixCapability;
   /** Length of the audio, in seconds. */
@@ -343,6 +344,14 @@ export type LibraryTrack = {
    * failed.
    */
   key: string | null;
+  /**
+   * The key's place on the circle of fifths as a key code, in the notation `key_notation`
+   * names: `1m` (A minor) to `12d`. `null` when the key is not known. Read as well from
+   * the field's name before ADR 0041.
+   */
+  key_code: string | null;
+  /** The notation of `key_code`. */
+  key_notation: KeyNotation;
   /** File name without extension. Commands accept it (or an unambiguous start of it). */
   name: string;
   /** Title tag, if the file has one. */
@@ -353,6 +362,11 @@ export type LibraryTrack = {
 export type LibraryView = {
   /** The folder they come from; `null` before a folder is chosen. */
   folder: string | null;
+  /**
+   * Whether this build lets the console offer number-and-letter key codes (`8A`) as a way
+   * to show keys. Off in the sellable build (ADR 0041).
+   */
+  letter_key_codes: boolean;
   /** The set these tracks belong to (as in the status). */
   session_id: string;
   /** Every playable track, ordered by name. */

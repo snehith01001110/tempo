@@ -633,7 +633,7 @@ fn scorecard(
         (Some(ka), Some(kb)) => {
             let ka = ka.transpose(pitch(ca, t.pivot_s).round() as i32);
             let kb = kb.transpose(pitch(cb, t.pivot_s).round() as i32);
-            Some(ka.camelot().relation(kb.camelot()) == KeyRelation::Clash)
+            Some(ka.relation(kb) == KeyRelation::Clash)
         }
         _ => None,
     };

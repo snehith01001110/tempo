@@ -11,7 +11,7 @@ pub(crate) fn key_cost(a: Option<(Key, f32)>, b: Option<(Key, f32)>, cfg: &KeyMa
     let (Some((ka, ca)), Some((kb, cb))) = (a, b) else {
         return 0.0;
     };
-    let base = match ka.camelot().relation(kb.camelot()) {
+    let base = match ka.relation(kb) {
         KeyRelation::Same => cfg.cost_same,
         KeyRelation::Adjacent => cfg.cost_adjacent,
         KeyRelation::Relative => cfg.cost_relative,
@@ -37,7 +37,7 @@ mod tests {
     }
 
     #[test]
-    fn camelot_relations_cost_as_configured() {
+    fn key_relations_cost_as_configured() {
         let cfg = KeyMatchConfig::default();
         let am = k(9, Mode::Minor);
         assert_eq!(key_cost(am, am, &cfg), cfg.cost_same);

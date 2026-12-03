@@ -26,10 +26,25 @@
   color: var(--color-text);
   font: inherit;
 }
+.notation {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--color-text-muted);
+}
+.notation select {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: rgb(0 0 0 / 0.3);
+  color: var(--color-text);
+  font: inherit;
+}
 .head,
 .row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 96px 56px 44px 56px 56px 128px 44px 140px;
+  grid-template-columns: 32px minmax(0, 1fr) 96px 56px 88px 56px 56px 128px 44px 140px;
   gap: 12px;
   align-items: center;
 }

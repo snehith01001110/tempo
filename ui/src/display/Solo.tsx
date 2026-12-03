@@ -5,6 +5,7 @@
 import type { TrackDetailView, TrackView } from "../api/types.gen.ts";
 import { Artwork } from "../design/Artwork.tsx";
 import { trackLabel } from "../design/format.ts";
+import { DEFAULT_KEY_NOTATION, keyText } from "../design/keys.ts";
 import { fixed, mss, Readout } from "../host/kit.tsx";
 import { DeckCanvas } from "../waveform/DeckCanvas.tsx";
 import { Overview } from "../waveform/Overview.tsx";
@@ -64,9 +65,7 @@ export function Solo(p: SoloProps) {
         <span className={s.state}>Listening</span>
         <span className={s.facts}>
           <span>{fixed(bpm === null ? null : bpm * p.rate, 1)} BPM</span>
-          <span>
-            {detail?.track.camelot ?? "—"} {detail?.track.key ?? ""}
-          </span>
+          <span>{keyText(detail?.track, DEFAULT_KEY_NOTATION)}</span>
           {p.outputLufs != null && <span>{fixed(p.outputLufs, 1)} LUFS</span>}
         </span>
       </div>
@@ -74,7 +73,7 @@ export function Solo(p: SoloProps) {
         <div className={s.song}>
           <Artwork
             id={p.track.id}
-            camelot={detail?.track.camelot ?? null}
+            musicKey={detail?.track}
             art={detail?.art ?? false}
             size="14vh"
           />

@@ -727,7 +727,7 @@ fn pitch_options(p: &PairInput<'_>, max_pitch: i8) -> Vec<i8> {
     let mut out = vec![0];
     let a_key = shifted(p.a.key(), p.a_pitch);
     let clash = matches!((a_key, p.b.key()), (Some((ka, _)), Some((kb, _)))
-        if ka.camelot().relation(kb.camelot()) == dj_core::music::KeyRelation::Clash);
+        if ka.relation(kb) == dj_core::music::KeyRelation::Clash);
     if clash {
         for s in 1..=max_pitch {
             out.push(-s);

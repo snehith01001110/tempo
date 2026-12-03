@@ -21,7 +21,7 @@ common=(--quiet --noreplaygain -q 2 --id3v2-only --ta "dj-fixtures")
 lame "${common[@]}" -b 128 --cbr --tt "mp3_source_124 cbr128" \
   --tv TBPM=124 --tv TKEY=Am "$src" "$out/mp3_source_124.cbr128.mp3"
 
-# 2. VBR with LAME tag (gapless). Correct tags, Camelot and decimal notation.
+# 2. VBR with LAME tag (gapless). Correct tags, number-and-letter key code and decimal notation.
 lame "${common[@]}" -V 4 --tt "mp3_source_124 vbr4" \
   --tv TBPM=124.00 --tv TKEY=8A "$src" "$out/mp3_source_124.vbr4.mp3"
 

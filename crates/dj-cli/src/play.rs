@@ -162,6 +162,8 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         ui,
         allow_hosts: args.allow_hosts.clone(),
         allow_origins: args.allow_origins.clone(),
+        // Number-and-letter key codes wait for counsel in the sellable build (ADR 0041).
+        letter_key_codes: dj_analysis::models::RESEARCH_MODELS_BUILT,
     };
     let with_ui = options.ui.is_some();
     let (server, mut link) = dj_server::serve(args.listen, options)
@@ -1397,10 +1399,10 @@ fn record_track(id: TrackId, library: &Tracks) -> dj_server::record::RecordTrack
             .and_then(|a| a.key.key)
             .map(|k| k.to_string()),
         key_confidence: analysis.as_ref().map(|a| a.key.confidence),
-        camelot: analysis
+        key_code: analysis
             .as_ref()
             .and_then(|a| a.key.key)
-            .map(|k| k.camelot().to_string()),
+            .map(|k| k.circle_position().open_key()),
         duration_s: meta.map_or(0.0, |m| m.duration_s),
     }
 }

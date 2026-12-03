@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use dj_core::analysis::MixCapability;
 use dj_server::{
-    Ack, ApiKind, ApiOptions, HEARTBEAT, LibraryTrack, LibraryView, MetricsView, PlayingView,
-    StatusView, TrackView, serve,
+    Ack, ApiKind, ApiOptions, HEARTBEAT, KeyNotation, LibraryTrack, LibraryView, MetricsView,
+    PlayingView, StatusView, TrackView, serve,
 };
 
 /// A bare HTTP/1.1 exchange; returns (status code, body).
@@ -49,7 +49,8 @@ fn options() -> ApiOptions {
             duration_s: 300.0,
             bpm: Some(124.0),
             key: Some("Am".into()),
-            camelot: Some("8A".into()),
+            key_code: Some("1m".into()),
+            key_notation: KeyNotation::OpenKey,
             energy: Some(0.5),
             capability: MixCapability::Full,
         }],
@@ -266,6 +267,11 @@ fn the_library_is_listed_from_memory() {
     assert_eq!(v.session_id, "s-1");
     assert_eq!(v.tracks, options().library);
     assert!(body.contains("\"capability\":\"full\""), "{body}");
+    assert!(
+        body.contains("\"key_code\":\"1m\",\"key_notation\":\"open_key\""),
+        "{body}"
+    );
+    assert!(!v.letter_key_codes, "off unless the build allows them");
     // Without a UI, nothing is served outside the API.
     let (code, _) = http(server.addr(), "GET", "/", &[], "");
     assert_eq!(code, 404);

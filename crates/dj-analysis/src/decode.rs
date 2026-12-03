@@ -5,7 +5,7 @@ use std::path::Path;
 
 use dj_core::analysis::{TagSource, TagValue, TrackTags};
 use dj_core::decode::{DecodeError, DecodedAudio, Decoder, PieceSink, StreamInfo};
-use dj_core::music::{Camelot, Key, Mode, PitchClass};
+use dj_core::music::{CirclePosition, Key, Mode, PitchClass};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
@@ -292,30 +292,14 @@ pub fn parse_bpm(text: &str) -> Option<f64> {
 }
 
 /// Parses a key tag in the common notations: `Am`, `A minor`, `A min`, `F#m`, `Gb`, `Ebmin`,
-/// `C`, `C major`, Camelot (`8A`), and Open Key (`1m`, `1d`).
+/// `C`, `C major`, Open Key (`1m`, `1d`), and the number-and-letter codes (`8A`, `8B`).
 pub fn parse_key(text: &str) -> Option<Key> {
     let t = text.trim();
     if t.is_empty() {
         return None;
     }
-    if let Ok(code) = t.parse::<Camelot>() {
-        return Some(Key::from_camelot(code));
-    }
-    // Open Key: 1d = C major (8B), 1m = A minor (8A); numbers step by fifths like Camelot.
-    let lower = t.to_ascii_lowercase();
-    if let Some((num, mode)) = lower
-        .strip_suffix('d')
-        .map(|n| (n, Mode::Major))
-        .or_else(|| lower.strip_suffix('m').map(|n| (n, Mode::Minor)))
-        && let Ok(n) = num.parse::<u8>()
-        && (1..=12).contains(&n)
-    {
-        let number = (n + 6) % 12 + 1;
-        let letter = if mode == Mode::Major { "B" } else { "A" };
-        return format!("{number}{letter}")
-            .parse::<Camelot>()
-            .ok()
-            .map(Key::from_camelot);
+    if let Ok(code) = t.parse::<CirclePosition>() {
+        return Some(Key::from_circle_position(code));
     }
     let mut chars = t.chars();
     let letter = chars.next()?.to_ascii_uppercase();

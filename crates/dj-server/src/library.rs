@@ -5,7 +5,6 @@
 
 use dj_core::analysis::MixCapability;
 use dj_core::ids::TrackId;
-use dj_core::music::CamelotLetter;
 use dj_planner::{PlanTrack, Planner};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,12 +28,26 @@ pub struct LibraryTrack {
     /// Musical key such as `Am`. `null` for atonal or percussive tracks, or when analysis
     /// failed.
     pub key: Option<String>,
-    /// The key's Camelot code such as `8A`, when the key is known.
-    pub camelot: Option<String>,
+    /// The key's place on the circle of fifths as a key code, in the notation `key_notation`
+    /// names: `1m` (A minor) to `12d`. `null` when the key is not known. Read as well from
+    /// the field's name before ADR 0041.
+    #[serde(alias = "camelot")]
+    pub key_code: Option<String>,
+    /// The notation of `key_code`.
+    pub key_notation: KeyNotation,
     /// Overall energy, 0 to 1. `null` when analysis failed.
     pub energy: Option<f32>,
     /// What the planner may do with the track.
     pub capability: MixCapability,
+}
+
+/// A notation for key codes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyNotation {
+    /// Open Key: `1d` (C major) to `12d`, `1m` (A minor) to `12m`; one step is a fifth.
+    #[default]
+    OpenKey,
 }
 
 /// `GET /v1/library`: every playable track, by name. Not paginated.
@@ -47,6 +60,9 @@ pub struct LibraryView {
     pub folder: Option<String>,
     /// Every playable track, ordered by name.
     pub tracks: Vec<LibraryTrack>,
+    /// Whether this build lets the console offer number-and-letter key codes (`8A`) as a way
+    /// to show keys. Off in the sellable build (ADR 0041).
+    pub letter_key_codes: bool,
 }
 
 /// Lists `tracks` as the planner sees them; `name` gives each track's display name.
@@ -68,14 +84,8 @@ pub fn library_tracks(
                 duration_s: t.duration_s,
                 bpm: a.and_then(|a| a.grid.as_ref()).map(|g| g.tempo.bpm),
                 key: key.map(|k| k.to_string()),
-                camelot: key.map(|k| {
-                    let c = k.camelot();
-                    let letter = match c.letter {
-                        CamelotLetter::A => 'A',
-                        CamelotLetter::B => 'B',
-                    };
-                    format!("{}{letter}", c.number)
-                }),
+                key_code: key.map(|k| k.circle_position().open_key()),
+                key_notation: KeyNotation::OpenKey,
                 energy: a.map(|a| a.energy),
                 capability: planner
                     .capability(t.id)

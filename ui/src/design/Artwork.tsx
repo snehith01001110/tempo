@@ -1,23 +1,39 @@
-// A song's cover (ADR 0028), or a generated tile in the hue of its key on the Camelot wheel,
-// showing the Camelot code. The same song always gets the same tile.
+// A song's cover (ADR 0028), or a generated tile in the hue of its key's place on the circle of
+// fifths, showing its key (ADR 0041). The same song always gets the same tile.
 
 import { useState } from "react";
 import s from "./artwork.module.css";
+import {
+  DEFAULT_KEY_NOTATION,
+  type KeyNotation,
+  keyText,
+  letterCode,
+  openKey,
+  parseKeyCode,
+} from "./keys.ts";
 
-/** The tile's hue for a Camelot code: 30° a step around the wheel; null without a key. */
-export function camelotHue(camelot: string | null): number | null {
-  const m = camelot?.match(/^(\d{1,2})([AB])$/);
-  if (!m) return null;
-  const n = Number(m[1]);
-  if (n < 1 || n > 12) return null;
-  return ((n - 1) * 30) % 360;
+/** The tile's hue for a key code: 30° a step round the circle of fifths; null without a key. */
+export function keyHue(code: string | null | undefined): number | null {
+  const p = parseKeyCode(code);
+  // C major and A minor sit at 210°, as the tiles always have.
+  return p ? ((p.fifths + 7) % 12) * 30 : null;
+}
+
+/** The tile's text: the code in `notation`, or the short name when names are chosen. */
+function tileText(k: ArtworkProps["musicKey"], notation: KeyNotation): string | null {
+  const p = parseKeyCode(k?.key_code);
+  if (notation === "names") return k?.key ?? null;
+  if (!p) return null;
+  return notation === "letter" ? letterCode(p) : openKey(p);
 }
 
 export interface ArtworkProps {
   /** Track id (hex); the cover is `/v1/tracks/{id}/art`. */
   id: string;
-  /** Camelot code, for the tile. */
-  camelot: string | null;
+  /** The song's key (its name and Open Key code, as the library lists them), for the tile. */
+  musicKey?: { key: string | null; key_code: string | null } | null | undefined;
+  /** How the tile shows the key. */
+  notation?: KeyNotation;
   /** Whether a cover may exist (the track detail's `art`); false shows the tile at once. */
   art?: boolean;
   /** Side length, CSS. */
@@ -26,10 +42,18 @@ export interface ArtworkProps {
   base?: string;
 }
 
-export function Artwork({ id, camelot, art = true, size = "64px", base = "" }: ArtworkProps) {
+export function Artwork({
+  id,
+  musicKey = null,
+  notation = DEFAULT_KEY_NOTATION,
+  art = true,
+  size = "64px",
+  base = "",
+}: ArtworkProps) {
   const [failed, setFailed] = useState<string | null>(null);
-  const hue = camelotHue(camelot);
-  const minor = camelot?.endsWith("A") ?? false;
+  const hue = keyHue(musicKey?.key_code);
+  const minor = parseKeyCode(musicKey?.key_code)?.minor ?? false;
+  const text = tileText(musicKey, notation);
   const tile = (
     <div
       className={s.tile}
@@ -43,10 +67,10 @@ export function Artwork({ id, camelot, art = true, size = "64px", base = "" }: A
       }}
       data-testid="art-tile"
       role="img"
-      aria-label={camelot ? `No cover; key ${camelot}` : "No cover"}
+      aria-label={text ? `No cover; key ${keyText(musicKey, notation, "long")}` : "No cover"}
     >
       {/* No key known: a plain tile, no stray dash (owner request, ADR 0031). */}
-      {camelot && <span className={s.code}>{camelot}</span>}
+      {text && <span className={s.code}>{text}</span>}
     </div>
   );
   if (!art || failed === id) return tile;

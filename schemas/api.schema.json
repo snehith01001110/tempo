@@ -709,6 +709,16 @@
         }
       ]
     },
+    "KeyNotation": {
+      "description": "A notation for key codes.",
+      "oneOf": [
+        {
+          "const": "open_key",
+          "description": "Open Key: `1d` (C major) to `12d`, `1m` (A minor) to `12m`; one step is a fifth.",
+          "type": "string"
+        }
+      ]
+    },
     "LaneKind": {
       "description": "What a lane shows.",
       "oneOf": [
@@ -882,13 +892,6 @@
             "null"
           ]
         },
-        "camelot": {
-          "description": "The key's Camelot code such as `8A`, when the key is known.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "capability": {
           "$ref": "#/$defs/MixCapability",
           "description": "What the planner may do with the track."
@@ -917,6 +920,17 @@
             "null"
           ]
         },
+        "key_code": {
+          "description": "The key's place on the circle of fifths as a key code, in the notation `key_notation`\nnames: `1m` (A minor) to `12d`. `null` when the key is not known. Read as well from\nthe field's name before ADR 0041.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key_notation": {
+          "$ref": "#/$defs/KeyNotation",
+          "description": "The notation of `key_code`."
+        },
         "name": {
           "description": "File name without extension. Commands accept it (or an unambiguous start of it).",
           "type": "string"
@@ -937,7 +951,8 @@
         "duration_s",
         "bpm",
         "key",
-        "camelot",
+        "key_code",
+        "key_notation",
         "energy",
         "capability"
       ],
@@ -954,6 +969,10 @@
             "null"
           ]
         },
+        "letter_key_codes": {
+          "description": "Whether this build lets the console offer number-and-letter key codes (`8A`) as a way\nto show keys. Off in the sellable build (ADR 0041).",
+          "type": "boolean"
+        },
         "session_id": {
           "description": "The set these tracks belong to (as in the status).",
           "type": "string"
@@ -969,7 +988,8 @@
       "required": [
         "session_id",
         "folder",
-        "tracks"
+        "tracks",
+        "letter_key_codes"
       ],
       "type": "object"
     },

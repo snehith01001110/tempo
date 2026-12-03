@@ -39,7 +39,11 @@ fn every_track_is_listed_with_what_is_known_about_it() {
     let full = &listed[0];
     assert_eq!(full.id, a.id.to_string());
     assert!((full.bpm.unwrap() - 124.0).abs() < 0.5, "{full:?}");
-    assert!(full.key.is_some() && full.camelot.is_some(), "{full:?}");
+    assert!(full.key.is_some() && full.key_code.is_some(), "{full:?}");
+    // A minor (tonic 9), in Open Key notation.
+    assert_eq!(full.key.as_deref(), Some("Am"));
+    assert_eq!(full.key_code.as_deref(), Some("1m"));
+    assert_eq!(full.key_notation, dj_server::KeyNotation::OpenKey);
     assert_eq!(full.energy, Some(0.4));
     assert_eq!(full.capability, MixCapability::Full);
 

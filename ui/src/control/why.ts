@@ -2,6 +2,7 @@
 // of its score that hurt most. The rules live here and nowhere else.
 
 import type { CostParts, TrackDetailView } from "../api/types.gen.ts";
+import { parseKeyCode, keyRelation as relation } from "../design/keys.ts";
 import { PART_ORDER } from "../host/kit.tsx";
 
 /** What a part costing much says in words. */
@@ -21,24 +22,12 @@ const HURT: Record<keyof CostParts, string> = {
 const HURT_SHARE = 0.25;
 const HURT_MIN = 0.05;
 
-function camelot(c: string | null | undefined): { n: number; l: string } | null {
-  const m = c?.match(/^(\d{1,2})([AB])$/);
-  return m ? { n: Number(m[1]), l: m[2] ?? "" } : null;
-}
-
-/** The pair's key relation in words. */
+/** The pair's key relation in words, from their key codes. */
 export function keyRelation(
   a: string | null | undefined,
   b: string | null | undefined,
 ): string | null {
-  const x = camelot(a);
-  const y = camelot(b);
-  if (!x || !y) return null;
-  const d = (((x.n - y.n) % 12) + 12) % 12;
-  if (d === 0 && x.l === y.l) return "same key";
-  if (d === 0) return "relative key";
-  if ((d === 1 || d === 11) && x.l === y.l) return "neighbouring key";
-  return null;
+  return relation(parseKeyCode(a), parseKeyCode(b));
 }
 
 export function why(
@@ -47,7 +36,7 @@ export function why(
   parts: CostParts,
 ): string {
   const facts: string[] = [];
-  const key = keyRelation(from?.track.camelot, to?.track.camelot);
+  const key = keyRelation(from?.track.key_code, to?.track.key_code);
   if (key) facts.push(key);
   const [a, b] = [from?.track.bpm, to?.track.bpm];
   if (a && b) {

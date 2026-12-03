@@ -13,6 +13,15 @@ import { useClient } from "../../app/deps.tsx";
 import { useLibrary } from "../../app/library.tsx";
 import { Artwork } from "../../design/Artwork.tsx";
 import { trackLabel } from "../../design/format.ts";
+import {
+  type KeyNotation,
+  keyOrder,
+  keyText,
+  offeredKeyNotations,
+  setKeyNotation,
+  useKeyNotation,
+  useLetterCodesAllowed,
+} from "../../design/keys.ts";
 import { Button, Panel } from "../../design/primitives.tsx";
 import { fixed, mss } from "../../host/kit.tsx";
 import { useVisuals } from "../../host/visuals.tsx";
@@ -24,12 +33,12 @@ export const ROW_PX = 48;
 /** Rows mounted beyond the visible ones, each side. */
 const OVERSCAN = 8;
 
-type Key = "name" | "artist" | "bpm" | "camelot" | "energy" | "duration_s";
+type Key = "name" | "artist" | "bpm" | "key_code" | "energy" | "duration_s";
 const COLUMNS: { key: Key; label: string }[] = [
   { key: "name", label: "Song" },
   { key: "artist", label: "Artist" },
   { key: "bpm", label: "BPM" },
-  { key: "camelot", label: "Key" },
+  { key: "key_code", label: "Key" },
   { key: "energy", label: "Energy" },
   { key: "duration_s", label: "Length" },
 ];
@@ -55,6 +64,8 @@ export function filterSort(
     : tracks;
   const v = (t: LibraryTrack): string | number => {
     if (key === "name") return trackLabel(t).toLowerCase();
+    // Keys sort round the circle of fifths, unknown keys last.
+    if (key === "key_code") return keyOrder(t.key_code) ?? Number.POSITIVE_INFINITY;
     const x = t[key];
     return x === null || x === undefined
       ? typeof tracks[0]?.[key] === "number"
@@ -71,19 +82,20 @@ export function filterSort(
 }
 
 function Inspect({ track, onClose }: { track: LibraryTrack; onClose: () => void }) {
+  const notation = useKeyNotation();
   const visuals = useVisuals(useMemo(() => [track.id], [track.id]));
   const d = visuals.details.get(track.id);
   return (
     <Panel title={`Song: ${trackLabel(track)}`} flat className={s.song}>
       <div className={s.inspect}>
         {/* Neutral: no colour stands for a key over the show (ADR 0031). */}
-        <Artwork id={track.id} camelot={null} art={d?.art ?? false} size="96px" />
+        <Artwork id={track.id} art={d?.art ?? false} size="96px" />
         <dl className={s.facts}>
           <dt>BPM</dt>
           <dd>{fixed(track.bpm, 1)}</dd>
           <dt>Key</dt>
           <dd>
-            {track.key ?? "—"} {track.camelot ? `(${track.camelot})` : ""}
+            {keyText(track, notation, "long")}
             {d?.key_confidence != null ? ` · ${Math.round(d.key_confidence * 100)} % sure` : ""}
           </dd>
           <dt>Length</dt>
@@ -179,6 +191,29 @@ export function MiniStrip({ detail }: { detail: TrackDetailView | undefined }) {
   return <canvas ref={ref} className={s.mini} />;
 }
 
+/** How keys are shown, everywhere in the console (ADR 0041); kept in this browser. */
+export function KeyNotationSetting() {
+  const notation = useKeyNotation();
+  // Re-render when the build's answer arrives: it adds or removes a choice.
+  useLetterCodesAllowed();
+  return (
+    <label className={s.notation}>
+      <span>Keys</span>
+      <select
+        aria-label="Show keys as"
+        value={notation}
+        onChange={(e) => setKeyNotation(e.target.value as KeyNotation)}
+      >
+        {offeredKeyNotations().map((n) => (
+          <option key={n.value} value={n.value}>
+            {n.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 /** The quiet line: how many songs, and how many are still being analysed. */
 function countLine(shown: number, all: number, pending: number | null, analysing: boolean) {
   const songs = shown === all ? `${all} playable tracks` : `${shown} of ${all} playable tracks`;
@@ -199,6 +234,7 @@ export function Library() {
   const box = useRef<HTMLDivElement>(null);
   const next = useCommand("Play next");
   const soon = useCommand("Play soon");
+  const notation = useKeyNotation();
   const tracks = lib.kind === "ready" ? lib.library.tracks : [];
   const rows = useMemo(() => filterSort(tracks, q, sort.key, sort.asc), [tracks, q, sort]);
   useEffect(() => {
@@ -241,6 +277,7 @@ export function Library() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
+        <KeyNotationSetting />
         <span className={s.muted}>
           {countLine(
             rows.length,
@@ -274,7 +311,7 @@ export function Library() {
                 className={s.row}
                 style={{ transform: `translateY(${(first + k) * ROW_PX}px)` }}
               >
-                <Artwork id={t.id} camelot={null} art={false} size="32px" />
+                <Artwork id={t.id} art={false} size="32px" />
                 <span className={s.songCell}>
                   <button type="button" className={s.name} onClick={() => setOpen(t)}>
                     {trackLabel(t)}
@@ -283,7 +320,7 @@ export function Library() {
                 </span>
                 <MiniStrip detail={d} />
                 <span className={s.num}>{fixed(t.bpm, 1)}</span>
-                <span className={s.num}>{t.camelot ?? "—"}</span>
+                <span className={s.num}>{keyText(t, notation)}</span>
                 <span className={s.num}>{fixed(t.energy, 2)}</span>
                 <span className={s.num}>{mss(t.duration_s)}</span>
                 <span className={s.muted}>{CAPABILITY[t.capability]}</span>

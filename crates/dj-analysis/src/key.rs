@@ -155,7 +155,7 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
     // they are the top two and close, prefer the one whose tonic the bass plays more in the
     // first bar of each phrase (every fourth bar): phrases tend to begin on the tonic chord.
     let (second_score, second_key) = scores[1];
-    if key.camelot().relation(second_key.camelot()) == KeyRelation::Relative
+    if key.relation(second_key) == KeyRelation::Relative
         && best - second_score < RELATIVE_TIE_MARGIN
         && let Some(grid) = grid
     {
@@ -199,7 +199,7 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
         let weight = (r[0].0 - r[1].0).max(0.0) * r[0].0.max(0.0);
         total += weight;
         if matches!(
-            key.camelot().relation(r[0].1.camelot()),
+            key.relation(r[0].1),
             KeyRelation::Same | KeyRelation::Relative
         ) {
             agree += weight;
@@ -240,10 +240,10 @@ mod tests {
             ("temperley, bass x1", TEMPERLEY_MAJOR, TEMPERLEY_MINOR, 1.0),
             ("temperley, no bass", TEMPERLEY_MAJOR, TEMPERLEY_MINOR, 0.0),
         ];
-        let camelot =
+        let position =
             |t: i32, minor: bool| (((t - if minor { 9 } else { 0 }) * 7).rem_euclid(12), minor);
         let relation = |a: (i32, bool), b: (i32, bool)| {
-            let ((na, ma), (nb, mb)) = (camelot(a.0, a.1), camelot(b.0, b.1));
+            let ((na, ma), (nb, mb)) = (position(a.0, a.1), position(b.0, b.1));
             if (na, ma) == (nb, mb) {
                 0
             } else if na == nb {

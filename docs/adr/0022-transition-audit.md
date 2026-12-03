@@ -37,7 +37,7 @@ measured, and measured the same way every time.
     Judged only when both songs' typical hit at the beat rises at least 6 dB over the 10 ms
     before it (`beat_hits_db` records it): soft or sparse percussion has nothing to align;
   - S8 downbeats in synced techniques;
-  - S9 clashing keys audible ≤ 2 s;
+  - S9 clash on the circle of fifths: keys that clash both audible ≤ 2 s;
   - S10 on the phrase;
   - S12 stretch and pitch.
   S6 and S11 (vocals) wait for stems.
