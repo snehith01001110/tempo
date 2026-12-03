@@ -146,7 +146,10 @@
       "$ref": "#/$defs/LibraryConfig",
       "default": {
         "analysis_workers": 0,
-        "max_attempts": 3
+        "max_attempts": 3,
+        "stems": {
+          "cache_gb": 20.0
+        }
       }
     },
     "planner": {
@@ -1003,6 +1006,13 @@
           "format": "uint32",
           "default": 3,
           "minimum": 0
+        },
+        "stems": {
+          "description": "Stored stems (M10 ST-03).",
+          "$ref": "#/$defs/StemCacheConfig",
+          "default": {
+            "cache_gb": 20.0
+          }
         }
       },
       "additionalProperties": false
@@ -1561,6 +1571,19 @@
           "type": "number",
           "format": "float",
           "default": 10.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "StemCacheConfig": {
+      "description": "Where separated stems are kept between runs.",
+      "type": "object",
+      "properties": {
+        "cache_gb": {
+          "description": "Most disk space the stored stems may take, in GB (10^9 bytes). Over it, the stems of the\ntracks used longest ago are deleted (and made again if needed); stems of tracks in the\ncurrent plan are never deleted. A 4-minute song's stems take about 100 MB.",
+          "type": "number",
+          "format": "double",
+          "default": 20.0
         }
       },
       "additionalProperties": false

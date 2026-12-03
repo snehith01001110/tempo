@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::ConfigError;
-use super::check::ensure;
+use super::check::{ensure, in_range};
 
 /// How the library runs analysis.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -17,6 +17,31 @@ pub struct LibraryConfig {
     /// Attempts per track before its analysis is recorded as failed for good (the track then
     /// stays playable with a plain crossfade only).
     pub max_attempts: u32,
+    /// Stored stems (M10 ST-03).
+    pub stems: StemCacheConfig,
+}
+
+/// Where separated stems are kept between runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct StemCacheConfig {
+    /// Most disk space the stored stems may take, in GB (10^9 bytes). Over it, the stems of the
+    /// tracks used longest ago are deleted (and made again if needed); stems of tracks in the
+    /// current plan are never deleted. A 4-minute song's stems take about 100 MB.
+    pub cache_gb: f64,
+}
+
+impl Default for StemCacheConfig {
+    fn default() -> Self {
+        Self { cache_gb: 20.0 }
+    }
+}
+
+impl StemCacheConfig {
+    /// The cap in bytes.
+    pub fn cap_bytes(&self) -> u64 {
+        (self.cache_gb * 1e9) as u64
+    }
 }
 
 impl Default for LibraryConfig {
@@ -24,6 +49,7 @@ impl Default for LibraryConfig {
         Self {
             analysis_workers: 0,
             max_attempts: 3,
+            stems: StemCacheConfig::default(),
         }
     }
 }
@@ -39,6 +65,12 @@ impl LibraryConfig {
             self.max_attempts >= 1,
             "library.max_attempts",
             "must be at least 1",
+        )?;
+        in_range(
+            self.stems.cache_gb,
+            0.1,
+            100_000.0,
+            "library.stems.cache_gb",
         )
     }
 

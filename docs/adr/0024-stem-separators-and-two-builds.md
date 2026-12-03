@@ -66,6 +66,17 @@ Routes to stems in a sellable build, none taken yet: a licensed on-device librar
 Deezer; training our own on licensed multitracks (not in M10). A set never depends on stems
 being ready, in either build.
 
+**Storage** (ST-03; replaces ADR 0017's raw float files). Vocals, drums and bass are stored as
+16-bit FLAC (`flacenc`, pure Rust, Apache-2.0) at the file's own sample rate, each scaled by its
+peak when that exceeds full scale so nothing clips; `other` is never stored: loading derives it
+as the decoded file minus the three, so the four sum to the file sample for sample whatever the
+separator did. Entries live under `<state>/stems/v2/<separator id>/<content hash>/`, with an
+`entry.json` written last (an entry without it does not exist) and a `used` time. Entries of an
+older format are made again, not migrated. `library.stems.cache_gb` (default 20) caps the
+store: over it the entries used longest ago are deleted, never those of tracks in the current
+plan. FLAC files are padded to whole 4,096-frame blocks: symphonia cannot sync on the short last
+block `flacenc` writes (found in ST-03; `entry.json` holds the true length).
+
 **Amendments.**
 
 - **0002:** the "HTDemucs pretrained weights" exclusion becomes: research-only weights are
@@ -80,7 +91,7 @@ being ready, in either build.
   keyed by the separator id. The fingerprint is now taken over the JSON value with sorted keys
   and `stems` removed (this changed the default fingerprint once).
 - **0017:** "No implementation ships" now reads: none ships in the sellable build; the
-  personal build has research-only ones. Wiring a separator into analysis and playback
+  personal build has research-only ones. Storage is as above, not one float file per stem. Wiring a separator into analysis and playback
   follows (ST-02 to ST-05).
 
 ## Consequences

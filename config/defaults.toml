@@ -255,6 +255,9 @@ reopen_retry_ms = 500
 analysis_workers = 0
 max_attempts = 3
 
+[library.stems]
+cache_gb = 20.0
+
 [feedback]
 window_s = 180.0
 rateable = 2

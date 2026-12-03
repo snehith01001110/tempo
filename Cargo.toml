@@ -25,6 +25,8 @@ dj-audit = { path = "crates/dj-audit" }
 anyhow = "1.0.105"
 beat-this = { version = "1.1.0", default-features = false }
 ebur128 = "0.1.11"
+# Pure-Rust FLAC encoder for stored stems (M10 ST-03); its parallel, log and serde extras off.
+flacenc = { version = "0.5.1", default-features = false }
 libc = "0.2.191"
 realfft = "3.5.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }

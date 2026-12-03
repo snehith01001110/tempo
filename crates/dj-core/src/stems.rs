@@ -94,17 +94,26 @@ pub enum StemStoreError {
     Corrupt(String),
 }
 
-/// Keeps separated stems between runs, keyed by track and separator (stems from another
-/// separator are a different entry).
+/// Keeps separated stems between runs, keyed by track (its content hash) and separator id,
+/// which carries the separator's version (stems from another separator are a different entry).
+///
+/// Vocals, drums and bass are stored; `other` is derived on load as the decoded file minus
+/// those three, so the four loaded stems sum to the file exactly (ADR 0024, M10 ST-03).
 pub trait StemStore {
-    /// Stored stems, or `None` if this track has not been separated by `separator`.
+    /// The four stems of `track` by `separator`, or `None` if it has not been separated by it
+    /// (or was stored in an older format). `mix` is the track as decoded (planar, at
+    /// `mix_rate_hz`, the rate the stems were stored at); `other` is `mix` minus the stored
+    /// stems. A stored entry whose shape differs from `mix` is [`StemStoreError::Corrupt`].
     fn load(
         &self,
         track: crate::ids::TrackId,
         separator: &str,
+        mix_rate_hz: u32,
+        mix: &[Vec<f32>],
     ) -> Result<Option<StemAudio>, StemStoreError>;
 
-    /// Stores stems, replacing any previous entry.
+    /// Stores the vocals, drums and bass of `stems` (at the file's own sample rate), replacing
+    /// any previous entry. `other`, if present, is not stored.
     fn save(
         &self,
         track: crate::ids::TrackId,

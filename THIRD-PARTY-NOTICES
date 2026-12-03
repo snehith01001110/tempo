@@ -10,7 +10,7 @@ features, aarch64-apple-darwin), ui/third-party-notices.txt, notices/hand-kept.t
 models/MANIFEST.toml. Do not edit: run `DJ_UPDATE_GOLDEN=1 cargo test -p dj-cli --test notices`.
 
 
-== 1. Rust crates compiled into the dj binary (213) ==
+== 1. Rust crates compiled into the dj binary (223) ==
 
 aho-corasick 1.1.5
   Licence: Unlicense OR MIT (used under MIT)
@@ -175,6 +175,12 @@ bytemuck 1.25.2
   Copyright (c) 2019 Daniel "Lokathor" Gee.
   Licence text: [17] (LICENSE-MIT)
 
+byteorder 1.5.1
+  Licence: Unlicense OR MIT (used under MIT)
+  Source: https://github.com/BurntSushi/byteorder
+  Copyright (c) 2015 Andrew Gallant
+  Licence text: [1] (COPYING), [2] (LICENSE-MIT)
+
 bytes 1.12.2
   Licence: MIT
   Source: https://github.com/tokio-rs/bytes
@@ -253,35 +259,47 @@ cpufeatures 0.3.1
   Copyright (c) 2020-2026 The RustCrypto Project Developers
   Licence text: [20] (LICENSE-MIT)
 
+crc 3.4.0
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/mrhooray/crc-rs.git
+  Copyright (c) 2017 crc-rs Developers
+  Licence text: [24] (LICENSE-MIT)
+
+crc-catalog 2.5.0
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/akhilles/crc-catalog.git
+  Copyright: Akhil Velagapudi <akhilvelagapudi@gmail.com> (from the package's metadata)
+  Licence text: [7] (standard MIT text; the package ships no licence file)
+
 crossbeam-deque 0.8.8
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/crossbeam-rs/crossbeam
   Copyright (c) 2019 The Crossbeam Project Developers
-  Licence text: [24] (LICENSE-MIT)
+  Licence text: [25] (LICENSE-MIT)
 
 crossbeam-epoch 0.9.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/crossbeam-rs/crossbeam
   Copyright (c) 2019 The Crossbeam Project Developers
-  Licence text: [24] (LICENSE-MIT)
+  Licence text: [25] (LICENSE-MIT)
 
 crossbeam-utils 0.8.23
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/crossbeam-rs/crossbeam
   Copyright (c) 2019 The Crossbeam Project Developers
-  Licence text: [24] (LICENSE-MIT)
+  Licence text: [25] (LICENSE-MIT)
 
 crypto-common 0.1.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/RustCrypto/traits
   Copyright (c) 2021 RustCrypto Developers
-  Licence text: [25] (LICENSE-MIT)
+  Licence text: [26] (LICENSE-MIT)
 
 crypto-common 0.2.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/RustCrypto/traits
   Copyright (c) 2021-2026 RustCrypto Developers
-  Licence text: [26] (LICENSE-MIT)
+  Licence text: [27] (LICENSE-MIT)
 
 dasp 0.11.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -354,20 +372,20 @@ data-encoding 2.11.1
   Source: https://github.com/ia0/data-encoding
   Copyright (c) 2015-2020 Julien Cretin
   Copyright (c) 2017-2020 Google Inc.
-  Licence text: [27] (LICENSE)
+  Licence text: [28] (LICENSE)
 
 digest 0.10.7
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/RustCrypto/traits
   Copyright (c) 2017 Artyom Pavlov
-  Licence text: [28] (LICENSE-MIT)
+  Licence text: [29] (LICENSE-MIT)
 
 digest 0.11.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/RustCrypto/traits
   Copyright (c) 2017-2025 RustCrypto Developers
   Copyright (c) 2017 Artyom Pavlov
-  Licence text: [29] (LICENSE-MIT)
+  Licence text: [30] (LICENSE-MIT)
 
 dispatch2 0.3.1
   Licence: Zlib OR Apache-2.0 OR MIT (used under MIT)
@@ -386,7 +404,7 @@ ebur128 0.1.11
   Source: https://github.com/sdroege/ebur128
   Copyright (c) 2011 Jan Kokemüller
   Copyright (c) 2020 Sebastian Dröge <sebastian@centricular.com>
-  Licence text: [30] (LICENSE)
+  Licence text: [31] (LICENSE)
 
 either 1.19.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -398,25 +416,31 @@ equivalent 1.0.3
   Licence: Apache-2.0 OR MIT (used under MIT)
   Source: https://github.com/indexmap-rs/equivalent
   Copyright (c) 2016--2023
-  Licence text: [31] (LICENSE-MIT)
+  Licence text: [32] (LICENSE-MIT)
 
 extended 0.1.0
   Licence: MIT
   Source: https://github.com/depp/extended-rs
   Copyright 2022 Dietrich Epp
-  Licence text: [32] (LICENSE.txt)
+  Licence text: [33] (LICENSE.txt)
 
 fallible-iterator 0.3.0
   Licence: MIT/Apache-2.0 (used under MIT)
   Source: https://github.com/sfackler/rust-fallible-iterator
   Copyright (c) 2015 The rust-openssl-verify Developers
-  Licence text: [33] (LICENSE-MIT)
+  Licence text: [34] (LICENSE-MIT)
 
 fallible-streaming-iterator 0.1.9
   Licence: MIT/Apache-2.0 (used under MIT)
   Source: https://github.com/sfackler/fallible-streaming-iterator
   Copyright (c) 2016 The fallible-streaming-iterator Developers
-  Licence text: [34] (LICENSE-MIT)
+  Licence text: [35] (LICENSE-MIT)
+
+flacenc 0.5.1
+  Licence: Apache-2.0
+  Source: https://github.com/yotarok/flacenc-rs/
+  Copyright: Yotaro Kubo <yotaro@ieee.org> (from the package's metadata)
+  Licence text: [22] (LICENSE)
 
 flatbuffers 24.12.23
   Licence: Apache-2.0
@@ -428,72 +452,84 @@ foldhash 0.2.0
   Licence: Zlib
   Source: https://github.com/orlp/foldhash
   Copyright (c) 2024 Orson Peters
-  Licence text: [35] (LICENSE)
+  Licence text: [36] (LICENSE)
 
 form_urlencoded 1.2.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/servo/rust-url
   Copyright (c) 2013-2016 The rust-url developers
-  Licence text: [36] (LICENSE-MIT)
+  Licence text: [37] (LICENSE-MIT)
 
 futures-core 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-lang/futures-rs
   Copyright (c) 2016 Alex Crichton
   Copyright (c) 2017 The Tokio Authors
-  Licence text: [37] (LICENSE-MIT)
+  Licence text: [38] (LICENSE-MIT)
 
 futures-sink 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-lang/futures-rs
   Copyright (c) 2016 Alex Crichton
   Copyright (c) 2017 The Tokio Authors
-  Licence text: [37] (LICENSE-MIT)
+  Licence text: [38] (LICENSE-MIT)
 
 futures-task 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-lang/futures-rs
   Copyright (c) 2016 Alex Crichton
   Copyright (c) 2017 The Tokio Authors
-  Licence text: [37] (LICENSE-MIT)
+  Licence text: [38] (LICENSE-MIT)
 
 futures-util 0.3.34
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-lang/futures-rs
   Copyright (c) 2016 Alex Crichton
   Copyright (c) 2017 The Tokio Authors
-  Licence text: [37] (LICENSE-MIT)
+  Licence text: [38] (LICENSE-MIT)
 
 generic-array 0.14.7
   Licence: MIT
   Source: https://github.com/fizyk20/generic-array.git
   Copyright (c) 2015 Bartłomiej Kamiński
-  Licence text: [38] (LICENSE)
+  Licence text: [39] (LICENSE)
 
 getrandom 0.3.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-random/getrandom
   Copyright (c) 2018-2025 The rust-random Project Developers
   Copyright (c) 2014 The Rust Project Developers
-  Licence text: [39] (LICENSE-MIT)
+  Licence text: [40] (LICENSE-MIT)
+
+hash32 0.3.1
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/japaric/hash32
+  Copyright (c) 2018 Jorge Aparicio
+  Licence text: [41] (LICENSE-MIT)
 
 hashbrown 0.17.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-lang/hashbrown
   Copyright (c) 2016 Amanieu d'Antras
-  Licence text: [40] (LICENSE-MIT)
+  Licence text: [42] (LICENSE-MIT)
 
 hashlink 0.12.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/djc/hashlink
   Copyright: the hashlink authors (from the package's metadata)
-  Licence text: [41] (LICENSE-MIT)
+  Licence text: [43] (LICENSE-MIT)
+
+heapless 0.8.0
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/rust-embedded/heapless
+  Copyright (c) 2017 Jorge Aparicio
+  Licence text: [44] (LICENSE-MIT)
 
 heck 0.5.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/withoutboats/heck
   Copyright (c) 2015 The Rust Project Developers
-  Licence text: [42] (LICENSE-MIT)
+  Licence text: [45] (LICENSE-MIT)
 
 hound 3.5.1
   Licence: Apache-2.0
@@ -505,55 +541,55 @@ http 1.6.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/hyperium/http
   Copyright (c) 2017 http-rs authors
-  Licence text: [43] (LICENSE-MIT)
+  Licence text: [46] (LICENSE-MIT)
 
 http-body 1.1.0
   Licence: MIT
   Source: https://github.com/hyperium/http-body
   Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
-  Licence text: [44] (LICENSE)
+  Licence text: [47] (LICENSE)
 
 http-body-util 0.1.5
   Licence: MIT
   Source: https://github.com/hyperium/http-body
   Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
-  Licence text: [44] (LICENSE)
+  Licence text: [47] (LICENSE)
 
 httparse 1.10.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/seanmonstar/httparse
   Copyright (c) 2015-2025 Sean McArthur
-  Licence text: [45] (LICENSE-MIT)
+  Licence text: [48] (LICENSE-MIT)
 
 httpdate 1.0.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/pyfisch/httpdate
   Copyright (c) 2016 Pyfisch
-  Licence text: [46] (LICENSE-MIT)
+  Licence text: [49] (LICENSE-MIT)
 
 hybrid-array 0.4.15
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/RustCrypto/hybrid-array
   Copyright (c) 2022-2026 The RustCrypto Project Developers
-  Licence text: [47] (LICENSE-MIT)
+  Licence text: [50] (LICENSE-MIT)
 
 hyper 1.13.0
   Licence: MIT
   Source: https://github.com/hyperium/hyper
   Copyright (c) 2014-2026 Sean McArthur
-  Licence text: [48] (LICENSE)
+  Licence text: [51] (LICENSE)
 
 hyper-util 0.1.21
   Licence: MIT
   Source: https://github.com/hyperium/hyper-util
   Copyright (c) 2023-2025 Sean McArthur
-  Licence text: [49] (LICENSE)
+  Licence text: [52] (LICENSE)
 
 indexmap 2.14.2
   Licence: Apache-2.0 OR MIT (used under MIT)
   Source: https://github.com/indexmap-rs/indexmap
   Copyright (c) 2016--2017
-  Licence text: [50] (LICENSE-MIT)
+  Licence text: [53] (LICENSE-MIT)
 
 is_terminal_polyfill 1.70.2
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -577,13 +613,13 @@ libc 0.2.191
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-lang/libc
   Copyright: the libc authors (from the package's metadata)
-  Licence text: [51] (LICENSE-MIT)
+  Licence text: [54] (LICENSE-MIT)
 
 libsqlite3-sys 0.40.0
   Licence: MIT
   Source: https://github.com/rusqlite/rusqlite
   Copyright (c) 2014 The rusqlite developers
-  Licence text: [52] (LICENSE)
+  Licence text: [55] (LICENSE)
 
 log 0.4.35
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -595,20 +631,28 @@ mach2 0.6.0
   Licence: BSD-2-Clause OR MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/JohnTitor/mach2
   Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
-  Licence text: [53] (LICENSE-MIT)
+  Licence text: [56] (LICENSE-MIT)
 
 matchers 0.2.0
   Licence: MIT
   Source: https://github.com/hawkw/matchers
   Copyright (c) 2019 Eliza Weisman
-  Licence text: [54] (LICENSE)
+  Licence text: [57] (LICENSE)
 
 matchit 0.8.4
   Licence: MIT AND BSD-3-Clause
   Source: https://github.com/ibraheemdev/matchit
   Copyright (c) 2022 Ibraheem Ahmed
   Copyright (c) 2013, Julien Schmidt
-  Licence text: [55] (LICENSE), [56] (LICENSE.httprouter)
+  Licence text: [58] (LICENSE), [59] (LICENSE.httprouter)
+
+md-5 0.10.6
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/RustCrypto/hashes
+  Copyright (c) 2006-2009 Graydon Hoare
+  Copyright (c) 2009-2013 Mozilla Foundation
+  Copyright (c) 2016 Artyom Pavlov
+  Licence text: [60] (LICENSE-MIT)
 
 memchr 2.8.3
   Licence: Unlicense OR MIT (used under MIT)
@@ -620,20 +664,20 @@ mime 0.3.18
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/hyperium/mime
   Copyright (c) 2014 Sean McArthur
-  Licence text: [57] (LICENSE-MIT)
+  Licence text: [61] (LICENSE-MIT)
 
 mio 1.2.5
   Licence: MIT
   Source: https://github.com/tokio-rs/mio
   Copyright (c) 2014 Carl Lerche and other MIO contributors
-  Licence text: [58] (LICENSE)
+  Licence text: [62] (LICENSE)
 
 nu-ansi-term 0.50.3
   Licence: MIT
   Source: https://github.com/nushell/nu-ansi-term
   Copyright (c) 2014 Benjamin Sago
   Copyright (c) 2021-2022 The Nushell Project Developers
-  Licence text: [59] (LICENSE)
+  Licence text: [63] (LICENSE)
 
 num-complex 0.4.6
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -657,7 +701,7 @@ num_cpus 1.17.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/seanmonstar/num_cpus
   Copyright (c) 2015-2025 Sean McArthur
-  Licence text: [45] (LICENSE-MIT)
+  Licence text: [48] (LICENSE-MIT)
 
 objc2 0.6.5
   Licence: MIT
@@ -711,7 +755,7 @@ percent-encoding 2.3.2
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/servo/rust-url/
   Copyright (c) 2013-2025 The rust-url developers
-  Licence text: [60] (LICENSE-MIT)
+  Licence text: [64] (LICENSE-MIT)
 
 pin-project-lite 0.2.18
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -723,13 +767,13 @@ ppv-lite86 0.2.21
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/cryptocorrosion/cryptocorrosion
   Copyright (c) 2019 The CryptoCorrosion Contributors
-  Licence text: [61] (LICENSE-MIT)
+  Licence text: [65] (LICENSE-MIT)
 
 primal-check 0.3.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/huonw/primal
   Copyright (c) 2014 Huon Wilson
-  Licence text: [62] (LICENSE-MIT)
+  Licence text: [66] (LICENSE-MIT)
 
 proc-macro2 1.0.107
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -748,39 +792,39 @@ rand 0.9.5
   Source: https://github.com/rust-random/rand
   Copyright 2018 Developers of the Rand project
   Copyright (c) 2014 The Rust Project Developers
-  Licence text: [63] (LICENSE-MIT)
+  Licence text: [67] (LICENSE-MIT)
 
 rand_chacha 0.9.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-random/rand
   Copyright 2018 Developers of the Rand project
   Copyright (c) 2014 The Rust Project Developers
-  Licence text: [63] (LICENSE-MIT)
+  Licence text: [67] (LICENSE-MIT)
 
 rand_core 0.9.5
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rust-random/rand
   Copyright 2018 Developers of the Rand project
   Copyright (c) 2014 The Rust Project Developers
-  Licence text: [63] (LICENSE-MIT)
+  Licence text: [67] (LICENSE-MIT)
 
 rayon 1.12.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rayon-rs/rayon
   Copyright (c) 2010 The Rust Project Developers
-  Licence text: [64] (LICENSE-MIT)
+  Licence text: [68] (LICENSE-MIT)
 
 rayon-core 1.13.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/rayon-rs/rayon
   Copyright (c) 2010 The Rust Project Developers
-  Licence text: [64] (LICENSE-MIT)
+  Licence text: [68] (LICENSE-MIT)
 
 realfft 3.5.1
   Licence: MIT
   Source: https://github.com/HEnquist/realfft
   Copyright (c) 2020 Henrik Enquist and RealFFT contributors
-  Licence text: [65] (LICENSE)
+  Licence text: [69] (LICENSE)
 
 ref-cast 1.0.27
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -876,19 +920,19 @@ rubato 3.0.0
   Licence: MIT
   Source: https://github.com/HEnquist/rubato
   Copyright (c) 2020 Henrik Enquist
-  Licence text: [66] (LICENSE.txt)
+  Licence text: [70] (LICENSE.txt)
 
 rubato 5.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/HEnquist/rubato
   Copyright (c) 2020 Henrik Enquist
-  Licence text: [66] (LICENSE-MIT)
+  Licence text: [70] (LICENSE-MIT)
 
 rusqlite 0.43.0
   Licence: MIT
   Source: https://github.com/rusqlite/rusqlite
   Copyright (c) 2014 The rusqlite developers
-  Licence text: [52] (LICENSE)
+  Licence text: [55] (LICENSE)
 
 rustc-hash 2.1.3
   Licence: Apache-2.0 OR MIT (used under MIT)
@@ -900,7 +944,13 @@ rustfft 6.4.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/ejmahler/RustFFT
   Copyright (c) 2015 The RustFFT Developers
-  Licence text: [67] (LICENSE-MIT)
+  Licence text: [71] (LICENSE-MIT)
+
+rustversion 1.0.23
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/dtolnay/rustversion
+  Copyright: David Tolnay <dtolnay@gmail.com> (from the package's metadata)
+  Licence text: [4] (LICENSE-MIT)
 
 ryu 1.0.23
   Licence: Apache-2.0 OR BSL-1.0 (used under Apache-2.0)
@@ -912,13 +962,19 @@ schemars 1.2.3
   Licence: MIT
   Source: https://github.com/GREsau/schemars
   Copyright (c) 2019 Graham Esau
-  Licence text: [68] (LICENSE)
+  Licence text: [72] (LICENSE)
 
 schemars_derive 1.2.3
   Licence: MIT
   Source: https://github.com/GREsau/schemars
   Copyright (c) 2019 Graham Esau
-  Licence text: [68] (LICENSE)
+  Licence text: [72] (LICENSE)
+
+seq-macro 0.3.6
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/dtolnay/seq-macro
+  Copyright: David Tolnay <dtolnay@gmail.com> (from the package's metadata)
+  Licence text: [4] (LICENSE-MIT)
 
 serde 1.0.229
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -966,7 +1022,7 @@ serde_urlencoded 0.7.1
   Licence: MIT/Apache-2.0 (used under MIT)
   Source: https://github.com/nox/serde_urlencoded
   Copyright (c) 2016 Anthony Ramine
-  Licence text: [69] (LICENSE-MIT)
+  Licence text: [73] (LICENSE-MIT)
 
 sha1 0.10.7
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -974,7 +1030,7 @@ sha1 0.10.7
   Copyright (c) 2006-2009 Graydon Hoare
   Copyright (c) 2009-2013 Mozilla Foundation
   Copyright (c) 2016 Artyom Pavlov
-  Licence text: [70] (LICENSE-MIT)
+  Licence text: [60] (LICENSE-MIT)
 
 sha2 0.11.3
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -983,31 +1039,31 @@ sha2 0.11.3
   Copyright (c) 2016 Artyom Pavlov
   Copyright (c) 2009-2013 Mozilla Foundation
   Copyright (c) 2006-2009 Graydon Hoare
-  Licence text: [71] (LICENSE-MIT)
+  Licence text: [74] (LICENSE-MIT)
 
 sharded-slab 0.1.7
   Licence: MIT
   Source: https://github.com/hawkw/sharded-slab
   Copyright (c) 2019 Eliza Weisman
-  Licence text: [54] (LICENSE)
+  Licence text: [57] (LICENSE)
 
 signalsmith-stretch 0.1.3
   Licence: MIT
   Source: https://github.com/colinmarc/signalsmith-stretch-rs
   Copyright 2024 Colin Marc <hi@colinmarc.com>
-  Licence text: [72] (LICENSE.md)
+  Licence text: [75] (LICENSE.md)
 
 slab 0.4.12
   Licence: MIT
   Source: https://github.com/tokio-rs/slab
   Copyright (c) 2019 Carl Lerche
-  Licence text: [73] (LICENSE)
+  Licence text: [76] (LICENSE)
 
 smallvec 1.16.6
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/smallvec/smallvec
   Copyright (c) 2018 The Servo Project Developers
-  Licence text: [74] (LICENSE-MIT)
+  Licence text: [77] (LICENSE-MIT)
 
 socket2 0.6.5
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1015,11 +1071,17 @@ socket2 0.6.5
   Copyright (c) 2014 Alex Crichton
   Licence text: [19] (LICENSE-MIT)
 
+stable_deref_trait 1.2.1
+  Licence: MIT OR Apache-2.0 (used under MIT)
+  Source: https://github.com/storyyeller/stable_deref_trait
+  Copyright (c) 2017 Robert Grosse
+  Licence text: [78] (LICENSE-MIT)
+
 strength_reduce 0.2.4
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: http://github.com/ejmahler/strength_reduce
   Copyright (c) 2015 The RustFFT Developers
-  Licence text: [67] (LICENSE-MIT)
+  Licence text: [71] (LICENSE-MIT)
 
 strsim 0.11.1
   Licence: MIT
@@ -1027,111 +1089,111 @@ strsim 0.11.1
   Copyright (c) 2015 Danny Guo
   Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
   Copyright (c) 2018 Akash Kurdekar
-  Licence text: [75] (LICENSE)
+  Licence text: [79] (LICENSE)
 
 symphonia 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-bundle-flac 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-bundle-flac/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-bundle-mp3 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-bundle-mp3/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-codec-aac 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com>, Kostya Shishkov <kostya.shiskov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-codec-aac/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-codec-adpcm 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com>, Johannes Hackel <geckoxx90@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-codec-adpcm/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-codec-alac 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-codec-alac/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-codec-pcm 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-codec-pcm/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-codec-vorbis 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-codec-vorbis/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-common 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-common/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-core 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-core/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-format-isomp4 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-format-isomp4/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-format-mkv 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Dariusz Niedoba <dariusz.niedoba@gmail.com>, Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-format-mkv/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-format-ogg 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-format-ogg/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-format-riff 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com>, dedobbin <dedobbindedobbin@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-format-riff/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 symphonia-metadata 0.6.1
   Licence: MPL-2.0
   Source: https://github.com/pdeljanov/Symphonia
   Copyright: Philip Deljanov <philip.deljanov@gmail.com> (from the package's metadata)
-  Licence text: [76] (LICENSE)
+  Licence text: [80] (LICENSE)
   MPL-2.0: used unmodified. Its source is available at https://crates.io/crates/symphonia-metadata/0.6.1 and https://github.com/pdeljanov/Symphonia
 
 syn 2.0.119
@@ -1168,26 +1230,26 @@ thread_local 1.1.10
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/Amanieu/thread_local-rs
   Copyright (c) 2016 The Rust Project Developers
-  Licence text: [77] (LICENSE-MIT)
+  Licence text: [81] (LICENSE-MIT)
 
 tokio 1.54.1
   Licence: MIT
   Source: https://github.com/tokio-rs/tokio
   Copyright: Tokio Contributors <team@tokio.rs> (from the package's metadata)
-  Licence text: [78] (LICENSE)
+  Licence text: [82] (LICENSE)
 
 tokio-macros 2.7.2
   Licence: MIT
   Source: https://github.com/tokio-rs/tokio
   Copyright (c) 2019 Yoshua Wuyts
-  Licence text: [79] (LICENSE)
+  Licence text: [83] (LICENSE)
 
 tokio-tungstenite 0.29.0
   Licence: MIT
   Source: https://github.com/snapview/tokio-tungstenite
   Copyright (c) 2017 Daniel Abramov
   Copyright (c) 2017 Alexey Galakhov
-  Licence text: [80] (LICENSE)
+  Licence text: [84] (LICENSE)
 
 toml 1.2.3+spec-1.1.0
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1217,62 +1279,62 @@ tower 0.5.3
   Licence: MIT
   Source: https://github.com/tower-rs/tower
   Copyright (c) 2019 Tower Contributors
-  Licence text: [81] (LICENSE)
+  Licence text: [85] (LICENSE)
 
 tower-layer 0.3.3
   Licence: MIT
   Source: https://github.com/tower-rs/tower
   Copyright (c) 2019 Tower Contributors
-  Licence text: [81] (LICENSE)
+  Licence text: [85] (LICENSE)
 
 tower-service 0.3.3
   Licence: MIT
   Source: https://github.com/tower-rs/tower
   Copyright (c) 2019 Tower Contributors
-  Licence text: [81] (LICENSE)
+  Licence text: [85] (LICENSE)
 
 tracing 0.1.44
   Licence: MIT
   Source: https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
-  Licence text: [82] (LICENSE)
+  Licence text: [86] (LICENSE)
 
 tracing-attributes 0.1.31
   Licence: MIT
   Source: https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
-  Licence text: [82] (LICENSE)
+  Licence text: [86] (LICENSE)
 
 tracing-core 0.1.36
   Licence: MIT
   Source: https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
-  Licence text: [82] (LICENSE)
+  Licence text: [86] (LICENSE)
 
 tracing-log 0.2.0
   Licence: MIT
   Source: https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
-  Licence text: [82] (LICENSE)
+  Licence text: [86] (LICENSE)
 
 tracing-subscriber 0.3.23
   Licence: MIT
   Source: https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
-  Licence text: [82] (LICENSE)
+  Licence text: [86] (LICENSE)
 
 transpose 0.2.3
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/ejmahler/transpose
   Copyright (c) 2022 The transpose Developers
-  Licence text: [83] (LICENSE-MIT)
+  Licence text: [87] (LICENSE-MIT)
 
 tungstenite 0.29.0
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/snapview/tungstenite-rs
   Copyright (c) 2017 Alexey Galakhov
   Copyright (c) 2016 Jason Housley
-  Licence text: [84] (LICENSE-MIT)
+  Licence text: [88] (LICENSE-MIT)
 
 typeid 1.0.3
   Licence: MIT OR Apache-2.0 (used under MIT)
@@ -1284,31 +1346,31 @@ typenum 1.20.1
   Licence: MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/paholg/typenum
   Copyright (c) 2014 Paho Lurie-Gregg
-  Licence text: [85] (LICENSE), [86] (LICENSE-MIT)
+  Licence text: [89] (LICENSE), [90] (LICENSE-MIT)
 
 unicode-ident 1.0.27
   Licence: (MIT OR Apache-2.0) AND Unicode-3.0 (used under MIT AND Unicode-3.0)
   Source: https://github.com/dtolnay/unicode-ident
   Copyright © 1991-2023 Unicode, Inc.
-  Licence text: [4] (LICENSE-MIT), [87] (LICENSE-UNICODE)
+  Licence text: [4] (LICENSE-MIT), [91] (LICENSE-UNICODE)
 
 utf8parse 0.2.2
   Licence: Apache-2.0 OR MIT (used under MIT)
   Source: https://github.com/alacritty/vte
   Copyright (c) 2016 Joe Wilm
-  Licence text: [88] (LICENSE-MIT)
+  Licence text: [92] (LICENSE-MIT)
 
 visibility 0.1.1
   Licence: Zlib OR MIT OR Apache-2.0 (used under MIT)
   Source: https://github.com/danielhenrymantilla/visibility.rs
   Copyright (c) 2024 Daniel Henry-Mantilla
-  Licence text: [89] (LICENSE), [90] (LICENSE-MIT)
+  Licence text: [93] (LICENSE), [94] (LICENSE-MIT)
 
 windowfunctions 0.1.1
   Licence: MIT
   Source: https://github.com/HEnquist/windowfunctions-rs
   Copyright (c) 2025 Henrik Enquist
-  Licence text: [91] (LICENSE.txt)
+  Licence text: [95] (LICENSE.txt)
 
 winnow 1.0.5
   Licence: MIT
@@ -1320,7 +1382,7 @@ zerocopy 0.8.66
   Licence: BSD-2-Clause OR Apache-2.0 OR MIT (used under MIT)
   Source: https://github.com/google/zerocopy
   Copyright 2023 The Fuchsia Authors
-  Licence text: [92] (LICENSE-MIT)
+  Licence text: [96] (LICENSE-MIT)
 
 zmij 1.0.23
   Licence: MIT
@@ -1453,20 +1515,20 @@ Signalsmith Stretch (C++)
   Licence: MIT
   C++ time-stretch library vendored in the signalsmith-stretch crate and compiled into the binary.
   Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.
-  Licence text: [93] (signalsmith-stretch/LICENSE.txt)
+  Licence text: [97] (signalsmith-stretch/LICENSE.txt)
 
 Signalsmith Linear (C++)
   Inside: signalsmith-stretch 0.1.3
   Licence: MIT
   C++ library vendored in the signalsmith-stretch crate, used by Signalsmith Stretch.
   Copyright (c) 2025 Signalsmith Audio
-  Licence text: [94] (signalsmith-linear/LICENSE.txt)
+  Licence text: [98] (signalsmith-linear/LICENSE.txt)
 
 SQLite
   Inside: libsqlite3-sys 0.40.0
   Licence: public domain
   The SQLite amalgamation, compiled into the binary from the libsqlite3-sys crate ('bundled').
-  Licence text: [95]
+  Licence text: [99]
 
 BLAKE3 (C and assembly)
   Inside: blake3 1.8.9
@@ -1483,7 +1545,7 @@ beat_this_mel (mel_spectrogram.onnx)
   Copyright (c) 2025 danigb (Rust port)
   Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria ("Beat This!" original work)
   Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria
-  Licence text: [12] (licenses/beat-this-rs-MIT.txt), [96] (licenses/beat_this-MIT.txt)
+  Licence text: [12] (licenses/beat-this-rs-MIT.txt), [100] (licenses/beat_this-MIT.txt)
 
 
 == Licence texts ==
@@ -2573,7 +2635,31 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [24] crossbeam-deque 0.8.8, LICENSE-MIT ----
+---- [24] crc 3.4.0, LICENSE-MIT ----
+
+MIT License
+
+Copyright (c) 2017 crc-rs Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- [25] crossbeam-deque 0.8.8, LICENSE-MIT ----
 
 The MIT License (MIT)
 
@@ -2603,7 +2689,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [25] crypto-common 0.1.7, LICENSE-MIT ----
+---- [26] crypto-common 0.1.7, LICENSE-MIT ----
 
 Copyright (c) 2021 RustCrypto Developers
 
@@ -2631,7 +2717,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [26] crypto-common 0.2.2, LICENSE-MIT ----
+---- [27] crypto-common 0.2.2, LICENSE-MIT ----
 
 Copyright (c) 2021-2026 RustCrypto Developers
 
@@ -2659,7 +2745,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [27] data-encoding 2.11.1, LICENSE ----
+---- [28] data-encoding 2.11.1, LICENSE ----
 
 The MIT License (MIT)
 
@@ -2684,7 +2770,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [28] digest 0.10.7, LICENSE-MIT ----
+---- [29] digest 0.10.7, LICENSE-MIT ----
 
 Copyright (c) 2017 Artyom Pavlov
 
@@ -2712,7 +2798,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [29] digest 0.11.3, LICENSE-MIT ----
+---- [30] digest 0.11.3, LICENSE-MIT ----
 
 Copyright (c) 2017-2025 RustCrypto Developers
 Copyright (c) 2017 Artyom Pavlov
@@ -2741,7 +2827,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [30] ebur128 0.1.11, LICENSE ----
+---- [31] ebur128 0.1.11, LICENSE ----
 
 Copyright (c) 2011 Jan Kokemüller
 Copyright (c) 2020 Sebastian Dröge <sebastian@centricular.com>
@@ -2764,7 +2850,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [31] equivalent 1.0.3, LICENSE-MIT ----
+---- [32] equivalent 1.0.3, LICENSE-MIT ----
 
 Copyright (c) 2016--2023
 
@@ -2792,7 +2878,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [32] extended 0.1.0, LICENSE.txt ----
+---- [33] extended 0.1.0, LICENSE.txt ----
 
 Copyright 2022 Dietrich Epp
 
@@ -2814,7 +2900,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [33] fallible-iterator 0.3.0, LICENSE-MIT ----
+---- [34] fallible-iterator 0.3.0, LICENSE-MIT ----
 
 Copyright (c) 2015 The rust-openssl-verify Developers
 
@@ -2836,7 +2922,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [34] fallible-streaming-iterator 0.1.9, LICENSE-MIT ----
+---- [35] fallible-streaming-iterator 0.1.9, LICENSE-MIT ----
 
 Copyright (c) 2016 The fallible-streaming-iterator Developers
 
@@ -2858,7 +2944,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [35] foldhash 0.2.0, LICENSE ----
+---- [36] foldhash 0.2.0, LICENSE ----
 
 Copyright (c) 2024 Orson Peters
 
@@ -2880,7 +2966,7 @@ the following restrictions:
 
 3. This notice may not be removed or altered from any source distribution.
 
----- [36] form_urlencoded 1.2.3, LICENSE-MIT ----
+---- [37] form_urlencoded 1.2.3, LICENSE-MIT ----
 
 Copyright (c) 2013-2016 The rust-url developers
 
@@ -2908,7 +2994,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [37] futures-core 0.3.34, LICENSE-MIT ----
+---- [38] futures-core 0.3.34, LICENSE-MIT ----
 
 Copyright (c) 2016 Alex Crichton
 Copyright (c) 2017 The Tokio Authors
@@ -2937,7 +3023,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [38] generic-array 0.14.7, LICENSE ----
+---- [39] generic-array 0.14.7, LICENSE ----
 
 The MIT License (MIT)
 
@@ -2961,7 +3047,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [39] getrandom 0.3.4, LICENSE-MIT ----
+---- [40] getrandom 0.3.4, LICENSE-MIT ----
 
 Copyright (c) 2018-2025 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
@@ -2990,7 +3076,35 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [40] hashbrown 0.17.2, LICENSE-MIT ----
+---- [41] hash32 0.3.1, LICENSE-MIT ----
+
+Copyright (c) 2018 Jorge Aparicio
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [42] hashbrown 0.17.2, LICENSE-MIT ----
 
 Copyright (c) 2016 Amanieu d'Antras
 
@@ -3018,7 +3132,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [41] hashlink 0.12.2, LICENSE-MIT ----
+---- [43] hashlink 0.12.2, LICENSE-MIT ----
 
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
 2015 The Rust Project Developers
@@ -3047,7 +3161,35 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [42] heck 0.5.0, LICENSE-MIT ----
+---- [44] heapless 0.8.0, LICENSE-MIT ----
+
+Copyright (c) 2017 Jorge Aparicio
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [45] heck 0.5.0, LICENSE-MIT ----
 
 Copyright (c) 2015 The Rust Project Developers
 
@@ -3075,7 +3217,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [43] http 1.6.0, LICENSE-MIT ----
+---- [46] http 1.6.0, LICENSE-MIT ----
 
 Copyright (c) 2017 http-rs authors
 
@@ -3103,7 +3245,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [44] http-body 1.1.0, LICENSE ----
+---- [47] http-body 1.1.0, LICENSE ----
 
 Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
 
@@ -3131,7 +3273,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [45] httparse 1.10.1, LICENSE-MIT ----
+---- [48] httparse 1.10.1, LICENSE-MIT ----
 
 Copyright (c) 2015-2025 Sean McArthur
 
@@ -3153,7 +3295,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [46] httpdate 1.0.3, LICENSE-MIT ----
+---- [49] httpdate 1.0.3, LICENSE-MIT ----
 
 Copyright (c) 2016 Pyfisch
 
@@ -3175,7 +3317,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [47] hybrid-array 0.4.15, LICENSE-MIT ----
+---- [50] hybrid-array 0.4.15, LICENSE-MIT ----
 
 Copyright (c) 2022-2026 The RustCrypto Project Developers
 
@@ -3203,7 +3345,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [48] hyper 1.13.0, LICENSE ----
+---- [51] hyper 1.13.0, LICENSE ----
 
 Copyright (c) 2014-2026 Sean McArthur
 
@@ -3225,7 +3367,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [49] hyper-util 0.1.21, LICENSE ----
+---- [52] hyper-util 0.1.21, LICENSE ----
 
 Copyright (c) 2023-2025 Sean McArthur
 
@@ -3247,7 +3389,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [50] indexmap 2.14.2, LICENSE-MIT ----
+---- [53] indexmap 2.14.2, LICENSE-MIT ----
 
 Copyright (c) 2016--2017
 
@@ -3275,7 +3417,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [51] libc 0.2.191, LICENSE-MIT ----
+---- [54] libc 0.2.191, LICENSE-MIT ----
 
 Copyright (c) The Rust Project Developers
 
@@ -3303,7 +3445,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [52] libsqlite3-sys 0.40.0, LICENSE ----
+---- [55] libsqlite3-sys 0.40.0, LICENSE ----
 
 Copyright (c) 2014 The rusqlite developers
 
@@ -3325,7 +3467,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [53] mach2 0.6.0, LICENSE-MIT ----
+---- [56] mach2 0.6.0, LICENSE-MIT ----
 
 Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
 
@@ -3353,7 +3495,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [54] matchers 0.2.0, LICENSE ----
+---- [57] matchers 0.2.0, LICENSE ----
 
 Copyright (c) 2019 Eliza Weisman
 
@@ -3375,7 +3517,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [55] matchit 0.8.4, LICENSE ----
+---- [58] matchit 0.8.4, LICENSE ----
 
 MIT License
 
@@ -3399,7 +3541,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [56] matchit 0.8.4, LICENSE.httprouter ----
+---- [59] matchit 0.8.4, LICENSE.httprouter ----
 
 BSD 3-Clause License
 
@@ -3431,337 +3573,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
----- [57] mime 0.3.18, LICENSE-MIT ----
-
-Copyright (c) 2014 Sean McArthur
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
----- [58] mio 1.2.5, LICENSE ----
-
-Copyright (c) 2014 Carl Lerche and other MIO contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
----- [59] nu-ansi-term 0.50.3, LICENSE ----
-
-The MIT License (MIT)
-
-Copyright (c) 2014 Benjamin Sago
-Copyright (c) 2021-2022 The Nushell Project Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----- [60] percent-encoding 2.3.2, LICENSE-MIT ----
-
-Copyright (c) 2013-2025 The rust-url developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----- [61] ppv-lite86 0.2.21, LICENSE-MIT ----
-
-Copyright (c) 2019 The CryptoCorrosion Contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----- [62] primal-check 0.3.4, LICENSE-MIT ----
-
-Copyright (c) 2014 Huon Wilson
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----- [63] rand 0.9.5, LICENSE-MIT ----
-
-Copyright 2018 Developers of the Rand project
-Copyright (c) 2014 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----- [64] rayon 1.12.0, LICENSE-MIT ----
-
-Copyright (c) 2010 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----- [65] realfft 3.5.1, LICENSE ----
-
-MIT License
-
-Copyright (c) 2020 Henrik Enquist and RealFFT contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----- [66] rubato 3.0.0, LICENSE.txt ----
-
-Copyright (c) 2020 Henrik Enquist
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----- [67] rustfft 6.4.1, LICENSE-MIT ----
-
-Copyright (c) 2015 The RustFFT Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----- [68] schemars 1.2.3, LICENSE ----
-
-MIT License
-
-Copyright (c) 2019 Graham Esau
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----- [69] serde_urlencoded 0.7.1, LICENSE-MIT ----
-
-Copyright (c) 2016 Anthony Ramine
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
----- [70] sha1 0.10.7, LICENSE-MIT ----
+---- [60] md-5 0.10.6, LICENSE-MIT ----
 
 Copyright (c) 2006-2009 Graydon Hoare
 Copyright (c) 2009-2013 Mozilla Foundation
@@ -3791,7 +3603,337 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [71] sha2 0.11.3, LICENSE-MIT ----
+---- [61] mime 0.3.18, LICENSE-MIT ----
+
+Copyright (c) 2014 Sean McArthur
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---- [62] mio 1.2.5, LICENSE ----
+
+Copyright (c) 2014 Carl Lerche and other MIO contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---- [63] nu-ansi-term 0.50.3, LICENSE ----
+
+The MIT License (MIT)
+
+Copyright (c) 2014 Benjamin Sago
+Copyright (c) 2021-2022 The Nushell Project Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- [64] percent-encoding 2.3.2, LICENSE-MIT ----
+
+Copyright (c) 2013-2025 The rust-url developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [65] ppv-lite86 0.2.21, LICENSE-MIT ----
+
+Copyright (c) 2019 The CryptoCorrosion Contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [66] primal-check 0.3.4, LICENSE-MIT ----
+
+Copyright (c) 2014 Huon Wilson
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [67] rand 0.9.5, LICENSE-MIT ----
+
+Copyright 2018 Developers of the Rand project
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [68] rayon 1.12.0, LICENSE-MIT ----
+
+Copyright (c) 2010 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [69] realfft 3.5.1, LICENSE ----
+
+MIT License
+
+Copyright (c) 2020 Henrik Enquist and RealFFT contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- [70] rubato 3.0.0, LICENSE.txt ----
+
+Copyright (c) 2020 Henrik Enquist
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- [71] rustfft 6.4.1, LICENSE-MIT ----
+
+Copyright (c) 2015 The RustFFT Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- [72] schemars 1.2.3, LICENSE ----
+
+MIT License
+
+Copyright (c) 2019 Graham Esau
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- [73] serde_urlencoded 0.7.1, LICENSE-MIT ----
+
+Copyright (c) 2016 Anthony Ramine
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [74] sha2 0.11.3, LICENSE-MIT ----
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
 Copyright (c) 2016 Artyom Pavlov
@@ -3822,7 +3964,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [72] signalsmith-stretch 0.1.3, LICENSE.md ----
+---- [75] signalsmith-stretch 0.1.3, LICENSE.md ----
 
 Copyright 2024 Colin Marc <hi@colinmarc.com>
 
@@ -3832,7 +3974,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
----- [73] slab 0.4.12, LICENSE ----
+---- [76] slab 0.4.12, LICENSE ----
 
 Copyright (c) 2019 Carl Lerche
 
@@ -3860,7 +4002,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [74] smallvec 1.16.6, LICENSE-MIT ----
+---- [77] smallvec 1.16.6, LICENSE-MIT ----
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -3888,7 +4030,35 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [75] strsim 0.11.1, LICENSE ----
+---- [78] stable_deref_trait 1.2.1, LICENSE-MIT ----
+
+Copyright (c) 2017 Robert Grosse
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- [79] strsim 0.11.1, LICENSE ----
 
 The MIT License (MIT)
 
@@ -3914,7 +4084,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [76] symphonia 0.6.1, LICENSE ----
+---- [80] symphonia 0.6.1, LICENSE ----
 
 Mozilla Public License Version 2.0
 ==================================
@@ -4290,7 +4460,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 
----- [77] thread_local 1.1.10, LICENSE-MIT ----
+---- [81] thread_local 1.1.10, LICENSE-MIT ----
 
 Copyright (c) 2016 The Rust Project Developers
 
@@ -4318,7 +4488,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [78] tokio 1.54.1, LICENSE ----
+---- [82] tokio 1.54.1, LICENSE ----
 
 MIT License
 
@@ -4342,7 +4512,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [79] tokio-macros 2.7.2, LICENSE ----
+---- [83] tokio-macros 2.7.2, LICENSE ----
 
 MIT License
 
@@ -4367,7 +4537,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [80] tokio-tungstenite 0.29.0, LICENSE ----
+---- [84] tokio-tungstenite 0.29.0, LICENSE ----
 
 Copyright (c) 2017 Daniel Abramov
 Copyright (c) 2017 Alexey Galakhov
@@ -4390,7 +4560,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [81] tower 0.5.3, LICENSE ----
+---- [85] tower 0.5.3, LICENSE ----
 
 Copyright (c) 2019 Tower Contributors
 
@@ -4418,7 +4588,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [82] tracing 0.1.44, LICENSE ----
+---- [86] tracing 0.1.44, LICENSE ----
 
 Copyright (c) 2019 Tokio Contributors
 
@@ -4446,7 +4616,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [83] transpose 0.2.3, LICENSE-MIT ----
+---- [87] transpose 0.2.3, LICENSE-MIT ----
 
 Copyright (c) 2022 The transpose Developers
 
@@ -4474,7 +4644,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [84] tungstenite 0.29.0, LICENSE-MIT ----
+---- [88] tungstenite 0.29.0, LICENSE-MIT ----
 
 Copyright (c) 2017 Alexey Galakhov
 Copyright (c) 2016 Jason Housley
@@ -4497,11 +4667,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
----- [85] typenum 1.20.1, LICENSE ----
+---- [89] typenum 1.20.1, LICENSE ----
 
 MIT OR Apache-2.0
 
----- [86] typenum 1.20.1, LICENSE-MIT ----
+---- [90] typenum 1.20.1, LICENSE-MIT ----
 
 The MIT License (MIT)
 
@@ -4525,7 +4695,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [87] unicode-ident 1.0.27, LICENSE-UNICODE ----
+---- [91] unicode-ident 1.0.27, LICENSE-UNICODE ----
 
 UNICODE LICENSE V3
 
@@ -4567,7 +4737,7 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
----- [88] utf8parse 0.2.2, LICENSE-MIT ----
+---- [92] utf8parse 0.2.2, LICENSE-MIT ----
 
 Copyright (c) 2016 Joe Wilm
 
@@ -4595,11 +4765,11 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [89] visibility 0.1.1, LICENSE ----
+---- [93] visibility 0.1.1, LICENSE ----
 
 No license.
 
----- [90] visibility 0.1.1, LICENSE-MIT ----
+---- [94] visibility 0.1.1, LICENSE-MIT ----
 
 MIT License
 
@@ -4623,7 +4793,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [91] windowfunctions 0.1.1, LICENSE.txt ----
+---- [95] windowfunctions 0.1.1, LICENSE.txt ----
 
 Copyright (c) 2025 Henrik Enquist
 
@@ -4645,7 +4815,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [92] zerocopy 0.8.66, LICENSE-MIT ----
+---- [96] zerocopy 0.8.66, LICENSE-MIT ----
 
 Copyright 2023 The Fuchsia Authors
 
@@ -4673,7 +4843,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- [93] Signalsmith Stretch (C++), signalsmith-stretch/LICENSE.txt ----
+---- [97] Signalsmith Stretch (C++), signalsmith-stretch/LICENSE.txt ----
 
 MIT License
 
@@ -4697,7 +4867,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [94] Signalsmith Linear (C++), signalsmith-linear/LICENSE.txt ----
+---- [98] Signalsmith Linear (C++), signalsmith-linear/LICENSE.txt ----
 
 MIT License
 
@@ -4721,7 +4891,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- [95] SQLite ----
+---- [99] SQLite ----
 
 The author disclaims copyright to this source code.  In place of
 a legal notice, here is a blessing:
@@ -4732,7 +4902,7 @@ a legal notice, here is a blessing:
 
 (From the header of sqlite3.c in the libsqlite3-sys package.)
 
----- [96] beat_this_mel, licenses/beat_this-MIT.txt ----
+---- [100] beat_this_mel, licenses/beat_this-MIT.txt ----
 
 MIT License
 
