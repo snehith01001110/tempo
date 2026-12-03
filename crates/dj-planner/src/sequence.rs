@@ -867,8 +867,25 @@ impl Planner {
         (gap / (3.0 * self.cfg.tempo.sync_with_ramp_max.max(1e-6))).min(1.0)
     }
 
-    /// Distance from the energy arc, plus any drop the arc does not ask for.
+    /// Distance from the energy arc, plus any drop the arc does not ask for, plus the step
+    /// between the songs' body levels after normalization beyond its tolerance (V6, TX-01),
+    /// in energy-arc units (the level-step weight over the energy weight).
     fn energy_cost(&self, a: usize, b: usize, position: usize, set_length: usize) -> f64 {
+        self.arc_cost(a, b, position, set_length) + self.level_step_cost(a, b)
+    }
+
+    /// The level step between `a` and `b` beyond its tolerance, weighed as an energy cost.
+    fn level_step_cost(&self, a: usize, b: usize) -> f64 {
+        let sel = &self.cfg.selection;
+        let (Some(la), Some(lb)) = (self.tracks[a].body_db(), self.tracks[b].body_db()) else {
+            return 0.0;
+        };
+        let excess = ((la - lb).abs() - sel.level_step_tolerance_lu).max(0.0);
+        sel.level_step_weight * excess / sel.energy_weight.max(1e-6)
+    }
+
+    /// Distance from the energy arc, plus any drop the arc does not ask for.
+    fn arc_cost(&self, a: usize, b: usize, position: usize, set_length: usize) -> f64 {
         let span = set_length.saturating_sub(1).max(1) as f64;
         let e = &self.cfg.energy;
         let (pa, pb) = (

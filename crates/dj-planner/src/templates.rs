@@ -90,8 +90,12 @@ pub struct CostParts {
     pub predicted_jump: f64,
     /// The tempo gap between the songs.
     pub tempo: f64,
-    /// Distance from the set's energy arc, and any drop it does not ask for.
+    /// Distance from the set's energy arc, any drop it does not ask for, and a step between
+    /// the songs' body levels beyond its tolerance (V6).
     pub energy: f64,
+    /// The predicted bass clash beyond its tolerance, and the gate cost when it fails S5.
+    #[serde(default)]
+    pub predicted_bass: f64,
 }
 
 impl CostParts {
@@ -104,6 +108,7 @@ impl CostParts {
             + self.level
             + self.predicted_hole
             + self.predicted_jump
+            + self.predicted_bass
             + self.tempo
             + self.energy
     }
@@ -375,10 +380,15 @@ fn level_cost(cfg: &PlannerConfig, p: &PairInput<'_>, a_changes_s: f64, b_alone_
             + deficit(p.b, b_alone_s, b_alone_s + LEVEL_SPAN_S, cfg))
 }
 
-/// The cost of the predicted hole and jump (TR-09), beyond their tolerances.
-fn predicted_cost(cfg: &PlannerConfig, p: &PairInput<'_>, spec: &TransitionSpec) -> (f64, f64) {
+/// The cost of the predicted hole and jump (TR-09) and bass clash (TX-01), beyond their
+/// tolerances; a bass clash beyond its gate also pays `predicted_gate_cost`.
+fn predicted_cost(
+    cfg: &PlannerConfig,
+    p: &PairInput<'_>,
+    spec: &TransitionSpec,
+) -> (f64, f64, f64) {
     let Some(pr) = predict(p.a, p.b, spec, cfg) else {
-        return (0.0, 0.0);
+        return (0.0, 0.0, 0.0);
     };
     let sel = &cfg.selection;
     let jump_tolerance = if spec.template == TemplateKind::CutOnOne {
@@ -386,9 +396,16 @@ fn predicted_cost(cfg: &PlannerConfig, p: &PairInput<'_>, spec: &TransitionSpec)
     } else {
         sel.jump_tolerance_db
     };
+    let gate = if pr.bass_clash_beats > sel.bass_clash_max_beats {
+        sel.predicted_gate_cost
+    } else {
+        0.0
+    };
     (
         sel.hole_weight * (pr.hole_lu - sel.hole_tolerance_lu).max(0.0),
         sel.jump_weight * (pr.jump_db - jump_tolerance).max(0.0),
+        sel.bass_clash_weight * (pr.bass_clash_beats - sel.bass_clash_tolerance_beats).max(0.0)
+            + gate,
     )
 }
 
@@ -401,10 +418,11 @@ fn offer(out: &mut Best, cfg: &PlannerConfig, p: &PairInput<'_>, mut choice: Cho
     {
         return;
     }
-    let (hole, jump) = predicted_cost(cfg, p, &choice.spec);
-    choice.cost += hole + jump;
+    let (hole, jump, bass) = predicted_cost(cfg, p, &choice.spec);
+    choice.cost += hole + jump + bass;
     choice.parts.predicted_hole = hole;
     choice.parts.predicted_jump = jump;
+    choice.parts.predicted_bass = bass;
     out.offer(choice);
 }
 
@@ -578,6 +596,18 @@ fn parts(
     }
 }
 
+/// The most a synced technique may stretch either song (TX-01): the scorecard's S12 limit
+/// while a vocal may be audible, the ramp limit only where both songs are known not to sing
+/// at the exit and the entry.
+fn stretch_limit(p: &PairInput<'_>, cfg: &PlannerConfig, exit_s: f64, entry_s: f64) -> f64 {
+    let silent = |v: Option<f32>| v.is_some_and(|v| v < cfg.selection.vocal_activity_threshold);
+    if silent(p.a.vocal_at(exit_s)) && silent(p.b.vocal_at(entry_s)) {
+        cfg.tempo.sync_with_ramp_max
+    } else {
+        cfg.tempo.stretch_max_with_vocal
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn synced(
     p: &PairInput<'_>,
@@ -642,7 +672,7 @@ fn synced(
                 ) else {
                     continue;
                 };
-                if clock.max_deviation > cfg.tempo.sync_with_ramp_max {
+                if clock.max_deviation > stretch_limit(p, cfg, exit.time, entry.time) {
                     continue;
                 }
                 let (Some(a_start), Some(a_end), Some(b_free)) = (

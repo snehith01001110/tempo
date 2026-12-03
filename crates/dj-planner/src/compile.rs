@@ -67,6 +67,9 @@ pub struct PlacedTransition {
     /// transition (TR-09), when both songs had what the prediction needs. The audit checks
     /// it against what it measures (S15).
     pub predicted: Option<(f64, f64)>,
+    /// The planner's prediction of the scorecard's S5 (bass clash, beats) for this transition
+    /// (TX-01), when both songs had the bass levels it needs.
+    pub predicted_bass_clash_beats: Option<f64>,
 }
 
 /// A compiled set.
@@ -313,8 +316,9 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
             cut_short(a_clip, &mut b_clip, &mut placed, cut, sr);
         }
         if step.cut_short.is_none() {
-            placed.predicted =
-                crate::predict::predict(a, b, spec, cfg).map(|p| (p.hole_lu, p.jump_db));
+            let prediction = crate::predict::predict(a, b, spec, cfg);
+            placed.predicted = prediction.as_ref().map(|p| (p.hole_lu, p.jump_db));
+            placed.predicted_bass_clash_beats = prediction.map(|p| p.bass_clash_beats);
         }
         placed_transitions.push(placed);
         clips.push(b_clip);
@@ -517,6 +521,7 @@ fn synced(
         outgoing_end_s: tau(len) / sr,
         end_s: tau(last_m) / sr,
         predicted: None,
+        predicted_bass_clash_beats: None,
     };
     Ok((b_clip, placed))
 }
@@ -657,6 +662,7 @@ fn unsynced(
         outgoing_end_s: a_stop_s,
         end_s,
         predicted: None,
+        predicted_bass_clash_beats: None,
     };
     (b_clip, placed)
 }

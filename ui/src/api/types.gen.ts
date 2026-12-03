@@ -154,7 +154,10 @@ export type Cause = "planned" | "skip" | "sooner" | "request" | "nudge" | "dead_
  * parts sum to the step's cost.
  */
 export type CostParts = {
-  /** Distance from the set's energy arc, and any drop it does not ask for. */
+  /**
+   * Distance from the set's energy arc, any drop it does not ask for, and a step between
+   * the songs' body levels beyond its tolerance (V6).
+   */
   energy: number;
   /** How well the keys go together over the overlap. */
   key: number;
@@ -164,6 +167,8 @@ export type CostParts = {
   moment: number;
   /** Two bodies (or two vocals) playing over each other. */
   overlap: number;
+  /** The predicted bass clash beyond its tolerance, and the gate cost when it fails S5. */
+  predicted_bass: number;
   /** The predicted hole beyond its tolerance. */
   predicted_hole: number;
   /** The predicted jump beyond its tolerance. */

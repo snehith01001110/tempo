@@ -51,6 +51,7 @@ side_by_side() {
       row("hole LU (median / worst)"; "\(.hole_lu[0] | r1) / \(.hole_lu[1] | r1)"),
       row("jump dB (median / worst)"; "\(.jump_db[0] | r1) / \(.jump_db[1] | r1)"),
       row("S15 p90 hole LU / jump dB"; if .prediction_p90 then "\(.prediction_p90[0] | r1) / \(.prediction_p90[1] | r1)" else null end),
+      row("S15 p90 bass clash beats"; .prediction_bass_p90 | if . == null then null else r1 end),
       row("V1 spread, worst set"; .sets.spread_worst | pct),
       row("V2 family runs / variant repeats"; if .sets then "\(.sets.family_runs) / \(.sets.variant_repeats)" else null end),
       row("V3 range, poorest set"; .sets.range_min),

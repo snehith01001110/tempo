@@ -47,6 +47,12 @@ impl PlannerConfig {
             "planner.tempo.sync_freely_max",
             "must not exceed sync_with_ramp_max",
         )?;
+        ensure(
+            t.stretch_max_with_vocal >= t.sync_freely_max
+                && t.stretch_max_with_vocal <= t.sync_with_ramp_max,
+            "planner.tempo.stretch_max_with_vocal",
+            "must lie between sync_freely_max and sync_with_ramp_max",
+        )?;
         in_range(
             t.ramp_max_change_per_bar,
             0.0001,
@@ -219,6 +225,24 @@ impl PlannerConfig {
                 sel.drop_jump_tolerance_db,
                 "planner.selection.drop_jump_tolerance_db",
             ),
+            (sel.bass_clash_weight, "planner.selection.bass_clash_weight"),
+            (
+                sel.bass_clash_tolerance_beats,
+                "planner.selection.bass_clash_tolerance_beats",
+            ),
+            (
+                sel.bass_clash_max_beats,
+                "planner.selection.bass_clash_max_beats",
+            ),
+            (
+                sel.predicted_gate_cost,
+                "planner.selection.predicted_gate_cost",
+            ),
+            (sel.level_step_weight, "planner.selection.level_step_weight"),
+            (
+                sel.level_step_tolerance_lu,
+                "planner.selection.level_step_tolerance_lu",
+            ),
         ] {
             in_range(value, 0.0, 10.0, field)?;
         }
@@ -300,6 +324,10 @@ pub struct TempoMatchConfig {
     pub sync_with_ramp_max: f64,
     /// Fastest tempo ramp, as a fraction of tempo per bar.
     pub ramp_max_change_per_bar: f64,
+    /// The most a synced technique may stretch either song while a vocal may be audible
+    /// (known to sing, or unknown), as a fraction of tempo: the scorecard's S12 gate (8 %).
+    /// Up to `sync_with_ramp_max` only where both songs are known not to sing (TX-01).
+    pub stretch_max_with_vocal: f64,
     /// Consider half-time and double-time equivalence (85 ↔ 170 BPM) before the gap test.
     pub consider_half_double: bool,
 }
@@ -310,6 +338,7 @@ impl Default for TempoMatchConfig {
             sync_freely_max: 0.05,
             sync_with_ramp_max: 0.10,
             ramp_max_change_per_bar: 0.005,
+            stretch_max_with_vocal: 0.08,
             consider_half_double: true,
         }
     }
@@ -635,6 +664,23 @@ pub struct SelectionConfig {
     pub jump_tolerance_db: f64,
     /// Predicted jump allowed at no cost for a cut on the one, dB (inside its 8 dB gate).
     pub drop_jump_tolerance_db: f64,
+    /// Cost per beat by which the predicted bass clash (the scorecard's S5: both basses within
+    /// 6 dB of their body level) exceeds `bass_clash_tolerance_beats` (TX-01).
+    pub bass_clash_weight: f64,
+    /// Predicted bass clash allowed at no cost, beats.
+    pub bass_clash_tolerance_beats: f64,
+    /// A predicted bass clash longer than this fails the scorecard's gate (S5, one beat): the
+    /// option pays `predicted_gate_cost` on top, so anything that passes wins.
+    pub bass_clash_max_beats: f64,
+    /// What an option pays for a predicted gate failure, on top of its other costs: more than
+    /// any other part of a transition's cost, so it is chosen only when nothing else is left.
+    pub predicted_gate_cost: f64,
+    /// Cost per LU by which neighbouring songs' body levels, after loudness normalization,
+    /// differ beyond `level_step_tolerance_lu` (the set scorecard's V6 gates 3 LU; a quiet
+    /// master that normalization cannot raise far enough sits under its neighbours) (TX-01).
+    pub level_step_weight: f64,
+    /// Body-level difference between neighbours allowed at no cost, LU.
+    pub level_step_tolerance_lu: f64,
 }
 
 impl Default for SelectionConfig {
@@ -656,6 +702,12 @@ impl Default for SelectionConfig {
             jump_weight: 0.15,
             jump_tolerance_db: 3.5,
             drop_jump_tolerance_db: 7.0,
+            bass_clash_weight: 0.2,
+            bass_clash_tolerance_beats: 0.25,
+            bass_clash_max_beats: 1.0,
+            predicted_gate_cost: 3.0,
+            level_step_weight: 0.15,
+            level_step_tolerance_lu: 2.0,
         }
     }
 }

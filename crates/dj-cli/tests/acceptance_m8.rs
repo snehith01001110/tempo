@@ -50,8 +50,8 @@ fn record(transitions: usize, passing: usize, failing: &[(&str, usize)]) -> Reco
 /// The recorded state of each set, with the DSP fallback (no model files).
 fn expected_dsp(set: &str) -> Record {
     match set {
-        // TR-09, TR-10: mix points from the mix map, chosen by the predicted hole and jump.
-        "club" => record(14, 13, &[("hole", 1)]),
+        // TX-01: the band-aware prediction (EQ and filters) moved the last club hole.
+        "club" => record(14, 14, &[]),
         // Filter fades on phrase starts, 100 ms prediction and no interludes improved the real
         // set (86 of 94 pass), and cost one more echo-out hole here (predicted 4.5 LU; the
         // planner had nothing better at its weights).
@@ -63,8 +63,8 @@ fn expected_dsp(set: &str) -> Record {
 /// The recorded state of each set, with the small Beat This! model.
 fn expected_small_model(set: &str) -> Record {
     match set {
-        // TR-09, TR-10: as with the fallback.
-        "club" => record(14, 13, &[("hole", 1)]),
+        // TX-01: as with the fallback.
+        "club" => record(14, 14, &[]),
         "songs" => record(7, 6, &[("hole", 1)]),
         _ => unreachable!(),
     }

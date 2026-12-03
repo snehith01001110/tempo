@@ -111,6 +111,8 @@ pub struct TransitionMeasure {
     pub max_pitch: f64,
     /// The planner's predicted S1 and S2 (LU, dB), checked against these measurements (S15).
     pub predicted: Option<(f64, f64)>,
+    /// The planner's predicted S5 (beats), checked against the measurement (S15, TX-01).
+    pub predicted_bass_clash_beats: Option<f64>,
     /// The technique declares a moment that lands (a drop, a cut, a reset) at `pivot_s`, on the
     /// incoming song's downbeat: S16 judges it. No technique declares one until TX-02.
     pub declares_moment: bool,
@@ -175,6 +177,9 @@ pub struct Scorecard {
     /// S15: the planner's predicted jump, dB.
     #[serde(default)]
     pub predicted_jump_db: Option<f32>,
+    /// S15: the planner's predicted bass clash, beats.
+    #[serde(default)]
+    pub predicted_bass_clash_beats: Option<f32>,
     /// S16: how a declared moment lands (`None` when the technique declares none).
     #[serde(default)]
     pub impact: Option<Impact>,
@@ -702,6 +707,7 @@ pub fn score(
         max_pitch: m.max_pitch,
         predicted_hole_lu: m.predicted.map(|p| p.0 as f32),
         predicted_jump_db: m.predicted.map(|p| p.1 as f32),
+        predicted_bass_clash_beats: m.predicted_bass_clash_beats.map(|b| b as f32),
         impact,
         seam_rise_db,
         failures,

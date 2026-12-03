@@ -293,7 +293,7 @@
       "description": "A step's cost by part, so a screen or a report can say why the DJ chose it (HU-04). The\nparts sum to the step's cost.",
       "properties": {
         "energy": {
-          "description": "Distance from the set's energy arc, and any drop it does not ask for.",
+          "description": "Distance from the set's energy arc, any drop it does not ask for, and a step between\nthe songs' body levels beyond its tolerance (V6).",
           "format": "double",
           "type": "number"
         },
@@ -314,6 +314,12 @@
         },
         "overlap": {
           "description": "Two bodies (or two vocals) playing over each other.",
+          "format": "double",
+          "type": "number"
+        },
+        "predicted_bass": {
+          "default": 0.0,
+          "description": "The predicted bass clash beyond its tolerance, and the gate cost when it fails S5.",
           "format": "double",
           "type": "number"
         },
@@ -347,7 +353,8 @@
         "predicted_hole",
         "predicted_jump",
         "tempo",
-        "energy"
+        "energy",
+        "predicted_bass"
       ],
       "type": "object"
     },

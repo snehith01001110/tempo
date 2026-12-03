@@ -219,6 +219,9 @@
           "veto_songs": 8
         },
         "selection": {
+          "bass_clash_max_beats": 1.0,
+          "bass_clash_tolerance_beats": 0.25,
+          "bass_clash_weight": 0.2,
           "body_overlap_penalty": 0.4,
           "cue_weight": 0.2,
           "drop_jump_tolerance_db": 7.0,
@@ -230,8 +233,11 @@
           "jump_tolerance_db": 3.5,
           "jump_weight": 0.15,
           "key_weight": 0.6,
+          "level_step_tolerance_lu": 2.0,
+          "level_step_weight": 0.15,
           "level_tolerance_lu": 3.0,
           "level_weight": 0.15,
+          "predicted_gate_cost": 3.0,
           "tempo_weight": 0.3,
           "vocal_activity_threshold": 0.5,
           "vocal_overlap_penalty": 1.0
@@ -278,6 +284,7 @@
         "tempo": {
           "consider_half_double": true,
           "ramp_max_change_per_bar": 0.005,
+          "stretch_max_with_vocal": 0.08,
           "sync_freely_max": 0.05,
           "sync_with_ramp_max": 0.1
         },
@@ -1331,6 +1338,9 @@
           "description": "Weights of the pair cost.",
           "$ref": "#/$defs/SelectionConfig",
           "default": {
+            "bass_clash_max_beats": 1.0,
+            "bass_clash_tolerance_beats": 0.25,
+            "bass_clash_weight": 0.2,
             "body_overlap_penalty": 0.4,
             "cue_weight": 0.2,
             "drop_jump_tolerance_db": 7.0,
@@ -1342,8 +1352,11 @@
             "jump_tolerance_db": 3.5,
             "jump_weight": 0.15,
             "key_weight": 0.6,
+            "level_step_tolerance_lu": 2.0,
+            "level_step_weight": 0.15,
             "level_tolerance_lu": 3.0,
             "level_weight": 0.15,
+            "predicted_gate_cost": 3.0,
             "tempo_weight": 0.3,
             "vocal_activity_threshold": 0.5,
             "vocal_overlap_penalty": 1.0
@@ -1402,6 +1415,7 @@
           "default": {
             "consider_half_double": true,
             "ramp_max_change_per_bar": 0.005,
+            "stretch_max_with_vocal": 0.08,
             "sync_freely_max": 0.05,
             "sync_with_ramp_max": 0.1
           }
@@ -1514,6 +1528,24 @@
       "description": "Weights of the pair cost A→B: tempo distance, key clash (scaled by key confidence and the\ntemplate's tonal overlap), fit to the energy arc, cue quality, and overlapping two tracks'\nmain bodies (the vocal-clash risk while vocals are not detected).",
       "type": "object",
       "properties": {
+        "bass_clash_max_beats": {
+          "description": "A predicted bass clash longer than this fails the scorecard's gate (S5, one beat): the\noption pays `predicted_gate_cost` on top, so anything that passes wins.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "bass_clash_tolerance_beats": {
+          "description": "Predicted bass clash allowed at no cost, beats.",
+          "type": "number",
+          "format": "double",
+          "default": 0.25
+        },
+        "bass_clash_weight": {
+          "description": "Cost per beat by which the predicted bass clash (the scorecard's S5: both basses within\n6 dB of their body level) exceeds `bass_clash_tolerance_beats` (TX-01).",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
         "body_overlap_penalty": {
           "description": "Cost of an overlap where both tracks play body sections (not intro or outro). The\nproxy for vocal clashes when vocal activity is unknown.",
           "type": "number",
@@ -1580,6 +1612,18 @@
           "format": "double",
           "default": 0.6
         },
+        "level_step_tolerance_lu": {
+          "description": "Body-level difference between neighbours allowed at no cost, LU.",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        },
+        "level_step_weight": {
+          "description": "Cost per LU by which neighbouring songs' body levels, after loudness normalization,\ndiffer beyond `level_step_tolerance_lu` (the set scorecard's V6 gates 3 LU; a quiet\nmaster that normalization cannot raise far enough sits under its neighbours) (TX-01).",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
         "level_tolerance_lu": {
           "description": "How far below body level a song may sit around a transition at no cost, LU (inside the\nscorecard's 4 LU gate).",
           "type": "number",
@@ -1591,6 +1635,12 @@
           "type": "number",
           "format": "double",
           "default": 0.15
+        },
+        "predicted_gate_cost": {
+          "description": "What an option pays for a predicted gate failure, on top of its other costs: more than\nany other part of a transition's cost, so it is chosen only when nothing else is left.",
+          "type": "number",
+          "format": "double",
+          "default": 3.0
         },
         "tempo_weight": {
           "description": "Weight of the relative tempo gap (after half/double matching).",
@@ -1963,6 +2013,12 @@
           "type": "number",
           "format": "double",
           "default": 0.005
+        },
+        "stretch_max_with_vocal": {
+          "description": "The most a synced technique may stretch either song while a vocal may be audible\n(known to sing, or unknown), as a fraction of tempo: the scorecard's S12 gate (8 %).\nUp to `sync_with_ramp_max` only where both songs are known not to sing (TX-01).",
+          "type": "number",
+          "format": "double",
+          "default": 0.08
         },
         "sync_freely_max": {
           "description": "Gaps up to this are beat-synced freely (about 86% of real DJ adjustments are under 5%).",

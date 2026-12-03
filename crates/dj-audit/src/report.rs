@@ -37,6 +37,9 @@ pub struct Summary {
     /// jump (dB), over transitions with a prediction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prediction_p90: Option<(f32, f32)>,
+    /// S15 for the bass clash (TX-01): the 90th percentile of the prediction error, beats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prediction_bass_p90: Option<f32>,
     /// How well the library is analysed for mixing, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analysis: Option<crate::library::AnalysisSummary>,
@@ -209,6 +212,7 @@ pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
         failing,
         techniques,
         prediction_p90: prediction_p90(t),
+        prediction_bass_p90: prediction_bass_p90(t),
         analysis: None,
         sets: None,
         causes: count_causes(t),
@@ -235,6 +239,22 @@ fn prediction_p90(t: &[AuditTransition]) -> Option<(f32, f32)> {
         v[((v.len() - 1) as f64 * 0.9).round() as usize]
     };
     Some((p90(holes), p90(jumps)))
+}
+
+fn prediction_bass_p90(t: &[AuditTransition]) -> Option<f32> {
+    let mut e: Vec<f32> = t
+        .iter()
+        .filter_map(|tr| {
+            let s = &tr.scorecard;
+            s.predicted_bass_clash_beats
+                .map(|p| (p - s.bass_clash_beats).abs())
+        })
+        .collect();
+    if e.is_empty() {
+        return None;
+    }
+    e.sort_by(f32::total_cmp);
+    Some(e[((e.len() - 1) as f64 * 0.9).round() as usize])
 }
 
 /// The summary as a few lines of text.
@@ -280,6 +300,9 @@ pub fn summary_text(s: &Summary) -> String {
             o,
             "  prediction error (S15, p90): hole {h:.1} LU, jump {j:.1} dB"
         );
+    }
+    if let Some(b) = s.prediction_bass_p90 {
+        let _ = writeln!(o, "  prediction error (S15, p90): bass clash {b:.2} beats");
     }
     if let Some(v) = &s.sets {
         let _ = writeln!(

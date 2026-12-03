@@ -170,6 +170,28 @@ impl Prepared {
         Some(f64::from(*v) + f64::from(self.trim_db))
     }
 
+    /// Index of the grid beat sounding at `t` (the last one starting at or before it).
+    fn beat_at(&self, t: f64) -> Option<usize> {
+        let beats = &self.grid()?.beats;
+        beats.partition_point(|b| b.time_s <= t).checked_sub(1)
+    }
+
+    /// Power of each EQ band (low, mid, high) in the beat sounding at `t`, as shares of their
+    /// sum (AN-01). `None` without band levels there.
+    pub(crate) fn band_shares_at(&self, t: f64) -> Option<[f64; 3]> {
+        let levels = self.mix_map()?.beat_band_lufs.get(self.beat_at(t)?)?;
+        let p = levels.map(|l| 10f64.powf(f64::from(l) / 10.0));
+        let sum: f64 = p.iter().sum();
+        (sum > 0.0).then(|| p.map(|x| x / sum))
+    }
+
+    /// Level below 150 Hz in the beat sounding at `t`, relative to the track's body bass level,
+    /// dB. `None` without a mix map or a beat there.
+    pub(crate) fn bass_db_at(&self, t: f64) -> Option<f64> {
+        let i = self.beat_at(t)?;
+        self.mix_map()?.beat_bass_db.get(i).map(|v| f64::from(*v))
+    }
+
     /// Whether the analysis has 100 ms block loudness.
     pub(crate) fn has_blocks(&self) -> bool {
         self.analysis()

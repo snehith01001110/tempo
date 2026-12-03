@@ -98,6 +98,7 @@ section_beat_on = 0.5
 sync_freely_max = 0.05
 sync_with_ramp_max = 0.1
 ramp_max_change_per_bar = 0.005
+stretch_max_with_vocal = 0.08
 consider_half_double = true
 
 [planner.key]
@@ -203,6 +204,12 @@ hole_tolerance_lu = 2.5
 jump_weight = 0.15
 jump_tolerance_db = 3.5
 drop_jump_tolerance_db = 7.0
+bass_clash_weight = 0.2
+bass_clash_tolerance_beats = 0.25
+bass_clash_max_beats = 1.0
+predicted_gate_cost = 3.0
+level_step_weight = 0.15
+level_step_tolerance_lu = 2.0
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7

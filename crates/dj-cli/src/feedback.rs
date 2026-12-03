@@ -170,6 +170,7 @@ pub(crate) fn placed(r: &TransitionRecord) -> PlacedTransition {
         outgoing_end_s: r.outgoing_end_s,
         end_s: r.end_s,
         predicted: r.predicted.map(|p| (p.hole_lu, p.jump_db)),
+        predicted_bass_clash_beats: None,
     }
 }
 

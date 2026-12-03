@@ -4,8 +4,9 @@
 //! technique's gain automation, the mix's momentary loudness through the transition, and from
 //! it the scorecard's S1 (hole) and S2 (jump) with the audit's own definitions (ADR 0022). The
 //! automation follows `compile.rs`, including how it holds the outgoing song up while the
-//! incoming one is too quiet to carry the mix; filters and EQ are left out (they only lower
-//! the level, so holes are predicted no deeper than they are, which S15 checks).
+//! incoming one is too quiet to carry the mix. The EQ's low band and the filters are modelled
+//! per band (TX-01): each beat's power in the engine EQ's three bands (AN-01) is weighed by
+//! what the automation lets through, and from the low band the scorecard's S5 (bass clash).
 
 use dj_core::config::PlannerConfig;
 use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
@@ -25,6 +26,58 @@ const JUMP_BEFORE_S: f64 = 1.0;
 const JUMP_AFTER_S: f64 = 2.0;
 /// Silence, LUFS.
 const FLOOR_DB: f64 = -70.0;
+/// S5 counts time both bass bands are within this of their body level, dB (as the audit).
+const BASS_CLASH_DB: f64 = -6.0;
+/// The engine EQ's three bands for the filter model, Hz: low, mid and high, each as the range
+/// its power is assumed to spread over evenly on a log scale.
+const BAND_RANGES_HZ: [(f64, f64); 3] = [(30.0, 250.0), (250.0, 4_000.0), (4_000.0, 16_000.0)];
+/// Points per band where the filter response is sampled.
+const BAND_POINTS: usize = 6;
+/// The filters' resting cutoffs, Hz (compile's open high-pass and low-pass).
+const HPF_OPEN_HZ: f64 = 20.0;
+const LPF_OPEN_HZ: f64 = 20_000.0;
+
+/// What the EQ and the filters let through of each band (low, mid, high) at a moment: power
+/// multipliers.
+type BandFn<'a> = Box<dyn Fn(f64) -> [f64; 3] + 'a>;
+
+/// Nothing filtered.
+const OPEN: [f64; 3] = [1.0, 1.0, 1.0];
+
+/// The power each band keeps through a high-pass at `hpf` and a low-pass at `lpf` (second
+/// order, the engine's state-variable filters at Butterworth Q), times the low band's EQ gain
+/// `eq_low` (amplitude).
+fn through(hpf: f64, lpf: f64, eq_low: f64) -> [f64; 3] {
+    let mut out = [0.0; 3];
+    for (o, &(lo, hi)) in out.iter_mut().zip(&BAND_RANGES_HZ) {
+        let mut sum = 0.0;
+        for k in 0..BAND_POINTS {
+            let f = lo * (hi / lo).powf((k as f64 + 0.5) / BAND_POINTS as f64);
+            let h = (f / hpf.max(1.0)).powi(4);
+            let l = (f / lpf.max(1.0)).powi(4);
+            sum += h / (1.0 + h) / (1.0 + l);
+        }
+        *o = sum / BAND_POINTS as f64;
+    }
+    out[0] *= eq_low.clamp(0.0, 1.0).powi(2);
+    out
+}
+
+/// A cutoff moving geometrically from `from` at `x = 0` to `to` at `x = 1` (held outside).
+fn sweep(from: f64, to: f64, x: f64) -> f64 {
+    from * (to / from).powf(x.clamp(0.0, 1.0))
+}
+
+/// A gain held at `before` until `a`, linear to `after` at `b`, held after.
+fn ramp(before: f64, after: f64, a: f64, b: f64, x: f64) -> f64 {
+    if x <= a {
+        before
+    } else if x >= b {
+        after
+    } else {
+        before + (after - before) * (x - a) / (b - a).max(1e-9)
+    }
+}
 
 /// What a transition is predicted to do to the mix's loudness.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +87,9 @@ pub struct Prediction {
     /// S2: the largest rise over half a second around the transition beyond the songs' own
     /// nearby, dB.
     pub jump_db: f64,
+    /// S5: beats inside the transition during which both songs' bass sounds within 6 dB of
+    /// its body level, through the faders and the EQ (0 without the bass levels).
+    pub bass_clash_beats: f64,
     /// Time of the curves' first value, seconds from the pivot.
     pub from_s: f64,
     /// Seconds between values.
@@ -52,9 +108,35 @@ struct Part<'a> {
     track: &'a Prepared,
     src: Box<dyn Fn(f64) -> Option<f64> + 'a>,
     gain: Box<dyn Fn(f64) -> f64 + 'a>,
+    bands: BandFn<'a>,
 }
 
 impl Part<'_> {
+    /// The share of the song's power at source time `src` that the EQ and filters let
+    /// through at mix time `t` (1 without band levels).
+    fn kept(&self, t: f64, src: f64) -> f64 {
+        let w = (self.bands)(t);
+        if w == OPEN {
+            return 1.0;
+        }
+        self.track
+            .band_shares_at(src)
+            .map_or(1.0, |s| s.iter().zip(&w).map(|(s, w)| s * w).sum())
+    }
+
+    /// Its bass at mix time `u` relative to its body bass level, dB, through fader and EQ.
+    fn bass_db(&self, u: f64) -> Option<f64> {
+        let g = (self.gain)(u);
+        let src = (self.src)(u)?;
+        let level = self.track.bass_db_at(src)?;
+        let p = g * g * (self.bands)(u)[0];
+        Some(if p <= 1e-9 {
+            f64::NEG_INFINITY
+        } else {
+            level + 10.0 * p.log10()
+        })
+    }
+
     /// Power the part adds to the mix's momentary loudness sample at `u`. As in the audit,
     /// the sample at `u` covers the 400 ms ending one step later. The song's own momentary
     /// level (normalized) there, times its fader's mean power over the window.
@@ -74,7 +156,7 @@ impl Part<'_> {
                 let src = (self.src)(t)?;
                 self.track
                     .block_db(src)
-                    .map(|l| g * g * 10f64.powf(l / 10.0))
+                    .map(|l| g * g * self.kept(t, src) * 10f64.powf(l / 10.0))
             })
             .collect();
         if self.track.has_blocks()
@@ -93,7 +175,7 @@ impl Part<'_> {
             .map(|k| (self.gain)(end - (k as f64 + 0.5) * STEP_S).powi(2))
             .sum::<f64>()
             / n as f64;
-        g2 * 10f64.powf(level / 10.0)
+        g2 * self.kept(end, src) * 10f64.powf(level / 10.0)
     }
 }
 
@@ -202,11 +284,13 @@ pub(crate) fn predict(
                     track: a,
                     src: Box::new(native_a),
                     gain: Box::new(|u| if u < 0.0 { 1.0 } else { 0.0 }),
+                    bands: Box::new(|_| OPEN),
                 },
                 Part {
                     track: b,
                     src: Box::new(native_b),
                     gain: Box::new(|u| if u >= 0.0 { 1.0 } else { 0.0 }),
+                    bands: Box::new(|_| OPEN),
                 },
                 None,
                 (-spec.length_s, 0.0),
@@ -241,11 +325,13 @@ pub(crate) fn predict(
                                 0.0
                             }
                         }),
+                        bands: Box::new(|_| OPEN),
                     },
                     Part {
                         track: b,
                         src: Box::new(native_b),
                         gain: Box::new(|u| if u >= 0.0 { 1.0 } else { 0.0 }),
+                        bands: Box::new(|_| OPEN),
                     },
                     Some(echo),
                     (-build, tr.echo_tail_s),
@@ -255,6 +341,29 @@ pub(crate) fn predict(
                 let len = spec.length_s;
                 let mid = len / 2.0;
                 let gb = move |u: f64| rise(u / mid.max(1e-3));
+                // Compile's filters: into a beatless intro A's low-pass closes over the whole
+                // length; otherwise B's high-pass opens over it while A's low-pass closes over
+                // its second half. The low band hands over just before the midpoint.
+                let closed = f64::from(tr.filter_closed_hz);
+                let b_hpf_from = f64::from(tr.quick_blend_hpf_hz);
+                let into_beatless = b.beatless_until(spec.incoming_s).is_some();
+                let swap = (tr.bass_swap_beats * period).min(len / 4.0);
+                let bands_a = move |u: f64| {
+                    let lpf = if into_beatless {
+                        sweep(LPF_OPEN_HZ, closed, u / len.max(1e-3))
+                    } else {
+                        sweep(LPF_OPEN_HZ, closed, (u - mid) / (len - mid).max(1e-3))
+                    };
+                    through(HPF_OPEN_HZ, lpf, ramp(1.0, 0.0, mid - swap, mid, u))
+                };
+                let bands_b = move |u: f64| {
+                    let hpf = if into_beatless {
+                        HPF_OPEN_HZ
+                    } else {
+                        sweep(b_hpf_from, HPF_OPEN_HZ, u / len.max(1e-3))
+                    };
+                    through(hpf, LPF_OPEN_HZ, ramp(0.0, 1.0, mid - swap, mid, u))
+                };
                 (
                     Part {
                         track: a,
@@ -274,11 +383,13 @@ pub(crate) fn predict(
                             let x = ((u - from) / (len - from).max(1e-3)).clamp(0.0, 1.0);
                             held(u, 0.0, len, fall(x), gb(u), spec.incoming_s + len)
                         }),
+                        bands: Box::new(bands_a),
                     },
                     Part {
                         track: b,
                         src: Box::new(native_b),
                         gain: Box::new(move |u| if u < 0.0 { 0.0 } else { gb(u) }),
+                        bands: Box::new(bands_b),
                     },
                     None,
                     (0.0, len),
@@ -349,6 +460,37 @@ pub(crate) fn predict(
                 };
                 // What compile counts as B carrying the mix when it holds A up.
                 let carrying = move |m: f64| -> f64 { if quick || m >= swap { 1.0 } else { 0.0 } };
+                // Compile's EQ and filter: a quick blend sweeps A's high-pass up over the
+                // overlap and swaps the low band in the beat before the midpoint; a blend swaps
+                // it over the `bass_swap_beats` before the swap.
+                let quick_hpf = f64::from(tr.quick_blend_hpf_hz);
+                let bands_a = move |u: f64| {
+                    let Some(m) = master(u) else {
+                        return OPEN;
+                    };
+                    if quick {
+                        through(
+                            sweep(HPF_OPEN_HZ, quick_hpf, m / len.max(1.0)),
+                            LPF_OPEN_HZ,
+                            ramp(1.0, 0.0, mid - 1.0, mid, m),
+                        )
+                    } else {
+                        through(
+                            HPF_OPEN_HZ,
+                            LPF_OPEN_HZ,
+                            ramp(1.0, 0.0, swap - swap_len, swap, m),
+                        )
+                    }
+                };
+                let bands_b = move |u: f64| {
+                    let m = master(u).unwrap_or(0.0);
+                    let low = if quick {
+                        ramp(0.0, 1.0, mid - 1.0, mid, m)
+                    } else {
+                        ramp(0.0, 1.0, swap - swap_len, swap, m)
+                    };
+                    through(HPF_OPEN_HZ, LPF_OPEN_HZ, low)
+                };
                 (
                     Part {
                         track: a,
@@ -373,11 +515,13 @@ pub(crate) fn predict(
                             );
                             fall(x).max(fill)
                         }),
+                        bands: Box::new(bands_a),
                     },
                     Part {
                         track: b,
                         src: Box::new(b_src),
                         gain: Box::new(move |u| master(u).map_or(0.0, gb)),
+                        bands: Box::new(bands_b),
                     },
                     None,
                     // The transition runs from the tempo ramp's start to its end.
@@ -412,6 +556,7 @@ pub(crate) fn predict(
                                 )
                             }
                         }),
+                        bands: Box::new(|_| OPEN),
                     },
                     Part {
                         track: b,
@@ -423,6 +568,7 @@ pub(crate) fn predict(
                                 rise(u / len.max(1e-3))
                             }
                         }),
+                        bands: Box::new(|_| OPEN),
                     },
                     None,
                     (0.0, len),
@@ -474,9 +620,19 @@ pub(crate) fn predict(
     };
     let own_jump = largest_rise(&own(&part_a, from - span)).max(largest_rise(&own(&part_b, to)));
     let jump_db = (largest_rise(&levels) - own_jump).max(0.0);
+    // S5 over the transition, as the audit counts it: 0.1 s steps where both basses sound.
+    let clash_steps = mix
+        .iter()
+        .filter(|(u, _)| *u >= window.0 - STEP_S / 2.0 && *u <= window.1 + STEP_S / 2.0)
+        .filter(|(u, _)| {
+            part_a.bass_db(*u).is_some_and(|x| x >= BASS_CLASH_DB)
+                && part_b.bass_db(*u).is_some_and(|x| x >= BASS_CLASH_DB)
+        })
+        .count();
     Some(Prediction {
         hole_lu: body_a.min(body_b) - lowest,
         jump_db,
+        bass_clash_beats: clash_steps as f64 * STEP_S / period.max(1e-3),
         from_s: from,
         step_s: STEP_S,
         mix: levels,
@@ -504,6 +660,31 @@ mod tests {
         let m = power_mean(&[-10.0, -20.0]);
         assert!((m - (-12.596)).abs() < 1e-3, "{m}");
         assert_eq!(power_mean(&[]), FLOOR_DB);
+    }
+
+    #[test]
+    fn filters_and_the_low_band_take_their_bands_out() {
+        let open = through(HPF_OPEN_HZ, LPF_OPEN_HZ, 1.0);
+        assert!(open.iter().all(|w| *w > 0.95), "{open:?}");
+        // The low band killed: only it goes.
+        let killed = through(HPF_OPEN_HZ, LPF_OPEN_HZ, 0.0);
+        assert_eq!(killed[0], 0.0);
+        assert!(killed[1] > 0.95);
+        // A low-pass at 300 Hz keeps the low band and takes most of the rest.
+        let lp = through(HPF_OPEN_HZ, 300.0, 1.0);
+        assert!(lp[0] > 0.9 && lp[1] < 0.3 && lp[2] < 1e-3, "{lp:?}");
+        // A high-pass at 1 kHz takes the low band out.
+        let hp = through(1_000.0, LPF_OPEN_HZ, 1.0);
+        assert!(hp[0] < 1e-3 && hp[2] > 0.95, "{hp:?}");
+    }
+
+    #[test]
+    fn sweeps_are_geometric_and_ramps_hold_outside() {
+        assert!((sweep(20.0, 2_000.0, 0.5) - 200.0).abs() < 1e-9);
+        assert_eq!(sweep(20.0, 2_000.0, 2.0), 2_000.0);
+        assert_eq!(ramp(1.0, 0.0, 4.0, 8.0, 2.0), 1.0);
+        assert_eq!(ramp(1.0, 0.0, 4.0, 8.0, 6.0), 0.5);
+        assert_eq!(ramp(1.0, 0.0, 4.0, 8.0, 9.0), 0.0);
     }
 
     #[test]

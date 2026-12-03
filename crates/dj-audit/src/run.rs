@@ -670,6 +670,7 @@ fn scorecard(
         max_stretch,
         max_pitch,
         predicted: t.predicted,
+        predicted_bass_clash_beats: t.predicted_bass_clash_beats,
         declares_moment: false,
         echoes_out: t.template == TemplateKind::EchoOut,
         a_vocal_lines: va.map(|l| lines_out(&ca.warp, l, sr)),

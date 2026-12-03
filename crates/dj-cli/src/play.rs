@@ -1883,6 +1883,7 @@ mod tests {
             outgoing_end_s: start_s + 8.0,
             end_s: start_s + 12.0,
             predicted: None,
+            predicted_bass_clash_beats: None,
         }
     }
 
