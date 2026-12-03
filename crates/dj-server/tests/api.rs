@@ -30,7 +30,11 @@ fn http(
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
     let code = out[9..12].parse().unwrap();
-    let body = out.split("\r\n\r\n").nth(1).unwrap_or_default().to_owned();
+    let body = out
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .unwrap_or_default()
+        .to_owned();
     (code, body)
 }
 
@@ -134,6 +138,14 @@ fn commands_status_metrics_and_events() {
     let (code, body) = http(addr, "GET", "/v1/metrics", &[], "");
     assert_eq!(code, 200);
     assert!(body.contains("dj_xruns_total 3"), "{body}");
+
+    let (code, body) = http(addr, "GET", "/v1/licenses", &[], "");
+    assert_eq!(code, 200);
+    assert_eq!(body, dj_server::notices::THIRD_PARTY_NOTICES);
+    assert!(
+        body.contains("symphonia-core"),
+        "the notices name the shipped crates"
+    );
 
     let (code, _) = http(
         addr,

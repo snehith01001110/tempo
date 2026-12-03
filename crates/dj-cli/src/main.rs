@@ -1,6 +1,6 @@
 //! The `dj` binary.
 //!
-//! `analyze`, `render`, `audit`, `play`, `serve`, `soak` and `config`; `analyze-worker` is the hidden
+//! `analyze`, `render`, `audit`, `play`, `serve`, `soak`, `config` and `licenses`; `analyze-worker` is the hidden
 //! child process `analyze` spawns.
 
 use std::process::ExitCode;
@@ -67,6 +67,8 @@ enum Command {
     /// Inspect and check configuration.
     #[command(subcommand)]
     Config(config_cmd::ConfigCommand),
+    /// Print the third-party notices: every component this binary contains and its licence.
+    Licenses,
 }
 
 fn main() -> ExitCode {
@@ -83,6 +85,7 @@ fn main() -> ExitCode {
         Command::Serve(args) => play::serve(args),
         Command::Config(cmd) => config_cmd::run(cmd),
         Command::Feedback(args) => feedback::run(args),
+        Command::Licenses => print_licenses(),
     };
     match result {
         Ok(code) => code,
@@ -91,6 +94,12 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+#[allow(clippy::print_stdout)] // the notices are the command's output
+fn print_licenses() -> anyhow::Result<ExitCode> {
+    print!("{}", dj_server::notices::THIRD_PARTY_NOTICES);
+    Ok(ExitCode::SUCCESS)
 }
 
 fn init_tracing() {

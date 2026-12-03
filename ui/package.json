@@ -20,7 +20,9 @@
     "gen:api": "node scripts/gen-api.mjs",
     "gen:api:check": "node scripts/gen-api.mjs --check",
     "build:kit": "VITE_KIT=1 vite build --outDir dist-kit",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "notices": "node scripts/notices.mjs",
+    "notices:check": "node scripts/notices.mjs --check"
   },
   "dependencies": {
     "react": "19.3.1",

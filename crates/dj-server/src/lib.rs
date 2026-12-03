@@ -11,6 +11,7 @@ pub mod folder;
 mod golden;
 mod guard;
 pub mod library;
+pub mod notices;
 pub mod record;
 pub mod schema;
 pub mod session;

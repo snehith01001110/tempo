@@ -31,6 +31,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 dj-fixtures.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

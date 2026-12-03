@@ -5,6 +5,7 @@ import { shallowEqual, useStatus } from "../../api/hooks.tsx";
 import type { MetricsView } from "../../api/types.gen.ts";
 import { Panel } from "../../design/primitives.tsx";
 import s from "./health.module.css";
+import { Licences } from "./Licences.tsx";
 
 interface Row {
   label: string;
@@ -115,6 +116,7 @@ export function Health() {
         )}
       </Panel>
       <Ratings />
+      <Licences />
     </div>
   );
 }

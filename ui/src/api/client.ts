@@ -127,6 +127,8 @@ export interface Client {
   getTransition(id: string): Promise<TransitionDetailView | null>;
   /** This set's played transitions, newest first (HU-20). */
   getSetLog(): Promise<SetLogView>;
+  /** The third-party notices, plain text (RL-03). */
+  getLicences(): Promise<string>;
   /**
    * Opens the folder picker on the engine's Mac and waits (as long as the person needs) for a
    * folder; the engine then analyses and plays it. A closed picker is `cancelled`, not an error.
@@ -294,6 +296,12 @@ export function createClient(options: ClientOptions = {}): Client {
       const res = await doFetch(`${base}/v1/transitions`);
       if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
       return (await res.json()) as SetLogView;
+    },
+
+    async getLicences() {
+      const res = await doFetch(`${base}/v1/licenses`);
+      if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
+      return await res.text();
     },
 
     async pickFolder() {

@@ -65,6 +65,9 @@ export function replayClient(
     async getSetLog() {
       return { session_id: "mock", transitions: [] };
     },
+    async getLicences() {
+      return "THIRD-PARTY NOTICES (mock mode: run the engine to see the real list)";
+    },
     async getTrack(id) {
       const { recordedVisuals } = await import("../test/recording.ts");
       return recordedVisuals.tracks[id]?.detail ?? null;

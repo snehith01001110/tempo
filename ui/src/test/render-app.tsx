@@ -35,6 +35,9 @@ export const fakeClient = (over: Partial<Client> = {}): Client & { sent: unknown
     async getSetLog() {
       return { session_id: "s-1", transitions: [] };
     },
+    async getLicences() {
+      return "THIRD-PARTY NOTICES\n\nreact 19.3.1\n  Licence: MIT";
+    },
     async getLibrary() {
       return { session_id: "s-1", folder: null, tracks: [] } satisfies LibraryView;
     },

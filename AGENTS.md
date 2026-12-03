@@ -25,6 +25,7 @@ and M9).
 | Fetch all models (full + small) | `scripts/fetch-models` |
 | Write fixtures to disk | `cargo run -p dj-fixtures --release -- fixtures/out` |
 | Regenerate golden files | `DJ_UPDATE_GOLDEN=1 cargo test -p dj-core -p dj-server`, then review the diff |
+| Regenerate third-party notices (after a dependency, UI package, `notices/hand-kept.toml` or model manifest change) | `npm run notices` in `ui/` if a UI package changed, then `DJ_UPDATE_GOLDEN=1 cargo test -p dj-cli --test notices`; `dj licenses` prints them |
 | Regenerate MP3 fixtures | `scripts/make-mp3-fixtures` (needs `lame`) |
 | Print default config | `cargo run -p dj-cli -- config defaults` |
 | Analyze a folder (with report) | `cargo run --release -p dj-cli -- analyze <dir> --db /tmp/lib.sqlite --report /tmp/report` |
@@ -121,7 +122,8 @@ allin1, S-KEY weights, HTDemucs weights, libfdk-aac, `ort`.
 under `ui/scripts/` is Node (ADR 0018). Python tooling, if ever needed, stays outside the build.
 
 **Generated files change only through their generator.** `schemas/*.json`,
-`config/defaults.toml`, `ui/src/api/types.gen.ts` and `ui/src/test/fixtures/` are written by
+`config/defaults.toml`, `ui/src/api/types.gen.ts`, `ui/src/test/fixtures/`, `THIRD-PARTY-NOTICES`
+and `ui/third-party-notices.txt` are written by
 the commands above; never edit them by hand.
 
 **You cannot hear the output.** Never claim something sounds good. Report measured metrics,

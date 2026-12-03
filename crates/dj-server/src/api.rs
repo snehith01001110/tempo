@@ -7,6 +7,7 @@
 //! - `POST /v1/commands`: a [`ApiCommand`] in, the [`Ack`] out.
 //! - `GET /v1/status`: the latest [`StatusView`].
 //! - `GET /v1/metrics`: Prometheus text format.
+//! - `GET /v1/licenses`: the third-party notices ([`crate::notices`]), plain text.
 //! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
 //! - `POST /v1/feedback`: a rating of a transition ([`FeedbackCommand`]), the [`Ack`] out.
 //! - `GET /v1/feedback/summary`: transitions played and rated ([`FeedbackCounts`]).
@@ -489,6 +490,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/transitions/{id}", get(transition_detail))
                     .route("/v1/status", get(status))
                     .route("/v1/metrics", get(metrics))
+                    .route("/v1/licenses", get(licenses))
                     .route("/v1/events", get(events))
                     .route("/v1/library", get(library))
                     .route("/v1/library/folder", post(choose_folder))
@@ -794,6 +796,15 @@ async fn pick_folder(State(state): State<AppState>) -> Response {
 
 async fn status(State(state): State<AppState>) -> Response {
     axum::Json(state.status.borrow().clone()).into_response()
+}
+
+/// `GET /v1/licenses`: the third-party notices (RL-03), as plain text.
+async fn licenses() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        crate::notices::THIRD_PARTY_NOTICES,
+    )
+        .into_response()
 }
 
 async fn metrics(State(state): State<AppState>) -> Response {

@@ -1,0 +1,45 @@
+# Third-party code that tools cannot see (M10, RL-03): code vendored inside a crate, in another
+# language, with its own licence. THIRD-PARTY-NOTICES is generated from this list, Cargo.lock,
+# ui/third-party-notices.txt and models/MANIFEST.toml by crates/dj-cli/tests/notices.rs.
+#
+# Each entry names the crate it ships inside (which must be in the dj binary) and either
+# licence files inside that crate's package (`files`, relative to the package) or the notice
+# verbatim (`text`). Add an entry when: a crate vendors C, C++ or assembly under its own terms;
+# signal code is ported from another project (ST-02); the app bundles another framework
+# (Sparkle, RL-07).
+
+[[component]]
+name = "Signalsmith Stretch (C++)"
+inside_crate = "signalsmith-stretch"
+license = "MIT"
+note = "C++ time-stretch library vendored in the signalsmith-stretch crate and compiled into the binary."
+files = ["signalsmith-stretch/LICENSE.txt"]
+
+[[component]]
+name = "Signalsmith Linear (C++)"
+inside_crate = "signalsmith-stretch"
+license = "MIT"
+note = "C++ library vendored in the signalsmith-stretch crate, used by Signalsmith Stretch."
+files = ["signalsmith-linear/LICENSE.txt"]
+
+[[component]]
+name = "SQLite"
+inside_crate = "libsqlite3-sys"
+license = "public domain"
+note = "The SQLite amalgamation, compiled into the binary from the libsqlite3-sys crate ('bundled')."
+text = """
+The author disclaims copyright to this source code.  In place of
+a legal notice, here is a blessing:
+
+   May you do good and not evil.
+   May you find forgiveness for yourself and forgive others.
+   May you share freely, never taking more than you give.
+
+(From the header of sqlite3.c in the libsqlite3-sys package.)
+"""
+
+[[component]]
+name = "BLAKE3 (C and assembly)"
+inside_crate = "blake3"
+license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
+note = "The SIMD implementations in C and assembly in the blake3 crate's c/ folder are covered by the crate's own licence, listed with the crate above."

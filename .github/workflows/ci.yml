@@ -84,6 +84,8 @@ jobs:
       - run: npm run build
       - name: Licences (ADR 0020)
         run: npm run licenses
+      - name: Third-party notices of the bundle are current (RL-03)
+        run: npm run notices:check
       - name: Advisories in what ships
         run: npm run audit
       - name: Keep the built UI for the end-to-end job

@@ -198,3 +198,10 @@ Frames: `ui/test-results/screens/show/moment-*.png` and `mix-*.png` (`e2e/showsc
       leaving, or is it lost?
 - [ ] On the live console the notifications (toasts) sit over the left of the song strip
       (`live-skip`).
+
+## M10: the Licences sheet (RL-03)
+
+Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).
+
+- [ ] Health → Show licences: the notices are readable, scroll inside their box, and the box
+      does not push the rest of the page off screen.
