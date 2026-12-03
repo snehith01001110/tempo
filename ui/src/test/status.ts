@@ -61,6 +61,7 @@ export const status = (over: Partial<StatusView> = {}): StatusView => ({
     pending: null,
     message: null,
     without_beat_model: 0,
+    work: [],
   },
   metrics: metrics(),
   feedback: {

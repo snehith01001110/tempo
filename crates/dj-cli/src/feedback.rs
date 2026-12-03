@@ -187,7 +187,8 @@ fn measure(args: MeasureArgs) -> anyhow::Result<ExitCode> {
         println!("every recorded transition is measured");
         return Ok(ExitCode::SUCCESS);
     }
-    let library = crate::library::tracks(&args.dir, &args.common, args.workers, &config, false)?;
+    let library =
+        crate::library::tracks(&args.dir, &args.common, args.workers, &config, false, None)?;
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()

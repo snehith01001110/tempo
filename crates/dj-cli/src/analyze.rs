@@ -44,6 +44,11 @@ pub(crate) struct AnalyzeArgs {
     /// utility priority (ADR 0037).
     #[arg(long)]
     pub(crate) background: bool,
+    /// The live process's scheduler of heavy jobs, when analysis runs inside it (PF-07): the
+    /// workers wait (stopped) while a job with more right of way runs, after an underrun and
+    /// while memory is short.
+    #[arg(skip)]
+    pub(crate) jobs: Option<crate::jobs::Scheduler>,
 }
 
 /// `dj analyze-worker`.
@@ -153,6 +158,7 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
             Workers {
                 count: workers,
                 background: args.background,
+                jobs: args.jobs.clone(),
             },
             &mut lib,
             max_attempts,
@@ -185,11 +191,13 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// How many workers, and at which priority.
+/// How many workers, at which priority, and under which scheduler.
 struct Workers {
     count: usize,
     /// Background priority (a set is playing), else utility.
     background: bool,
+    /// The live process's scheduler, if any.
+    jobs: Option<crate::jobs::Scheduler>,
 }
 
 /// Threads for each worker's model runtime: the performance cores shared among the workers,
@@ -217,6 +225,16 @@ fn supervise(
     let exe = std::env::current_exe().context("locating the dj executable")?;
     let threads = model_threads(crate::ffi::performance_cores(), workers.count);
     let background = workers.background;
+    // In the live process, analysis is one heavy job among others: it starts when the
+    // scheduler admits it, and its workers are stopped while it is not admitted.
+    let ticket = workers
+        .jobs
+        .as_ref()
+        .map(|j| j.register(crate::jobs::JobKind::Analysis));
+    if let Some(t) = &ticket {
+        t.checkpoint();
+    }
+    let mut paused = false;
     let workers = workers.count;
     let spawn = |id: u32| -> anyhow::Result<Child> {
         let mut cmd = Command::new(&exe);
@@ -276,12 +294,20 @@ fn supervise(
         // A worker that left with success between tracks (to give back memory) is replaced
         // without counting against the restarts; one that crashed counts.
         restarts += crashed;
+        let admitted = ticket.as_ref().is_none_or(crate::jobs::Ticket::may_run);
+        if admitted == paused {
+            for (_, child) in &children {
+                crate::ffi::pause_process(child.id(), !admitted);
+            }
+            paused = !admitted;
+        }
         let counts = lib.job_counts()?;
-        while counts.queued > 0 && children.len() < workers && restarts < MAX_RESTARTS {
+        while admitted && counts.queued > 0 && children.len() < workers && restarts < MAX_RESTARTS {
             children.push((next_id, spawn(next_id)?));
             next_id += 1;
         }
-        if children.is_empty() {
+        // Not admitted, with tracks left: wait for the scheduler rather than give up.
+        if children.is_empty() && (admitted || counts.queued == 0) {
             break;
         }
         if last_report.elapsed() >= Duration::from_secs(5) {

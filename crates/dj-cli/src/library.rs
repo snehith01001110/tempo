@@ -85,6 +85,7 @@ pub(crate) fn tracks(
     workers: Option<usize>,
     config: &Config,
     playing: bool,
+    jobs: Option<crate::jobs::Scheduler>,
 ) -> anyhow::Result<Tracks> {
     // One spelling of the folder for scanning and for looking its tracks up again, whatever
     // path led here (`/var` and `/private/var` on macOS, symlinks).
@@ -98,6 +99,7 @@ pub(crate) fn tracks(
         workers: if playing { Some(1) } else { workers },
         report: None,
         background: playing,
+        jobs,
     })?;
     let db = common.db.clone().unwrap_or_else(crate::paths::default_db);
     let library = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;

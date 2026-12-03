@@ -171,7 +171,10 @@ rated by the host: `set_played`, `set_rated`, `set_up`, `set_down` for this set,
   `stopped`; `folder` is the folder chosen last. `playing` is `null` whenever no set plays.
   `without_beat_model` counts the playing set's tracks analysed with the signal-processing
   fallback instead of the beat model; few of them can be beat-matched. Fetching the model
-  (`scripts/fetch-models`) makes the next start analyse them again.
+  (`scripts/fetch-models`) makes the next start analyse them again. `work` lists the heavy
+  jobs the engine runs beside the music, in order of right of way, each with `what` (e.g.
+  "Analysing tracks") and `state`: `running`, `queued`, `paused after an underrun` or
+  `paused: memory is short` (ADR 0037). While a set plays only one runs.
 - A track whose file can no longer be read (moved or deleted while the set plays) is left out
   of the set: never planned again, requests for it dropped, counted in `plan_errors`.
 - `requests` lists pending `play_next` and `play_soon` requests in the order they will play.

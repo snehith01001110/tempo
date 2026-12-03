@@ -315,6 +315,11 @@ export type LibraryStatus = {
    * fallback): they are rarely fit for beat-matched blends. Zero when the model was used.
    */
   without_beat_model: number;
+  /**
+   * The heavy jobs the engine runs beside the music (analysis, measuring, ...), in order of
+   * right of way: what each does and where it stands (PF-07, ADR 0037). Empty when none.
+   */
+  work: WorkView[];
 };
 
 /** A playable track, with what its analysis says about it. */
@@ -875,4 +880,15 @@ export type WaveformInfo = {
   key: string;
   /** Its lanes, in order. */
   lanes: LaneKind[];
+};
+
+/** A heavy job of the engine, in words the console can show (PF-07). */
+export type WorkView = {
+  /**
+   * Where it stands: "running", "queued" (behind a job with more right of way), "paused
+   * after an underrun" or "paused: memory is short".
+   */
+  state: string;
+  /** What it does, e.g. "Analysing tracks". */
+  what: string;
 };

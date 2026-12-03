@@ -158,6 +158,7 @@ const noSet = (library: Partial<ReturnType<typeof status>["library"]>) =>
       pending: null,
       message: null,
       without_beat_model: 0,
+      work: [],
       ...library,
     },
   });
@@ -204,6 +205,7 @@ test("while a new folder is analysed the current set keeps playing", () => {
           pending: null,
           message: null,
           without_beat_model: 0,
+          work: [],
         },
       }),
     ),

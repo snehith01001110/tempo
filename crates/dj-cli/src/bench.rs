@@ -32,6 +32,10 @@ pub(crate) const WARM_START_S: f64 = 2.0;
 pub(crate) const COLD_START_S: f64 = 30.0;
 /// The worst render block as a share of its real-time budget.
 pub(crate) const RENDER_WORST_SHARE: f64 = 0.25;
+/// Everything the app runs while a set plays (the engine and one heavy job), MB.
+pub(crate) const EVERYTHING_PLAYING_MB: f64 = 2_700.0;
+/// Longest a second folder is watched being analysed behind the playing set (PF-07).
+const QUEUED_ANALYSIS_S: f64 = 420.0;
 
 /// What to measure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
@@ -320,6 +324,45 @@ fn playback(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+    // Everything the app runs while a set plays (PF-07): a second folder (the long tracks and
+    // the four-minute ones) is chosen, and analysed behind the playing set by one worker.
+    let queued: Vec<PathBuf> = tracks_in(&args.set)?
+        .into_iter()
+        .filter(|p| long(p) || plain_four_minutes(p))
+        .collect();
+    let queued_dir = folder(&out.join("queued"), &queued)?;
+    let body = serde_json::json!({ "folder": queued_dir.canonicalize()?.display().to_string() });
+    http(&addr, "POST", "/v1/library/folder", &body.to_string())?;
+    let t1 = Instant::now();
+    let (mut everything, mut workers_seen) = (0.0f64, 0usize);
+    let mut work_seen = Vec::new();
+    let mut analysing = true;
+    while analysing && t1.elapsed().as_secs_f64() < QUEUED_ANALYSIS_S {
+        let (own, kids) = rss_mb(child.id());
+        everything = everything.max(own + kids.iter().sum::<f64>());
+        workers_seen = workers_seen.max(kids.len());
+        let now = status(&addr);
+        // Until the folder is analysed (its set then starts), past the first seconds.
+        analysing = t1.elapsed().as_secs_f64() < 10.0
+            || now
+                .as_ref()
+                .is_none_or(|s| s["library"]["state"].as_str() == Some("analysing"));
+        if let Some(s) = now
+            && let Some(w) = s["library"]["work"].as_array()
+        {
+            for line in w {
+                let words = format!(
+                    "{} ({})",
+                    line["what"].as_str().unwrap_or("?"),
+                    line["state"].as_str().unwrap_or("?")
+                );
+                if !work_seen.contains(&words) {
+                    work_seen.push(words);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
     stop(child);
     let mut steady: Vec<f64> = samples
         .iter()
@@ -347,7 +390,20 @@ fn playback(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
             "xruns": m["xruns"],
             "plan_errors": m["plan_errors"],
             "major_page_faults": "not measured (macOS ps has no per-process count)",
+            "with_analysis_queued": {
+                "seconds": t1.elapsed().as_secs_f64(),
+                "finished": !analysing,
+                "everything_peak_mb": everything,
+                "worker_processes": workers_seen,
+                "work": work_seen,
+            },
         }),
+    );
+    r.verdict(
+        "everything while a set plays (engine, one heavy job)",
+        "≤ 2.7 GB",
+        format!("{everything:.0} MB ({workers_seen} worker)"),
+        Some(everything <= EVERYTHING_PLAYING_MB),
     );
     r.verdict(
         "idle memory",

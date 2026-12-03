@@ -209,3 +209,29 @@ pub(crate) struct ProcessUsage {
     /// Page-ins (major page faults) since the process started.
     pub(crate) pageins: u64,
 }
+
+/// The system's memory pressure level (macOS `kern.memorystatus_vm_pressure_level`: 1
+/// normal, 2 warning, 4 critical), `None` elsewhere.
+pub(crate) fn memory_pressure_level() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        sysctl_u64(c"kern.memorystatus_vm_pressure_level")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Stops (`true`) or continues (`false`) process `pid` with SIGSTOP or SIGCONT: how a heavy
+/// job in another process waits for one with more right of way (PF-07). Returns whether the
+/// signal was sent.
+pub(crate) fn pause_process(pid: u32, stop: bool) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    let signal = if stop { libc::SIGSTOP } else { libc::SIGCONT };
+    // SAFETY: kill takes plain integers; `pid` is a child this process started and still
+    // holds (not yet waited for), so it cannot name another process.
+    unsafe { libc::kill(pid, signal) == 0 }
+}

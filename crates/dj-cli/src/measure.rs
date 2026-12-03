@@ -64,16 +64,19 @@ pub(crate) struct Measurer {
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     last_xruns: u64,
+    /// The live process's scheduler of heavy jobs, told of every underrun.
+    scheduler: Option<crate::jobs::Scheduler>,
 }
 
 impl Measurer {
     /// Starts the background thread.
-    pub(crate) fn start(config: &Config) -> Self {
+    pub(crate) fn start(config: &Config, jobs: Option<crate::jobs::Scheduler>) -> Self {
         let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
         let (done_tx, done_rx) = mpsc::channel();
         let busy = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
         let (b, st, cfg) = (Arc::clone(&busy), Arc::clone(&stopped), config.clone());
+        let thread_jobs = jobs.clone();
         let thread = std::thread::Builder::new()
             .name("dj-measure".into())
             .spawn(move || {
@@ -82,8 +85,19 @@ impl Measurer {
                     if st.load(Ordering::Acquire) {
                         continue;
                     }
+                    // One heavy job among others (PF-07): wait for the right of way.
+                    let ticket = thread_jobs
+                        .as_ref()
+                        .map(|j| j.register(crate::jobs::JobKind::Measure));
+                    // Stopping the set gives up the wait (the measurer's drop joins this thread).
+                    if ticket.as_ref().is_some_and(|t| !t.checkpoint_unless(&st))
+                        || st.load(Ordering::Acquire)
+                    {
+                        continue;
+                    }
                     b.store(true, Ordering::Release);
                     let result = measure(&cfg, &job);
+                    drop(ticket);
                     b.store(false, Ordering::Release);
                     if done_tx.send(result).is_err() {
                         return;
@@ -99,6 +113,7 @@ impl Measurer {
             stopped,
             thread,
             last_xruns: 0,
+            scheduler: jobs,
         }
     }
 
@@ -118,6 +133,11 @@ impl Measurer {
         xruns: u64,
     ) -> (Vec<Result<MeasuredLine, String>>, Option<String>) {
         let mut stopped_now = None;
+        if xruns > self.last_xruns
+            && let Some(j) = &self.scheduler
+        {
+            j.underrun(std::time::Instant::now());
+        }
         if xruns > self.last_xruns
             && self.busy.load(Ordering::Acquire)
             && !self.stopped.swap(true, Ordering::AcqRel)

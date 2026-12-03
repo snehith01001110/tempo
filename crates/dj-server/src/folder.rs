@@ -108,6 +108,21 @@ pub struct LibraryStatus {
     /// Tracks of the playing set analysed without the beat model (with the signal-processing
     /// fallback): they are rarely fit for beat-matched blends. Zero when the model was used.
     pub without_beat_model: u32,
+    /// The heavy jobs the engine runs beside the music (analysis, measuring, ...), in order of
+    /// right of way: what each does and where it stands (PF-07, ADR 0037). Empty when none.
+    #[serde(default)]
+    pub work: Vec<WorkView>,
+}
+
+/// A heavy job of the engine, in words the console can show (PF-07).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkView {
+    /// What it does, e.g. "Analysing tracks".
+    pub what: String,
+    /// Where it stands: "running", "queued" (behind a job with more right of way), "paused
+    /// after an underrun" or "paused: memory is short".
+    pub state: String,
 }
 
 /// Opens a native folder picker on this machine and waits for the person to choose.

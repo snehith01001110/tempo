@@ -13,6 +13,7 @@ mod bench;
 mod config_cmd;
 mod feedback;
 mod ffi;
+mod jobs;
 mod library;
 mod measure;
 mod paths;

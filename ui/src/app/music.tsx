@@ -23,6 +23,7 @@ const EMPTY: LibraryStatus = {
   pending: null,
   message: null,
   without_beat_model: 0,
+  work: [],
 };
 
 export function useLibraryStatus(): LibraryStatus {

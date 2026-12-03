@@ -102,7 +102,7 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
         .clone()
         .context("dj play needs a folder of music")?;
     let config = load_config(args.common.config.as_deref())?;
-    let library = tracks(&dir, &args.common, args.workers, &config, false)?;
+    let library = tracks(&dir, &args.common, args.workers, &config, false, None)?;
     let state_dir = state_dir(&args)?;
     let db = args
         .common
@@ -117,6 +117,7 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
         &state_dir,
         args.resume,
         &db,
+        None,
     )?;
     let lines = console_lines();
     let started = Instant::now();
@@ -170,6 +171,10 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         println!("UI on http://{}/", server.addr());
     }
 
+    let workers = config.library.workers_for(
+        std::thread::available_parallelism().map_or(2, std::num::NonZero::get),
+        crate::ffi::physical_memory(),
+    );
     let mut sup = Supervisor {
         config,
         args: play,
@@ -177,7 +182,9 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         set: None,
         analysis: None,
         library: LibraryStatus::default(),
+        jobs: crate::jobs::Scheduler::new(workers),
     };
+    sup.jobs.watch_pressure();
     // The operator chooses the music at every start; only `--resume` goes back to the folder
     // the saved set came from.
     let remembered = std::fs::read_to_string(sup.state_dir.join(FOLDER_FILE))
@@ -272,6 +279,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
             None => StatusView::default(),
         };
         view.library = sup.library.clone();
+        view.library.work = sup.work();
         link.publish(view);
         if let (Some(limit), Some(started)) = (play.seconds, started)
             && started.elapsed().as_secs_f64() >= limit
@@ -328,6 +336,8 @@ struct Supervisor<'a> {
     set: Option<LiveSet>,
     analysis: Option<Analysis>,
     library: LibraryStatus,
+    /// Every heavy job of this process waits its turn here (PF-07, ADR 0037).
+    jobs: crate::jobs::Scheduler,
 }
 
 impl Supervisor<'_> {
@@ -339,6 +349,7 @@ impl Supervisor<'_> {
             return Ok(FolderAck::refused(folder, "nothing is playing"));
         };
         set.stop()?;
+        self.jobs.set_playing(false);
         println!("stopped by a client; the set is saved");
         self.library.state = LibraryState::Stopped;
         Ok(FolderAck {
@@ -390,9 +401,10 @@ impl Supervisor<'_> {
         let dir = folder.clone();
         // While a set plays, one worker at background priority (ADR 0037).
         let playing = self.set.is_some();
+        let jobs = self.jobs.clone();
         let thread = std::thread::Builder::new()
             .name("dj-analysis".into())
-            .spawn(move || tracks(&dir, &common, workers, &config, playing));
+            .spawn(move || tracks(&dir, &common, workers, &config, playing, Some(jobs)));
         let thread = match thread {
             Ok(t) => t,
             Err(e) => return FolderAck::refused(shown, format!("could not start analysis: {e}")),
@@ -410,6 +422,7 @@ impl Supervisor<'_> {
             message: None,
             // Still describes the playing set until the new one replaces it.
             without_beat_model: self.library.without_beat_model,
+            work: Vec::new(),
         };
         self.analysis = Some(Analysis {
             folder: folder.clone(),
@@ -470,6 +483,7 @@ impl Supervisor<'_> {
                     message: Some(format!("{e:#}")),
                     // The set already playing, if any, keeps playing.
                     without_beat_model: self.library.without_beat_model,
+                    work: Vec::new(),
                 };
                 return Ok(());
             }
@@ -477,6 +491,7 @@ impl Supervisor<'_> {
         // The new set replaces the old one: a short gap, then the new set from its start.
         if let Some(old) = self.set.take() {
             old.stop()?;
+            self.jobs.set_playing(false);
         }
         let set = match LiveSet::start(
             &self.config,
@@ -486,6 +501,7 @@ impl Supervisor<'_> {
             &self.state_dir,
             a.resume,
             &a.db,
+            Some(self.jobs.clone()),
         ) {
             Ok(set) => set,
             Err(e) => {
@@ -497,6 +513,7 @@ impl Supervisor<'_> {
                     message: Some(format!("{e:#}")),
                     // The set already playing, if any, keeps playing.
                     without_beat_model: self.library.without_beat_model,
+                    work: Vec::new(),
                 };
                 return Ok(());
             }
@@ -520,9 +537,30 @@ impl Supervisor<'_> {
             pending: None,
             message: None,
             without_beat_model,
+            work: Vec::new(),
         };
         self.set = Some(set);
+        self.jobs.set_playing(true);
         Ok(())
+    }
+
+    /// The heavy jobs, in words, for the status.
+    fn work(&self) -> Vec<dj_server::WorkView> {
+        use crate::jobs::Standing;
+        self.jobs
+            .status(Instant::now())
+            .into_iter()
+            .map(|l| dj_server::WorkView {
+                what: l.kind.words().to_owned(),
+                state: match l.standing {
+                    Standing::Running => "running",
+                    Standing::Queued => "queued",
+                    Standing::AfterUnderrun => "paused after an underrun",
+                    Standing::MemoryShort => "paused: memory is short",
+                }
+                .to_owned(),
+            })
+            .collect()
     }
 }
 
@@ -582,6 +620,7 @@ struct LiveSet {
 impl LiveSet {
     /// Plans the set and starts playing it.
     #[allow(clippy::print_stdout)]
+    #[allow(clippy::too_many_arguments)] // each is one plain input; a struct would only rename them
     fn start(
         config: &Config,
         library: Tracks,
@@ -590,6 +629,7 @@ impl LiveSet {
         state_dir: &Path,
         resume: bool,
         db: &Path,
+        jobs: Option<crate::jobs::Scheduler>,
     ) -> anyhow::Result<Self> {
         let snapshot_path = state_dir.join(SNAPSHOT_FILE);
         let waveforms = crate::library::WaveformStore {
@@ -713,7 +753,7 @@ impl LiveSet {
             counts_before: dj_server::FeedbackCounts::read(state_dir),
             feedback_log,
             signal_log,
-            measurer: crate::measure::Measurer::start(config),
+            measurer: crate::measure::Measurer::start(config, jobs),
             snapshot_path,
             persist_every: Duration::from_millis(u64::from(
                 config.engine.output.persist_interval_ms,

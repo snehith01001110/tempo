@@ -56,6 +56,21 @@ set for the whole process: the worker re-executes itself through `posix_spawn` w
 arguments and environment; measured: every thread at priority 20, against 31 by default and 4
 in background). If that fails the worker runs at default priority.
 
+**One heavy job at a time while a set plays** (PF-07). Every heavy job of the live process
+registers with one scheduler (`crates/dj-cli/src/jobs.rs`) and asks at each chunk boundary
+whether it may go on. Right of way: audition, measuring, analysis, separation, the mashup map,
+sung words. While a set plays one job runs; with nothing playing, as many as the worker rule
+allows. After an underrun every job waits 60 s. The system's memory pressure
+(`kern.memorystatus_vm_pressure_level`, read every 2 s): at warning everything but audition
+waits; at critical audition waits too and the planner uses prediction alone. The decision is
+one pure function of the jobs and the conditions, tested without threads.
+
+- A chunk is a transition for measuring and a track for analysis. Analysis runs in worker
+  processes, so "waiting" stops them (SIGSTOP) and continues them (SIGCONT); a stopped worker
+  keeps its memory but takes no CPU. A job stopped with the app loses at most its chunk: an
+  unfinished track is analysed again at the next start (ADR 0011's orphan recovery).
+- The status's `library.work` lists each job and where it stands, in words.
+
 ## Consequences
 
 - A cold start no longer pays background priority's slowdown when nothing plays.

@@ -163,7 +163,7 @@ fn auto(
     args: &RenderArgs,
     config: &Config,
 ) -> anyhow::Result<(Compiled, HashMap<TrackId, PathBuf>)> {
-    let library = crate::library::tracks(dir, &args.common, args.workers, config, false)?;
+    let library = crate::library::tracks(dir, &args.common, args.workers, config, false, None)?;
     let planner = Planner::new(library.plan, config);
     let plan = planner.plan_set(None, &[])?;
     let compiled = compile(&planner, &plan, config)?;

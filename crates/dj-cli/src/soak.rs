@@ -52,7 +52,7 @@ impl Lcg {
 #[allow(clippy::print_stdout)] // progress and the verdict are the command's output
 pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     let config = load_config(args.common.config.as_deref())?;
-    let library = tracks(&args.dir, &args.common, args.workers, &config, false)?;
+    let library = tracks(&args.dir, &args.common, args.workers, &config, false, None)?;
     let ids: Vec<_> = {
         let mut v: Vec<_> = library.paths.keys().copied().collect();
         v.sort();
