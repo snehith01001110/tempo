@@ -17,6 +17,8 @@ type SharedSource = Arc<Mutex<Box<dyn FrameSource>>>;
 /// A lost device is reopened by [`AudioOutput::maintain`] every `reopen_retry`.
 pub struct CpalOutput {
     sample_rate_hz: u32,
+    /// Frames per callback asked of the device.
+    buffer_frames: u32,
     reopen_retry: Duration,
     stream: Option<cpal::Stream>,
     source: Option<SharedSource>,
@@ -26,10 +28,13 @@ pub struct CpalOutput {
 }
 
 impl CpalOutput {
-    /// An output that will open the default device at `sample_rate_hz`.
-    pub fn new(sample_rate_hz: u32, reopen_retry: Duration) -> Self {
+    /// An output that will open the default device at `sample_rate_hz`, asking for
+    /// `buffer_frames` per callback (clamped to the device's range; the device's default when
+    /// it refuses).
+    pub fn new(sample_rate_hz: u32, buffer_frames: u32, reopen_retry: Duration) -> Self {
         Self {
             sample_rate_hz,
+            buffer_frames,
             reopen_retry,
             stream: None,
             source: None,
@@ -47,15 +52,23 @@ impl CpalOutput {
         let device = host
             .default_output_device()
             .ok_or_else(|| OutputError::NoDevice("no default output device".into()))?;
-        let config = cpal::StreamConfig {
-            channels: 2,
-            sample_rate: self.sample_rate_hz,
-            buffer_size: cpal::BufferSize::Default,
+        // The device's range of callback sizes; asking outside it fails.
+        let wanted = match device.default_output_config().map(|c| *c.buffer_size()) {
+            Ok(cpal::SupportedBufferSize::Range { min, max }) => {
+                Some(self.buffer_frames.clamp(min, max))
+            }
+            _ => Some(self.buffer_frames),
         };
-        let frames = Arc::clone(&self.frames);
-        let lost = Arc::clone(&self.lost);
-        let stream = device
-            .build_output_stream::<f32, _, _>(
+        let build = |buffer: Option<u32>| {
+            let config = cpal::StreamConfig {
+                channels: 2,
+                sample_rate: self.sample_rate_hz,
+                buffer_size: buffer.map_or(cpal::BufferSize::Default, cpal::BufferSize::Fixed),
+            };
+            let source = Arc::clone(&source);
+            let frames = Arc::clone(&self.frames);
+            let lost = Arc::clone(&self.lost);
+            device.build_output_stream::<f32, _, _>(
                 config,
                 move |data: &mut [f32], _| {
                     match source.try_lock() {
@@ -67,7 +80,15 @@ impl CpalOutput {
                 move |_err| lost.store(true, Ordering::Release),
                 None,
             )
-            .map_err(|e| OutputError::Stream(e.to_string()))?;
+        };
+        // A device that refuses the size still plays, with its own.
+        let (stream, buffer_frames) = match build(wanted) {
+            Ok(s) => (s, wanted),
+            Err(_) => (
+                build(None).map_err(|e| OutputError::Stream(e.to_string()))?,
+                None,
+            ),
+        };
         stream
             .play()
             .map_err(|e| OutputError::Stream(e.to_string()))?;
@@ -76,7 +97,7 @@ impl CpalOutput {
         Ok(OutputInfo {
             sample_rate_hz: self.sample_rate_hz,
             channels: 2,
-            buffer_frames: None,
+            buffer_frames,
         })
     }
 }

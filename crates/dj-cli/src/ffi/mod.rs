@@ -1,6 +1,8 @@
 //! Thin wrappers over operating-system calls. The only `unsafe` in this crate lives here.
 #![allow(unsafe_code)]
 
+pub(crate) mod realtime;
+
 /// Lowers the whole process to macOS background priority: throttled CPU and I/O, so analysis
 /// can never compete with audio. A no-op elsewhere. Returns whether the call succeeded.
 pub(crate) fn enter_background_priority() -> bool {

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -575,6 +575,10 @@ struct LiveSet {
     stop: Arc<AtomicBool>,
     render_thread: Option<JoinHandle<()>>,
     device: Option<CpalOutput>,
+    /// How the render thread's real-time scheduling went (ADR 0038).
+    realtime: Arc<RealTime>,
+    /// Frames per device callback, as opened.
+    device_buffer: Option<u32>,
     command_log: File,
     logged: usize,
     /// Identifies this set in statuses and transition ids.
@@ -716,23 +720,48 @@ impl LiveSet {
         renderer.pump();
         let stop = Arc::new(AtomicBool::new(false));
         let render_stop = Arc::clone(&stop);
+        let realtime = Arc::new(RealTime::default());
+        let render_realtime = Arc::clone(&realtime);
+        let block = Duration::from_secs_f64(
+            f64::from(config.engine.block_frames) / f64::from(config.engine.sample_rate_hz),
+        );
         let render_thread = std::thread::Builder::new()
             .name("dj-render".into())
-            .spawn(move || renderer.run(&render_stop))
+            .spawn(move || {
+                // Real-time scheduling, set by the thread itself before its first block (ADR
+                // 0038). Refused, it renders as an ordinary thread and the status counts it.
+                if !crate::ffi::realtime::enter_time_constraint(
+                    block,
+                    block.mul_f64(REALTIME_COMPUTATION),
+                    block,
+                ) {
+                    render_realtime.refused.fetch_add(1, Ordering::AcqRel);
+                }
+                let workgroup = (!mock)
+                    .then(crate::ffi::realtime::join_output_workgroup)
+                    .flatten();
+                render_realtime
+                    .in_workgroup
+                    .store(workgroup.is_some(), Ordering::Release);
+                renderer.run(&render_stop);
+                drop(workgroup);
+            })
             .context("starting the render thread")?;
-        let mut device: Option<CpalOutput> = None;
-        if mock {
+        let (device, device_buffer) = if mock {
             spawn_mock(Box::new(source), sr, Arc::clone(&stop));
+            (None, Some(MOCK_BUFFER_FRAMES))
         } else {
             let retry = Duration::from_millis(u64::from(config.engine.output.reopen_retry_ms));
-            let mut out = CpalOutput::new(sr, retry);
-            if let Err(e) = out.start(Box::new(source)) {
-                stop.store(true, Ordering::Release);
-                let _ = render_thread.join();
-                anyhow::bail!("opening the output device: {e}");
+            let mut out = CpalOutput::new(sr, config.engine.output.device_buffer_frames, retry);
+            match out.start(Box::new(source)) {
+                Ok(info) => (Some(out), info.buffer_frames),
+                Err(e) => {
+                    stop.store(true, Ordering::Release);
+                    let _ = render_thread.join();
+                    anyhow::bail!("opening the output device: {e}");
+                }
             }
-            device = Some(out);
-        }
+        };
         Ok(Self {
             config: config.clone(),
             library,
@@ -743,6 +772,8 @@ impl LiveSet {
             stop,
             render_thread: Some(render_thread),
             device,
+            realtime,
+            device_buffer,
             command_log,
             logged: 0,
             session_id: session_id(),
@@ -917,6 +948,10 @@ impl LiveSet {
             self.recorded as u32,
             &self.ratings,
         );
+        v.metrics.realtime_refused = self.realtime.refused.load(Ordering::Acquire);
+        v.metrics.in_audio_workgroup = self.realtime.in_workgroup.load(Ordering::Acquire);
+        v.metrics.device_buffer_frames = self.device_buffer;
+        v.metrics.page_ins = crate::ffi::process_usage(std::process::id()).map_or(0, |u| u.pageins);
         v
     }
 
@@ -1243,13 +1278,30 @@ fn load_window(
 }
 
 /// Drives a mock device's callbacks at the real-time rate on its own thread.
+/// Frames per callback of the silent virtual device.
+const MOCK_BUFFER_FRAMES: u32 = 512;
+
+/// The render thread's time-constraint policy asks for this share of each block's period
+/// (one block) as processor time (ADR 0038). A block takes p99 128 µs of its 2,666 (PF-01).
+pub(crate) const REALTIME_COMPUTATION: f64 = 0.5;
+
+/// How the render thread's real-time scheduling went, written by the thread itself.
+#[derive(Debug, Default)]
+struct RealTime {
+    /// Times the time-constraint policy was refused.
+    refused: AtomicU64,
+    /// Whether it joined the output device's audio workgroup.
+    in_workgroup: AtomicBool,
+}
+
 fn spawn_mock(source: Box<dyn FrameSource>, sample_rate_hz: u32, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
-        let mut device = MockOutput::new(sample_rate_hz, 512);
+        let mut device = MockOutput::new(sample_rate_hz, MOCK_BUFFER_FRAMES);
         if device.start(source).is_err() {
             return;
         }
-        let period = Duration::from_secs_f64(512.0 / f64::from(sample_rate_hz));
+        let period =
+            Duration::from_secs_f64(f64::from(MOCK_BUFFER_FRAMES) / f64::from(sample_rate_hz));
         let start = Instant::now();
         let mut n = 0u32;
         while !stop.load(Ordering::Acquire) {
@@ -1475,6 +1527,8 @@ fn view(
             resyncs: live.resyncs,
             plan_errors: st.errors,
             dropped_timelines: live.dropped_timelines,
+            // Filled in by the live set.
+            ..MetricsView::default()
         },
     }
 }

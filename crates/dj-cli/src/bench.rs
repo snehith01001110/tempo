@@ -14,6 +14,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::{Args, ValueEnum};
+use dj_core::ids::TrackId;
+use dj_core::stems::{Stem, StemAudio};
+use dj_core::timeline::{
+    AutomationLane, Clip, CurveShape, DeckLanes, LanePoint, MasterLanes, MediaRef, StemLanes,
+    TIMELINE_SCHEMA_VERSION, Timeline, WarpAnchor, WarpMap,
+};
 use serde::Serialize;
 
 /// Idle memory, no folder, MB.
@@ -75,6 +81,9 @@ pub(crate) struct BenchArgs {
     /// Exit non-zero when a measured budget is missed.
     #[arg(long)]
     pub(crate) check: bool,
+    /// Minutes of output the `engine` part renders (the budget's protocol is 30).
+    #[arg(long, default_value_t = 30.0)]
+    pub(crate) engine_minutes: f64,
 }
 
 /// One budget's verdict.
@@ -308,6 +317,10 @@ fn playback(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
     let started = Instant::now();
     let first = first_audio(&addr, started, 1800.0).context("no audio within 30 minutes")?;
     let t0 = Instant::now();
+    // Major page faults (pages read back from disk) of the engine's process while it plays
+    // (PF-05): how memory pressure becomes an underrun.
+    let page_ins = || crate::ffi::process_usage(child.id()).map(|u| u.pageins);
+    let page_ins_start = page_ins();
     let mut samples: Vec<(f64, f64)> = Vec::new();
     let mut skips = 0;
     let mut last = serde_json::Value::Null;
@@ -324,6 +337,7 @@ fn playback(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+    let page_ins_playing = page_ins();
     // Everything the app runs while a set plays (PF-07): a second folder (the long tracks and
     // the four-minute ones) is chosen, and analysed behind the playing set by one worker.
     let queued: Vec<PathBuf> = tracks_in(&args.set)?
@@ -363,6 +377,7 @@ fn playback(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+    let page_ins_queued = page_ins();
     stop(child);
     let mut steady: Vec<f64> = samples
         .iter()
@@ -389,7 +404,13 @@ fn playback(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
             "block_budget_us": budget,
             "xruns": m["xruns"],
             "plan_errors": m["plan_errors"],
-            "major_page_faults": "not measured (macOS ps has no per-process count)",
+            "major_page_faults": {
+                "while_playing": page_ins_playing.zip(page_ins_start).map(|(b, a)| b.saturating_sub(a)),
+                "with_analysis_queued": page_ins_queued.zip(page_ins_playing).map(|(b, a)| b.saturating_sub(a)),
+            },
+            "realtime_refused": m["realtime_refused"],
+            "in_audio_workgroup": m["in_audio_workgroup"],
+            "device_buffer_frames": m["device_buffer_frames"],
             "with_analysis_queued": {
                 "seconds": t1.elapsed().as_secs_f64(),
                 "finished": !analysing,
@@ -576,15 +597,237 @@ fn startup(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn engine(r: &mut Report) {
+/// Seconds each round of four overlapping clips lasts.
+const ENGINE_ROUND_S: u64 = 60;
+
+/// One synthetic source: a sum of partials with a slow tremolo, so every stage has signal.
+fn engine_source(sr: u32, seconds: u64, base_hz: f64) -> Vec<f32> {
+    let n = (seconds * u64::from(sr)) as usize;
+    let f = f64::from(sr);
+    (0..n)
+        .map(|i| {
+            let t = i as f64 / f;
+            let mut v = 0.0;
+            for k in 1..=4 {
+                v += (2.0 * std::f64::consts::PI * base_hz * f64::from(k) * t).sin() / f64::from(k);
+            }
+            (0.15 * v * (0.75 + 0.25 * (2.0 * std::f64::consts::PI * 0.5 * t).sin())) as f32
+        })
+        .collect()
+}
+
+fn engine_lane(points: &[(u64, f32, CurveShape)]) -> Option<AutomationLane> {
+    Some(AutomationLane {
+        points: points
+            .iter()
+            .map(|&(at, value, shape)| LanePoint { at, value, shape })
+            .collect(),
+    })
+}
+
+/// Four decks for `rounds` rounds of `ENGINE_ROUND_S`: every deck plays a
+/// stretched clip with four stems under stem automation, EQ, both filters sweeping, echo and a
+/// pitch shift, all at once. Each round's clips start where the last round's ended.
+fn engine_timeline(sr: u32, ids: &[TrackId], rounds: u64) -> Timeline {
+    let s = u64::from(sr);
+    let f = f64::from(sr);
+    let round = ENGINE_ROUND_S * s;
+    let mut clips = Vec::new();
+    for r in 0..rounds {
+        let t0 = r * round;
+        for (deck, id) in ids.iter().enumerate() {
+            let rate = 0.96 + 0.025 * deck as f64;
+            let stem = |v: f32| {
+                engine_lane(&[
+                    (t0, v, CurveShape::Linear),
+                    (t0 + round - 1, 1.0 - v, CurveShape::Hold),
+                ])
+            };
+            clips.push(Clip {
+                deck: deck as u8,
+                media: MediaRef {
+                    track_id: *id,
+                    path: None,
+                },
+                trim_db: -6.0,
+                warp: WarpMap {
+                    anchors: vec![
+                        WarpAnchor {
+                            output_sample: t0,
+                            source_frame: 0.0,
+                        },
+                        WarpAnchor {
+                            // A clip ends before the next on its deck starts.
+                            output_sample: t0 + round - 1,
+                            source_frame: (round - 1) as f64 * rate,
+                        },
+                    ],
+                },
+                lanes: DeckLanes {
+                    gain: engine_lane(&[
+                        (t0, 0.5, CurveShape::EqualPower),
+                        (t0 + round - 1, 0.5, CurveShape::Hold),
+                    ]),
+                    eq_low: engine_lane(&[
+                        (t0, 1.0, CurveShape::Linear),
+                        (t0 + round - 1, 0.2, CurveShape::Hold),
+                    ]),
+                    eq_mid: engine_lane(&[(t0, 0.8, CurveShape::Hold)]),
+                    eq_high: engine_lane(&[
+                        (t0, 0.6, CurveShape::Linear),
+                        (t0 + round - 1, 1.0, CurveShape::Hold),
+                    ]),
+                    hpf_hz: engine_lane(&[
+                        (t0, 20.0, CurveShape::Exponential),
+                        (t0 + round - 1, 400.0, CurveShape::Hold),
+                    ]),
+                    lpf_hz: engine_lane(&[
+                        (t0, 20_000.0, CurveShape::Exponential),
+                        (t0 + round - 1, 2_000.0, CurveShape::Hold),
+                    ]),
+                    filter_q: engine_lane(&[(t0, 1.2, CurveShape::Hold)]),
+                    echo_send: engine_lane(&[(t0, 0.3, CurveShape::Hold)]),
+                    echo_feedback: engine_lane(&[(t0, 0.5, CurveShape::Hold)]),
+                    echo_delay_samples: engine_lane(&[(t0, (0.375 * f) as f32, CurveShape::Hold)]),
+                    pitch_semitones: engine_lane(&[(
+                        t0,
+                        if deck % 2 == 0 { 0.0 } else { 1.0 },
+                        CurveShape::Hold,
+                    )]),
+                    stems: Some(StemLanes {
+                        drums: stem(1.0),
+                        bass: stem(0.8),
+                        vocals: stem(0.0),
+                        other: stem(0.5),
+                    }),
+                },
+            });
+        }
+    }
+    Timeline {
+        schema_version: TIMELINE_SCHEMA_VERSION,
+        sample_rate_hz: sr,
+        revision: 1,
+        start_sample: 0,
+        clips,
+        master: MasterLanes::default(),
+    }
+}
+
+/// Four decks with stems and effects, rendered block by block in real time on a thread with
+/// the render thread's real-time policy: the worst block against the block's real-time budget
+/// (PF-05). Takes as long as the output it renders.
+fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
+    let cfg = dj_core::config::EngineConfig::default();
+    let sr = cfg.sample_rate_hz;
+    let rounds = ((args.engine_minutes * 60.0 / ENGINE_ROUND_S as f64).ceil() as u64).max(1);
+    // Sources a little longer than a round at the fastest rate.
+    let source_s = ENGINE_ROUND_S + 10;
+    let mut media = dj_engine::MediaLibrary::new();
+    let mut ids = Vec::new();
+    for deck in 0..4u8 {
+        let id = TrackId(dj_core::ids::Digest::of_bytes(&[b'e', deck]));
+        let base = 55.0 * (1.0 + f64::from(deck) * 0.25);
+        let stems: Vec<(Stem, Vec<f32>)> = [Stem::Drums, Stem::Bass, Stem::Vocals, Stem::Other]
+            .into_iter()
+            .zip([1.0, 0.5, 4.0, 2.0])
+            .map(|(stem, k)| (stem, engine_source(sr, source_s, base * k)))
+            .collect();
+        let mut mix = vec![0.0f32; stems[0].1.len()];
+        for (_, x) in &stems {
+            for (m, v) in mix.iter_mut().zip(x) {
+                *m += v;
+            }
+        }
+        media.insert(
+            id,
+            dj_engine::TrackBuffer {
+                left: mix.clone(),
+                right: mix,
+            },
+        );
+        let audio = StemAudio {
+            sample_rate_hz: sr,
+            stems: stems
+                .into_iter()
+                .map(|(stem, x)| (stem, vec![x.clone(), x]))
+                .collect(),
+        };
+        media.insert_stems(id, dj_engine::StemBuffers::from_audio(&audio, sr)?);
+        ids.push(id);
+    }
+    let mut engine = dj_engine::Engine::new(&cfg);
+    engine.install(engine_timeline(sr, &ids, rounds), &media)?;
+    let block = engine.block_frames();
+    let blocks = (rounds * ENGINE_ROUND_S * u64::from(sr)) as usize / block;
+    let period = Duration::from_secs_f64(block as f64 / f64::from(sr));
+    // On its own thread, under the render thread's real-time policy and paced as it is: each
+    // block is rendered when its time comes (the live renderer keeps a ring full instead; the
+    // work per block is the same).
+    let thread = std::thread::Builder::new()
+        .name("dj-bench-render".into())
+        .spawn(move || {
+            let realtime = crate::ffi::realtime::enter_time_constraint(
+                period,
+                period.mul_f64(crate::play::REALTIME_COMPUTATION),
+                period,
+            );
+            let (mut left, mut right) = (vec![0.0f32; block], vec![0.0f32; block]);
+            let mut us = Vec::with_capacity(blocks);
+            let started = Instant::now();
+            for i in 0..blocks {
+                let due = started + period.mul_f64(i as f64);
+                if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                let t = Instant::now();
+                engine.render_block(&mut left, &mut right);
+                us.push(t.elapsed().as_secs_f64() * 1e6);
+            }
+            (us, realtime, started.elapsed().as_secs_f64())
+        })
+        .context("starting the bench's render thread")?;
+    let (mut us, realtime, wall) = thread
+        .join()
+        .map_err(|_| anyhow::anyhow!("the bench's render thread panicked"))?;
+    let budget = block as f64 / f64::from(sr) * 1e6;
+    us.sort_by(f64::total_cmp);
+    let at = |q: f64| us[((us.len() - 1) as f64 * q) as usize];
+    let worst = us.last().copied().unwrap_or(0.0);
+    let over = us
+        .iter()
+        .filter(|&&u| u > budget * RENDER_WORST_SHARE)
+        .count();
     r.parts.insert(
         "engine".into(),
-        serde_json::json!({"two_decks_no_stems": "see playback.render_max_us"}),
+        serde_json::json!({
+            "decks": 4,
+            "stems": 4,
+            "effects": ["eq", "hpf", "lpf", "echo", "pitch", "stem lanes", "stretch"],
+            "minutes": rounds * ENGINE_ROUND_S / 60,
+            "blocks": blocks,
+            "block_budget_us": budget,
+            "p50_us": at(0.5),
+            "p99_us": at(0.99),
+            "p999_us": at(0.999),
+            "worst_us": worst,
+            "blocks_over_25_percent": over,
+            "wall_s": wall,
+            "paced": true,
+            "realtime_policy": realtime,
+        }),
     );
-    r.not_built(
-        "render block with stems, four decks and effects",
-        "worst ≤ 25 % over 30 minutes",
+    r.verdict(
+        "render block, worst (four decks, stems, effects)",
+        "≤ 25 % of the block",
+        format!(
+            "{:.0} % ({worst:.0} of {budget:.0} µs; p99 {:.0} µs; {over} blocks over)",
+            worst / budget * 100.0,
+            at(0.99)
+        ),
+        Some(worst / budget <= RENDER_WORST_SHARE),
     );
+    Ok(())
 }
 
 fn scale(r: &mut Report) {
@@ -606,7 +849,7 @@ pub(crate) fn run(args: BenchArgs) -> anyhow::Result<ExitCode> {
     };
     let all = args.what == Part::All;
     if all || args.what == Part::Engine {
-        engine(&mut r);
+        engine(&args, &mut r)?;
     }
     if all || args.what == Part::Startup {
         startup(&args, &mut r)?;

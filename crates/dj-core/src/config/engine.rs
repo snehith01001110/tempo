@@ -158,6 +158,11 @@ impl EngineConfig {
             "engine.output.persist_interval_ms",
             "must be at least 100",
         )?;
+        ensure(
+            (32..=4096).contains(&self.output.device_buffer_frames),
+            "engine.output.device_buffer_frames",
+            "must be within 32..=4096",
+        )?;
         Ok(())
     }
 }
@@ -292,6 +297,11 @@ pub struct OutputConfig {
     pub persist_interval_ms: u32,
     /// After device loss, reopening is retried this often, in milliseconds.
     pub reopen_retry_ms: u32,
+    /// Frames per device callback, asked of the output device instead of taking its default
+    /// (PF-05, ADR 0038); clamped to what the device allows. The render ring
+    /// (`engine.lookahead_ms`) is what absorbs a late render thread; this sets how often the
+    /// device takes from it.
+    pub device_buffer_frames: u32,
 }
 
 impl Default for OutputConfig {
@@ -302,6 +312,7 @@ impl Default for OutputConfig {
             dead_air_max_s: 2.0,
             persist_interval_ms: 1_000,
             reopen_retry_ms: 500,
+            device_buffer_frames: 512,
         }
     }
 }

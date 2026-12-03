@@ -250,6 +250,20 @@ pub struct MetricsView {
     pub plan_errors: u64,
     /// Timelines dropped because the renderer's queue was full.
     pub dropped_timelines: u64,
+    /// Times the system refused the render thread its real-time policy; it then renders as an
+    /// ordinary thread (ADR 0038). Zero when the policy holds.
+    #[serde(default)]
+    pub realtime_refused: u64,
+    /// The render thread joined the output device's audio workgroup (ADR 0038).
+    #[serde(default)]
+    pub in_audio_workgroup: bool,
+    /// Frames per device callback, as the device was opened; `null` when the device chose.
+    #[serde(default)]
+    pub device_buffer_frames: Option<u32>,
+    /// Pages the engine's process read back from disk since it started (major page faults):
+    /// how a shortage of memory reaches the audio. Rising while a set plays is a warning.
+    #[serde(default)]
+    pub page_ins: u64,
 }
 
 /// What the control loop publishes.

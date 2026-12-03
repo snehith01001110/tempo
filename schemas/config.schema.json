@@ -125,6 +125,7 @@
         "output": {
           "dead_air_max_s": 2.0,
           "dead_air_threshold_dbfs": -50.0,
+          "device_buffer_frames": 512,
           "persist_interval_ms": 1000,
           "reopen_retry_ms": 500,
           "underrun_fade_ms": 3.0
@@ -704,6 +705,7 @@
           "default": {
             "dead_air_max_s": 2.0,
             "dead_air_threshold_dbfs": -50.0,
+            "device_buffer_frames": 512,
             "persist_interval_ms": 1000,
             "reopen_retry_ms": 500,
             "underrun_fade_ms": 3.0
@@ -1145,6 +1147,13 @@
           "type": "number",
           "format": "double",
           "default": -50.0
+        },
+        "device_buffer_frames": {
+          "description": "Frames per device callback, asked of the output device instead of taking its default\n(PF-05, ADR 0038); clamped to what the device allows. The render ring\n(`engine.lookahead_ms`) is what absorbs a late render thread; this sets how often the\ndevice takes from it.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 512,
+          "minimum": 0
         },
         "persist_interval_ms": {
           "description": "Session state is persisted this often, in milliseconds.",

@@ -381,8 +381,12 @@ export type MeasuredView = {
 export type MetricsView = {
   /** Real-time budget of one block, in µs. */
   block_budget_us: number;
+  /** Frames per device callback, as the device was opened; `null` when the device chose. */
+  device_buffer_frames: number | null;
   /** Timelines dropped because the renderer's queue was full. */
   dropped_timelines: number;
+  /** The render thread joined the output device's audio workgroup (ADR 0038). */
+  in_audio_workgroup: boolean;
   /** Deepest limiter gain reduction over the last second, in dB. */
   limiter_reduction_db: number;
   /**
@@ -392,8 +396,18 @@ export type MetricsView = {
   output_lufs: number;
   /** Sample peak of the output's last 100 ms, dBFS. */
   output_peak_db: number;
+  /**
+   * Pages the engine's process read back from disk since it started (major page faults):
+   * how a shortage of memory reaches the audio. Rising while a set plays is a warning.
+   */
+  page_ins: number;
   /** Plans that failed to compile, and dead-air interventions. */
   plan_errors: number;
+  /**
+   * Times the system refused the render thread its real-time policy; it then renders as an
+   * ordinary thread (ADR 0038). Zero when the policy holds.
+   */
+  realtime_refused: number;
   /** Longest block render time, in µs. */
   render_max_us: number;
   /** 99th percentile of block render time, in µs. */

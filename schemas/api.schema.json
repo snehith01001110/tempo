@@ -1041,11 +1041,26 @@
           "minimum": 0,
           "type": "integer"
         },
+        "device_buffer_frames": {
+          "default": null,
+          "description": "Frames per device callback, as the device was opened; `null` when the device chose.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "dropped_timelines": {
           "description": "Timelines dropped because the renderer's queue was full.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "in_audio_workgroup": {
+          "default": false,
+          "description": "The render thread joined the output device's audio workgroup (ADR 0038).",
+          "type": "boolean"
         },
         "limiter_reduction_db": {
           "description": "Deepest limiter gain reduction over the last second, in dB.",
@@ -1064,8 +1079,22 @@
           "format": "float",
           "type": "number"
         },
+        "page_ins": {
+          "default": 0,
+          "description": "Pages the engine's process read back from disk since it started (major page faults):\nhow a shortage of memory reaches the audio. Rising while a set plays is a warning.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "plan_errors": {
           "description": "Plans that failed to compile, and dead-air interventions.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "realtime_refused": {
+          "default": 0,
+          "description": "Times the system refused the render thread its real-time policy; it then renders as an\nordinary thread (ADR 0038). Zero when the policy holds.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1119,7 +1148,11 @@
         "output_peak_db",
         "resyncs",
         "plan_errors",
-        "dropped_timelines"
+        "dropped_timelines",
+        "realtime_refused",
+        "in_audio_workgroup",
+        "device_buffer_frames",
+        "page_ins"
       ],
       "type": "object"
     },

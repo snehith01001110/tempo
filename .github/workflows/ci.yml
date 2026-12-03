@@ -167,7 +167,7 @@ jobs:
           mkdir -p target/perf/home target/perf/no-models
           for p in engine playback; do
             DJ_HOME="$PWD/target/perf/home" target/release/dj bench "$p" --set target/perf/set \
-              --out "target/perf/ci/$p" --models target/perf/no-models
+              --out "target/perf/ci/$p" --models target/perf/no-models --engine-minutes 2
           done
       - name: bench.json
         if: always()

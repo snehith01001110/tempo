@@ -22,6 +22,10 @@ export const metrics = (over: Partial<MetricsView> = {}): MetricsView => ({
   dropped_timelines: 0,
   output_lufs: -14,
   output_peak_db: -1,
+  realtime_refused: 0,
+  in_audio_workgroup: true,
+  device_buffer_frames: 512,
+  page_ins: 0,
   ...over,
 });
 
