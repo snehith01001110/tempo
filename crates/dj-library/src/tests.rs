@@ -247,6 +247,36 @@ fn waveforms_are_kept_per_track_and_key() {
 }
 
 #[test]
+fn stem_layers_are_kept_per_track_and_separator_and_version() {
+    use dj_core::stems::{STEM_LAYER_VERSION, Stem, StemLayer};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(dir.path(), &audio).unwrap();
+    let id = lib.tracks().unwrap()[0].track_id;
+    let layer = StemLayer {
+        separator: "sep:1".to_owned(),
+        version: STEM_LAYER_VERSION,
+        beats: dj_core::stems::beats_digest(&[0.0, 0.5]),
+        beat_lufs: vec![(Stem::Vocals, vec![-20.0, -70.0])],
+        body_lufs: vec![(Stem::Vocals, -20.0)],
+    };
+    assert_eq!(lib.stem_layer(id, "sep:1").unwrap(), None);
+    lib.store_stem_layer(id, &layer).unwrap();
+    assert_eq!(lib.stem_layer(id, "sep:1").unwrap(), Some(layer.clone()));
+    assert_eq!(lib.stem_layer(id, "sep:2").unwrap(), None);
+    assert!(lib.stem_layer_tracks("sep:1").unwrap().contains(&id));
+    // A layer of another version is computed again, not read.
+    let old = StemLayer {
+        version: STEM_LAYER_VERSION + 1,
+        ..layer
+    };
+    lib.store_stem_layer(id, &old).unwrap();
+    assert_eq!(lib.stem_layer(id, "sep:1").unwrap(), None);
+    assert!(lib.stem_layer_tracks("sep:1").unwrap().is_empty());
+}
+
+#[test]
 fn a_failure_that_only_lost_its_file_is_queued_again() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();

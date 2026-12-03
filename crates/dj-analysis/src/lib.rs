@@ -18,6 +18,7 @@ pub mod models;
 pub mod onset;
 pub mod pipeline;
 mod signal;
+pub mod stem_layer;
 mod structure;
 mod tempo;
 pub mod tracker;

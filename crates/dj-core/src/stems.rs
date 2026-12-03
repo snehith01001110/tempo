@@ -121,3 +121,54 @@ pub trait StemStore {
         stems: &StemAudio,
     ) -> Result<(), StemStoreError>;
 }
+
+/// Version of what [`StemLayer`] holds and how it is computed. Bump it when either changes:
+/// layers of another version are computed again from the stored stems (no separation).
+pub const STEM_LAYER_VERSION: u32 = 1;
+
+/// What is measured from a track's stems right after they are stored (ST-04), apart from the
+/// beat analysis: it is keyed by the separator, so the beat analysis cache is untouched
+/// (ADR 0024). AN-03 and AN-05 add their products here, computed from the stored stems
+/// without separating again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StemLayer {
+    /// The separator the stems came from (its id, with its version).
+    pub separator: String,
+    /// [`STEM_LAYER_VERSION`] when it was computed.
+    pub version: u32,
+    /// The beats it was measured on ([`beats_digest`]): a layer measured on another grid (the
+    /// beat analysis was made again) is measured again from the stored stems.
+    pub beats: String,
+    /// Per stem, in [`Stem::ALL`] order, its loudness on each beat of the track's grid in
+    /// LUFS (K-weighted mean square over the beat, channels summed; -70 for silence). A beat
+    /// spans from 10 ms before its grid time to 10 ms before the next one's, as the mix map's
+    /// band levels do. Same length as the grid's beats.
+    pub beat_lufs: Vec<(Stem, Vec<f32>)>,
+    /// Per stem, in [`Stem::ALL`] order, its body level: the 90th percentile of its beat
+    /// levels, in LUFS. A stem's activity is its level against this (AN-03).
+    pub body_lufs: Vec<(Stem, f32)>,
+}
+
+/// A digest of beat times (seconds), naming the grid a [`StemLayer`] was measured on.
+pub fn beats_digest(beats: &[f64]) -> String {
+    let bytes: Vec<u8> = beats.iter().flat_map(|b| b.to_le_bytes()).collect();
+    crate::ids::Digest::of_bytes(&bytes).to_string()
+}
+
+impl StemLayer {
+    /// The beat levels of `stem`, if measured.
+    pub fn beats(&self, stem: Stem) -> Option<&[f32]> {
+        self.beat_lufs
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, v)| v.as_slice())
+    }
+
+    /// The body level of `stem`, if measured.
+    pub fn body(&self, stem: Stem) -> Option<f32> {
+        self.body_lufs
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, v)| *v)
+    }
+}

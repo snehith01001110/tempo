@@ -229,7 +229,13 @@ impl Library {
                  track_id TEXT NOT NULL REFERENCES tracks(track_id),
                  key TEXT NOT NULL,
                  data BLOB NOT NULL,
-                 PRIMARY KEY (track_id, key));",
+                 PRIMARY KEY (track_id, key));
+             CREATE TABLE IF NOT EXISTS stem_layers (
+                 track_id TEXT NOT NULL REFERENCES tracks(track_id),
+                 separator TEXT NOT NULL,
+                 version INTEGER NOT NULL,
+                 layer TEXT NOT NULL,
+                 PRIMARY KEY (track_id, separator));",
         )?;
         Self::add_outcome_kind(&conn)?;
         let stored: Option<String> = conn
@@ -443,6 +449,58 @@ impl Library {
             params![track.to_string(), key, data],
         )?;
         Ok(())
+    }
+
+    /// Stores a track's stems layer (ST-04), replacing the one by the same separator.
+    pub fn store_stem_layer(
+        &mut self,
+        track: TrackId,
+        layer: &dj_core::stems::StemLayer,
+    ) -> Result<()> {
+        let json = serde_json::to_string(layer)?;
+        self.conn.execute(
+            "INSERT INTO stem_layers (track_id, separator, version, layer) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(track_id, separator) DO UPDATE SET version = ?3, layer = ?4",
+            params![track.to_string(), layer.separator, layer.version, json],
+        )?;
+        Ok(())
+    }
+
+    /// A track's stems layer by `separator`, if one of the current version is stored.
+    pub fn stem_layer(
+        &self,
+        track: TrackId,
+        separator: &str,
+    ) -> Result<Option<dj_core::stems::StemLayer>> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT layer FROM stem_layers WHERE track_id = ?1 AND separator = ?2
+                   AND version = ?3",
+                params![
+                    track.to_string(),
+                    separator,
+                    dj_core::stems::STEM_LAYER_VERSION
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        json.map(|j| serde_json::from_str(&j).map_err(LibraryError::from))
+            .transpose()
+    }
+
+    /// The tracks with a stems layer of the current version by `separator`.
+    pub fn stem_layer_tracks(&self, separator: &str) -> Result<std::collections::HashSet<TrackId>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id FROM stem_layers WHERE separator = ?1 AND version = ?2")?;
+        let ids: Vec<String> = stmt
+            .query_map(
+                params![separator, dj_core::stems::STEM_LAYER_VERSION],
+                |r| r.get(0),
+            )?
+            .collect::<std::result::Result<_, _>>()?;
+        ids.iter().map(|s| parse_id(s)).collect()
     }
 
     /// Claims the next queued job for `worker`.
