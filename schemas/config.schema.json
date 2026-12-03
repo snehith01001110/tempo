@@ -65,7 +65,8 @@
           "window_ms": 10.0
         },
         "stems": {
-          "allow_research_models": false
+          "allow_research_models": false,
+          "threads": 6
         },
         "structure": {
           "boundary_threshold": 0.30000001192092896,
@@ -414,7 +415,8 @@
           "description": "Stem separation: which separator runs and whether research-only models may (ADR 0024).\nNot part of [`AnalysisConfig::fingerprint`]: stems and what is computed from them are\nkeyed by the separator's id and version, so the beat analysis is never redone because\nof a setting here.",
           "$ref": "#/$defs/StemsConfig",
           "default": {
-            "allow_research_models": false
+            "allow_research_models": false,
+            "threads": 6
           }
         },
         "structure": {
@@ -1623,6 +1625,13 @@
           "description": "Allow separators whose weights are research-only (trained on data whose terms forbid\ncommercial use, such as `htdemucs`). Off by default. It has an effect only in a build\nmade with the `research-models` feature, which is never distributed; a sellable build\ndoes not contain those models at all.",
           "type": "boolean",
           "default": false
+        },
+        "threads": {
+          "description": "Threads a separator's inference runs on. Fixed, so two runs give the same stems\n(the runtime's arithmetic may depend on how work is split; htdemucs' stored stems were\nmeasured identical at 4, 6 and 8). Six, the development Mac's performance cores: a\n4-minute song took 53 s at 6, 58 to 72 s at 4 and 37 s at 8 (load 12 to 16, ST-02).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 6,
+          "minimum": 0
         }
       },
       "additionalProperties": false

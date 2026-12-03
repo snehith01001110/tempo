@@ -274,36 +274,134 @@ fn quantize(v: f32, scale: f32) -> i32 {
         .clamp(-FULL_SCALE, FULL_SCALE - 1.0) as i32
 }
 
+/// A 16-bit FLAC stream encoded block by block as samples arrive: only the compressed bytes
+/// are held, never the track (flacenc's own frame structures are larger than the samples, so
+/// each frame is written out as soon as it is made). Whole blocks only: flacenc records a short last block as the
+/// stream's minimum block size, which symphonia's reader then fails to sync on, so the end is
+/// padded with silence (`entry.json` holds the true length).
+struct FlacStream {
+    config: flacenc::error::Verified<flacenc::config::Encoder>,
+    stream: flacenc::component::Stream,
+    fill: (flacenc::source::FrameBuf, flacenc::source::Context),
+    channels: usize,
+    /// Interleaved samples of the block being filled.
+    pending: Vec<i32>,
+    /// The encoded frames.
+    bytes: flacenc::bitsink::ByteSink,
+    blocks: usize,
+    frames: usize,
+}
+
+impl FlacStream {
+    fn new(path: &Path, channels: usize, rate: u32) -> Result<Self, StemStoreError> {
+        let fail = |e: &dyn std::fmt::Debug| io(path, format!("FLAC encoder: {e:?}"));
+        let config = flacenc::config::Encoder::default()
+            .into_verified()
+            .map_err(|(_, e)| fail(&e))?;
+        let mut stream =
+            flacenc::component::Stream::new(rate as usize, channels, 16).map_err(|e| fail(&e))?;
+        stream
+            .stream_info_mut()
+            .set_block_sizes(BLOCK_SIZE, BLOCK_SIZE)
+            .map_err(|e| fail(&e))?;
+        Ok(Self {
+            config,
+            stream,
+            fill: (
+                flacenc::source::FrameBuf::with_size(channels, BLOCK_SIZE).map_err(|e| fail(&e))?,
+                flacenc::source::Context::new(16, channels),
+            ),
+            channels,
+            pending: Vec::with_capacity(BLOCK_SIZE * channels),
+            bytes: flacenc::bitsink::ByteSink::new(),
+            blocks: 0,
+            frames: 0,
+        })
+    }
+
+    /// Appends equal-length channels, quantized at `scale`.
+    fn push(&mut self, path: &Path, channels: &[&[f32]], scale: f32) -> Result<(), StemStoreError> {
+        let n = channels.first().map_or(0, |c| c.len());
+        if channels.len() != self.channels || channels.iter().any(|c| c.len() != n) {
+            return Err(io(path, "ragged or miscounted channels"));
+        }
+        for i in 0..n {
+            for ch in channels {
+                self.pending.push(quantize(ch[i], scale));
+            }
+            if self.pending.len() == BLOCK_SIZE * self.channels {
+                self.encode_block(path)?;
+            }
+        }
+        self.frames += n;
+        Ok(())
+    }
+
+    fn encode_block(&mut self, path: &Path) -> Result<(), StemStoreError> {
+        use flacenc::source::Fill;
+        let fail = |e: &dyn std::fmt::Debug| io(path, format!("FLAC encoding: {e:?}"));
+        self.fill
+            .fill_interleaved(&self.pending)
+            .map_err(|e| fail(&e))?;
+        let number = self
+            .fill
+            .1
+            .current_frame_number()
+            .ok_or_else(|| fail(&"no frame number"))?;
+        let frame = flacenc::encode_fixed_size_frame(
+            &self.config,
+            &self.fill.0,
+            number,
+            self.stream.stream_info(),
+        )
+        .map_err(|e| fail(&e))?;
+        self.stream.stream_info_mut().update_frame_info(&frame);
+        frame
+            .write(&mut self.bytes)
+            .map_err(|e| fail(&format!("{e:?}")))?;
+        self.pending.clear();
+        self.blocks += 1;
+        Ok(())
+    }
+
+    /// Pads the last block and returns the file's bytes.
+    fn finish(mut self, path: &Path) -> Result<Vec<u8>, StemStoreError> {
+        if !self.pending.is_empty() || self.blocks == 0 {
+            self.pending.resize(BLOCK_SIZE * self.channels, 0);
+            self.encode_block(path)?;
+        }
+        let md5 = self.fill.1.md5_digest();
+        let info = self.stream.stream_info_mut();
+        info.set_md5_digest(&md5);
+        info.set_total_samples(self.blocks * BLOCK_SIZE);
+        // The stream holds no frames: this writes the signature and the stream information,
+        // which the frames' bytes follow.
+        let mut sink = flacenc::bitsink::ByteSink::new();
+        self.stream
+            .write(&mut sink)
+            .map_err(|e| io(path, format!("FLAC encoding: {e:?}")))?;
+        let mut out = sink.into_inner();
+        out.extend_from_slice(&self.bytes.into_inner());
+        Ok(out)
+    }
+}
+
 fn encode_flac(
     path: &Path,
     channels: &[Vec<f32>],
     scale: f32,
     rate: u32,
 ) -> Result<Vec<u8>, StemStoreError> {
-    // Whole blocks only: flacenc records the short last block as the stream's minimum block
-    // size, which symphonia's reader then fails to sync on. The padding is silence, and
-    // `entry.json` holds the true length.
+    let mut stream = FlacStream::new(path, channels.len(), rate)?;
     let frames = channels.first().map_or(0, Vec::len);
-    let padded = frames.div_ceil(BLOCK_SIZE).max(1) * BLOCK_SIZE;
-    let mut interleaved = Vec::with_capacity(padded * channels.len());
-    for i in 0..frames {
-        for ch in channels {
-            interleaved.push(quantize(ch[i], scale));
-        }
+    let mut at = 0;
+    while at < frames {
+        let end = (at + BLOCK_SIZE).min(frames);
+        let piece: Vec<&[f32]> = channels.iter().map(|c| &c[at..end]).collect();
+        stream.push(path, &piece, scale)?;
+        at = end;
     }
-    interleaved.resize(padded * channels.len(), 0);
-    let source =
-        flacenc::source::MemSource::from_samples(&interleaved, channels.len(), 16, rate as usize);
-    let config = flacenc::config::Encoder::default()
-        .into_verified()
-        .map_err(|(_, e)| io(path, format!("FLAC encoder configuration: {e:?}")))?;
-    let stream = flacenc::encode_with_fixed_block_size(&config, source, BLOCK_SIZE)
-        .map_err(|e| io(path, format!("FLAC encoding: {e:?}")))?;
-    let mut sink = flacenc::bitsink::ByteSink::new();
-    stream
-        .write(&mut sink)
-        .map_err(|e| io(path, format!("FLAC encoding: {e:?}")))?;
-    Ok(sink.into_inner())
+    stream.finish(path)
 }
 
 /// Decodes a FLAC file this store wrote: planar channels of 16-bit values as `f32`
@@ -365,6 +463,100 @@ fn decode_flac(path: &Path, bytes: Vec<u8>) -> Result<(u32, Vec<Vec<f32>>), Stem
         }
     }
     Ok((rate, channels))
+}
+
+/// What a [`StemWriter`] quantizes at: 16-bit values scaled to twice full scale, since a
+/// streamed stem's peak is not known when its first block is written. A stem louder than that
+/// (6 dB over full scale) is clamped; `other`, derived on load, still makes the four sum to the
+/// file exactly.
+pub const STREAM_SCALE: f32 = 2.0;
+
+/// An entry written as a separator finalises its output, piece by piece (ST-02: memory stays
+/// flat whatever the track's length). Created by [`FsStemStore::writer`]; the entry exists once
+/// [`StemWriter::finish`] has written `entry.json`.
+pub struct StemWriter {
+    dir: PathBuf,
+    separator: String,
+    rate: u32,
+    channels: usize,
+    streams: Vec<(Stem, FlacStream)>,
+}
+
+impl FsStemStore {
+    /// Starts writing `track`'s stored stems by `separator`, at the file's rate and channel
+    /// count. Any existing entry is invalidated first.
+    pub fn writer(
+        &self,
+        track: TrackId,
+        separator: &str,
+        sample_rate_hz: u32,
+        channels: usize,
+    ) -> Result<StemWriter, StemStoreError> {
+        let dir = self.dir(track, separator);
+        if channels == 0 {
+            return Err(io(&dir, "no channels"));
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+        let meta_path = dir.join("entry.json");
+        if meta_path.exists() {
+            std::fs::remove_file(&meta_path).map_err(|e| io(&meta_path, e))?;
+        }
+        let streams = STORED_STEMS
+            .iter()
+            .map(|&stem| Ok((stem, FlacStream::new(&dir, channels, sample_rate_hz)?)))
+            .collect::<Result<_, StemStoreError>>()?;
+        Ok(StemWriter {
+            dir,
+            separator: separator.to_owned(),
+            rate: sample_rate_hz,
+            channels,
+            streams,
+        })
+    }
+}
+
+impl StemWriter {
+    /// Appends the next piece of `stem` (one slice per channel, all the same length). Stems
+    /// that are not stored are ignored.
+    pub fn push(&mut self, stem: Stem, channels: &[&[f32]]) -> Result<(), StemStoreError> {
+        if channels.len() != self.channels {
+            return Err(io(
+                &self.dir,
+                format!("{} channels, expected {}", channels.len(), self.channels),
+            ));
+        }
+        match self.streams.iter_mut().find(|(s, _)| *s == stem) {
+            Some((_, stream)) => stream.push(&self.dir, channels, STREAM_SCALE),
+            None => Ok(()),
+        }
+    }
+
+    /// Writes the files and then `entry.json`. Every stored stem must have the same length.
+    pub fn finish(self) -> Result<(), StemStoreError> {
+        let frames = self.streams.first().map_or(0, |(_, s)| s.frames);
+        if self.streams.iter().any(|(_, s)| s.frames != frames) {
+            return Err(io(&self.dir, "stems differ in length"));
+        }
+        let mut scales = Vec::with_capacity(self.streams.len());
+        for (stem, stream) in self.streams {
+            let path = self.dir.join(format!("{}.flac", stem.name()));
+            let bytes = stream.finish(&path)?;
+            write_atomic(&path, &bytes)?;
+            scales.push((stem, STREAM_SCALE));
+        }
+        let meta = EntryMeta {
+            format: STEM_FORMAT,
+            separator: self.separator,
+            sample_rate_hz: self.rate,
+            channels: self.channels as u32,
+            frames: frames as u64,
+            scales,
+        };
+        let meta_path = self.dir.join("entry.json");
+        let json = serde_json::to_vec_pretty(&meta).map_err(|e| io(&meta_path, e))?;
+        write_atomic(&self.dir.join("used"), now_unix_ms().to_string().as_bytes())?;
+        write_atomic(&meta_path, &json)
+    }
 }
 
 impl StemStore for FsStemStore {
@@ -603,6 +795,77 @@ mod tests {
                 std::fs::read(store.dir(track("b"), "s").join(&file)).unwrap()
             );
         }
+    }
+
+    /// Written in pieces of any size, an entry is the same files and loads like a saved one.
+    #[test]
+    fn a_streamed_entry_matches_however_it_is_cut() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = FsStemStore::new(tmp.path());
+        let audio = stems(50_000);
+        let mix = mix_of(&audio);
+        for (name, piece) in [
+            ("whole", 50_000),
+            ("odd", 1_000),
+            ("blocks", 4_096),
+            ("tiny", 7),
+        ] {
+            let mut w = store.writer(track(name), "s", 44_100, 2).unwrap();
+            let mut at = 0;
+            while at < 50_000 {
+                let end = (at + piece).min(50_000);
+                for (stem, channels) in &audio.stems {
+                    let cut: Vec<&[f32]> = channels.iter().map(|c| &c[at..end]).collect();
+                    w.push(*stem, &cut).unwrap();
+                }
+                at = end;
+            }
+            w.finish().unwrap();
+        }
+        for stem in STORED_STEMS {
+            let file = format!("{}.flac", stem.name());
+            let whole = std::fs::read(store.dir(track("whole"), "s").join(&file)).unwrap();
+            for name in ["odd", "blocks", "tiny"] {
+                assert_eq!(
+                    std::fs::read(store.dir(track(name), "s").join(&file)).unwrap(),
+                    whole,
+                    "{name} {file}"
+                );
+            }
+        }
+        let loaded = store
+            .load(track("odd"), "s", 44_100, &mix)
+            .unwrap()
+            .unwrap();
+        for stem in STORED_STEMS {
+            let step = STREAM_SCALE / FULL_SCALE;
+            for (a, b) in loaded
+                .get(stem)
+                .unwrap()
+                .iter()
+                .zip(audio.get(stem).unwrap())
+            {
+                let worst = a
+                    .iter()
+                    .zip(b)
+                    .map(|(x, y)| (x - y).abs())
+                    .fold(0.0, f32::max);
+                assert!(worst <= step, "{}: {worst} > one step {step}", stem.name());
+            }
+        }
+        let r = residual_db(&mix_of(&loaded), &mix);
+        assert!(r < -90.0, "four stems vs the mix: {r:.1} dB");
+        // Unequal lengths are refused; an unfinished entry does not exist.
+        let mut w = store.writer(track("short"), "s", 44_100, 2).unwrap();
+        w.push(Stem::Vocals, &[&[0.1; 10], &[0.1; 10]]).unwrap();
+        assert!(w.push(Stem::Drums, &[&[0.1; 10]]).is_err());
+        assert!(w.finish().is_err());
+        assert!(
+            store
+                .load(track("short"), "s", 44_100, &mix)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

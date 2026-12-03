@@ -9,6 +9,8 @@ mod chroma;
 pub mod decode;
 mod describe;
 mod grid;
+#[cfg(feature = "research-models")]
+pub mod htdemucs;
 pub mod key;
 mod loudness;
 mod mixmap;

@@ -25,6 +25,9 @@ and M9).
 | Fetch all models (full + small) | `scripts/fetch-models` |
 | Fetch the research-only weights (personal build only, ADR 0024) | `scripts/fetch-models --set research` |
 | The personal build (research-only models allowed) | `cargo build --release -p dj-cli --features research-models`; `scripts/console --research` |
+| Split files into stems (personal build; config with `analysis.stems.allow_research_models = true`) | `target/release/dj separate <files> --out target/stems --config <research.toml>` (`--raw` also writes float stems) |
+| Separation budget (personal build) | `target/release/dj bench separation --set <perf set> --out target/bench` |
+| htdemucs on a fixture, two runs identical (personal build, weights fetched) | `cargo test --release -p dj-analysis --features research-models --test htdemucs` |
 | Write fixtures to disk | `cargo run -p dj-fixtures --release -- fixtures/out` |
 | Regenerate golden files | `DJ_UPDATE_GOLDEN=1 cargo test -p dj-core -p dj-server`, then review the diff |
 | Regenerate third-party notices (after a dependency, UI package, `notices/hand-kept.toml` or model manifest change) | `npm run notices` in `ui/` if a UI package changed, then `DJ_UPDATE_GOLDEN=1 cargo test -p dj-cli --test notices`; `dj licenses` prints them |

@@ -75,7 +75,30 @@ separator did. Entries live under `<state>/stems/v2/<separator id>/<content hash
 older format are made again, not migrated. `library.stems.cache_gb` (default 20) caps the
 store: over it the entries used longest ago are deleted, never those of tracks in the current
 plan. FLAC files are padded to whole 4,096-frame blocks: symphonia cannot sync on the short last
-block `flacenc` writes (found in ST-03; `entry.json` holds the true length).
+block `flacenc` writes (found in ST-03; `entry.json` holds the true length). A separator can
+also write an entry as it goes (`FsStemStore::writer`, ST-02): each 4,096-frame block is
+encoded and only its bytes kept; since the peak is not known in advance, streamed stems are
+quantized at twice full scale (`STREAM_SCALE`, recorded in `entry.json` like any scale).
+
+**The `htdemucs` splitter** (ST-02, `crates/dj-analysis/src/htdemucs.rs`, feature
+`research-models`). The network is the ONNX export of `HRSadeghi/demucs-onnx` (MIT code,
+research-only weights) run on rten; the short-time transform, its inverse, the global
+normalisation and the overlap-add of 7.8 s chunks (stride 5.85 s, demucs' triangular
+cross-fade) are ours, ported from that project's MIT host code with its notice. Output is
+handed on front to back (`HtDemucs::separate_into`): for a 44.1 kHz file it goes straight into
+the store, so memory is the model (about 1 GB with its working space), the decoded file and
+one chunk. Files at other rates are collected and resampled whole (memory grows with length;
+owed). Inference runs on its own pool of `analysis.stems.threads` threads (default 6, the
+development Mac's performance cores); stems were bit-identical across runs and across 4, 6
+and 8 threads. The separator id is `htdemucs:<weights hash prefix>:<SEPARATOR_VERSION>`, stored
+in each entry. `dj separate` (personal build only) separates files into a store; `dj bench
+separation` holds it to 60 s and 1.5 GB for a 4-minute song.
+
+**SCNet** (trial, ST-02): the int8 ONNX export `audiojs/scnet` (MIT code and weights, trained
+on MUSDB18-HQ, so research-only by the rule above) loads on rten 0.24 only after its five
+float16 tensors are widened (rten 0.24 has no float16), and then runs: 2.6 s per 11 s segment
+on 4 threads, 713 MB peak. Its host code (transform without a window, 11 s segments) is not
+written; it is not a separator yet.
 
 **Amendments.**
 

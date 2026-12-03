@@ -14,7 +14,7 @@ beat-this = ["dep:beat-this"]
 # Research-only models (ADR 0024): compiles in models/MANIFEST.research.toml and the separators
 # that use it. The personal build only; never in anything distributed. Even with it, the
 # setting analysis.stems.allow_research_models must be on.
-research-models = []
+research-models = ["dep:rten"]
 
 [dependencies]
 beat-this = { workspace = true, optional = true }
@@ -23,6 +23,8 @@ dj-core.workspace = true
 dj-dsp.workspace = true
 ebur128.workspace = true
 realfft.workspace = true
+# Only for the research-only separator (ADR 0024 amends 0003); the version beat-this uses.
+rten = { workspace = true, optional = true }
 rubato.workspace = true
 serde.workspace = true
 sha2.workspace = true

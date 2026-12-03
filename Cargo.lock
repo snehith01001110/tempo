@@ -819,6 +819,7 @@ dependencies = [
  "dj-fixtures",
  "ebur128",
  "realfft",
+ "rten",
  "rubato 5.1.0",
  "serde",
  "serde_json",

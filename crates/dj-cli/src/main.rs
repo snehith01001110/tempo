@@ -22,6 +22,8 @@ mod render;
 mod replay;
 mod report;
 mod report_feedback;
+#[cfg(feature = "research-models")]
+mod separate;
 mod soak;
 
 /// The git commit this binary was built from (`-dirty` with local changes), from `build.rs`.
@@ -65,6 +67,9 @@ enum Command {
     Soak(soak::SoakArgs),
     /// Measure performance against the M10 budgets (PF-01) on a set made by `scripts/perf-set`.
     Bench(bench::BenchArgs),
+    /// Split files into stems with the research-only htdemucs (personal build only, ADR 0024).
+    #[cfg(feature = "research-models")]
+    Separate(separate::SeparateArgs),
     /// Inspect and check configuration.
     #[command(subcommand)]
     Config(config_cmd::ConfigCommand),
@@ -82,6 +87,8 @@ fn main() -> ExitCode {
         Command::Audit(args) => audit::run(args),
         Command::Soak(args) => soak::run(args),
         Command::Bench(args) => bench::run(args),
+        #[cfg(feature = "research-models")]
+        Command::Separate(args) => separate::run(args),
         Command::Play(args) => play::run(args),
         Command::Serve(args) => play::serve(args),
         Command::Config(cmd) => config_cmd::run(cmd),

@@ -42,6 +42,10 @@ pub(crate) const RENDER_WORST_SHARE: f64 = 0.25;
 pub(crate) const EVERYTHING_PLAYING_MB: f64 = 2_700.0;
 /// Longest a second folder is watched being analysed behind the playing set (PF-07).
 const QUEUED_ANALYSIS_S: f64 = 420.0;
+/// Separating a 4-minute song into stems on the dev Mac, seconds (ST-02).
+pub(crate) const SEPARATION_S: f64 = 60.0;
+/// Separating a 4-minute song: peak memory of the process, MB (ST-02).
+pub(crate) const SEPARATION_MB: f64 = 1500.0;
 
 /// What to measure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
@@ -57,6 +61,8 @@ pub(crate) enum Part {
     Scale,
     /// Render blocks of the engine in process.
     Engine,
+    /// Separating one 4-minute song into stems (personal build only, ADR 0024).
+    Separation,
     /// Every part.
     All,
 }
@@ -567,6 +573,86 @@ fn analysis(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
     Ok(())
 }
 
+const SEPARATION_WHAT: &str = "separation of a 4-minute song (time, memory)";
+fn separation_budget() -> String {
+    format!("≤ {SEPARATION_S:.0} s, ≤ {:.1} GB", SEPARATION_MB / 1000.0)
+}
+
+#[cfg(not(feature = "research-models"))]
+fn separation(_args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
+    // The sellable build has no splitter that plays audio (ADR 0024).
+    r.not_built(SEPARATION_WHAT, &separation_budget());
+    Ok(())
+}
+
+/// `dj separate` on the set's first 4-minute track, in its own process, measured from outside;
+/// the time is the separation alone, as the command reports it.
+#[cfg(feature = "research-models")]
+fn separation(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
+    let out = args.out.join("separation");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out)?;
+    let Some(track) = tracks_in(&args.set)?
+        .into_iter()
+        .find(|p| plain_four_minutes(p))
+    else {
+        r.not_measured(SEPARATION_WHAT, &separation_budget());
+        return Ok(());
+    };
+    let config = out.join("research.toml");
+    std::fs::write(&config, "[analysis.stems]\nallow_research_models = true\n")?;
+    let started = Instant::now();
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("separate")
+        .arg(&track)
+        .arg("--out")
+        .arg(out.join("store"))
+        .arg("--models")
+        .arg(&args.models)
+        .arg("--config")
+        .arg(&config)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("starting dj separate")?;
+    let mut peak = 0.0f64;
+    let status = loop {
+        let (own, _) = rss_mb(child.id());
+        peak = peak.max(own);
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let wall = started.elapsed().as_secs_f64();
+    let mut stdout = String::new();
+    if let Some(mut s) = child.stdout.take() {
+        s.read_to_string(&mut stdout)?;
+    }
+    anyhow::ensure!(status.success(), "dj separate failed: {stdout}");
+    // "... separated in 63.4 s (...)"
+    let separated = stdout
+        .split("separated in ")
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(wall);
+    r.parts.insert(
+        "separation".into(),
+        serde_json::json!({
+            "track": track.file_name().map(|n| n.to_string_lossy().into_owned()),
+            "separation_s": separated, "wall_s": wall, "peak_mb": peak, "output": stdout.trim(),
+        }),
+    );
+    r.verdict(
+        SEPARATION_WHAT,
+        &separation_budget(),
+        format!("{separated:.1} s, {peak:.0} MB"),
+        Some(separated <= SEPARATION_S && peak <= SEPARATION_MB),
+    );
+    Ok(())
+}
+
 fn startup(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
     let out = args.out.join("startup");
     let _ = std::fs::remove_dir_all(&out);
@@ -1007,6 +1093,9 @@ pub(crate) fn run(args: BenchArgs) -> anyhow::Result<ExitCode> {
     }
     if all || args.what == Part::Scale {
         scale(&args, &mut r)?;
+    }
+    if all || args.what == Part::Separation {
+        separation(&args, &mut r)?;
     }
     r.load_after = load();
     let path = args.out.join("bench.json");

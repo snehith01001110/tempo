@@ -32,6 +32,8 @@ realfft = "3.5.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 rtrb = "0.4.1"
 rubato = "5.1.0"
+# Inference runtime (ADR 0003). The version beat-this 1.1 uses, so there is one runtime.
+rten = "0.24.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 sha2 = "0.11.3"
 signalsmith-stretch = "0.1.3"

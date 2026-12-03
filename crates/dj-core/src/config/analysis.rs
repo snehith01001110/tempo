@@ -261,6 +261,11 @@ impl AnalysisConfig {
             "analysis.descriptors.vocal_share_silent",
             "need 0 <= vocal_share_silent < vocal_share_full <= 1",
         )?;
+        ensure(
+            (1..=64).contains(&self.stems.threads),
+            "analysis.stems.threads",
+            "must be within 1..=64",
+        )?;
         let m = &self.mix_map;
         ensure(
             (1..=32).contains(&m.point_every_bars),
@@ -696,7 +701,7 @@ impl Default for CueConfig {
 /// Stem separation (ADR 0024). A separator runs only in a build that has one; the research-only
 /// ones exist only in the personal build (`--features research-models`) and run only when
 /// [`StemsConfig::allow_research_models`] is also on.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct StemsConfig {
     /// Allow separators whose weights are research-only (trained on data whose terms forbid
@@ -704,4 +709,18 @@ pub struct StemsConfig {
     /// made with the `research-models` feature, which is never distributed; a sellable build
     /// does not contain those models at all.
     pub allow_research_models: bool,
+    /// Threads a separator's inference runs on. Fixed, so two runs give the same stems
+    /// (the runtime's arithmetic may depend on how work is split; htdemucs' stored stems were
+    /// measured identical at 4, 6 and 8). Six, the development Mac's performance cores: a
+    /// 4-minute song took 53 s at 6, 58 to 72 s at 4 and 37 s at 8 (load 12 to 16, ST-02).
+    pub threads: u32,
+}
+
+impl Default for StemsConfig {
+    fn default() -> Self {
+        Self {
+            allow_research_models: false,
+            threads: 6,
+        }
+    }
 }

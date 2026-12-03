@@ -64,6 +64,15 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 
 - [ ] Vocal handover in blends: A's vocal leaves before B's enters; does the gap feel natural?
 - [ ] Muting a stem leaves no artifacts of the separator audible.
+- [ ] htdemucs on rten (M10 ST-02; `dj separate <files> --out <dir> --raw` in the personal
+  build, then listen to `<dir>/raw/*.f32` as 44.1 kHz stereo float): drum punch, vocal bleed
+  into the other stems, cymbals smeared into "other". The port matches upstream demucs to
+  −69 dB or better, so these are the model's own artifacts.
+- [ ] The seams every 5.85 s (chunk cross-fades): no level step or swish on held notes.
+- [ ] Synthetic fixture vocals land in "other", not "vocals" (measured, ST-02): check a real
+  song's vocal stem holds the voice and little else.
+- [ ] SCNet against htdemucs, same songs, once SCNet's host code exists (ST-02 trial): which
+  has less bleed and better transients. No claim is made either way.
 
 ## Live (M4)
 
