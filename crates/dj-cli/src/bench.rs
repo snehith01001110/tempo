@@ -178,12 +178,24 @@ fn rss_mb(pid: u32) -> (f64, Vec<f64>) {
     (own, kids)
 }
 
+/// The API token the engines this bench starts are given (`DJ_API_TOKEN`): the bench runs
+/// them with the token on, as the app does (RL-05).
+fn bench_token() -> anyhow::Result<&'static str> {
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(t) = TOKEN.get() {
+        return Ok(t);
+    }
+    let made = dj_server::auth::ApiToken::generate().context("making the API token")?;
+    Ok(TOKEN.get_or_init(|| made.as_str().to_owned()))
+}
+
 fn http(addr: &str, method: &str, path: &str, body: &str) -> anyhow::Result<String> {
+    let token = bench_token()?;
     let mut s = std::net::TcpStream::connect(addr)?;
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     write!(
         s,
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )?;
     let mut out = String::new();
@@ -220,6 +232,7 @@ fn serve_with(
         cmd.arg(d);
     }
     let mut child = cmd
+        .env("DJ_API_TOKEN", bench_token()?)
         .args(["--mock", "--listen", "127.0.0.1:0", "--db"])
         .arg(db)
         .arg("--state-dir")

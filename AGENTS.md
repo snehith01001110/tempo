@@ -46,7 +46,7 @@ and M9).
 | Measure played transitions the live process missed | `cargo run --release -p dj-cli -- feedback measure <music dir> --state-dir <dir>` |
 | Mix a folder automatically | `cargo run --release -p dj-cli -- render --auto <dir> <out.wav> --set-list set.json` |
 | Play live (silent virtual device) | `cargo run --release -p dj-cli -- play <dir> --mock` (drop `--mock` for the sound card) |
-| Serve the API (silent device) | `cargo run --release -p dj-cli -- serve <dir> --mock` then `curl localhost:7878/v1/status` |
+| Serve the API (silent device) | `cargo run --release -p dj-cli -- serve <dir> --mock` then `curl -H "Authorization: Bearer <token>" localhost:7878/v1/status` with the token it printed (`--no-token` for none; development only) |
 | UI: install, lint and types, unit tests, build (in `ui/`, Node from `ui/.nvmrc`) | `npm ci && npm run check && npm test && npm run build` |
 | UI: licences and advisories (in `ui/`) | `npm run licenses && npm run audit` |
 | UI: regenerate API types after changing an API type (in `ui/`) | `npm run gen:api` (CI runs `npm run gen:api:check`) |
@@ -56,9 +56,9 @@ and M9).
 | UI: host UI mock-ups (every display scene and the control screen, frozen on recorded data) | `npm run build:kit`, then `npx playwright test e2e/mockups.spec.ts` (screens in `test-results/screens/mockups/`), or open `#/mock` in a kit build |
 | UI: the display's frame budget (writes `test-results/perf.json`) | `npx playwright test e2e/perf.spec.ts` (in `ui/`) |
 | UI: the show's look book and checks (frozen frames in `test-results/screens/show/`) | `npm run build:kit`, then `npx playwright test e2e/show.spec.ts` (in `ui/`); one frame: `?story=blend&at=72&hold=1#/mock/show` in a kit build |
-| The room display | Click "Open display" in the console header, drag the window to the TV, press F (or open `http://127.0.0.1:7878/#/display`) |
+| The room display | Click "Open display" in the console header, drag the window to the TV, press F (or open `http://127.0.0.1:7878/?token=<token>#/display`) |
 | Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
-| Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open `http://127.0.0.1:7878/` |
+| Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open the `UI on` address it prints (it carries the API token) |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
 | Performance against the M10 budgets (all parts, one table, under 15 min) | `scripts/perf --label <name>` (results in `target/perf/<date>-<name>/`) |
 | One part of the bench | `scripts/perf-set target/perf/set`, then `DJ_HOME=$PWD/target/perf/home cargo run --release -p dj-cli -- bench <playback\|analysis\|startup\|scale\|engine> --set target/perf/set --out target/perf/<label> --check` |

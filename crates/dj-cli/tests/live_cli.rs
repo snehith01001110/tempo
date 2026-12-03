@@ -124,14 +124,24 @@ fn play_takes_console_commands() {
     assert!(stdout.contains("xruns 0, resyncs 0"));
 }
 
-/// A bare HTTP/1.1 exchange; returns (status code, body).
+/// The API token every `dj serve` here is started with (`DJ_API_TOKEN`), as a script that
+/// starts the engine would (RL-05).
+const TOKEN: &str = "live-cli-test-token-0123456789";
+
+/// A bare HTTP/1.1 exchange with the token; returns (status code, body).
 fn http(addr: &str, method: &str, path: &str, body: &str) -> (u16, String) {
+    http_as(addr, method, path, body, Some(TOKEN))
+}
+
+/// A bare HTTP/1.1 exchange, with `token` or without one.
+fn http_as(addr: &str, method: &str, path: &str, body: &str, token: Option<&str>) -> (u16, String) {
     use std::io::Read;
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n")),
         body.len()
     );
     s.write_all(req.as_bytes()).unwrap();
@@ -173,6 +183,7 @@ fn spawn_serve(args: &[&std::ffi::OsStr], env: &[(&str, &str)]) -> (std::process
     use std::io::BufRead;
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_dj"));
     cmd.arg("serve")
+        .env("DJ_API_TOKEN", TOKEN)
         .args(args)
         .args(["--listen", "127.0.0.1:0"]);
     for (k, v) in env {
@@ -344,7 +355,7 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     // Starts `dj serve` with `args`; returns the child and its API address.
     let start = |args: &[&str]| {
         let mut serve = Command::new(env!("CARGO_BIN_EXE_dj"));
-        serve.arg("serve");
+        serve.arg("serve").env("DJ_API_TOKEN", TOKEN);
         common(&mut serve);
         let mut child = serve
             .args(args)
@@ -780,7 +791,9 @@ fn http_bytes(addr: &str, path: &str) -> (u16, String, Vec<u8>) {
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
-    let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+    );
     s.write_all(req.as_bytes()).unwrap();
     let mut out = Vec::new();
     s.read_to_end(&mut out).unwrap();
@@ -893,4 +906,63 @@ fn a_track_has_its_detail_and_waveform() {
     assert_eq!(bytes, png);
     child.kill().unwrap();
     let _ = child.wait();
+}
+
+/// RL-05: `dj serve` makes a token of its own and prints it once; without it the API refuses;
+/// `--no-token` turns the check off.
+#[test]
+fn serve_makes_a_token_and_the_api_needs_it() {
+    use std::io::BufRead;
+    let tmp = tempfile::tempdir().unwrap();
+    let start = |extra: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dj"))
+            .arg("serve")
+            .env_remove("DJ_API_TOKEN")
+            .arg("--db")
+            .arg(tmp.path().join("lib.sqlite"))
+            .arg("--models")
+            .arg(tmp.path().join("no-models"))
+            .arg("--state-dir")
+            .arg(tmp.path().join("state"))
+            .args(["--mock", "--listen", "127.0.0.1:0"])
+            .args(extra)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut addr = String::new();
+        let token = loop {
+            let line = lines.next().expect("serve exited early").unwrap();
+            if let Some(rest) = line.strip_prefix("API on http://") {
+                addr = rest.trim_end_matches("/v1/").to_owned();
+            }
+            if let Some(t) = line.strip_prefix("API token: ") {
+                break t.to_owned();
+            }
+        };
+        std::thread::spawn(move || lines.for_each(drop));
+        (child, addr, token)
+    };
+
+    let (mut child, addr, token) = start(&[]);
+    assert_eq!(token.len(), 64, "{token}");
+    let (code, body) = http_as(&addr, "GET", "/v1/status", "", None);
+    assert_eq!(code, 401, "{body}");
+    assert!(body.contains("needs the API token"), "{body}");
+    let (code, _) = http_as(&addr, "POST", "/v1/stop", "", None);
+    assert_eq!(code, 401);
+    let (code, body) = http_as(&addr, "GET", "/v1/status", "", Some(&token));
+    assert_eq!(code, 200, "{body}");
+    let (code, _) = http_as(&addr, "GET", "/v1/metrics", "", None);
+    assert_eq!(code, 200, "numbers only, no song: open");
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let (mut child, addr, token) = start(&["--no-token"]);
+    assert!(token.starts_with("none"), "{token}");
+    let (code, _) = http_as(&addr, "GET", "/v1/status", "", None);
+    assert_eq!(code, 200);
+    child.kill().unwrap();
+    child.wait().unwrap();
 }

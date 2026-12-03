@@ -25,6 +25,7 @@ use dj_engine::{
     AudioOutput, Controller, CpalOutput, FrameSource, LiveStatus, MockOutput, live, prepare,
 };
 use dj_planner::Planner;
+use dj_server::auth::ApiToken;
 use dj_server::{
     Ack, ApiCommand, ApiKind, ApiOptions, Command, CommandKind, ControlLink, FeedbackCommand,
     FolderAck, LibraryState, LibraryStatus, LibraryTrack, MetricsView, MusicAction,
@@ -85,6 +86,28 @@ pub(crate) struct ServeArgs {
     /// `http://localhost:5173`. Repeatable.
     #[arg(long = "allow-origin", value_name = "ORIGIN")]
     pub(crate) allow_origins: Vec<String>,
+    /// Let any program on this Mac use the API without its token, as before M10. For
+    /// development and tests only; never in the app.
+    #[arg(long)]
+    pub(crate) no_token: bool,
+}
+
+/// The API's token: none with `--no-token`; `DJ_API_TOKEN` when a script that starts the
+/// engine chose it; otherwise a new random one. The second value says whether to print it.
+fn api_token(no_token: bool) -> anyhow::Result<(Option<ApiToken>, bool)> {
+    if no_token {
+        return Ok((None, false));
+    }
+    match std::env::var("DJ_API_TOKEN") {
+        Ok(text) => Ok((
+            Some(ApiToken::from_text(&text).context("DJ_API_TOKEN")?),
+            false,
+        )),
+        Err(_) => Ok((
+            Some(ApiToken::generate().context("making the API token")?),
+            true,
+        )),
+    }
 }
 
 /// How often the control loop runs.
@@ -160,8 +183,10 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     let play = &args.play;
     let config = load_config(play.common.config.as_deref())?;
     let state_dir = state_dir(play)?;
+    let (token, print_token) = api_token(args.no_token)?;
     // The API answers from the start, before any music is analysed.
     let options = ApiOptions {
+        token: token.clone(),
         session_id: session_id(),
         library: Vec::new(),
         ui,
@@ -174,8 +199,18 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     let (server, mut link) = dj_server::serve(args.listen, options)
         .with_context(|| format!("listening on {}", args.listen))?;
     println!("API on http://{}/v1/", server.addr());
+    // A token the engine made is printed once, for the person who started it; one a script
+    // chose (DJ_API_TOKEN) is that script's to use.
+    match (&token, print_token) {
+        (None, _) => println!("API token: none (--no-token): any program on this Mac may use it"),
+        (Some(t), true) => println!("API token: {}", t.as_str()),
+        (Some(_), false) => println!("API token: from DJ_API_TOKEN"),
+    }
     if with_ui {
-        println!("UI on http://{}/", server.addr());
+        match (&token, print_token) {
+            (Some(t), true) => println!("UI on http://{}/?token={}", server.addr(), t.as_str()),
+            _ => println!("UI on http://{}/", server.addr()),
+        }
     }
 
     let workers = config.library.workers_for(
