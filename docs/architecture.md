@@ -75,7 +75,7 @@ engine, so it ticks at most ten times a second and only while visible.
 | Context | Priority | Does | Must never |
 |---|---|---|---|
 | Render thread | real-time | all DSP in 128-frame blocks, about 200 ms ahead, into an SPSC ring | allocate, lock, syscall, log, drop heap data |
-| Device callback (CoreAudio via cpal) | real-time | copy from the ring; on underrun fade out over a few ms and count an xrun | anything else |
+| Device callback (CoreAudio via cpal) | real-time | copy from the ring, resampled and mapped to the device's rate and channels when they differ (ADR 0044); on underrun fade out over a few ms and count an xrun | anything else |
 | Janitor | normal | drop objects retired by the render thread | |
 | Loader threads | normal | decode whole tracks into memory as f32 at the engine rate before a deck may use them | stream from disk during playback |
 | Control thread | normal | own session state, run the planner on every event, send timelines | touch audio buffers |
@@ -119,7 +119,9 @@ analysis section keys the analysis cache. Defaults are documented in the type, i
 - Dead-air guard: output below threshold for 2 s during playback forces the next track.
 - Session state persisted every second; after a restart the engine fades in at the saved
   position.
-- Device loss: reopen and keep pulling from the same ring.
+- Device loss or a change of output device: reopen at a format the device offers, resample
+  from the engine's rate in the callback when it differs, and keep pulling from the same ring;
+  failed reopens back off and are reported in the status (ADR 0044).
 - A track whose analysis failed for good stays playable with a plain crossfade only.
 
 ## Status

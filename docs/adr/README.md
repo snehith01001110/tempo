@@ -41,3 +41,4 @@ Superseded records stay, with their status updated.
 | [0038](0038-real-time-render-thread.md) | Real-time scheduling for the render thread: a time-constraint policy, the device's audio workgroup, an explicit device buffer (amends 0015) | Accepted |
 | [0041](0041-key-notation-and-product-vocabulary.md) | Key notation (Open Key and names; letter codes off in the sellable build), and one place for the product's name (amends 0016, 0022) | Accepted |
 | [0043](0043-stems-in-the-background.md) | Stems in the background: one job under the scheduler, arrival as a logged input, the stems layer, stem waveforms (extends 0024, 0037; amends 0017, 0028) | Accepted |
+| [0044](0044-output-device-format.md) | The output device's own rate and channels, a converter in the callback, paced reopens (amends 0015, 0038) | Accepted |

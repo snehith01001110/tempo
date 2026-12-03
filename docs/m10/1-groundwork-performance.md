@@ -142,6 +142,9 @@ the gap fixture; the cause is written down.
 - **Device loss, simulated.** Extend the mock device so it can fail and return mid-set the way
   CoreAudio reports a lost device; drive `CpalOutput`'s reopen logic through it in a test. The
   test on real hardware stays with the owner (`plan.md` section 8).
+  Builds on ADR 0044 (the owner's Bluetooth report, done first): `MockOutput` already opens
+  through `choose_format` and `DeviceAdapter`, and has `switch_device` and `lose_device`;
+  `CpalOutput`'s reopen is paced by `ReopenPacing`. Drive those rather than a second path.
 
 **Done when.** A test for each; the randomized command test and the soak stay clean.
 

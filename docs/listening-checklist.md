@@ -97,3 +97,10 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   predicted under 3 LU through the high-pass and low-pass sweeps): the dip is not heard.
 - [ ] TX-01: blends between two songs not known to sing that stretch 8 to 10 %: the stretch
   is not heard on the instruments.
+- [ ] Owner report (ADR 0044): switch macOS's output to a Bluetooth speaker mid-set (Control
+  Centre, Sound). The music carries on from the speaker within a second, with a short gap and
+  no click; Health's "Output device" row reads 44,100 Hz, converted. Switch back to the Mac's
+  speakers or the interface: 48,000 Hz, not converted, again without a click. Then pick a
+  headset in hands-free mode (16 or 24 kHz, mono): it plays, duller. Listen for any
+  graininess or aliasing in cymbals on the converted outputs (measured: aliases at −137 dB or
+  lower, flat to 20 kHz).
