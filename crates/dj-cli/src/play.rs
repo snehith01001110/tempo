@@ -896,6 +896,8 @@ impl LiveSet {
         };
         // The pool the set starts with, first in the log: a replay starts from it (PF-03).
         session.log_pool(library.plan.iter().map(|t| t.id).collect());
+        // Commands already answered keep their answers across a restart (GW-06).
+        session.remember(&read_log(&state_dir.join(COMMAND_LOG_FILE)));
         let command_log = OpenOptions::new()
             .create(true)
             .append(true)
@@ -1781,6 +1783,18 @@ fn spawn_mock(source: Box<dyn FrameSource>, sample_rate_hz: u32, stop: Arc<Atomi
             }
         }
     });
+}
+
+/// The command log's entries, oldest first; a line that cannot be read is skipped (a log cut
+/// short by a crash ends in half a line).
+fn read_log(path: &Path) -> Vec<dj_server::LogEntry> {
+    std::fs::read_to_string(path)
+        .map(|text| {
+            text.lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Appends `value` as one JSON line to `file`. A failure is logged: audio first, the set plays

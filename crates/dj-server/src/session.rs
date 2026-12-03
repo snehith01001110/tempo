@@ -482,6 +482,20 @@ impl Session {
         }
     }
 
+    /// Takes the idempotency keys of commands already answered (the command log of earlier
+    /// runs, ADR 0016): a client retrying a command across a restart gets its first
+    /// acknowledgement again, and the command is not applied twice (GW-06). Pool changes carry
+    /// no key.
+    pub fn remember(&mut self, entries: &[LogEntry]) {
+        for e in entries {
+            if let Some(key) = &e.command.idempotency_key {
+                self.idempotent
+                    .entry(key.clone())
+                    .or_insert_with(|| e.ack.clone());
+            }
+        }
+    }
+
     /// Handles a command arriving when the engine has rendered up to `now`.
     pub fn command(&mut self, command: Command, now: u64) -> Ack {
         if let Some(key) = &command.idempotency_key

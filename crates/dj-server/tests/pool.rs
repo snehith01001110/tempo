@@ -165,3 +165,48 @@ fn a_pool_that_leaves_out_a_track_the_set_needs_is_refused() {
     assert!(!ack.accepted);
     assert_eq!(session.pool_len(), 8);
 }
+
+/// GW-06: a client retrying a command across a restart (with the same idempotency key) gets
+/// the first acknowledgement, and the command is not applied twice: the keys are rebuilt from
+/// the command log.
+#[test]
+fn idempotency_keys_survive_a_restart_through_the_command_log() {
+    let cfg = Config::default();
+    let all = pool();
+    let mut first = Session::new(Planner::new(all[..8].to_vec(), &cfg), &cfg, None).unwrap();
+    let mut now = 0;
+    run(&mut first, &mut now, sample(30.0));
+    let order = first.plan().order();
+    let wanted = all[..8]
+        .iter()
+        .map(|t| t.id)
+        .find(|t| !order.contains(t))
+        .unwrap();
+    let command = dj_server::Command {
+        caller: "test".into(),
+        request_id: "r1".into(),
+        idempotency_key: Some("k-play-next".into()),
+        kind: CommandKind::PlayNext(wanted),
+    };
+    let ack = first.command(command.clone(), now);
+    assert!(ack.accepted, "{ack:?}");
+    let log: Vec<LogEntry> = first
+        .log()
+        .iter()
+        .map(|e| serde_json::from_str(&serde_json::to_string(e).unwrap()).unwrap())
+        .collect();
+
+    // The process restarts: a new session, the log read back.
+    let mut second = Session::new(Planner::new(all[..8].to_vec(), &cfg), &cfg, None).unwrap();
+    second.remember(&log);
+    let before = second.plan().clone();
+    let retry = dj_server::Command {
+        request_id: "r1-retry".into(),
+        ..command
+    };
+    let again = second.command(retry, 0);
+    assert_eq!(again.message, ack.message);
+    assert_eq!(again.request_id, "r1-retry");
+    assert_eq!(second.plan(), &before, "the retry was not applied");
+    assert!(second.log().is_empty(), "a repeat is not logged again");
+}

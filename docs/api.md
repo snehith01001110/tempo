@@ -57,7 +57,7 @@ curl -s localhost:7878/v1/status -H "Authorization: Bearer $token"
 |---|---|---|
 | `caller` | string | Who sends it (operator, booth tablet, later a guest). Recorded in the command log. |
 | `request_id` | string | Chosen by the caller, echoed in the acknowledgement. |
-| `idempotency_key` | string, optional | Commands with the same key are applied once; a repeat gets the first acknowledgement. The `Idempotency-Key` header fills it when the body leaves it out. |
+| `idempotency_key` | string, optional | Commands with the same key are applied once; a repeat gets the first acknowledgement, also after the engine restarts (the keys are read back from `commands.jsonl` in the state directory). The `Idempotency-Key` header fills it when the body leaves it out. |
 | `kind` | `play_next`, `play_soon`, `skip`, `take`, `veto`, `technique`, `status` | What is asked. |
 | `track` | string | For `play_next`, `play_soon` and `take` (and optionally `veto`): a track id (64 hex digits) or file name (or an unambiguous start of it). |
 | `template` | string | For `technique`: one of the planner's techniques (`echo_out`, …). |
