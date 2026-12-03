@@ -108,6 +108,12 @@ one pure function of the jobs and the conditions, tested without threads.
   this run once a track is done, else what this machine measured last, kept in the library's
   `meta` table, else 90 s). While playing: `pool` and `pending`.
 
+**One analysis per library** (GW-06). Analysis takes an advisory lock on a file beside the
+database (`<db>.analysis.lock`, holding the process id) for as long as it runs; the system
+releases it if the process dies. A second `dj analyze`, `render --auto` or `audit` on the same
+library stops with a message naming the holder instead of queueing the first one's jobs
+again; the live process waits for it (and stops waiting when its folder is changed).
+
 ## Consequences
 
 - A cold start no longer pays background priority's slowdown when nothing plays, and no longer

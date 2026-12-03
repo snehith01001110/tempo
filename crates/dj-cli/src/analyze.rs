@@ -140,6 +140,10 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     let analyzer = Analyzer::new(config.analysis.clone(), Some(&models));
     let key = cache_key(&analyzer, &decoder)?;
     let mut lib = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;
+    // One analysis per library (GW-06): a second one would queue the first one's jobs again.
+    let Some(_lock) = analysis_lock(&db, args.jobs.is_some(), args.cancel.as_deref())? else {
+        return Ok(ExitCode::FAILURE);
+    };
 
     let accept = |p: &Path| {
         p.extension()
@@ -218,6 +222,72 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// The file whose lock says a process is analysing the library at `db`.
+fn lock_path(db: &Path) -> PathBuf {
+    let mut name = db.as_os_str().to_owned();
+    name.push(".analysis.lock");
+    PathBuf::from(name)
+}
+
+/// Takes the library's analysis lock (an advisory lock on a file beside the database, held
+/// until the returned file is dropped, and released by the system if the process dies). Held
+/// by another process: the live process (`wait`) waits for it, giving up with `None` when
+/// `cancel` is set; `dj analyze` and the commands built on it stop with a message that says
+/// which process holds it.
+fn analysis_lock(
+    db: &Path,
+    wait: bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> anyhow::Result<Option<std::fs::File>> {
+    use std::io::{Read, Seek, Write};
+    let path = lock_path(db);
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let mut told = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let mut holder = String::new();
+                let _ = file.read_to_string(&mut holder);
+                let _ = file.rewind();
+                let holder = holder.trim();
+                let who = if holder.is_empty() {
+                    "another dj process".to_owned()
+                } else {
+                    format!("another dj process (pid {holder})")
+                };
+                if !wait {
+                    anyhow::bail!(
+                        "{who} is analysing the library {}; wait for it to finish, or stop it",
+                        db.display()
+                    );
+                }
+                if !told {
+                    tracing::warn!("{who} is analysing the library; waiting for it");
+                    told = true;
+                }
+                if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+                    return Ok(None);
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("locking {}", path.display()));
+            }
+        }
+    }
+    file.set_len(0)?;
+    write!(file, "{}", std::process::id())?;
+    file.flush()?;
+    Ok(Some(file))
 }
 
 /// How many workers, at which priority, and under which scheduler.

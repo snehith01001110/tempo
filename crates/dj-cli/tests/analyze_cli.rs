@@ -130,3 +130,44 @@ fn a_different_beat_tracker_reanalyzes() {
     let third = analyze(&dir, &db, &models);
     assert!(third.contains("0 to analyze"), "{third}");
 }
+
+/// GW-06: one analysis per library. While another process holds the library's analysis lock,
+/// `dj analyze` stops with a message naming it instead of queueing that process's jobs again;
+/// once the lock is free it runs.
+#[test]
+fn a_second_analysis_of_the_same_library_stops_with_a_clear_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = music_dir(tmp.path());
+    let db = tmp.path().join("library.sqlite");
+    let no_models = tmp.path().join("no-models");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(tmp.path().join("library.sqlite.analysis.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    std::fs::write(tmp.path().join("library.sqlite.analysis.lock"), "4242").unwrap();
+    let out = dj()
+        .args(["analyze"])
+        .arg(&dir)
+        .arg("--db")
+        .arg(&db)
+        .arg("--models")
+        .arg(&no_models)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("another dj process (pid 4242) is analysing the library"),
+        "{stderr}"
+    );
+    let lib = Library::open(&db).unwrap();
+    assert_eq!(lib.job_counts().unwrap().queued, 0, "nothing was queued");
+    drop(lib);
+    lock.unlock().unwrap();
+    let stdout = analyze(&dir, &db, &no_models);
+    assert!(stdout.contains("library:"), "{stdout}");
+}
