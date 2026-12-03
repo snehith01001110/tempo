@@ -253,8 +253,15 @@ impl Rig {
 
     /// A rig whose session is made by `make` from the standard library's planner.
     pub(crate) fn with(make: impl FnOnce(Planner, &Config) -> Session) -> Self {
+        Self::with_library(library(), make)
+    }
+
+    /// A rig on the given tracks, whose session is made by `make`.
+    pub(crate) fn with_library(
+        lib: Vec<(PlanTrack, TrackBuffer)>,
+        make: impl FnOnce(Planner, &Config) -> Session,
+    ) -> Self {
         let cfg = Config::default();
-        let lib = library();
         let mut media = MediaLibrary::new();
         let mut tracks = Vec::new();
         for (t, audio) in lib {

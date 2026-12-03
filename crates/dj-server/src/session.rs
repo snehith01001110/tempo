@@ -1170,8 +1170,20 @@ impl Session {
             let from = now + self.lead;
             let period = self.planner.beat_period(t.from).unwrap_or(0.5);
             let remaining = t.outgoing_end_s - self.s(from);
-            let min = f64::from(req.skip_compress_min_beats) * period;
-            let max = f64::from(req.skip_compress_max_beats) * period;
+            // Never cut the outgoing track before the incoming one sounds: during a tempo
+            // ramp's lead-in (or an echo's build) the incoming track enters later, and a cut
+            // within a few beats left silence until it did (GW-05: 4.2 s in the 12-hour soak).
+            // The cut then lasts until a few beats after the entry.
+            let lead_in = self
+                .compiled
+                .timeline
+                .clips
+                .get(i + 1)
+                .filter(|c| c.media.track_id == t.to)
+                .and_then(|c| c.warp.span())
+                .map_or(0.0, |(start, _)| (self.s(start) - self.s(from)).max(0.0));
+            let min = f64::from(req.skip_compress_min_beats) * period + lead_in;
+            let max = (f64::from(req.skip_compress_max_beats) * period).max(min);
             if remaining <= max {
                 return Ack {
                     request_id: id.to_owned(),

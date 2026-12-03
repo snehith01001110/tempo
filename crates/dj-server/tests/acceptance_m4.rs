@@ -103,6 +103,64 @@ fn a_stay_longer_than_the_song_never_puts_the_skip_after_its_end() {
 }
 
 #[test]
+fn skip_during_a_tempo_ramps_lead_in_never_leaves_a_gap() {
+    // GW-05: the 12-hour soak went quiet for 4.2 s when a skip came while a tempo-ramp blend
+    // was ramping the outgoing track before the incoming one entered: the outgoing track was
+    // cut within eight beats, and the incoming one only began at its entry point.
+    let mut lib = library();
+    lib.push(track("k", 134.0, 9, 0.6));
+    let mut rig = Rig::with_library(lib, |planner, cfg| {
+        Session::new(planner, cfg, Some(id("a"))).unwrap()
+    });
+    rig.run(2.0);
+    assert!(rig.command(CommandKind::PlayNext(id("k"))).accepted);
+    let ack = rig.command(CommandKind::Technique(TemplateKind::TempoRampBlend));
+    assert!(ack.accepted, "{ack:?}");
+    let t = rig
+        .session
+        .compiled()
+        .transitions
+        .iter()
+        .find(|t| t.to == id("k"))
+        .unwrap()
+        .clone();
+    assert_eq!(t.template, TemplateKind::TempoRampBlend);
+    let k_starts = rig
+        .session
+        .compiled()
+        .timeline
+        .clips
+        .iter()
+        .find(|c| c.media.track_id == id("k"))
+        .and_then(|c| c.warp.span())
+        .unwrap()
+        .0 as f64
+        / f64::from(SR);
+    println!(
+        "ramp blend from {:.2} s; k enters at {k_starts:.2} s; a out at {:.2} s",
+        t.start_s, t.outgoing_end_s
+    );
+    assert!(k_starts > t.start_s + 2.0, "no lead-in to skip during");
+    // Into the lead-in, then skip.
+    let now_s = rig.now() as f64 / f64::from(SR);
+    rig.run(t.start_s - now_s + 0.5);
+    assert!(rig.session.status(rig.now()).transition.is_some());
+    let ack = rig.command(CommandKind::Skip);
+    assert!(ack.accepted, "{ack:?}");
+    println!("{}", ack.message);
+    let from = rig.played.len();
+    rig.run(t.end_s - t.start_s + 5.0);
+    assert!(
+        rig.max_quiet < u64::from(SR) / 2,
+        "silence of {:.2} s",
+        rig.max_quiet as f64 / f64::from(SR)
+    );
+    assert!(max_step(&rig.played[from..]) < 0.05);
+    assert_eq!(rig.session.status(rig.now()).errors, 0);
+    rig.session.check().unwrap();
+}
+
+#[test]
 fn skipping_again_means_sooner_and_a_third_time_nothing_new() {
     let mut rig = Rig::new();
     rig.run(40.0);
