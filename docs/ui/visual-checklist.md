@@ -260,6 +260,16 @@ Frames: `ui/test-results/screens/show/inspector-{next,played}-{1440x900,1280x720
       seen without hunting.
 - [ ] The caption, moved to the middle of what the panel leaves, does not look misplaced.
 
+### Owner request: the rating card hides
+
+Frames: `ui/test-results/screens/show/rate-{collapsed,open,gone}-1440x900.png` and
+`controls-rated-1440x900.png` (`e2e/controls.spec.ts`).
+
+- [ ] The collapsed "Rate R" pill is findable when the controls show and does not draw the eye
+      from the show; faded, it is gone.
+- [ ] Opened, the card's Hide button reads as the way to put it away again.
+- [ ] The "Saved: rated good." pill is quiet, and its going after 1.2 s does not feel abrupt.
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).

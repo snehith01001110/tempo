@@ -148,3 +148,66 @@
 .retry {
   margin-left: var(--space-2);
 }
+.rateTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.rateBody {
+  display: grid;
+  gap: var(--space-3);
+}
+.hide {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+/* Collapsed, the card is a slim pill that fades with the controls over the show (SH-06). */
+.handle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: rgb(10 12 20 / 0.72);
+  backdrop-filter: blur(12px);
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: opacity 240ms ease;
+}
+.handle[data-shown="false"] {
+  opacity: 0;
+}
+.handle:hover,
+.hide:hover {
+  color: var(--color-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .handle {
+    transition: none;
+  }
+}
+.ack {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: rgb(10 12 20 / 0.72);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

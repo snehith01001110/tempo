@@ -270,6 +270,22 @@ simplicity) and are constants in `ui/src/show/`:
   `LevelCurves` stays on the room display's scenes: the numbers in the table say the same in
   less room.
 
+## Decisions made while building it (owner requests, 2026-12-03)
+
+- **The rating card hides.** The owner: "you should hide the feedback once i give feedback. it
+  should also be nice and collapsable so that its hidden." Once a transition is rated the card
+  says "Saved: rated good." (or bad) for 1.2 s, then goes and never comes back for that
+  transition, also after a reload (a transition the engine reports as rated shows no card). A
+  thumbs-up is the whole rating (the up reasons are no longer asked); a thumbs-down waits for
+  its reasons until Done or 8 s without a touch, then goes the same way. A refused or lost
+  rating stays with Retry. The card is **collapsed by default** to a slim "Rate" pill where it
+  stood (bottom left, above the journey), which fades with the controls; the pill or R opens
+  it, Hide or R collapses it, and the choice is kept in `localStorage` (`dj.rate.expanded`).
+  The keys work collapsed (G, B and R are free on the show): G rates good with only the
+  acknowledgement; B opens the card for that transition's reasons without changing the kept
+  choice, so the digits that follow are the reasons', not Take's. The region keeps its name
+  "Rate the transition"; the pill and Hide are buttons with `aria-expanded`.
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

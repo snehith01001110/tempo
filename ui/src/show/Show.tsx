@@ -261,7 +261,7 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         // the sheet closes (one level at a time; the set log shows each rating).
         bottomLeft={
           <div className={s.rate} hidden={sheet !== null}>
-            <RateCard resting={sheet !== null} />
+            <RateCard resting={sheet !== null} controlsShown={controls.shown} />
           </div>
         }
       >

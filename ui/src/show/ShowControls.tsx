@@ -23,7 +23,11 @@ export const KEYS: { key: string; does: string }[] = [
   { key: "1 2 3", does: "Take the first, second or third song also considered" },
   { key: "/", does: "Search the library to request a song" },
   { key: "I", does: "The inspector: why the next transition is what it is (again to close it)" },
-  { key: "G  B", does: "Rate the transition that just ended good or bad; then 1 to 6 for reasons" },
+  {
+    key: "G  B",
+    does: "Rate the transition that just ended good or bad; after bad, 1 to 6 for reasons",
+  },
+  { key: "R", does: "Open or collapse the rating card (it stays as you leave it)" },
   { key: "L", does: "Library (again to close it)" },
   { key: "F", does: "Fullscreen" },
   { key: "?", does: "These keys" },

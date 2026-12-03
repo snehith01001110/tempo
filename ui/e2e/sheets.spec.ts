@@ -116,6 +116,8 @@ test("the library and the set log over the live show; Health; accessibility", as
     await page.getByRole("button", { name: "Skip" }).click();
     const rate = page.getByRole("region", { name: "Rate the transition" });
     await expect(rate).toBeVisible({ timeout: 60_000 });
+    // Collapsed by default: open it first.
+    await rate.getByRole("button", { name: /^Rate/, expanded: false }).click();
     await rate.getByRole("button", { name: /Good/ }).click();
     await expect(rate.getByRole("status")).toHaveText(/Saved/);
     await page.getByRole("link", { name: "Set log" }).click();

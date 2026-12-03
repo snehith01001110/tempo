@@ -249,6 +249,13 @@
 .rate:empty {
   display: none;
 }
+/* Collapsed or acknowledging, the rate card is its own slim pill: no panel around it. */
+.rate:has(> section[data-slim="true"]) {
+  padding: 0;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+}
 .rate > section {
   margin-top: 0;
   padding-top: 0;

@@ -62,9 +62,24 @@ test("Skip, take a shortlisted song, not this one, rate the transition", async (
 
     const rate = page.getByRole("region", { name: "Rate the transition" });
     await expect(rate).toBeVisible({ timeout: 60_000 });
+    // Collapsed by default (the owner's request): a slim handle, no thumbs until it opens.
+    const handle = rate.getByRole("button", { name: /^Rate/, expanded: false });
+    await expect(handle).toBeVisible();
+    await expect(rate.getByRole("button", { name: /Good/ })).toHaveCount(0);
+    await page.screenshot({ path: join(SHOTS, "rate-collapsed-1440x900.png") });
+    expect(await violations(page)).toEqual([]);
+    await handle.click();
+    await expect(rate.getByRole("button", { name: /Hide/, expanded: true })).toBeVisible();
+    await page.screenshot({ path: join(SHOTS, "rate-open-1440x900.png") });
+    expect(await violations(page)).toEqual([]);
     await rate.getByRole("button", { name: /Good/ }).click();
     await expect(rate.getByRole("status")).toHaveText(/Saved/);
     await page.screenshot({ path: join(SHOTS, "controls-rated-1440x900.png") });
+    // Rated: the card goes within the acknowledgement and does not come back.
+    await expect(rate).toHaveCount(0, { timeout: 3_000 });
+    await page.waitForTimeout(1_500);
+    await expect(rate).toHaveCount(0);
+    await page.screenshot({ path: join(SHOTS, "rate-gone-1440x900.png") });
   } finally {
     await engine.stop();
   }

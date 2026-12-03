@@ -50,6 +50,8 @@ test("loads from dj serve, skips, rates, survives a crash and resumes", async ({
     // Rating it: one tap for the verdict, then a reason; both reach feedback.jsonl.
     const rate = page.getByRole("region", { name: "Rate the transition" });
     await expect(rate).toBeVisible();
+    // Collapsed by default: open it first.
+    await rate.getByRole("button", { name: /^Rate/, expanded: false }).click();
     await rate.getByRole("button", { name: /Bad/ }).click();
     await expect(rate.getByRole("status")).toHaveText(/Saved/);
     // Key 1 toggles the first reason the card offers for this technique.
