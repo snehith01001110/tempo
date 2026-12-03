@@ -12,6 +12,7 @@ forgotten.
 | Key model follow-up 1: retrain S-KEY on audio we have rights to | Better key accuracy than templates | ADR 0004 | unscheduled |
 | Key model follow-up 2: evaluate permissively licensed key models (e.g. OpenKeyScan, MusicalKeyCNN); check weight license and training data first | Better key accuracy than templates | ADR 0004 | unscheduled |
 | A small annotated set of real tracks (user-supplied, never committed) for analysis reports | Fixtures say little about real music | ADR 0007 | before relying on analysis at an event |
+| CI fails `dj-analysis --test mix_map` (`endings_and_intros_match_the_truth`: the intros of `swing_96` and `hiphop_cold_90`) on the `macos-26` runner while it passes on the M-series dev Mac; first seen at 61ffd9d (M8, TR-08), before M9, and every CI run on `main` since fails on it | `main` is red on CI; a floating-point or threading difference, or a threshold on an edge | ADR 0023 | next: reproduce with the CI log, then fix the analyzer (never the fixture) |
 | DSP fallback on swung and breakbeat material (`dnb_170`, `swing_96`) | Pass with a model, not without | ADR 0012 | unscheduled |
 | A lock so only one `dj analyze` runs per library | A second concurrent run would re-queue the first run's in-flight jobs | ADR 0011 | unscheduled (the live process runs workers at start-up) |
 | Section roles (intro/low/high/outro) are heuristic and untested against fixtures | The planner relies on them (cues, body-overlap cost) | ADR 0008 | before relying on real libraries |
