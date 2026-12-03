@@ -38,6 +38,7 @@ import { TopBar } from "./ShowControls.tsx";
 import { Stage } from "./Stage.tsx";
 import { Still, type StillKind } from "./Still.tsx";
 import { frozenAt } from "./scene.ts";
+import type { UpNext } from "./upnext.ts";
 
 const STILLS: StillKind[] = ["empty", "analysing", "ready", "failed", "stopped"];
 
@@ -235,6 +236,28 @@ export function ShowFrame({ search }: { search: string }) {
     );
   }
   if (q.get("hud") === "1") {
+    // `console=1`: the console's Now screen with the controls at rest (owner requests): the
+    // larger title, the Up next card (revealing the choice with `moments=1&since=`), and the
+    // mix panel around the story's transition.
+    const onConsole = q.get("console") === "1";
+    const v = q.get("tags") === "1" ? tagged() : fixtureVisuals();
+    const tr = storyTransition(v, story, { skipping });
+    const to = v.details.get(tr.to);
+    const upNext = (t: number): UpNext | null =>
+      to && t < tr.start_s
+        ? {
+            track: {
+              id: to.track.id,
+              name: to.track.name,
+              title: to.track.title,
+              artist: to.track.artist,
+            },
+            art: to.art,
+            template: tr.template,
+            start_s: tr.start_s,
+            skipping,
+          }
+        : null;
     return (
       <main style={{ position: "fixed", inset: 0 }}>
         <Stage
@@ -247,6 +270,7 @@ export function ShowFrame({ search }: { search: string }) {
           noPulse={q.get("pulse") === "0"}
           reduceMotion={q.get("reduce") === "1"}
           {...(momentsFn ? { moments: momentsFn } : {})}
+          {...(onConsole ? { bar: true, noTiles: true, upNext, mix: () => [tr] } : {})}
         />
       </main>
     );

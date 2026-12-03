@@ -253,8 +253,13 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         onChip={openInspector}
         onInspect={inspectNext}
         inspecting={inspect !== null}
-        // The Next panel lists the same candidates as the tiles, with Take: one place at a time.
-        noTiles={controls.shown}
+        // The Up next card reveals the planner's choice in words and costs instead of the tiles
+        // at the horizon; while the controls show, the Next panel lists the same songs with
+        // Take and the card steps aside: one place at a time (owner request, ADR 0031).
+        noTiles
+        upNext={show.upNext}
+        upNextHidden={controls.shown}
+        mix={show.mixList}
         // While a sheet is open the rate card waits under it, keys and all, and comes back when
         // the sheet closes (one level at a time; the set log shows each rating).
         bottomLeft={

@@ -83,17 +83,20 @@ export function Caption({
       aria-label={c.kind === "mixing" ? "Transition" : "What the DJ is doing"}
     >
       {onOpen ? (
-        // Named for what it does; the words stay its description (and the region's text).
-        <button
-          type="button"
-          className={s.captionButton}
-          aria-label="Open the inspector"
-          aria-describedby={wordsId}
-          aria-keyshortcuts="I"
-          onClick={onOpen}
-        >
+        // Named for what it does; the words stay its description (and the region's text). The
+        // button lies over the words rather than holding them, so its name need not contain
+        // them (WCAG 2.5.3, label in name) and "Skipping · …" never answers to "Skip".
+        <>
           <span id={wordsId}>{words}</span>
-        </button>
+          <button
+            type="button"
+            className={s.captionButton}
+            aria-label="Open the inspector"
+            aria-describedby={wordsId}
+            aria-keyshortcuts="I"
+            onClick={onOpen}
+          />
+        </>
       ) : (
         words
       )}

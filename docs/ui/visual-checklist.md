@@ -284,6 +284,21 @@ The line along the bottom: `hud-*-{1280x720,1440x900,1728x1117}.png` and `consol
 - [ ] The marker's words read as belonging to the mark, at either end of the line.
 - [ ] Nothing along the bottom draws the eye from the show.
 
+The Now screen with the detail on it: `ui/test-results/screens/show/now-{upnext,choice-rise,
+choice-chose,mix-coming,mix-50,mix-echo}-{1280x720,1440x900,1728x1117}.png` and
+`now-live-{card,mix}-1440x900.png` (`e2e/nowscreen.spec.ts`).
+
+- [ ] The larger title block reads at a glance from the DJ's distance and does not crowd the
+      caption under it.
+- [ ] The Up next card reads as "the next song" at a glance; it does not compete with the
+      countdown above it.
+- [ ] The choice reads as a decision made, not as a loading animation: "Considered N songs ·
+      chose X", the costs, then the chosen row marked.
+- [ ] The cost bars (lower is better) are not read the wrong way round.
+- [ ] The mix panel's curves and its moving now line are legible at 380 px wide; the panel
+      does not hide the part of the road that matters during a mix.
+- [ ] The panel's fade in and out at the edges of its window does not feel abrupt.
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).

@@ -12,6 +12,7 @@ import type { HudFacts } from "./hud.ts";
 import { LEVEL_WINDOW_S, type LevelSample, liveInput } from "./live.ts";
 import { fromView, type Moments, moments } from "./moments.ts";
 import type { SceneInput } from "./scene.ts";
+import type { UpNext } from "./upnext.ts";
 
 const same = (a: TransitionView | null, b: TransitionView | null) =>
   a?.id === b?.id && a?.recipe === b?.recipe && a?.start_s === b?.start_s && a?.end_s === b?.end_s;
@@ -72,6 +73,10 @@ export interface LiveShow {
   upcoming: TransitionView | null;
   last: TransitionView | null;
   details: { running: TransitionDetailView | null; next: TransitionDetailView | null };
+  /** The next song for the console's card (owner request). */
+  upNext: (t: number) => UpNext | null;
+  /** The transitions the console's mix panel can show (owner request). */
+  mixList: (t: number) => (TransitionDetailView | null)[];
 }
 
 export function useLiveShow(syncOffsetMs = 0): LiveShow {
@@ -207,6 +212,24 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
     },
     [store],
   );
+  /** The next song for the console's card (owner request): the pending skip's, else planned. */
+  const upNext = useCallback((): UpNext | null => {
+    const st = store.getSnapshot().status;
+    const n = st?.pending_skip?.transition ?? st?.upcoming[0] ?? null;
+    if (!n) return null;
+    return {
+      track: n.to,
+      art: facts.current.visuals.details.get(n.to.id)?.art ?? false,
+      template: n.template,
+      start_s: n.start_s,
+      skipping: st?.pending_skip != null,
+    };
+  }, [store]);
+  /** The transitions the mix panel can show: running, next, the one just ended. */
+  const mixList = useCallback(() => {
+    const f = facts.current;
+    return [f.runningDetail, f.nextDetail, f.lastDetail];
+  }, []);
   /** "house_124_am is out in 12 s", for the mixing caption. */
   const mixingTail = useCallback(
     (t: number) => {
@@ -229,5 +252,7 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
     upcoming: next,
     last,
     details: { running: runningDetail, next: nextDetail },
+    upNext,
+    mixList,
   };
 }

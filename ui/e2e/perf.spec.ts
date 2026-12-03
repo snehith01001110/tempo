@@ -122,8 +122,11 @@ test("the show stays within its frame budget at 3456 × 2234", async ({ browser 
       (window as unknown as { __djPerf: object }).__djPerf = {};
     });
     const page = await ctx.newPage();
-    // Six seconds before the blend, through all 16 bars of it.
-    await page.goto(`${engine.url}/?story=blend&at=133&renderer=webgl#/mock/show`);
+    // Six seconds before the blend, through all 16 bars of it, with the console's words and
+    // panels over it (the Up next card, the mix panel moving its now ten times a second).
+    await page.goto(
+      `${engine.url}/?story=blend&at=133&renderer=webgl&hud=1&console=1&moments=1#/mock/show`,
+    );
     await expect(page.locator("[data-renderer]")).toHaveAttribute("data-renderer", "webgl");
     await page.waitForTimeout(36_000);
     const perf =

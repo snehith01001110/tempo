@@ -80,11 +80,15 @@ export interface Tile {
   bpm: number | null;
   key: string | null;
   chosen: boolean;
+  /** The planner's step cost for this song (lower is better); null without a shortlist. */
+  cost: number | null;
 }
 
 export interface Tiles {
   /** Up to three candidates, cheapest first; the chosen one among them. */
   tiles: Tile[];
+  /** How many songs the planner weighed for this step (the shortlist's length, at least 1). */
+  considered: number;
   /** rise: all coming up; choose: the others sinking; stay: the chosen one alone. */
   phase: "rise" | "choose" | "stay";
   /** 0..1 through the phase. */
@@ -155,11 +159,19 @@ function tilesOf(i: MomentsInput): Tiles | null {
   const since = i.t - i.recipeSince;
   if (since < 0 || since >= TILES_S || i.t >= n.start_s) return null;
   const note = causeNote(d?.cause);
-  const tile = (track: string, chosen: boolean): Tile => {
+  const tile = (track: string, chosen: boolean, cost: number | null = null): Tile => {
     const t = i.details.get(track)?.track;
-    return { track, title: titleOf(i, track), bpm: t?.bpm ?? null, key: t?.key ?? null, chosen };
+    return {
+      track,
+      title: titleOf(i, track),
+      bpm: t?.bpm ?? null,
+      key: t?.key ?? null,
+      chosen,
+      cost,
+    };
   };
   let tiles: Tile[];
+  const considered = Math.max(1, d?.shortlist.length ?? 1);
   if (note || !d || d.shortlist.length <= 1) tiles = [tile(n.to, true)];
   else {
     const sorted = [...d.shortlist].sort((a, b) => a.cost - b.cost);
@@ -168,7 +180,7 @@ function tilesOf(i: MomentsInput): Tiles | null {
     tiles = [chosen, ...others]
       .filter((c): c is NonNullable<typeof c> => c !== undefined)
       .sort((a, b) => a.cost - b.cost)
-      .map((c) => tile(c.track, c === chosen));
+      .map((c) => tile(c.track, c === chosen, c.cost));
   }
   const phase = since < TILES_RISE_S ? "rise" : since < TILES_CHOOSE_S ? "choose" : "stay";
   const progress =
@@ -178,7 +190,13 @@ function tilesOf(i: MomentsInput): Tiles | null {
         ? (since - TILES_RISE_S) / (TILES_CHOOSE_S - TILES_RISE_S)
         : (since - TILES_CHOOSE_S) / (TILES_S - TILES_CHOOSE_S);
   const forWhatFollows = !note && d && (d.chosen_rank ?? 0) > 0 ? "chosen for what follows" : null;
-  return { tiles, phase, progress: clamp01(progress), note: note ?? forWhatFollows };
+  return {
+    tiles,
+    considered: note ? 1 : considered,
+    phase,
+    progress: clamp01(progress),
+    note: note ?? forWhatFollows,
+  };
 }
 
 /** "Long blend, bass swap over 16 bars, leaving at bar 89, full". */

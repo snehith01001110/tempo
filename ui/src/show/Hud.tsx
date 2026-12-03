@@ -15,16 +15,18 @@ export interface HudProps {
   model: HudModel;
   /** Anything else that belongs to "Now playing" (the console's still states). */
   children?: ReactNode;
+  /** The console's larger title block (owner request): a bigger cover and title. */
+  large?: boolean;
 }
 
-export function Hud({ model: m, children }: HudProps) {
+export function Hud({ model: m, children, large = false }: HudProps) {
   const bars = m.next.bars;
   return (
     <section className={s.hud} aria-label="Now playing">
       {m.track && (
-        <div className={s.song}>
+        <div className={s.song} data-large={large}>
           {/* The tile is neutral: in the show no colour stands for a key (section 1). */}
-          <Artwork id={m.track.id} art={m.art} size="64px" />
+          <Artwork id={m.track.id} art={m.art} size={large ? "96px" : "64px"} />
           <div className={s.songText}>
             <h3 className={s.title} title={titleOf(m.track)}>
               {titleOf(m.track)}

@@ -4,14 +4,17 @@
 // a frozen frame) from the same input.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { TransitionDetailView } from "../api/types.gen.ts";
 import type { RendererKind } from "./governor.ts";
 import { Hud } from "./Hud.tsx";
 import { type HudFacts, type HudModel, hudOf } from "./hud.ts";
 import { Caption, ResultChip, Tiles } from "./MomentsView.tsx";
 import type { Moments } from "./moments.ts";
+import { MixPanel, UpNextCard } from "./Panels.tsx";
 import { ShowCanvas } from "./ShowCanvas.tsx";
 import { glance, type SceneInput } from "./scene.ts";
 import s from "./show.module.css";
+import { mixAt, type UpNext, untilMix } from "./upnext.ts";
 
 /** How often the words are worked out while the show runs, ms. */
 const WORDS_MS = 100;
@@ -51,8 +54,22 @@ export interface StageProps {
   bar?: boolean;
   /** Leave the candidate tiles out (the console's Next panel shows the same songs). */
   noTiles?: boolean;
+  /** The next song at an output time, for the card that stays (the console's, owner request). */
+  upNext?: (t: number) => UpNext | null;
+  /** The card steps aside (the controls' Next panel, or the inspector, shows it). */
+  upNextHidden?: boolean;
+  /** The transitions whose moves the mix panel can show (the console's, owner request). */
+  mix?: (t: number) => (TransitionDetailView | null)[];
   /** Over the show (controls). */
   children?: ReactNode;
+}
+
+/** What the console's panels show at a time, worked out with the words. */
+interface PanelsShown {
+  t: number;
+  upNext: UpNext | null;
+  mix: { d: TransitionDetailView; opacity: number } | null;
+  names: Map<string, string>;
 }
 
 /** The moments as shown, as a string: progress in twentieths. */
@@ -97,6 +114,8 @@ export function Stage(p: StageProps) {
   const [shown2, setMoments] = useState<{ m: Moments; tail: string } | null>(null);
   const momentsShown = useRef("");
   const shown = useRef("");
+  const [panels, setPanels] = useState<PanelsShown | null>(null);
+  const panelsShown = useRef("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: new inputs are worked out at once
   useEffect(() => {
     const work = () => {
@@ -119,6 +138,24 @@ export function Stage(p: StageProps) {
       if (mk !== momentsShown.current) {
         momentsShown.current = mk;
         setMoments(mo ? { m: mo, tail } : null);
+      }
+      // The console's panels: the next song's card and, around a transition, its moves. The
+      // mix panel's playhead moves in tenths of a second.
+      if (pr.upNext || pr.mix) {
+        const un = pr.upNext?.(t) ?? null;
+        const mx = pr.mix ? mixAt(t, pr.mix(t)) : null;
+        const pk = [
+          un && [un.track.id, un.track.title, un.art, un.template, un.skipping, untilMix(un, t)],
+          mx && [mx.d.id, mx.d.recipe, t.toFixed(1), mx.opacity.toFixed(2)],
+        ];
+        const key = JSON.stringify(pk);
+        if (key !== panelsShown.current) {
+          panelsShown.current = key;
+          const names = new Map<string, string>();
+          for (const [id, d] of input.visuals.details)
+            names.set(id, d.track.title?.trim() || d.track.name);
+          setPanels(un || mx ? { t, upNext: un, mix: mx, names } : null);
+        }
       }
     };
     work();
@@ -143,7 +180,32 @@ export function Stage(p: StageProps) {
         {...(p.noPulse === undefined ? {} : { noPulse: p.noPulse })}
         {...(p.xruns === undefined ? {} : { xruns: p.xruns })}
       />
-      {words && p.words !== false && <Hud model={words}>{p.hudChildren}</Hud>}
+      {words && p.words !== false && (
+        <Hud model={words} large={p.bar ?? false}>
+          {p.hudChildren}
+        </Hud>
+      )}
+      {panels?.upNext && p.words !== false && (
+        <div className={`${s.upNextBox} ${s.fade}`} data-shown={!p.upNextHidden}>
+          {/* While the controls' Next panel shows the same song, the card is not drawn. */}
+          {!p.upNextHidden && (
+            <UpNextCard
+              n={panels.upNext}
+              t={panels.t}
+              tiles={shown2?.m.tiles ?? null}
+              reduceMotion={p.reduceMotion ?? false}
+            />
+          )}
+        </div>
+      )}
+      {panels?.mix && p.words !== false && (
+        <MixPanel
+          d={panels.mix.d}
+          t={panels.t}
+          opacity={panels.mix.opacity}
+          name={(id) => panels.names.get(id) ?? id.slice(0, 8)}
+        />
+      )}
       {(!words || p.words === false) && p.hudChildren && (
         <section className={s.hud} aria-label="Now playing">
           {p.hudChildren}

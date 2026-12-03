@@ -306,6 +306,44 @@ simplicity) and are constants in `ui/src/show/`:
   with its technique and rating and opens each in the inspector, and the next song is in the
   Next panel. The line is in the words over the show, so the room display shows it too: it is
   the same fact for the room, and it carries no control or rating.
+- **The detail comes onto the Now screen** (amends "show first, detail on demand" for the
+  console's Now screen, 2026-12-03). The owner, with the inspector open: "this panel is super
+  cool and has a lot of nice information but i want to make it actually displayed as the
+  transition is happening. like it would be cool to see this [what the hands do] somewhere. i
+  also would like to see the selection happening for the next song. the next song should also
+  be clearly displayed somewhere. make the current song on the top left a little larger so its
+  more clear whats playing." On the console's Now screen:
+  - **The title block is larger**: a 96 px cover, the title at 56 px, the artist at 22 px.
+  - **An "Up next" card stays** at the right, where the Next panel stands (top 268 px, 320 px
+    wide): the next song's cover, title (two lines, then an ellipsis), artist, technique and
+    the time until the mix. While the controls show, the Next panel (the same song with the
+    others and Take) takes its place and the card is not drawn; nor while the inspector is
+    open. One place at a time.
+  - **The choice, revealed in the card.** When the page sees the planner choose or choose again
+    (after Take, Not this one, a replan), the card shows "Considered N songs · chose X" and the
+    songs it weighed (the chosen one and the two cheapest others, from the plan's shortlist)
+    with their costs and a bar each ("Cost: lower is better"); after 2 s the chosen row is
+    marked and the others fade; at 4 s the card is the card again. It is SH-05's tiles (the
+    same timing, the same rule that a plan made before the page looked shows none), drawn as
+    words and numbers in the card; the console no longer draws the tiles at the horizon. The
+    inspector still opens the full choice.
+  - **The mix panel**: from 8 s before a transition starts to 4 s after it ends, a panel at the
+    left under the title block (opposite the card, clear of the road's middle and of the Skip
+    cluster, and in view beside the inspector) says "In 5 s", "Mixing" or "Mixed", A → B, the
+    technique, and draws M9's `MoveCurves` (the inspector's "what the hands do") with now at
+    the output time, moved in tenths of a second. It fades over 0.6 s at each end of its
+    window. Like the scene, it is a pure function of the transition's detail and the output
+    time (`mixAt` in `ui/src/show/upnext.ts`), so the look book freezes it
+    (`?hud=1&console=1`).
+  - The room display is unchanged by this: it keeps the tiles at the horizon and has no card
+    and no mix panel (it is a clean feed for the room; the mixer's curves are detail for the
+    owner).
+  - **The caption's button lies over its words** instead of holding them (SH-07 named it "Open
+    the inspector" with the words as its description). The accessibility check, now run while
+    a caption shows, failed WCAG 2.5.3 (label in name: the visible words were not part of the
+    name). The button now covers the caption with no text of its own, so the name stays "Open
+    the inspector", the words stay the description, and "Skipping · …" still never answers to
+    "Skip". Its focus ring is drawn inside the caption.
 
 ## Consequences
 

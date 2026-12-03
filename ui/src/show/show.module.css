@@ -420,10 +420,206 @@ button.chip {
   top: 72px;
 }
 .stage[data-bar="true"] .caption {
-  top: 196px;
+  top: 212px;
 }
 .stage[data-bar="true"] .panel {
-  top: 260px;
+  top: 268px;
+}
+
+/* The console's larger title block (owner request, ADR 0031). */
+.song[data-large="true"] .title {
+  font-size: 56px;
+  line-height: 1.2;
+}
+.song[data-large="true"] .artist {
+  font-size: 22px;
+}
+.song[data-large="true"] .facts {
+  font-size: 16px;
+  margin-top: 6px;
+}
+
+/* The next song, in a card that stays while the controls rest (owner request, ADR 0031): where
+   the Next panel stands when they show. */
+.upNextBox {
+  position: absolute;
+  right: 24px;
+  top: 268px;
+  width: 320px;
+}
+.upNextBox[data-shown="false"] {
+  pointer-events: none;
+}
+.upNext {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.72);
+  backdrop-filter: blur(12px);
+}
+.upLabel {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.upLabel[data-skipping="true"] {
+  color: var(--color-warn);
+}
+.upIn {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.upSong {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.upText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.upTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 20px;
+  line-height: 1.25;
+}
+.upArtist,
+.upTech {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  color: var(--color-text-muted);
+}
+.upTech {
+  color: var(--color-text);
+}
+.upNote {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+/* The planner's choice, revealed: each song it weighed, its cost and a bar (lower is better). */
+.choice {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.choiceRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: baseline;
+  padding: 4px 6px;
+  border-radius: 6px;
+  transition: opacity 120ms linear;
+}
+.choiceRow[data-chosen="true"] {
+  background: rgb(230 233 240 / 0.12);
+  outline: 1px solid rgb(230 233 240 / 0.6);
+}
+.choiceTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+}
+.choiceCost {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.choiceBar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(230 233 240 / 0.1);
+}
+.choiceBar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: rgb(230 233 240 / 0.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .choiceRow {
+    transition: none;
+  }
+}
+
+/* The transition as it happens (owner request, ADR 0031): at the left, under the title block,
+   opposite the Up next card; clear of the road's middle, the Skip cluster and the rate card,
+   and still in view beside the inspector. */
+.mixPanel {
+  position: absolute;
+  left: 24px;
+  top: 268px;
+  width: min(380px, 30%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 14px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: rgb(10 12 20 / 0.72);
+  backdrop-filter: blur(12px);
+  --display-label: 12px;
+}
+.mixHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  margin: 0;
+  font-size: 15px;
+}
+.mixState {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.mixNames {
+  flex: 1 1 100%;
+  display: grid;
+  min-width: 0;
+}
+.mixNames > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mixTech {
+  color: var(--color-text-muted);
+}
+.mixCurves svg {
+  height: 88px;
+}
+.stage[data-bar="true"] .bottomLeft {
+  max-width: min(360px, 28%);
+}
+/* The inspector shows the same song and the same moves: one place at a time. */
+.stage[data-inspecting="true"] .upNextBox {
+  display: none;
 }
 .topBar {
   position: absolute;
@@ -748,11 +944,14 @@ button.chip {
 /* The caption is a way into the inspector on the console. */
 .captionButton {
   all: unset;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   cursor: pointer;
 }
 .captionButton:focus-visible {
   outline: 3px solid var(--color-focus);
-  outline-offset: 4px;
+  outline-offset: -3px;
 }
 .mono {
   font-family: var(--font-mono);
