@@ -28,54 +28,57 @@ impl Harmony {
     // Two-dimensional (frame, bin) indexing reads more clearly than zipped iterators here.
     #[allow(clippy::needless_range_loop)]
     pub(crate) fn new(signal: &[f32], sample_rate: u32, cfg: &KeyConfig) -> Self {
-        let spec = Spectrogram::new(signal, sample_rate, N_FFT, HOP);
+        let spec = Spectrogram {
+            n_fft: N_FFT,
+            sample_rate,
+        };
         let lo_bin = spec.hz_bin(f64::from(cfg.chroma_min_hz)).max(1);
         let hi_bin = spec.hz_bin(f64::from(cfg.chroma_max_hz));
-        let n_frames = spec.frames.len();
         let width = hi_bin + 1 - lo_bin;
-        // Magnitudes of the chroma band only (HPSS is the expensive part).
-        let mag: Vec<Vec<f32>> = spec
-            .frames
-            .iter()
-            .map(|f| f[lo_bin..=hi_bin].to_vec())
-            .collect();
+        // Magnitudes of the chroma band only (HPSS is the expensive part), kept as they are
+        // computed: the rest of each frame is never held (PF-02).
+        let mut mag: Vec<Vec<f32>> =
+            Vec::with_capacity(Spectrogram::frame_count(signal.len(), HOP));
+        Spectrogram::walk(signal, sample_rate, N_FFT, HOP, |f| {
+            mag.push(f[lo_bin..=hi_bin].to_vec());
+        });
+        let n_frames = mag.len();
 
-        // Harmonic-percussive separation by median filtering (Fitzgerald 2010), soft masks.
+        // Harmonic-percussive separation by median filtering (Fitzgerald 2010), soft masks,
+        // one frame at a time: a frame's harmonic part is the median over time of each bin,
+        // its percussive part the median over frequency.
         let half_t = (cfg.hpss_time_kernel_frames / 2) as usize;
         let half_f = (cfg.hpss_freq_kernel_bins / 2) as usize;
-        let mut harmonic = vec![vec![0.0f32; width]; n_frames];
-        let mut percussive = vec![vec![0.0f32; width]; n_frames];
+        let mut harmonic = vec![0.0f32; width];
+        let mut percussive = vec![0.0f32; width];
         let mut column = Vec::with_capacity(2 * half_t + 1);
-        for b in 0..width {
-            for t in 0..n_frames {
-                column.clear();
-                let t0 = t.saturating_sub(half_t);
-                let t1 = (t + half_t).min(n_frames - 1);
-                column.extend((t0..=t1).map(|u| mag[u][b]));
-                harmonic[t][b] = median(&column);
-            }
-        }
-        for t in 0..n_frames {
-            for b in 0..width {
-                let b0 = b.saturating_sub(half_f);
-                let b1 = (b + half_f).min(width - 1);
-                percussive[t][b] = median(&mag[t][b0..=b1]);
-            }
-        }
         let mut harmonic_energy = vec![0.0f32; n_frames];
         let mut percussive_energy = vec![0.0f32; n_frames];
-        let mut h_mag = vec![vec![0.0f32; width]; n_frames];
+        let mut h_mag = Vec::with_capacity(n_frames);
         for t in 0..n_frames {
+            let t0 = t.saturating_sub(half_t);
+            let t1 = (t + half_t).min(n_frames - 1);
             for b in 0..width {
-                let (h, p) = (harmonic[t][b], percussive[t][b]);
+                column.clear();
+                column.extend((t0..=t1).map(|u| mag[u][b]));
+                harmonic[b] = median(&column);
+                let b0 = b.saturating_sub(half_f);
+                let b1 = (b + half_f).min(width - 1);
+                percussive[b] = median(&mag[t][b0..=b1]);
+            }
+            let mut row = vec![0.0f32; width];
+            for b in 0..width {
+                let (h, p) = (harmonic[b], percussive[b]);
                 let (h2, p2) = (h * h, p * p);
                 let mask = if h2 + p2 > 0.0 { h2 / (h2 + p2) } else { 0.0 };
                 let m = mag[t][b];
-                h_mag[t][b] = m * mask;
+                row[b] = m * mask;
                 harmonic_energy[t] += (m * mask).powi(2);
                 percussive_energy[t] += (m * (1.0 - mask)).powi(2);
             }
+            h_mag.push(row);
         }
+        drop(mag);
 
         let tuning_cents = if cfg.estimate_tuning {
             estimate_tuning(&h_mag, lo_bin, &spec)

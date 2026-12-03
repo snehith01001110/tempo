@@ -6,7 +6,7 @@
 //! the grid depend on the drum sound. Instead each attack is located where its band envelope
 //! first rises a few dB above the pre-onset floor.
 
-use crate::signal::{Biquad, Spectrogram, mel_filterbank};
+use crate::signal::{Biquad, BiquadState, Spectrogram, mel_filterbank};
 
 /// Frames per second of [`OnsetEnvelope`].
 pub const ONSET_FPS: f64 = 100.0;
@@ -33,13 +33,17 @@ impl OnsetEnvelope {
     /// Computes the envelope of a mono signal.
     pub fn new(signal: &[f32], sample_rate: u32) -> Self {
         let hop = (f64::from(sample_rate) / ONSET_FPS).round() as usize;
-        let spec = Spectrogram::new(signal, sample_rate, 2048, hop);
         let filters = mel_filterbank(2048, sample_rate, Self::BANDS, 30.0, 11_000.0);
-        let low_bin = spec.hz_bin(150.0);
-        let mut mel = Vec::with_capacity(spec.frames.len());
-        let mut low_power = Vec::with_capacity(spec.frames.len());
-        let mut power = Vec::with_capacity(spec.frames.len());
-        for frame in &spec.frames {
+        let low_bin = (Spectrogram {
+            n_fft: 2048,
+            sample_rate,
+        })
+        .hz_bin(150.0);
+        let n_frames = Spectrogram::frame_count(signal.len(), hop);
+        let mut mel = Vec::with_capacity(n_frames);
+        let mut low_power = Vec::with_capacity(n_frames);
+        let mut power = Vec::with_capacity(n_frames);
+        Spectrogram::walk(signal, sample_rate, 2048, hop, |frame| {
             let bands: Vec<f32> = filters
                 .iter()
                 .map(|taps| {
@@ -53,7 +57,7 @@ impl OnsetEnvelope {
             mel.push(bands);
             low_power.push(frame[1..=low_bin].iter().map(|m| m * m).sum());
             power.push(frame.iter().map(|m| m * m).sum());
-        }
+        });
         let flux_of = |bands: std::ops::Range<usize>| -> Vec<f32> {
             let mut flux = vec![0.0f32; mel.len()];
             for t in 1..mel.len() {
@@ -146,8 +150,9 @@ pub struct AttackEnvelopes {
     pub rate: f64,
     /// Log-amplitude envelopes in dB, one per band.
     levels_db: Vec<Vec<f32>>,
-    /// Running maximum of each band over the next `LOOKAHEAD_S`.
-    ahead_max_db: Vec<Vec<f32>>,
+    /// `LOOKAHEAD_S` in envelope samples: the running maximum of a band over the next `look`
+    /// samples is computed where an attack is sought, not kept for the whole track (PF-02).
+    look: usize,
     /// Level of each band's loudest events (99.5th percentile), in dB.
     reference_db: Vec<f32>,
     /// Processing latency of each band, measured on an ideal onset and subtracted.
@@ -210,34 +215,34 @@ impl AttackEnvelopes {
         let rate = sr / factor as f64;
         let mut levels_db: Vec<Vec<f32>> = Vec::with_capacity(bands.len());
         for (b, &(lo, hi)) in bands.iter().enumerate() {
-            let mut band = signal.to_vec();
             let hi = hi.min(0.45 * sr);
-            Biquad::highpass(lo, sr).filter(&mut band);
-            Biquad::lowpass(hi, sr).filter(&mut band);
+            let (hp, lp) = (Biquad::highpass(lo, sr), Biquad::lowpass(hi, sr));
+            let (mut hp_state, mut lp_state) = (BiquadState::default(), BiquadState::default());
             let w = ((windows_s[b] * sr).round() as usize).max(1);
-            let mut prefix = vec![0.0f64; band.len() + 1];
-            for (i, s) in band.iter().enumerate() {
-                prefix[i + 1] = prefix[i] + f64::from(s * s);
-            }
-            // Causal mean energy over the last `w` samples, sampled every `factor` samples.
-            let env: Vec<f32> = (0..band.len())
-                .step_by(factor)
-                .map(|i| {
-                    let hi = i + 1;
+            // Causal mean energy over the last `w` samples, sampled every `factor` samples,
+            // from running sums of energy: `prefix[i]` is the energy of samples `0..i`. Only the
+            // last `w + 1` sums are kept (in a ring), never the band or all its sums.
+            let mut prefix = vec![0.0f64; w + 1];
+            let mut env: Vec<f32> = Vec::with_capacity(signal.len().div_ceil(factor));
+            let mut sum = 0.0f64;
+            for (i, &x) in signal.iter().enumerate() {
+                let s = lp_state.next(&lp, hp_state.next(&hp, x));
+                sum += f64::from(s * s);
+                let hi = i + 1;
+                prefix[hi % (w + 1)] = sum;
+                if i % factor == 0 {
                     let lo = hi.saturating_sub(w);
-                    ((prefix[hi] - prefix[lo]) / w as f64).sqrt() as f32
-                })
-                .collect();
+                    env.push(((sum - prefix[lo % (w + 1)]) / w as f64).sqrt() as f32);
+                }
+            }
             let peak = crate::signal::percentile(&env, 99.5).max(1e-9);
             let floor = peak * 1e-4;
-            levels_db.push(
-                env.iter()
-                    .map(|&e| 20.0 * (e + floor).log10())
-                    .collect::<Vec<f32>>(),
-            );
+            for e in &mut env {
+                *e = 20.0 * (*e + floor).log10();
+            }
+            levels_db.push(env);
         }
         let look = (LOOKAHEAD_S * rate).round() as usize;
-        let ahead_max_db = levels_db.iter().map(|l| forward_max(l, look)).collect();
         let reference_db = levels_db
             .iter()
             .map(|l| crate::signal::percentile(l, 99.5))
@@ -245,7 +250,7 @@ impl AttackEnvelopes {
         let mut envelopes = Self {
             rate,
             levels_db,
-            ahead_max_db,
+            look,
             reference_db,
             latency_s: vec![0.0; bands.len()],
         };
@@ -294,17 +299,20 @@ impl AttackEnvelopes {
     /// Finds the attack within ±`window_s` of `t` in one band.
     pub fn attack_in_band(&self, band: usize, t: f64, window_s: f64) -> Option<Attack> {
         let level = &self.levels_db[band];
-        let ahead = &self.ahead_max_db[band];
         let n = level.len();
         let lo = ((t - window_s) * self.rate).floor().max(0.0) as usize;
         let hi = (((t + window_s) * self.rate).ceil() as usize).min(n.saturating_sub(1));
         if lo >= hi {
             return None;
         }
+        // The running maximum over the next `look` samples, for `lo..=hi`: the same values as
+        // over the whole band, since each window ends where the band's would.
+        let ahead_from_lo = forward_max(&level[lo..(hi + self.look + 1).min(n)], self.look);
+        let ahead = |i: usize| ahead_from_lo[i - lo];
         // The jump: the largest rise from a point to the maximum shortly after it. Its argmax
         // sits on the pre-onset floor just before the rise.
         let jump = (lo..=hi)
-            .map(|i| ahead[i] - level[i])
+            .map(|i| ahead(i) - level[i])
             .fold(f32::MIN, f32::max);
         if jump <= MIN_JUMP_DB {
             return None;
@@ -313,7 +321,7 @@ impl AttackEnvelopes {
         // near-maximal jump is the point just before the real rise.
         let j_idx = (lo..=hi)
             .rev()
-            .find(|&i| ahead[i] - level[i] >= jump - JUMP_TOLERANCE_DB)
+            .find(|&i| ahead(i) - level[i] >= jump - JUMP_TOLERANCE_DB)
             .unwrap_or(lo);
         // Floor: the upper part (90th percentile) of the level before the jump point, so floor
         // fluctuations do not count as the start of the attack.
@@ -359,9 +367,9 @@ impl AttackEnvelopes {
         let start = power_law_origin(CROSSINGS.map(f64::from), [t1, t2, t3]).clamp(earliest, t1);
         Some(Attack {
             start_s: start / self.rate - self.latency_s[band],
-            jump_db: ahead[j_idx] - floor,
+            jump_db: ahead(j_idx) - floor,
             band,
-            peak_db: ahead[j_idx],
+            peak_db: ahead(j_idx),
         })
     }
 }

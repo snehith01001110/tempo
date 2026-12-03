@@ -12,23 +12,37 @@ use crate::traits::AnalysisError;
 
 /// Resamples mono audio. Returns a copy when the rates match. Output is time-aligned with the
 /// input (the resampler's delay is removed).
+#[cfg(test)]
 pub(crate) fn resample(
     samples: &[f32],
     from_hz: u32,
     to_hz: u32,
 ) -> Result<Vec<f32>, AnalysisError> {
+    resample_owned(samples.to_vec(), from_hz, to_hz)
+}
+
+/// [`resample`] taking the signal by value: when the rates match it is returned as it is, and
+/// otherwise it is not copied before resampling (a long track's mono signal is the largest
+/// thing analysis holds).
+pub(crate) fn resample_owned(
+    samples: Vec<f32>,
+    from_hz: u32,
+    to_hz: u32,
+) -> Result<Vec<f32>, AnalysisError> {
     if from_hz == to_hz || samples.is_empty() {
-        return Ok(samples.to_vec());
+        return Ok(samples);
     }
+    let len = samples.len();
     let mut resampler = Fft::<f32>::new(from_hz as usize, to_hz as usize, 1024, 1, FixedSync::Both)
         .map_err(|e| AnalysisError::Failed(format!("resampler: {e}")))?;
-    let input = vec![samples.to_vec()];
-    let adapter = SequentialSliceOfVecs::new(&input, 1, samples.len())
+    let input = vec![samples];
+    let adapter = SequentialSliceOfVecs::new(&input, 1, len)
         .map_err(|e| AnalysisError::Failed(format!("resampler input: {e}")))?;
     let out = resampler
-        .process_all(&adapter, samples.len(), None)
+        .process_all(&adapter, len, None)
         .map_err(|e| AnalysisError::Failed(format!("resampling: {e}")))?;
-    let expected = (samples.len() as f64 * f64::from(to_hz) / f64::from(from_hz)).round() as usize;
+    drop(input);
+    let expected = (len as f64 * f64::from(to_hz) / f64::from(from_hz)).round() as usize;
     let mut data = out.take_data();
     data.truncate(expected);
     Ok(data)
@@ -42,18 +56,26 @@ pub(crate) fn hann(n: usize) -> Vec<f32> {
 }
 
 /// Magnitude spectrogram with centred frames: frame `i` is centred on sample `i * hop`.
+///
+/// Frames are handed to a closure one at a time and never kept, so a long track needs one
+/// frame of memory, not the whole spectrogram (PF-02); this value keeps the geometry only.
 pub(crate) struct Spectrogram {
     /// FFT size.
     pub(crate) n_fft: usize,
     /// Sample rate of the analysed signal.
     pub(crate) sample_rate: u32,
-    /// `frames[i][bin]`, bins `0..=n_fft/2`.
-    pub(crate) frames: Vec<Vec<f32>>,
 }
 
 impl Spectrogram {
-    /// Computes the spectrogram of `signal`.
-    pub(crate) fn new(signal: &[f32], sample_rate: u32, n_fft: usize, hop: usize) -> Self {
+    /// Walks the spectrogram of `signal`: `each(frame)` for every frame in order, with bins
+    /// `0..=n_fft/2`.
+    pub(crate) fn walk(
+        signal: &[f32],
+        sample_rate: u32,
+        n_fft: usize,
+        hop: usize,
+        mut each: impl FnMut(&[f32]),
+    ) -> Self {
         let mut planner = RealFftPlanner::<f32>::new();
         let fft: Arc<dyn RealToComplex<f32>> = planner.plan_fft_forward(n_fft);
         let window = hann(n_fft);
@@ -61,7 +83,7 @@ impl Spectrogram {
         let half = n_fft / 2;
         let mut input = fft.make_input_vec();
         let mut output: Vec<Complex32> = fft.make_output_vec();
-        let mut frames = Vec::with_capacity(n_frames);
+        let mut frame = Vec::with_capacity(output.len());
         for f in 0..n_frames {
             let centre = f * hop;
             for (i, slot) in input.iter_mut().enumerate() {
@@ -75,13 +97,16 @@ impl Spectrogram {
             }
             // The FFT only fails on mismatched buffer lengths, which cannot happen here.
             let _ = fft.process(&mut input, &mut output);
-            frames.push(output.iter().map(|c| c.norm()).collect());
+            frame.clear();
+            frame.extend(output.iter().map(|c| c.norm()));
+            each(&frame);
         }
-        Self {
-            n_fft,
-            sample_rate,
-            frames,
-        }
+        Self { n_fft, sample_rate }
+    }
+
+    /// Number of frames [`Spectrogram::walk`] hands over for `len` samples.
+    pub(crate) fn frame_count(len: usize, hop: usize) -> usize {
+        len / hop + 1
     }
 
     /// Frequency of `bin` in Hz.
@@ -174,22 +199,41 @@ impl Biquad {
     }
 
     /// Filters forward only (causal: no output before the input that causes it).
+    #[cfg(test)]
     pub(crate) fn filter(&self, x: &mut [f32]) {
         self.run(x);
     }
 
+    #[cfg(test)]
     fn run(&self, x: &mut [f32]) {
-        let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
+        let mut state = BiquadState::default();
         for s in x.iter_mut() {
-            let x0 = f64::from(*s);
-            let y0 =
-                self.b[0] * x0 + self.b[1] * x1 + self.b[2] * x2 - self.a[0] * y1 - self.a[1] * y2;
-            x2 = x1;
-            x1 = x0;
-            y2 = y1;
-            y1 = y0;
-            *s = y0 as f32;
+            *s = state.next(self, *s);
         }
+    }
+}
+
+/// The running state of a [`Biquad`] filtering one sample at a time: the same arithmetic as
+/// [`Biquad::filter`], for a signal that is never held whole.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BiquadState {
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl BiquadState {
+    /// Filters the next sample.
+    pub(crate) fn next(&mut self, f: &Biquad, x: f32) -> f32 {
+        let x0 = f64::from(x);
+        let y0 =
+            f.b[0] * x0 + f.b[1] * self.x1 + f.b[2] * self.x2 - f.a[0] * self.y1 - f.a[1] * self.y2;
+        self.x2 = self.x1;
+        self.x1 = x0;
+        self.y2 = self.y1;
+        self.y1 = y0;
+        y0 as f32
     }
 }
 
@@ -241,8 +285,10 @@ mod tests {
         let x: Vec<f32> = (0..sr)
             .map(|i| (2.0 * PI * 1000.0 * f64::from(i) / f64::from(sr)).sin() as f32)
             .collect();
-        let s = Spectrogram::new(&x, sr, 4096, 1024);
-        let frame = &s.frames[20];
+        let mut frames = Vec::new();
+        let s = Spectrogram::walk(&x, sr, 4096, 1024, |f| frames.push(f.to_vec()));
+        assert_eq!(frames.len(), Spectrogram::frame_count(x.len(), 1024));
+        let frame = &frames[20];
         let peak = frame
             .iter()
             .enumerate()

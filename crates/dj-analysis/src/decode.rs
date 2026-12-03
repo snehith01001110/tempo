@@ -4,7 +4,7 @@ use std::fs::File;
 use std::path::Path;
 
 use dj_core::analysis::{TagSource, TagValue, TrackTags};
-use dj_core::decode::{DecodeError, DecodedAudio, Decoder};
+use dj_core::decode::{DecodeError, DecodedAudio, Decoder, PieceSink, StreamInfo};
 use dj_core::music::{Camelot, Key, Mode, PitchClass};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
@@ -113,6 +113,29 @@ impl Decoder for SymphoniaDecoder {
     }
 
     fn decode(&self, path: &Path) -> Result<DecodedAudio, DecodeError> {
+        let mut channels: Vec<Vec<f32>> = Vec::new();
+        let info = self.decode_pieces(path, &mut |_, piece| {
+            if channels.is_empty() {
+                channels = vec![Vec::new(); piece.len()];
+            }
+            for (dst, src) in channels.iter_mut().zip(piece) {
+                dst.extend_from_slice(src);
+            }
+            Ok(())
+        })?;
+        Ok(DecodedAudio {
+            sample_rate_hz: info.sample_rate_hz,
+            channels,
+            gapless_trimmed: info.gapless_trimmed,
+            codec: info.codec,
+        })
+    }
+
+    fn decode_pieces(
+        &self,
+        path: &Path,
+        sink: &mut PieceSink<'_>,
+    ) -> Result<StreamInfo, DecodeError> {
         let mut format = Self::open(path)?;
         let track = format
             .default_track(TrackType::Audio)
@@ -130,7 +153,8 @@ impl Decoder for SymphoniaDecoder {
             .map_err(|e| DecodeError::Unsupported(e.to_string()))?;
         let codec = decoder.codec_info().short_name.to_owned();
 
-        let mut channels: Vec<Vec<f32>> = Vec::new();
+        let mut channels = 0usize;
+        let mut frames = 0usize;
         let mut sample_rate = params.sample_rate.unwrap_or(0);
         let mut scratch: Vec<Vec<f32>> = Vec::new();
         let mut decode_errors = 0usize;
@@ -150,16 +174,18 @@ impl Decoder for SymphoniaDecoder {
                 Ok(buf) => {
                     sample_rate = buf.spec().rate();
                     buf.copy_to_vecs_planar::<f32>(&mut scratch);
-                    if channels.is_empty() {
-                        channels = vec![Vec::new(); scratch.len()];
+                    if channels == 0 {
+                        channels = scratch.len();
                     }
-                    if scratch.len() != channels.len() {
+                    if scratch.len() != channels {
                         return Err(DecodeError::Corrupt(
                             "channel count changed mid-stream".to_owned(),
                         ));
                     }
-                    for (dst, src) in channels.iter_mut().zip(&scratch) {
-                        dst.extend_from_slice(src);
+                    let piece: Vec<&[f32]> = scratch.iter().map(Vec::as_slice).collect();
+                    frames += piece.first().map_or(0, |c| c.len());
+                    if piece.first().is_some_and(|c| !c.is_empty()) {
+                        sink(sample_rate, &piece)?;
                     }
                 }
                 // A damaged packet is skipped, as players do; too many means a broken file.
@@ -172,12 +198,13 @@ impl Decoder for SymphoniaDecoder {
                 Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
             }
         }
-        if channels.is_empty() || channels[0].is_empty() || sample_rate == 0 {
+        if channels == 0 || frames == 0 || sample_rate == 0 {
             return Err(DecodeError::Corrupt("no audio decoded".to_owned()));
         }
-        Ok(DecodedAudio {
+        Ok(StreamInfo {
             sample_rate_hz: sample_rate,
             channels,
+            frames,
             gapless_trimmed: gapless_info,
             codec,
         })

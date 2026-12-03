@@ -38,7 +38,22 @@ impl BeatTracker for DspBeatTracker {
             return Err(AnalysisError::TooShort { seconds });
         }
         let onset = OnsetEnvelope::new(signal.samples, signal.sample_rate_hz);
-        let Some(bpm) = crate::tempo::estimate(&onset, &self.tempo) else {
+        self.track_onset(&onset, seconds)
+    }
+}
+
+impl DspBeatTracker {
+    /// [`BeatTracker::track`] from the signal's onset envelope, already computed (the
+    /// pipeline has it, and may no longer hold the signal), for a signal `seconds` long.
+    pub fn track_onset(
+        &mut self,
+        onset: &OnsetEnvelope,
+        seconds: f64,
+    ) -> Result<RawBeats, AnalysisError> {
+        if seconds < 2.0 {
+            return Err(AnalysisError::TooShort { seconds });
+        }
+        let Some(bpm) = crate::tempo::estimate(onset, &self.tempo) else {
             return Ok(RawBeats::default());
         };
         let beats = dp_beats(&onset.beat_strength, 60.0 / bpm * ONSET_FPS);
@@ -173,6 +188,30 @@ mod beat_this_tracker {
                 .inner
                 .analyze_audio(signal.samples, signal.sample_rate_hz)
                 .map_err(|e| AnalysisError::Failed(format!("beat this: {e}")))?;
+            Ok(raw_beats(&analysis))
+        }
+    }
+
+    impl BeatThisTracker {
+        /// [`BeatTracker::track`] taking the signal by value: it is dropped once the model's
+        /// input features are made from it, before the model runs, so the signal and the
+        /// model's working memory are never held together (PF-02). The result is the same.
+        pub fn track_owned(
+            &mut self,
+            samples: Vec<f32>,
+            sample_rate_hz: u32,
+        ) -> Result<RawBeats, AnalysisError> {
+            let analysis = self
+                .inner
+                .analyze_owned(samples, sample_rate_hz)
+                .map_err(|e| AnalysisError::Failed(format!("beat this: {e}")))?;
+            Ok(raw_beats(&analysis))
+        }
+    }
+
+    /// Beats and their downbeat evidence from the model's output.
+    fn raw_beats(analysis: &beat_this::BeatAnalysis) -> RawBeats {
+        {
             // Model frames are 50 per second. A beat's downbeat evidence is the strongest
             // downbeat activation within two frames of it.
             let fps = 50.0;
@@ -193,10 +232,10 @@ mod beat_this_tracker {
                     }
                 })
                 .collect();
-            Ok(RawBeats {
+            RawBeats {
                 beats_s: analysis.beats.iter().map(|&t| f64::from(t)).collect(),
                 downbeat_evidence: evidence,
-            })
+            }
         }
     }
 }

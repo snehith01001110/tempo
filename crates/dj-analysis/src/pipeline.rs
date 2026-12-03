@@ -12,7 +12,7 @@ use crate::grid::{GridInput, refine};
 use crate::models::ModelStore;
 use crate::onset::{AttackEnvelopes, OnsetEnvelope};
 use crate::tracker::DspBeatTracker;
-use crate::traits::{AnalysisError, BeatTracker, MonoSignal, RawBeats};
+use crate::traits::{AnalysisError, BeatTracker, RawBeats};
 use crate::{describe, key, loudness, mixmap, signal, structure};
 
 /// Version of the analysis code. Bump when results change for the same inputs and config.
@@ -50,10 +50,6 @@ pub struct Diagnostics {
     /// cached output was used; `None` when the DSP tracker supplied the beats. Callers may
     /// keep it and give it back with [`Analyzer::use_cached_beats`].
     pub model_beats: Option<(String, RawBeats)>,
-    /// The mono analysis signal and its sample rate (for click overlays).
-    pub mono: Vec<f32>,
-    /// Sample rate of `mono`.
-    pub mono_rate: u32,
 }
 
 impl Analyzer {
@@ -119,16 +115,28 @@ impl Analyzer {
         key::key_detector_id(&self.cfg.key)
     }
 
-    /// Decodes and analyzes a file.
+    /// Decodes and analyzes a file. The file is decoded in pieces into the mono signal and the
+    /// loudness meter, so the decoded file is never held whole (PF-02).
     pub fn analyze_file(
         &mut self,
         decoder: &dyn Decoder,
         path: &Path,
         track_id: TrackId,
     ) -> Result<(TrackAnalysis, Diagnostics), AnalysisError> {
-        let audio = decoder.decode(path)?;
+        let mut front = Front::default();
+        let mut failed = None;
+        let decoded = decoder.decode_pieces(path, &mut |rate, piece| {
+            front.push(rate, piece).map_err(|e| {
+                failed = Some(e);
+                dj_core::decode::DecodeError::Corrupt("analysis stopped".to_owned())
+            })
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        decoded?;
         let tags = decoder.read_tags(path).unwrap_or_default();
-        self.analyze_decoded(&audio, tags, track_id, decoder.id())
+        self.analyze_front(front, tags, track_id, decoder.id())
     }
 
     /// Uses `raw`, an earlier output of the beat model `tracker` (its provenance id) on the
@@ -147,15 +155,36 @@ impl Analyzer {
         track_id: TrackId,
         decoder_id: &str,
     ) -> Result<(TrackAnalysis, Diagnostics), AnalysisError> {
-        let duration_s = audio.duration_s();
+        let mut front = Front {
+            channels: audio.channels.len(),
+            ..Front::default()
+        };
+        let channels: Vec<&[f32]> = audio.channels.iter().map(Vec::as_slice).collect();
+        front.push(audio.sample_rate_hz, &channels)?;
+        self.analyze_front(front, tags, track_id, decoder_id)
+    }
+
+    fn analyze_front(
+        &mut self,
+        front: Front,
+        tags: TrackTags,
+        track_id: TrackId,
+        decoder_id: &str,
+    ) -> Result<(TrackAnalysis, Diagnostics), AnalysisError> {
+        let source_rate = front.rate;
+        let source_channels = front.channels;
+        let duration_s = front.mono.len() as f64 / f64::from(source_rate.max(1));
         if duration_s < MIN_DURATION_S {
             return Err(AnalysisError::TooShort {
                 seconds: duration_s,
             });
         }
         let rate = self.cfg.sample_rate_hz;
-        let mono = signal::resample(&audio.to_mono(), audio.sample_rate_hz, rate)?;
-        let loud = loudness::measure(audio)?;
+        let loud = match front.meter {
+            Some(m) => m.finish()?,
+            None => loudness::Meter::new(source_channels, source_rate)?.finish()?,
+        };
+        let mono = signal::resample_owned(front.mono, source_rate, rate)?;
         let bounds = loudness::audible_bounds(&mono, rate, &self.cfg.silence);
         // A fade-out carries on below the silence threshold; its beats are still there.
         let signal_end = loudness::audible_bounds(
@@ -168,15 +197,13 @@ impl Analyzer {
         )
         .end_s
         .max(bounds.end_s);
+        // Every stage that reads the signal runs before the beat model, which takes the signal
+        // and drops it before it runs: the model's working memory (about half a gigabyte for
+        // the full model) is never added to the signal's (PF-02).
         let onset = OnsetEnvelope::new(&mono, rate);
-        let attacks = AttackEnvelopes::new(&mono, rate);
         let harmony = Harmony::new(&mono, rate, &self.cfg.key);
-
-        let signal = MonoSignal {
-            sample_rate_hz: rate,
-            samples: &mono,
-        };
-        let (raw, tracker_id, model_tempo) = self.track(signal)?;
+        let attacks = AttackEnvelopes::new(&mono, rate);
+        let (raw, tracker_id, model_tempo) = self.track(mono, rate, &onset)?;
         let model_beats = model_tempo.then(|| (tracker_id.clone(), raw.clone()));
 
         let dsp_evidence = |times: &[f64]| dsp_downbeat_evidence(times, &harmony, &onset);
@@ -236,8 +263,8 @@ impl Analyzer {
         let analysis = TrackAnalysis {
             track_id,
             provenance,
-            source_sample_rate_hz: audio.sample_rate_hz,
-            source_channels: audio.channels.len() as u16,
+            source_sample_rate_hz: source_rate,
+            source_channels: source_channels as u16,
             duration_s,
             bounds,
             loudness: loud,
@@ -254,14 +281,19 @@ impl Analyzer {
             Diagnostics {
                 onsets,
                 model_beats,
-                mono,
-                mono_rate: rate,
             },
         ))
     }
 
-    /// Runs the resolved tracker, falling back to DSP if a model fails or finds too little.
-    fn track(&mut self, signal: MonoSignal<'_>) -> Result<(RawBeats, String, bool), AnalysisError> {
+    /// Runs the resolved tracker on `mono` (at `rate`; consumed), falling back to DSP, from
+    /// the signal's onset envelope, if a model fails or finds too little.
+    fn track(
+        &mut self,
+        mono: Vec<f32>,
+        rate: u32,
+        onset: &OnsetEnvelope,
+    ) -> Result<(RawBeats, String, bool), AnalysisError> {
+        let seconds = mono.len() as f64 / f64::from(rate);
         let resolved = self.resolved_tracker();
         if let Some((id, raw)) = self.cached_beats.take()
             && resolved != ResolvedTracker::Dsp
@@ -272,7 +304,7 @@ impl Analyzer {
         }
         #[cfg(feature = "beat-this")]
         if resolved != ResolvedTracker::Dsp {
-            match self.run_model(resolved, signal) {
+            match self.run_model(resolved, mono, rate) {
                 Ok((raw, id)) if raw.beats_s.len() >= 8 => return Ok((raw, id, true)),
                 Ok(_) => {
                     tracing::debug!("model found too few beats; using the DSP tracker");
@@ -280,9 +312,11 @@ impl Analyzer {
                 Err(e) => tracing::warn!("beat model failed ({e}); using the DSP tracker"),
             }
         }
+        #[cfg(not(feature = "beat-this"))]
+        drop(mono);
         let _ = resolved;
         let mut dsp = DspBeatTracker::new(self.cfg.tempo.clone());
-        let raw = dsp.track(signal)?;
+        let raw = dsp.track_onset(onset, seconds)?;
         Ok((raw, dsp.id(), false))
     }
 
@@ -290,7 +324,8 @@ impl Analyzer {
     fn run_model(
         &mut self,
         resolved: ResolvedTracker,
-        signal: MonoSignal<'_>,
+        mono: Vec<f32>,
+        rate: u32,
     ) -> Result<(RawBeats, String), AnalysisError> {
         use crate::tracker::{BeatThisTracker, BeatThisVariant};
         let need_load = self.loaded.as_ref().is_none_or(|(r, _)| *r != resolved);
@@ -310,8 +345,51 @@ impl Analyzer {
             .loaded
             .as_mut()
             .ok_or_else(|| AnalysisError::ModelUnavailable("model not loaded".to_owned()))?;
-        let raw = tracker.track(signal)?;
+        let raw = tracker.track_owned(mono, rate)?;
         Ok((raw, tracker.id()))
+    }
+}
+
+/// What analysis keeps of a file as it decodes: the mono mixdown at the file's rate and the
+/// loudness meter (which needs every channel). Fed in pieces, it holds no stereo copy.
+#[derive(Default)]
+struct Front {
+    /// The file's sample rate (from its first piece).
+    rate: u32,
+    /// Its channel count.
+    channels: usize,
+    /// Mean of the channels, at `rate`.
+    mono: Vec<f32>,
+    meter: Option<loudness::Meter>,
+}
+
+impl Front {
+    /// Takes the next piece (planar, one slice per channel). The mono mixdown is computed as
+    /// [`DecodedAudio::to_mono`] does, sample for sample.
+    fn push(&mut self, rate: u32, piece: &[&[f32]]) -> Result<(), AnalysisError> {
+        if self.meter.is_none() {
+            self.rate = rate;
+            self.channels = piece.len();
+            self.meter = Some(loudness::Meter::new(piece.len(), rate)?);
+        }
+        if rate != self.rate || piece.len() != self.channels {
+            return Err(AnalysisError::Failed(
+                "the sample rate or channel count changed mid-stream".to_owned(),
+            ));
+        }
+        if let Some(m) = self.meter.as_mut() {
+            m.push(piece)?;
+        }
+        let n = piece.len().max(1) as f32;
+        let frames = piece.first().map_or(0, |c| c.len());
+        let start = self.mono.len();
+        self.mono.resize(start + frames, 0.0);
+        for channel in piece {
+            for (m, s) in self.mono[start..].iter_mut().zip(channel.iter()) {
+                *m += s / n;
+            }
+        }
+        Ok(())
     }
 }
 

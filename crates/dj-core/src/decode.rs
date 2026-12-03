@@ -64,6 +64,24 @@ pub enum DecodeError {
     Corrupt(String),
 }
 
+/// Where [`Decoder::decode_pieces`] hands each piece: the sample rate and one slice per channel.
+pub type PieceSink<'a> = dyn FnMut(u32, &[&[f32]]) -> Result<(), DecodeError> + 'a;
+
+/// What [`Decoder::decode_pieces`] decoded: [`DecodedAudio`] without the samples.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamInfo {
+    /// Native sample rate.
+    pub sample_rate_hz: u32,
+    /// Number of channels.
+    pub channels: usize,
+    /// Number of frames handed over.
+    pub frames: usize,
+    /// As [`DecodedAudio::gapless_trimmed`].
+    pub gapless_trimmed: bool,
+    /// Codec name, for reports.
+    pub codec: String,
+}
+
 /// Turns audio files into PCM and reads their tags.
 pub trait Decoder: Send + Sync {
     /// Identity and version, e.g. `symphonia-0.6.1`. Part of the analysis provenance.
@@ -74,6 +92,31 @@ pub trait Decoder: Send + Sync {
 
     /// Decodes the whole file into memory.
     fn decode(&self, path: &Path) -> Result<DecodedAudio, DecodeError>;
+
+    /// Decodes the file in pieces, in order, handing each to `sink` (planar: one slice per
+    /// channel, all the same length) and holding none of them: what [`Decoder::decode`] would
+    /// return, without the whole file in memory at once. The pieces joined are exactly the
+    /// channels `decode` returns, and it fails where `decode` fails. Returns the stream's
+    /// description.
+    ///
+    /// The default decodes the whole file and hands it over as one piece; a decoder that can
+    /// stream overrides it (analysis of a long track then needs a fraction of the memory).
+    fn decode_pieces(
+        &self,
+        path: &Path,
+        sink: &mut PieceSink<'_>,
+    ) -> Result<StreamInfo, DecodeError> {
+        let audio = self.decode(path)?;
+        let channels: Vec<&[f32]> = audio.channels.iter().map(Vec::as_slice).collect();
+        sink(audio.sample_rate_hz, &channels)?;
+        Ok(StreamInfo {
+            sample_rate_hz: audio.sample_rate_hz,
+            channels: audio.channels.len(),
+            frames: audio.frames(),
+            gapless_trimmed: audio.gapless_trimmed,
+            codec: audio.codec,
+        })
+    }
 
     /// Reads title, artist, album and the BPM and key hints from the file's tags.
     fn read_tags(&self, path: &Path) -> Result<TrackTags, DecodeError>;
