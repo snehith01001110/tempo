@@ -73,6 +73,13 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   song's vocal stem holds the voice and little else.
 - [ ] SCNet against htdemucs, same songs, once SCNet's host code exists (ST-02 trial): which
   has less bleed and better transients. No claim is made either way.
+- [ ] M10 ST-04: in the personal build, a set started before separation finishes: the first
+  blend between two songs whose stems arrived mid-set (the vocal handover appears) against
+  the same pair before; no step in level when a deck switches from the mix to its stems at a
+  clip boundary.
+- [ ] M10 AN-03: real songs with stems, the vocal lines behind the mix points' "inside a
+  line" and "just ended": do they match where the voice sings, through ad-libs, backing
+  vocals and reverb tails? Lines were checked against fixtures only.
 
 ## Live (M4)
 
