@@ -213,6 +213,29 @@ impl Planner {
         }
     }
 
+    /// Whether `id`'s separated stems are ready for playback (ST-04): from the next plan on,
+    /// transitions between two tracks with stems hand vocals over through stem lanes. Returns
+    /// false for a track the planner does not have, or when nothing changed.
+    pub fn set_stems(&mut self, id: TrackId, ready: bool) -> bool {
+        let Some(&i) = self.index.get(&id) else {
+            return false;
+        };
+        if self.tracks[i].track.has_stems == ready {
+            return false;
+        }
+        self.tracks[i].track.has_stems = ready;
+        // Pair choices involving it were made under the old answer.
+        self.cache.borrow_mut().clear();
+        true
+    }
+
+    /// Whether `id`'s stems are ready for playback.
+    pub fn has_stems(&self, id: TrackId) -> bool {
+        self.index
+            .get(&id)
+            .is_some_and(|&i| self.tracks[i].track.has_stems)
+    }
+
     /// Tracks the planner must not choose on its own (vetoed by the host); a request or a
     /// forced step may still name them. Replaces the previous set.
     pub fn set_avoided(&mut self, ids: &[TrackId]) {

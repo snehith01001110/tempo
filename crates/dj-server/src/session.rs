@@ -98,6 +98,10 @@ pub enum CommandKind {
     Veto(Option<TrackId>),
     /// The next transition uses this technique, if the pair allows it (HU-06).
     Technique(TemplateKind),
+    /// These tracks' stems were separated and stored while the set played (ST-04): the
+    /// planner may use them from the next replan. Written to the command log like any
+    /// command, so replaying the log gives the same set (arrival is an input, not a race).
+    StemsReady(Vec<TrackId>),
 }
 
 /// A command with its provenance (ADR 0015).
@@ -454,6 +458,7 @@ impl Session {
             CommandKind::Take(t) => self.take(*t, now, &command.request_id),
             CommandKind::Veto(t) => self.veto(*t, now, &command.request_id),
             CommandKind::Technique(template) => self.technique(*template, now, &command.request_id),
+            CommandKind::StemsReady(ids) => self.stems_ready(ids, now, &command.request_id),
             CommandKind::Status => Ack {
                 request_id: command.request_id.clone(),
                 accepted: true,
@@ -656,6 +661,27 @@ impl Session {
         let committed = self.committed_tracks(now).contains(&t);
         self.replan(now);
         !committed
+    }
+
+    /// `ids` have stems from now on (ST-04): everything not yet committed is replanned, so
+    /// a committed transition never changes under the engine. Tracks the planner does not
+    /// have, or that had stems already, are ignored.
+    fn stems_ready(&mut self, ids: &[TrackId], now: u64, request_id: &str) -> Ack {
+        let mut changed = 0usize;
+        for &id in ids {
+            if self.planner.set_stems(id, true) {
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            self.replan(now);
+        }
+        Ack {
+            request_id: request_id.to_owned(),
+            accepted: true,
+            effective_at_s: None,
+            message: format!("stems ready for {changed} tracks"),
+        }
     }
 
     /// What the DJ's own pick was, and where a taken song ranked in its shortlist, at the last
