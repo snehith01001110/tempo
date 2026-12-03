@@ -221,6 +221,7 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
             confidence: if key.is_some() { s.key_confidence } else { 0.0 },
             tonalness: 0.5,
             harmonic_ratio: 0.5,
+            margin: 0.0,
         },
         sections,
         cues,
@@ -233,6 +234,7 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
         repetition: None,
         events: Vec::new(),
         hook: None,
+        beat_notes: Vec::new(),
     }
 }
 

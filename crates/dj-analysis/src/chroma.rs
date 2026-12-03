@@ -152,6 +152,55 @@ impl Harmony {
     }
 }
 
+/// The loudness of the notes per beat is set by this quantile of the beats' loudest pitch
+/// class: a beat as full as the track's fullest twentieth reads 255, a quieter one less, a
+/// silent one 0 (scaling each beat to its own peak would make a kick's tone or noise look like
+/// a chord).
+const NOTES_FULL_QUANTILE: f64 = 0.95;
+
+impl Harmony {
+    /// Notes per beat (AN-05): for each beat from its time to the next (the last as long as the
+    /// one before), the tuning-corrected chroma of the harmonic part (drums removed by the
+    /// median-filter split), one byte per pitch class, scaled across the track
+    /// ([`NOTES_FULL_QUANTILE`]).
+    pub(crate) fn beat_notes(&self, beats: &[f64]) -> Vec<[u8; 12]> {
+        let sums: Vec<[f32; 12]> = beats
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| {
+                let end = beats
+                    .get(i + 1)
+                    .copied()
+                    .unwrap_or_else(|| t + (t - beats[i.saturating_sub(1)]).max(0.1));
+                let frames =
+                    (self.frame_at(end).max(self.frame_at(t) + 1) - self.frame_at(t)) as f32;
+                let c = self.chroma_between(t, end, false);
+                c.map(|v| v / frames.max(1.0))
+            })
+            .collect();
+        let mut peaks: Vec<f32> = sums
+            .iter()
+            .map(|c| c.iter().copied().fold(0.0f32, f32::max))
+            .collect();
+        peaks.sort_by(f32::total_cmp);
+        let full = peaks
+            .get(((peaks.len().saturating_sub(1)) as f64 * NOTES_FULL_QUANTILE).round() as usize)
+            .copied()
+            .unwrap_or(0.0);
+        sums.iter()
+            .map(|c| {
+                let mut out = [0u8; 12];
+                if full > 0.0 {
+                    for (o, v) in out.iter_mut().zip(c) {
+                        *o = (255.0 * v / full).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+                out
+            })
+            .collect()
+    }
+}
+
 /// Tuning offset in cents from the magnitude-weighted circular mean of spectral-peak deviations.
 fn estimate_tuning(h_mag: &[Vec<f32>], lo_bin: usize, spec: &Spectrogram) -> f32 {
     let (mut sx, mut sy) = (0.0f64, 0.0f64);

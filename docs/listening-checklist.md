@@ -87,6 +87,9 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] M10 AN-04: the hook each song is given (its first occurrence and the strongest eight
   bars): is it the chorus a crowd knows, or a verse? Chosen without vocals on 80 of 107 real
   tracks.
+- [ ] M10 AN-05: the 5 real tracks that report no key (their best key fits with a correlation
+  of 0.25 to 0.29): are they without a key (speech, noise, drums), or tonal songs the detector
+  misses?
 
 ## Live (M4)
 

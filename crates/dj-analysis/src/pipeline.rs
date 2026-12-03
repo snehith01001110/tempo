@@ -238,6 +238,9 @@ impl Analyzer {
         };
 
         let key = key::detect(&harmony, &self.cfg.key, grid.as_ref());
+        let beat_notes = grid.as_ref().map_or_else(Vec::new, |g| {
+            harmony.beat_notes(&g.beats.iter().map(|b| b.time_s).collect::<Vec<_>>())
+        });
         let (sections, cues, repetition) = match &grid {
             Some(g) => {
                 let bars = structure::bars(g, bounds.end_s);
@@ -320,6 +323,7 @@ impl Analyzer {
             repetition,
             events: found_events,
             hook: None,
+            beat_notes,
         };
         let mut analysis = analysis;
         // Section labels and the hook (AN-02, AN-04), without vocal activity: a set's start

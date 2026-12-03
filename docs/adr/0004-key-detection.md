@@ -60,3 +60,34 @@ share.
      Before considering any, check the license of the **weights** (not only the code) and the
      terms of the **training data**, and record both in `models/MANIFEST.toml`. Neither has
      been evaluated yet.
+
+## Amendment (2026-12-03, AN-05)
+
+**Notes per beat.** The analysis stores, for every grid beat, the tuning-corrected chroma of
+the harmonic part (the median-filter split already used for the key), one byte per pitch class,
+scaled across the track so a beat as full as its fullest twentieth reads 255
+(`TrackAnalysis::beat_notes`). TX-07 compares these directly; no key name is needed. Per-stem
+profiles (vocal; bass plus other) are not built yet: the stems layer is measured streaming,
+and a chroma of each stem needs the stem whole or a streaming chroma.
+
+**The key's margin.** `KeyEstimate::margin` is the best key's correlation less the second
+best's. `confidence` keeps its meaning (the share of eight-bar stretches that agree): the
+planner prices keys by it, and how an unsure key is priced is TX-01's.
+
+**The steps the plan listed, measured.** Tuning before folding, the harmonic part only and the
+bass counted once more were already in key detector version 3. On the fixtures the key is exact
+on 49 of 49 pitched fixtures, before and after; on the real set no file carries a key tag (0 of
+107), so agreement with tags cannot be measured, and the remaining steps (mode from the bass
+and the third) were not added: nothing could show that they help. The key detector version is
+unchanged (its decisions are).
+
+**No key.** 5 of 107 real tracks report none: their harmonic share is 0.06 to 0.17 (gate 0.2)
+and the best key fits their pitch classes with a correlation of 0.25 to 0.29, against 0.67 to
+0.86 for sampled tracks that have a key and 0.56 for the atonal fixture. By these measures they
+are not tonal; whether they sound so is on the listening checklist.
+
+**Follow-up 2, checked (half a day).** OpenKeyScan (code MIT, extends MusicalKeyCNN) and
+MusicalKeyCNN (code MIT): neither states a licence for its trained weights, and both train on the
+GiantSteps MTG key dataset, whose annotations are listed as CC BY-SA 4.0 by a third-party loader
+and whose audio is two-minute excerpts of commercial EDM releases with no stated terms. Neither
+chain is clean, so neither is adopted and neither was run.

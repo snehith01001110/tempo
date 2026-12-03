@@ -143,6 +143,7 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
         confidence: 0.0,
         tonalness,
         harmonic_ratio,
+        margin: 0.0,
     };
     if harmonic_ratio < cfg.min_harmonic_ratio || sum <= 0.0 {
         return no_key;
@@ -211,6 +212,7 @@ pub(crate) fn detect(harmony: &Harmony, cfg: &KeyConfig, grid: Option<&BeatGrid>
         confidence: share.clamp(0.0, 1.0),
         tonalness,
         harmonic_ratio,
+        margin: (best - second_score).max(0.0),
     }
 }
 
@@ -303,6 +305,58 @@ mod tests {
                 100.0 * t[3] as f64 / n,
                 n
             );
+        }
+    }
+
+    /// Developer probe (AN-05): for the files listed one per line in `KEY_FILES`, and for the
+    /// fixtures without a key, the harmonic ratio, tonalness and the best key's correlation.
+    /// Prints numbers only, never a path.
+    #[test]
+    #[ignore]
+    #[allow(clippy::print_stdout, clippy::unwrap_used)]
+    fn tonal_probe() {
+        let cfg = KeyConfig::default();
+        let rate = dj_core::config::AnalysisConfig::default().sample_rate_hz;
+        let show = |h: &Harmony, label: &str| {
+            let mut chroma = [0.0f32; 12];
+            for (frame, bass) in h.chroma.iter().zip(&h.bass_chroma) {
+                for i in 0..12 {
+                    chroma[i] += frame[i] + bass[i];
+                }
+            }
+            let est = detect(h, &cfg, None);
+            let r = ranked(&chroma, &cfg);
+            println!(
+                "{label:24} harm {:.3} tonal {:.3} best r {:.3} margin {:.3}",
+                est.harmonic_ratio,
+                est.tonalness,
+                r[0].0,
+                r[0].0 - r[1].0
+            );
+        };
+        for spec in dj_fixtures::catalog() {
+            let r = dj_fixtures::render(&spec);
+            if r.truth.key.is_none() || spec.name.starts_with("house_124") {
+                show(
+                    &Harmony::new(&r.mono(), r.truth.sample_rate_hz, &cfg),
+                    &spec.name,
+                );
+            }
+        }
+        let Some(list) = std::env::var_os("KEY_FILES") else {
+            return;
+        };
+        let decoder = crate::decode::SymphoniaDecoder;
+        for (i, path) in std::fs::read_to_string(list).unwrap().lines().enumerate() {
+            let Ok(audio) = dj_core::decode::Decoder::decode(&decoder, std::path::Path::new(path))
+            else {
+                continue;
+            };
+            let Ok(mono) = crate::signal::resample(&audio.to_mono(), audio.sample_rate_hz, rate)
+            else {
+                continue;
+            };
+            show(&Harmony::new(&mono, rate, &cfg), &format!("file {i}"));
         }
     }
 

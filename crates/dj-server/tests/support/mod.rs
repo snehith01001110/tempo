@@ -135,6 +135,7 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
             confidence: 0.8,
             tonalness: 0.6,
             harmonic_ratio: 0.5,
+            margin: 0.0,
         },
         sections,
         cues,
@@ -144,6 +145,7 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
         repetition: None,
         events: Vec::new(),
         hook: None,
+        beat_notes: Vec::new(),
     };
     // Audio: a pad on the key's tonic, a click and a low kick on every beat.
     let frames = ((end_s + 0.5) * f64::from(SR)) as usize;

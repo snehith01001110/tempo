@@ -105,6 +105,13 @@ pub struct TrackAnalysis {
     /// The hook (AN-04), when some section material repeats; `None` otherwise.
     #[serde(default)]
     pub hook: Option<Hook>,
+    /// Notes per beat (AN-05): for each beat of the grid, the pitch classes (C first) of its
+    /// harmonic part (drums removed), tuning-corrected, scaled so the loudest is 255; all zero
+    /// for a silent beat. Same length as the grid's beats; empty without a grid and in
+    /// analyses made before it existed. Compared directly to find what fits over what (TX-07),
+    /// without trusting a key name.
+    #[serde(default)]
+    pub beat_notes: Vec<[u8; 12]>,
 }
 
 /// Which bars repeat which (AN-01): the bar-to-bar similarity of instrumentation and rhythm

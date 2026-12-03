@@ -267,6 +267,12 @@ pub struct KeyEstimate {
     pub tonalness: f32,
     /// Share of spectral energy in the harmonic part after harmonic-percussive separation, 0..1.
     pub harmonic_ratio: f32,
+    /// How clearly a key wins (AN-05): the correlation of the best-fitting key's profile with
+    /// the track's pitch classes less the second best's, 0..2 (small when they are close,
+    /// whichever of the two a tie-break chose). Zero when `key` is `None` and in analyses made
+    /// before it existed.
+    #[serde(default)]
+    pub margin: f32,
 }
 
 #[cfg(test)]
