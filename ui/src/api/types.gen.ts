@@ -219,6 +219,16 @@ export type DeckView = {
 /** BLAKE3 digest as 64 lowercase hex characters. */
 export type Digest = string;
 
+/** An echo-out's echo (ADR 0033). */
+export type EchoParams = {
+  /** Delay, beats of A (½ is straight eighths, ¾ the dotted-eighth feel, 1 a quarter). */
+  delay_beats: number;
+  /** Feedback, chosen with the delay so the echo has faded by the end of the tail. */
+  feedback: number;
+  /** Bars the echo rings after A's dry signal stops; then its feedback closes. */
+  tail_bars: number;
+};
+
 /** How a track ends. */
 export type Ending = {
   kind: "cold";
@@ -269,6 +279,17 @@ export type FeedbackCounts = {
   /** Rated up. */
   set_up: number;
 };
+
+/** A filter fade's filter (ADR 0033). */
+export type FilterParams = {
+  /** Resonance of the swept filters, as Q (0.707 is no peak). */
+  resonance: number;
+  /** Which song is swept. */
+  swept: FilterSweep;
+};
+
+/** Which song a filter fade sweeps (ADR 0033). */
+export type FilterSweep = "outgoing" | "incoming" | "both";
 
 /** The answer to choosing a folder. */
 export type FolderAck = {
@@ -775,6 +796,28 @@ export type StemsView = {
   total: number;
 };
 
+/**
+ * Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of
+ * the overlap where B's own material carries the mix, else the overlap's last beat.
+ */
+export type SwapPoint = "early" | "middle" | "late";
+
+/**
+ * A family's parameters (ADR 0033). Each is set only for the families it belongs to; an
+ * absent one means the value the family had fixed before TX-02, so old records replay as
+ * they played.
+ */
+export type TechniqueParams = {
+  /** Blends with a bass swap and tempo rides: where the bass changes hands. */
+  bass_swap: SwapPoint | null;
+  /** Cut on the one: beats of silence before B lands (0 or 1). */
+  cut_gap_beats: number;
+  /** Echo-out: the echo. */
+  echo: EchoParams | null;
+  /** Filter fade: the filter. */
+  filter: FilterParams | null;
+};
+
 /** The best option of one technique for this pair. */
 export type TechniqueView = {
   /** Its step cost. */
@@ -792,11 +835,14 @@ export type TechniqueView = {
 };
 
 /**
- * The transition techniques the planner can choose from.
+ * The transition techniques the planner can choose from: each is a **family** (ADR 0033), a kind
+ * of move whose parameters ([`TechniqueParams`]) are chosen per pair.
  *
- * Each template is a pure function from two cue points and their analysis to a
- * [`TransitionSpec`]. Each has preconditions (checked by the planner) and an "express" variant
- * that `skip` uses to leave a track quickly without a hard cut.
+ * Each family is a pure function from two cue points, their analysis and its parameters to a
+ * [`TransitionSpec`]. Each has preconditions (checked by the planner), declarations
+ * ([`TemplateKind::declarations`]) and an "express" variant that `skip` uses to leave a track
+ * quickly without a hard cut. The type keeps its M3 name, `TemplateKind`, so records written
+ * before families had parameters still load.
  */
 export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade";
 
@@ -964,6 +1010,11 @@ export type TransitionSpec = {
   outgoing_bar: number | null;
   /** A's time at the pivot, in seconds of A's audio. */
   outgoing_s: number;
+  /**
+   * The family's parameters chosen for this pair (ADR 0033). Absent in records written
+   * before TX-02: every parameter then takes the value the family had fixed before.
+   */
+  params: TechniqueParams;
   /** Pitch shift applied to B for as long as it plays, in semitones (normally −1, 0 or +1). */
   pitch_shift_semitones: number;
   /** Technique. */

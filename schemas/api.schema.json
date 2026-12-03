@@ -470,6 +470,33 @@
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
     },
+    "EchoParams": {
+      "description": "An echo-out's echo (ADR 0033).",
+      "properties": {
+        "delay_beats": {
+          "description": "Delay, beats of A (½ is straight eighths, ¾ the dotted-eighth feel, 1 a quarter).",
+          "format": "double",
+          "type": "number"
+        },
+        "feedback": {
+          "description": "Feedback, chosen with the delay so the echo has faded by the end of the tail.",
+          "format": "float",
+          "type": "number"
+        },
+        "tail_bars": {
+          "description": "Bars the echo rings after A's dry signal stops; then its feedback closes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "delay_beats",
+        "feedback",
+        "tail_bars"
+      ],
+      "type": "object"
+    },
     "Ending": {
       "description": "How a track ends.",
       "oneOf": [
@@ -645,6 +672,45 @@
         "all_down"
       ],
       "type": "object"
+    },
+    "FilterParams": {
+      "description": "A filter fade's filter (ADR 0033).",
+      "properties": {
+        "resonance": {
+          "description": "Resonance of the swept filters, as Q (0.707 is no peak).",
+          "format": "float",
+          "type": "number"
+        },
+        "swept": {
+          "$ref": "#/$defs/FilterSweep",
+          "description": "Which song is swept."
+        }
+      },
+      "required": [
+        "swept",
+        "resonance"
+      ],
+      "type": "object"
+    },
+    "FilterSweep": {
+      "description": "Which song a filter fade sweeps (ADR 0033).",
+      "oneOf": [
+        {
+          "const": "outgoing",
+          "description": "A's low-pass closes over the whole fade while B rises unfiltered: A recedes into a\nmuffled distance.",
+          "type": "string"
+        },
+        {
+          "const": "incoming",
+          "description": "B's high-pass opens over the whole fade while A fades unfiltered: B arrives thin and\nfills out.",
+          "type": "string"
+        },
+        {
+          "const": "both",
+          "description": "B's high-pass opens over the whole fade and A's low-pass closes over its second half:\nthe two trade the spectrum.",
+          "type": "string"
+        }
+      ]
     },
     "FolderAck": {
       "additionalProperties": false,
@@ -2206,6 +2272,81 @@
       ],
       "type": "object"
     },
+    "SwapPoint": {
+      "description": "Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of\nthe overlap where B's own material carries the mix, else the overlap's last beat.",
+      "oneOf": [
+        {
+          "const": "early",
+          "description": "From a quarter of the overlap: B's bass takes over early and carries most of the blend.",
+          "type": "string"
+        },
+        {
+          "const": "middle",
+          "description": "From the middle (the M8 rule).",
+          "type": "string"
+        },
+        {
+          "const": "late",
+          "description": "From three quarters: A's bass holds until late, B arrives as a lighter layer first.",
+          "type": "string"
+        }
+      ]
+    },
+    "TechniqueParams": {
+      "description": "A family's parameters (ADR 0033). Each is set only for the families it belongs to; an\nabsent one means the value the family had fixed before TX-02, so old records replay as\nthey played.",
+      "properties": {
+        "bass_swap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwapPoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Blends with a bass swap and tempo rides: where the bass changes hands."
+        },
+        "cut_gap_beats": {
+          "default": 0,
+          "description": "Cut on the one: beats of silence before B lands (0 or 1).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "echo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EchoParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Echo-out: the echo."
+        },
+        "filter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Filter fade: the filter."
+        }
+      },
+      "required": [
+        "bass_swap",
+        "echo",
+        "filter",
+        "cut_gap_beats"
+      ],
+      "type": "object"
+    },
     "TechniqueView": {
       "additionalProperties": false,
       "description": "The best option of one technique for this pair.",
@@ -2251,7 +2392,7 @@
       "type": "object"
     },
     "TemplateKind": {
-      "description": "The transition techniques the planner can choose from.\n\nEach template is a pure function from two cue points and their analysis to a\n[`TransitionSpec`]. Each has preconditions (checked by the planner) and an \"express\" variant\nthat `skip` uses to leave a track quickly without a hard cut.",
+      "description": "The transition techniques the planner can choose from: each is a **family** (ADR 0033), a kind\nof move whose parameters ([`TechniqueParams`]) are chosen per pair.\n\nEach family is a pure function from two cue points, their analysis and its parameters to a\n[`TransitionSpec`]. Each has preconditions (checked by the planner), declarations\n([`TemplateKind::declarations`]) and an \"express\" variant that `skip` uses to leave a track\nquickly without a hard cut. The type keeps its M3 name, `TemplateKind`, so records written\nbefore families had parameters still load.",
       "oneOf": [
         {
           "const": "blend_bass_swap",
@@ -2280,7 +2421,7 @@
         },
         {
           "const": "cut_on_one",
-          "description": "A clean edit on a phrase boundary: A stops and B starts on its one, joined by a 5 to 10 ms\ncrossfade so the cut cannot click. Works for any pair; the classic way to switch genre.",
+          "description": "A clean edit on a phrase boundary: A stops and B starts on its one, joined by a 5 to 10 ms\ncrossfade so the cut cannot click. Works for any pair; the classic way to switch genre.\nWith a gap ([`TechniqueParams::cut_gap_beats`]) A stops that many beats early, and the\nfloor holds its breath for a beat before B lands: a moment.",
           "type": "string"
         },
         {
@@ -2750,6 +2891,16 @@
           "format": "double",
           "type": "number"
         },
+        "params": {
+          "$ref": "#/$defs/TechniqueParams",
+          "default": {
+            "bass_swap": null,
+            "cut_gap_beats": 0,
+            "echo": null,
+            "filter": null
+          },
+          "description": "The family's parameters chosen for this pair (ADR 0033). Absent in records written\nbefore TX-02: every parameter then takes the value the family had fixed before."
+        },
         "pitch_shift_semitones": {
           "description": "Pitch shift applied to B for as long as it plays, in semitones (normally −1, 0 or +1).",
           "format": "int8",
@@ -2778,7 +2929,8 @@
         "length_beats",
         "length_s",
         "tempo",
-        "pitch_shift_semitones"
+        "pitch_shift_semitones",
+        "params"
       ],
       "type": "object"
     },

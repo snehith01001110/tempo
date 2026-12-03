@@ -2237,6 +2237,7 @@ mod tests {
             end_s: start_s + 12.0,
             predicted: None,
             predicted_bass_clash_beats: None,
+            declares: Default::default(),
         }
     }
 

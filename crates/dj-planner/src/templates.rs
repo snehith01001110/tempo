@@ -8,7 +8,10 @@
 
 use dj_core::analysis::{CueKind, MixCapability};
 use dj_core::config::PlannerConfig;
-use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
+use dj_core::transition::{
+    EchoParams, FilterParams, SwapPoint, TechniqueParams, TemplateKind, TempoPlan,
+    TransitionSpec,
+};
 
 use crate::clock::SyncClock;
 use crate::harmony::{key_cost, shifted};
@@ -393,7 +396,7 @@ fn predicted_cost(
         return (0.0, 0.0, 0.0);
     };
     let sel = &cfg.selection;
-    let jump_tolerance = if spec.template == TemplateKind::CutOnOne {
+    let jump_tolerance = if spec.declarations().moment {
         sel.drop_jump_tolerance_db
     } else {
         sel.jump_tolerance_db
@@ -408,7 +411,8 @@ fn predicted_cost(
         _ => false,
     };
     let fails = usize::from(pr.bass_clash_beats > sel.bass_clash_max_beats)
-        + usize::from(keys_clash && pr.both_audible_s > sel.key_clash_max_s);
+        + usize::from(keys_clash && pr.both_audible_s > sel.key_clash_max_s)
+        + usize::from(spec.declarations().moment && !lands(p.b, spec.incoming_s, cfg));
     let gate = sel.predicted_gate_cost * fails as f64;
     (
         sel.hole_weight * (pr.hole_lu - sel.hole_tolerance_lu).max(0.0),
@@ -416,6 +420,22 @@ fn predicted_cost(
         sel.bass_clash_weight * (pr.bass_clash_beats - sel.bass_clash_tolerance_beats).max(0.0)
             + gate,
     )
+}
+
+/// Whether a moment landing on B at `t` meets the scorecard's S16 by B's analysis: its first
+/// bar near its body level and its bass back within a beat. True when B lacks the levels.
+fn lands(b: &Prepared, t: f64, cfg: &PlannerConfig) -> bool {
+    let sel = &cfg.selection;
+    let period = b.beat_period().unwrap_or(0.5);
+    let bar = f64::from(b.grid().map_or(4, |g| g.beats_per_bar.max(1))) * period;
+    let level = b
+        .level_lu(t, t + bar)
+        .is_none_or(|l| l >= -sel.impact_first_bar_lu);
+    let bass = [0.1, 0.5, 0.9]
+        .iter()
+        .filter_map(|x| b.bass_db_at(t + x * period))
+        .collect::<Vec<_>>();
+    level && (bass.is_empty() || bass.iter().any(|&d| d >= -sel.impact_bass_db))
 }
 
 /// Offers `choice` with the cost of its predicted hole and jump added. A prediction only adds
@@ -629,23 +649,23 @@ fn synced(
 ) {
     let tr = &cfg.transitions;
     let class = crate::tempo::class(gap, &cfg.tempo);
-    let mut options: Vec<(TemplateKind, u32)> = Vec::new();
+    let mut lengths: Vec<(TemplateKind, u32)> = Vec::new();
     match (class, p.express) {
         (SyncClass::Free, false) => {
-            options.extend(
+            lengths.extend(
                 tr.blend_lengths_beats
                     .iter()
                     .map(|&l| (TemplateKind::BlendBassSwap, l)),
             );
-            options.push((TemplateKind::QuickBlend, tr.quick_blend_max_beats));
-            options.push((TemplateKind::QuickBlend, tr.quick_blend_min_beats));
+            lengths.push((TemplateKind::QuickBlend, tr.quick_blend_max_beats));
+            lengths.push((TemplateKind::QuickBlend, tr.quick_blend_min_beats));
         }
         (SyncClass::Free, true) => {
-            options.push((TemplateKind::BlendBassSwap, tr.express_blend_beats));
-            options.push((TemplateKind::QuickBlend, tr.quick_blend_min_beats));
+            lengths.push((TemplateKind::BlendBassSwap, tr.express_blend_beats));
+            lengths.push((TemplateKind::QuickBlend, tr.quick_blend_min_beats));
         }
         (SyncClass::Ramp, false) => {
-            options.extend(
+            lengths.extend(
                 tr.blend_lengths_beats
                     .iter()
                     .filter(|&&l| l <= 32)
@@ -653,6 +673,28 @@ fn synced(
             );
         }
         _ => {}
+    }
+    // Each length with the bass handovers it allows (ADR 0033): a quick blend swaps at its
+    // middle; a blend of 32 beats or more may swap early, in the middle or late.
+    let mut options: Vec<(TemplateKind, u32, TechniqueParams)> = Vec::new();
+    for &(template, length) in &lengths {
+        if template == TemplateKind::QuickBlend {
+            options.push((template, length, TechniqueParams::default()));
+        } else if length >= 32 && !p.express {
+            for &swap in &tr.bass_swap_points {
+                let params = TechniqueParams {
+                    bass_swap: Some(swap),
+                    ..TechniqueParams::default()
+                };
+                options.push((template, length, params));
+            }
+        } else {
+            let params = TechniqueParams {
+                bass_swap: Some(SwapPoint::Middle),
+                ..TechniqueParams::default()
+            };
+            options.push((template, length, params));
+        }
     }
     let max_pitch = i8::try_from(cfg.key.max_pitch_shift_semitones).unwrap_or(0);
     for exit in exits {
@@ -669,7 +711,7 @@ fn synced(
             let Some(b0) = p.b.downbeat_index(entry_bar) else {
                 continue;
             };
-            for &(template, length) in &options {
+            for &(template, length, params) in &options {
                 let Some(clock) = SyncClock::new(
                     p.a,
                     a0,
@@ -748,6 +790,7 @@ fn synced(
                                     ramp_after_beats: clock.after,
                                 },
                                 pitch_shift_semitones: pitch,
+                                params,
                             },
                             cost,
                             parts,
@@ -815,8 +858,10 @@ fn unsynced(
                     length_s,
                     tempo: TempoPlan::Native,
                     pitch_shift_semitones: 0,
+                    params: TechniqueParams::default(),
                 };
-            // Echo-out: A's echo builds before the pivot; B lands on its one there.
+            // Echo-out: A's echo builds before the pivot; B lands on its one there. Each delay
+            // and tail of the grid (ADR 0033); the express one keeps the shortest of each.
             let build = if p.express {
                 tr.express_echo_build_beats
             } else {
@@ -826,18 +871,22 @@ fn unsynced(
                 let t = TemplateKind::EchoOut;
                 let (base, moment) = (cfg.templates.get(t).base, cue_cost(cfg, exit, entry));
                 let level = level_cost(cfg, p, exit.time - f64::from(build) * period, entry.time);
-                offer(
-                    out,
-                    cfg,
-                    p,
-                    Choice {
-                        spec: common(t, build, f64::from(build) * period),
-                        cost: base + moment + level + harmony(cfg, p, t, 0),
-                        parts: parts(base, moment, 0.0, level, harmony_parts(cfg, p, t, 0)),
-                        b_free_from_s: entry.time,
-                        tempo_gap: None,
-                    },
-                );
+                for echo in echo_options(cfg, p.a, p.express) {
+                    let mut spec = common(t, build, f64::from(build) * period);
+                    spec.params.echo = echo;
+                    offer(
+                        out,
+                        cfg,
+                        p,
+                        Choice {
+                            spec,
+                            cost: base + moment + level + harmony(cfg, p, t, 0),
+                            parts: parts(base, moment, 0.0, level, harmony_parts(cfg, p, t, 0)),
+                            b_free_from_s: entry.time,
+                            tempo_gap: None,
+                        },
+                    );
+                }
             }
             // Cut on the one: both downbeats must be trusted.
             let xf = if p.express {
@@ -845,22 +894,29 @@ fn unsynced(
             } else {
                 tr.cut_crossfade_max_ms
             } / 1e3;
-            // Never for skip: it must not hard-cut.
-            if !p.express
-                && entry.bar.is_some()
-                && meter_trusted(p.a, cfg)
-                && meter_trusted(p.b, cfg)
-                && exit.time - xf >= free - EPS_S
-            {
+            // Never for skip: it must not hard-cut. With or without a gap of silence before B
+            // lands (ADR 0033).
+            for &gap in &tr.cut_gap_beats {
+                let gap_s = f64::from(gap) * period;
+                if p.express
+                    || entry.bar.is_none()
+                    || !meter_trusted(p.a, cfg)
+                    || !meter_trusted(p.b, cfg)
+                    || exit.time - gap_s - xf < free - EPS_S
+                {
+                    continue;
+                }
                 let t = TemplateKind::CutOnOne;
                 let (base, moment) = (cfg.templates.get(t).base, cue_cost(cfg, exit, entry));
-                let level = level_cost(cfg, p, exit.time, entry.time);
+                let level = level_cost(cfg, p, exit.time - gap_s, entry.time);
+                let mut spec = common(t, 0, xf);
+                spec.params.cut_gap_beats = gap;
                 offer(
                     out,
                     cfg,
                     p,
                     Choice {
-                        spec: common(t, 0, xf),
+                        spec,
                         cost: base + moment + level + harmony(cfg, p, t, 0),
                         parts: parts(base, moment, 0.0, level, harmony_parts(cfg, p, t, 0)),
                         b_free_from_s: entry.time,
@@ -900,27 +956,36 @@ fn unsynced(
                 let length = (length_s / period).round() as u32;
                 if length >= tr.filter_fade_min_beats && b_in + length_s <= p.b.audible().1 {
                     let t = TemplateKind::FilterFade;
-                    let mut spec = common(t, length, length_s);
-                    if b_in > entry.time + EPS_S {
-                        spec.incoming_s = b_in;
-                        spec.incoming_bar = None;
-                    }
                     let base = cfg.templates.get(t).base;
                     let moment = cue_cost(cfg, exit, entry);
                     let overlap = body_cost(cfg, p, exit, entry);
                     let level = level_cost(cfg, p, exit.time, b_in + length_s);
-                    offer(
-                        out,
-                        cfg,
-                        p,
-                        Choice {
-                            spec,
-                            cost: base + moment + overlap + level + harmony(cfg, p, t, 0),
-                            parts: parts(base, moment, overlap, level, harmony_parts(cfg, p, t, 0)),
-                            b_free_from_s: b_in + length_s,
-                            tempo_gap: None,
-                        },
-                    );
+                    for filter in filter_options(cfg, p.express) {
+                        let mut spec = common(t, length, length_s);
+                        if b_in > entry.time + EPS_S {
+                            spec.incoming_s = b_in;
+                            spec.incoming_bar = None;
+                        }
+                        spec.params.filter = filter;
+                        offer(
+                            out,
+                            cfg,
+                            p,
+                            Choice {
+                                spec,
+                                cost: base + moment + overlap + level + harmony(cfg, p, t, 0),
+                                parts: parts(
+                                    base,
+                                    moment,
+                                    overlap,
+                                    level,
+                                    harmony_parts(cfg, p, t, 0),
+                                ),
+                                b_free_from_s: b_in + length_s,
+                                tempo_gap: None,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -994,7 +1059,58 @@ fn plain_spec(
         length_s: len,
         tempo: TempoPlan::Native,
         pitch_shift_semitones: 0,
+        params: TechniqueParams::default(),
     }
+}
+
+/// The echoes an echo-out may use (ADR 0033): every delay and tail of the grid, each with the
+/// feedback that brings its repeats down by `echo_tail_decay_db` over the tail. The express one
+/// keeps the fixed echo of `echo_delay_beats`, `echo_feedback` and `echo_tail_s` (`None`).
+pub(crate) fn echo_options(
+    cfg: &PlannerConfig,
+    a: &Prepared,
+    express: bool,
+) -> Vec<Option<EchoParams>> {
+    if express {
+        return vec![None];
+    }
+    let tr = &cfg.transitions;
+    let bpb = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
+    let mut out = Vec::with_capacity(tr.echo_delays_beats.len() * tr.echo_tail_bars.len());
+    for &delay_beats in &tr.echo_delays_beats {
+        for &tail_bars in &tr.echo_tail_bars {
+            out.push(Some(EchoParams {
+                delay_beats,
+                feedback: echo_feedback(tr.echo_tail_decay_db, delay_beats, tail_bars, bpb),
+                tail_bars,
+            }));
+        }
+    }
+    out
+}
+
+/// Feedback that brings an echo's repeats down by `decay_db` over `tail_bars` bars of
+/// `beats_per_bar` beats with a delay of `delay_beats`, at most 0.9.
+pub(crate) fn echo_feedback(decay_db: f64, delay_beats: f64, tail_bars: u32, beats_per_bar: f64) -> f32 {
+    let repeats = (f64::from(tail_bars) * beats_per_bar / delay_beats.max(1e-3)).max(1.0);
+    (10f64.powf(-decay_db / 20.0 / repeats)).min(0.9) as f32
+}
+
+/// The filters a filter fade may use (ADR 0033): every sweep and resonance of the grid. The
+/// express one keeps the fixed rule (`None`): A's low-pass into a beatless intro, both songs
+/// swept otherwise.
+fn filter_options(cfg: &PlannerConfig, express: bool) -> Vec<Option<FilterParams>> {
+    if express {
+        return vec![None];
+    }
+    let tr = &cfg.transitions;
+    let mut out = Vec::new();
+    for &swept in &tr.filter_sweeps {
+        for &resonance in &tr.filter_resonances {
+            out.push(Some(FilterParams { swept, resonance }));
+        }
+    }
+    out
 }
 
 /// The fail-safe: an equal-power crossfade ending with A's audio (or as soon as A is free, if

@@ -38,6 +38,7 @@ Superseded records stay, with their status updated.
 | [0030](0030-host-ui.md) | The host UI: two surfaces, pure scenes, one encoding, drawing, time | Accepted; amended by 0031 |
 | [0031](0031-the-show.md) | The show: one screen, the music as a landscape, a pulse within limits, one theme (amends 0018, 0030) | Accepted |
 | [0032](0032-musical-events.md) | Musical events in the analysis: breakdowns, builds, drops, section labels, the hook (amends 0008, 0023) | Accepted |
+| [0033](0033-techniques-variety-pacing.md) | Techniques with parameters, declarations and variants; variety and pacing (amends 0014, 0022) | Accepted |
 | [0037](0037-memory-and-background-work.md) | Memory and background work on an 8 GB Mac: analysis in pieces, workers by memory, priority by what plays, a set that starts on the first tracks (amends 0011, 0015, 0021) | Accepted |
 | [0038](0038-real-time-render-thread.md) | Real-time scheduling for the render thread: a time-constraint policy, the device's audio workgroup, an explicit device buffer (amends 0015) | Accepted |
 | [0039](0039-decoders-in-the-sellable-build.md) | Decoders in the sellable build: one routing table, AAC and ALAC through AudioToolbox, no AAC decoder compiled in, protected files refused (amends 0009) | Accepted |

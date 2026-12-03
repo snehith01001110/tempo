@@ -9,9 +9,11 @@
 //! what the automation lets through, and from the low band the scorecard's S5 (bass clash).
 
 use dj_core::config::PlannerConfig;
-use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
+use dj_core::transition::{FilterSweep, TemplateKind, TempoPlan, TransitionSpec};
 
-use crate::compile::{ECHO_DRY_STOP_S, FILL_TOLERANCE_LU, fill_gain};
+use crate::compile::{
+    ECHO_DRY_STOP_S, FILL_TOLERANCE_LU, echo_of, fill_gain, filter_of, swap_from,
+};
 use crate::track::Prepared;
 
 /// Step of the predicted curves, seconds (the analysis' momentary hop).
@@ -193,6 +195,8 @@ struct Echo<'a> {
     delay: f64,
     send: f64,
     feedback: f64,
+    /// Seconds after the pivot from which no repeat sounds (the feedback has closed).
+    tail: f64,
 }
 
 impl Echo<'_> {
@@ -201,8 +205,12 @@ impl Echo<'_> {
         let end = u + STEP_S;
         let mut p = 0.0;
         for n in 1..=MAX_REPEATS {
+            let g = self.send * self.feedback.powi(n as i32 - 1);
+            if g < 1e-3 {
+                break;
+            }
             let x = end - f64::from(n) * self.delay;
-            if x < -self.build || x >= 0.0 {
+            if x < -self.build || x >= 0.0 || end > self.tail + STEP_S {
                 continue;
             }
             let send = self.send * ((x + self.build) / self.build.max(1e-3)).clamp(0.0, 1.0);
@@ -210,14 +218,15 @@ impl Echo<'_> {
                 continue;
             };
             let g = send * self.feedback.powi(n as i32 - 1);
+            // Repeats past the tail's end are gone: the feedback closed over its last beat.
             p += g * g * 10f64.powf(level / 10.0);
         }
         p
     }
 }
 
-/// Repeats of an echo worth counting (each `echo_feedback` quieter).
-const MAX_REPEATS: u32 = 12;
+/// Most repeats of an echo counted (each `feedback` quieter; counting stops at −60 dB).
+const MAX_REPEATS: u32 = 64;
 
 fn db(p: f64) -> f64 {
     if p <= 1e-7 {
@@ -284,11 +293,14 @@ pub(crate) fn predict(
     };
     let (part_a, part_b, extra, window): (Part<'_>, Part<'_>, Option<Echo<'_>>, (f64, f64)) =
         match (spec.template, spec.tempo) {
-            (TemplateKind::CutOnOne, _) => (
+            (TemplateKind::CutOnOne, _) => {
+                // A stops `cut_gap_beats` before the pivot (ADR 0033).
+                let gap = f64::from(spec.params.cut_gap_beats) * period;
+                (
                 Part {
                     track: a,
                     src: Box::new(native_a),
-                    gain: Box::new(|u| if u < 0.0 { 1.0 } else { 0.0 }),
+                    gain: Box::new(move |u| if u < -gap { 1.0 } else { 0.0 }),
                     bands: Box::new(|_| OPEN),
                 },
                 Part {
@@ -298,13 +310,15 @@ pub(crate) fn predict(
                     bands: Box::new(|_| OPEN),
                 },
                 None,
-                (-spec.length_s, 0.0),
-            ),
+                (-gap - spec.length_s, 0.0),
+            )
+            }
             (TemplateKind::EchoOut, _) => {
                 let build = f64::from(spec.length_beats) * period;
-                let delay = tr.echo_delay_beats * period;
+                let played = echo_of(spec, a, cfg);
+                let delay = played.delay_beats * period;
                 let send = f64::from(tr.echo_send);
-                let feedback = f64::from(tr.echo_feedback);
+                let feedback = f64::from(played.feedback);
                 // The echo: A's dry signal sent in from the start of the build (the send rising
                 // to `echo_send` by the pivot), repeated every `delay`, each repeat `feedback`
                 // quieter. Its repeats fill what A plays quietly before the pivot, and ring on
@@ -316,6 +330,7 @@ pub(crate) fn predict(
                     delay,
                     send,
                     feedback,
+                    tail: played.tail_s,
                 };
                 (
                     Part {
@@ -339,33 +354,36 @@ pub(crate) fn predict(
                         bands: Box::new(|_| OPEN),
                     },
                     Some(echo),
-                    (-build, tr.echo_tail_s),
+                    (-build, played.tail_s),
                 )
             }
             (TemplateKind::FilterFade, _) => {
                 let len = spec.length_s;
                 let mid = len / 2.0;
                 let gb = move |u: f64| rise(u / mid.max(1e-3));
-                // Compile's filters: into a beatless intro A's low-pass closes over the whole
-                // length; otherwise B's high-pass opens over it while A's low-pass closes over
-                // its second half. The low band hands over just before the midpoint.
+                // Compile's filters (ADR 0033): swept out, A's low-pass closes over the whole
+                // length; swept in, B's high-pass opens over it; both, B's high-pass opens over
+                // it while A's low-pass closes over its second half. The low band hands over
+                // just before the midpoint. A resonance's peak is not modelled (it sits at the
+                // moving cutoff, mostly in what the filter is taking away).
                 let closed = f64::from(tr.filter_closed_hz);
                 let b_hpf_from = f64::from(tr.quick_blend_hpf_hz);
-                let into_beatless = b.beatless_until(spec.incoming_s).is_some();
+                let swept = filter_of(spec, b).swept;
                 let swap = (tr.bass_swap_beats * period).min(len / 4.0);
                 let bands_a = move |u: f64| {
-                    let lpf = if into_beatless {
-                        sweep(LPF_OPEN_HZ, closed, u / len.max(1e-3))
-                    } else {
-                        sweep(LPF_OPEN_HZ, closed, (u - mid) / (len - mid).max(1e-3))
+                    let lpf = match swept {
+                        FilterSweep::Outgoing => sweep(LPF_OPEN_HZ, closed, u / len.max(1e-3)),
+                        FilterSweep::Both => {
+                            sweep(LPF_OPEN_HZ, closed, (u - mid) / (len - mid).max(1e-3))
+                        }
+                        FilterSweep::Incoming => LPF_OPEN_HZ,
                     };
                     through(HPF_OPEN_HZ, lpf, ramp(1.0, 0.0, mid - swap, mid, u))
                 };
                 let bands_b = move |u: f64| {
-                    let hpf = if into_beatless {
-                        HPF_OPEN_HZ
-                    } else {
-                        sweep(b_hpf_from, HPF_OPEN_HZ, u / len.max(1e-3))
+                    let hpf = match swept {
+                        FilterSweep::Outgoing => HPF_OPEN_HZ,
+                        _ => sweep(b_hpf_from, HPF_OPEN_HZ, u / len.max(1e-3)),
                     };
                     through(hpf, LPF_OPEN_HZ, ramp(0.0, 1.0, mid - swap, mid, u))
                 };
@@ -380,12 +398,8 @@ pub(crate) fn predict(
                             if u >= len {
                                 return 0.0;
                             }
-                            let from = if b.beatless_until(spec.incoming_s).is_some() {
-                                0.0
-                            } else {
-                                mid
-                            };
-                            let x = ((u - from) / (len - from).max(1e-3)).clamp(0.0, 1.0);
+                            // Compile fades A over the second half whatever is swept.
+                            let x = ((u - mid) / (len - mid).max(1e-3)).clamp(0.0, 1.0);
                             held(u, 0.0, len, fall(x), gb(u), spec.incoming_s + len)
                         }),
                         bands: Box::new(bands_a),
@@ -438,7 +452,7 @@ pub(crate) fn predict(
                 };
                 let mut swap = len;
                 if !quick {
-                    let mut m = mid;
+                    let mut m = swap_from(spec, len, bpb);
                     while m < len {
                         let target = before + (after - before) * (m / len);
                         if level_b(m) >= target - FILL_TOLERANCE_LU {

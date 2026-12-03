@@ -21,7 +21,7 @@ use crate::meter::{Curves, Meter};
 use crate::metrics::{self, Gates, Scorecard, TransitionMeasure};
 use crate::seams::SeamTaps;
 use crate::set::{self, SetEntry, SetGates, SetScorecard};
-use dj_core::transition::TransitionSpec;
+use dj_core::transition::{Declarations, TransitionSpec};
 
 /// Seconds rendered after a clip's audio ends, so effect tails are measured.
 const TAIL_S: f64 = 12.0;
@@ -97,6 +97,9 @@ pub struct AuditTransition {
     /// Its variant: family, length and parameters (V2).
     #[serde(default)]
     pub variant: String,
+    /// What its technique declares (ADR 0033).
+    #[serde(default)]
+    pub declares: Declarations,
     /// The cheapest option of every other family into the same song, and why it lost.
     #[serde(default)]
     pub alternatives: Vec<Alternative>,
@@ -121,14 +124,10 @@ pub struct AuditExtras {
     pub alternatives: Vec<Vec<Alternative>>,
 }
 
-/// A transition's variant: its family, its length in beats, and whether it is an express one.
+/// A transition's variant: its family, its length in beats, its parameters (ADR 0033), and
+/// whether it is an express one.
 pub fn variant(spec: &TransitionSpec) -> String {
-    format!(
-        "{}/{}{}",
-        set::family(spec.template),
-        spec.length_beats,
-        if spec.express { "/express" } else { "" }
-    )
+    spec.variant()
 }
 
 /// A whole audit.
@@ -464,6 +463,7 @@ pub fn audit(
             clip: out.map(|_| format!("clips/{:02}.wav", i + 1)),
             clip_start_s,
             variant,
+            declares: t.declares,
             alternatives: extras.alternatives.get(i).cloned().unwrap_or_default(),
         });
     }
@@ -473,7 +473,7 @@ pub fn audit(
         .map(|t| SetEntry {
             family: set::family(t.template),
             variant: t.variant.clone(),
-            moment: declares_moment_for_variety(t.template),
+            moment: t.declares.moment,
         })
         .collect();
     let bodies: Vec<f32> = tracks.iter().map(|t| t.body_lufs).collect();
@@ -498,12 +498,6 @@ pub fn audit(
             LIMITER_HOLD_DB,
         ),
     })
-}
-
-/// V4 counts a technique as a moment when it declares one. Until TX-02 gives every technique
-/// its declarations, the cut on the one (which declares a drop) is the only one.
-fn declares_moment_for_variety(t: TemplateKind) -> bool {
-    t == TemplateKind::CutOnOne
 }
 
 /// Vocal `lines` of a song (its own time) in output time through `warp`: each line clipped to
@@ -721,8 +715,8 @@ fn scorecard(
         outgoing_end_s: t.outgoing_end_s.max(t.pivot_s),
         end_s: t.end_s.max(t.outgoing_end_s),
         synced: is_synced(t.template),
-        declares_drop: t.template == TemplateKind::CutOnOne,
-        declares_build: false,
+        declares_drop: t.declares.moment,
+        declares_build: t.declares.build,
         beat_s,
         a_beats_s: beats(aa, ca),
         a_downbeats_s: downbeats(aa, ca),
@@ -734,7 +728,7 @@ fn scorecard(
         max_pitch,
         predicted: t.predicted,
         predicted_bass_clash_beats: t.predicted_bass_clash_beats,
-        declares_moment: false,
+        declares_moment: t.declares.moment,
         echoes_out: t.template == TemplateKind::EchoOut,
         a_vocal_lines: va.map(|l| lines_out(&ca.warp, l, sr)),
         b_vocal_lines: vb.map(|l| lines_out(&cb.warp, l, sr)),

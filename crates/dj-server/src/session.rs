@@ -1583,7 +1583,7 @@ impl Session {
             hole_lu: p.hole_lu,
             jump_db: p.jump_db,
             hole_limit_lu: sel.hole_tolerance_lu,
-            jump_limit_db: if spec.template == TemplateKind::CutOnOne {
+            jump_limit_db: if spec.declarations().moment {
                 sel.drop_jump_tolerance_db
             } else {
                 sel.jump_tolerance_db

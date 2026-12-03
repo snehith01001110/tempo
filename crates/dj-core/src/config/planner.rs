@@ -245,6 +245,44 @@ impl PlannerConfig {
             "planner.transitions.express_crossfade_s",
         )?;
         ensure(
+            !tr.bass_swap_points.is_empty(),
+            "planner.transitions.bass_swap_points",
+            "must list at least one swap point",
+        )?;
+        ensure(
+            !tr.echo_delays_beats.is_empty()
+                && tr.echo_delays_beats.iter().all(|d| (0.125..=4.0).contains(d)),
+            "planner.transitions.echo_delays_beats",
+            "must list at least one delay within 0.125..=4 beats",
+        )?;
+        ensure(
+            !tr.echo_tail_bars.is_empty() && tr.echo_tail_bars.iter().all(|&b| (1..=4).contains(&b)),
+            "planner.transitions.echo_tail_bars",
+            "must list at least one tail within 1..=4 bars",
+        )?;
+        in_range(
+            tr.echo_tail_decay_db,
+            6.0,
+            60.0,
+            "planner.transitions.echo_tail_decay_db",
+        )?;
+        ensure(
+            !tr.filter_sweeps.is_empty(),
+            "planner.transitions.filter_sweeps",
+            "must list at least one sweep",
+        )?;
+        ensure(
+            !tr.filter_resonances.is_empty()
+                && tr.filter_resonances.iter().all(|q| (0.5..=4.0).contains(q)),
+            "planner.transitions.filter_resonances",
+            "must list at least one Q within 0.5..=4",
+        )?;
+        ensure(
+            !tr.cut_gap_beats.is_empty() && tr.cut_gap_beats.iter().all(|&g| g <= 2),
+            "planner.transitions.cut_gap_beats",
+            "must list at least one gap of at most 2 beats",
+        )?;
+        ensure(
             tr.express_blend_beats >= 4,
             "planner.transitions.express_blend_beats",
             "must be at least 4",
@@ -252,6 +290,7 @@ impl PlannerConfig {
         for (cost, field) in self.templates.iter() {
             in_range(cost.base, 0.0, 10.0, field)?;
             in_range(cost.tonal_overlap, 0.0, 1.0, field)?;
+            in_range(cost.wow, 0.0, 1.0, field)?;
         }
         let sel = &self.selection;
         for (value, field) in [
@@ -299,6 +338,11 @@ impl PlannerConfig {
                 sel.level_step_tolerance_lu,
                 "planner.selection.level_step_tolerance_lu",
             ),
+            (
+                sel.impact_first_bar_lu,
+                "planner.selection.impact_first_bar_lu",
+            ),
+            (sel.impact_bass_db, "planner.selection.impact_bass_db"),
         ] {
             in_range(value, 0.0, 10.0, field)?;
         }
@@ -556,6 +600,22 @@ pub struct TransitionConfig {
     pub quick_blend_hpf_hz: f32,
     /// Length of a `PlainCrossfade`, in seconds.
     pub plain_crossfade_s: f64,
+    /// Where a blend with a bass swap (32 beats or longer) or a tempo ride (32 beats) may hand
+    /// the bass over (ADR 0033); shorter ones swap from the middle.
+    pub bass_swap_points: Vec<crate::transition::SwapPoint>,
+    /// Echo delays an echo-out may use, beats of A (ADR 0033).
+    pub echo_delays_beats: Vec<f64>,
+    /// How long an echo-out's echo may ring after A's dry signal stops, bars (ADR 0033).
+    pub echo_tail_bars: Vec<u32>,
+    /// An echo-out's feedback is set so its repeats have fallen this far by the end of the
+    /// tail, dB: a longer tail or a shorter delay feeds back more.
+    pub echo_tail_decay_db: f64,
+    /// Which song a filter fade may sweep (ADR 0033).
+    pub filter_sweeps: Vec<crate::transition::FilterSweep>,
+    /// Resonances (Q) a filter fade's filters may use; 0.707 has no peak (ADR 0033).
+    pub filter_resonances: Vec<f32>,
+    /// Beats of silence a cut on the one may leave before B lands (ADR 0033).
+    pub cut_gap_beats: Vec<u32>,
     /// Express (skip) variants: overlap of a synced blend, in beats.
     pub express_blend_beats: u32,
     /// Express echo-out: beats over which the send rises.
@@ -588,6 +648,13 @@ impl Default for TransitionConfig {
             filter_fade_max_dip_lu: 2.0,
             quick_blend_hpf_hz: 1_000.0,
             plain_crossfade_s: 6.0,
+            bass_swap_points: crate::transition::SwapPoint::ALL.to_vec(),
+            echo_delays_beats: vec![0.5, 0.75, 1.0],
+            echo_tail_bars: vec![1, 2],
+            echo_tail_decay_db: 30.0,
+            filter_sweeps: crate::transition::FilterSweep::ALL.to_vec(),
+            filter_resonances: vec![0.707, 1.4],
+            cut_gap_beats: vec![0, 1],
             express_blend_beats: 8,
             express_echo_build_beats: 2,
             express_crossfade_s: 3.0,
@@ -604,6 +671,11 @@ pub struct TemplateCost {
     /// How much tonal content of the two tracks overlaps, 0..1: scales the key-clash cost
     /// (a cut barely overlaps, a long blend fully).
     pub tonal_overlap: f64,
+    /// What the family adds to a set that a listener notices, 0..1, subtracted from its cost
+    /// and scaled by the style (ADR 0033; until TX-10 the style is 0.5). A plain crossfade has
+    /// none.
+    #[serde(default)]
+    pub wow: f64,
 }
 
 /// Base cost and tonal overlap of each template. Lower base cost means preferred when
@@ -629,18 +701,19 @@ pub struct TemplateCosts {
 
 impl Default for TemplateCosts {
     fn default() -> Self {
-        let c = |base, tonal_overlap| TemplateCost {
+        let c = |base, tonal_overlap, wow| TemplateCost {
             base,
             tonal_overlap,
+            wow,
         };
         Self {
-            blend_bass_swap: c(0.0, 1.0),
-            quick_blend: c(0.15, 0.6),
-            tempo_ramp_blend: c(0.1, 1.0),
-            echo_out: c(0.3, 0.15),
-            filter_fade: c(0.25, 0.5),
-            cut_on_one: c(0.35, 0.05),
-            plain_crossfade: c(0.8, 0.7),
+            blend_bass_swap: c(0.0, 1.0, 0.2),
+            quick_blend: c(0.15, 0.6, 0.1),
+            tempo_ramp_blend: c(0.1, 1.0, 0.2),
+            echo_out: c(0.3, 0.15, 0.1),
+            filter_fade: c(0.25, 0.5, 0.2),
+            cut_on_one: c(0.35, 0.05, 0.3),
+            plain_crossfade: c(0.8, 0.7, 0.0),
         }
     }
 }
@@ -741,6 +814,12 @@ pub struct SelectionConfig {
     pub level_step_weight: f64,
     /// Body-level difference between neighbours allowed at no cost, LU.
     pub level_step_tolerance_lu: f64,
+    /// A technique that declares a moment must land on a first bar at most this far below the
+    /// incoming song's body level, LU (the scorecard's S16); else it pays
+    /// `predicted_gate_cost` (TX-02).
+    pub impact_first_bar_lu: f64,
+    /// ... and with its bass back within this of its body bass inside the first beat, dB (S16).
+    pub impact_bass_db: f64,
 }
 
 impl Default for SelectionConfig {
@@ -769,6 +848,8 @@ impl Default for SelectionConfig {
             predicted_gate_cost: 3.0,
             level_step_weight: 0.15,
             level_step_tolerance_lu: 2.0,
+            impact_first_bar_lu: 2.0,
+            impact_bass_db: 6.0,
         }
     }
 }

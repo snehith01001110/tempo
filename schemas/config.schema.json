@@ -253,6 +253,8 @@
           "exit_from_fraction": 0.5,
           "hole_tolerance_lu": 2.5,
           "hole_weight": 0.2,
+          "impact_bass_db": 6.0,
+          "impact_first_bar_lu": 2.0,
           "jump_tolerance_db": 3.5,
           "jump_weight": 0.15,
           "key_clash_max_s": 2.0,
@@ -285,31 +287,38 @@
         "templates": {
           "blend_bass_swap": {
             "base": 0.0,
-            "tonal_overlap": 1.0
+            "tonal_overlap": 1.0,
+            "wow": 0.2
           },
           "cut_on_one": {
             "base": 0.35,
-            "tonal_overlap": 0.05
+            "tonal_overlap": 0.05,
+            "wow": 0.3
           },
           "echo_out": {
             "base": 0.3,
-            "tonal_overlap": 0.15
+            "tonal_overlap": 0.15,
+            "wow": 0.1
           },
           "filter_fade": {
             "base": 0.25,
-            "tonal_overlap": 0.5
+            "tonal_overlap": 0.5,
+            "wow": 0.2
           },
           "plain_crossfade": {
             "base": 0.8,
-            "tonal_overlap": 0.7
+            "tonal_overlap": 0.7,
+            "wow": 0.0
           },
           "quick_blend": {
             "base": 0.15,
-            "tonal_overlap": 0.6
+            "tonal_overlap": 0.6,
+            "wow": 0.1
           },
           "tempo_ramp_blend": {
             "base": 0.1,
-            "tonal_overlap": 1.0
+            "tonal_overlap": 1.0,
+            "wow": 0.2
           }
         },
         "tempo": {
@@ -321,6 +330,11 @@
         },
         "transitions": {
           "bass_swap_beats": 1.0,
+          "bass_swap_points": [
+            "early",
+            "middle",
+            "late"
+          ],
           "blend_incoming_level": 0.7099999785423279,
           "blend_lengths_beats": [
             16,
@@ -330,10 +344,24 @@
           "cue_candidates": 3,
           "cut_crossfade_max_ms": 10.0,
           "cut_crossfade_min_ms": 5.0,
+          "cut_gap_beats": [
+            0,
+            1
+          ],
           "echo_build_beats": 4,
           "echo_delay_beats": 0.75,
+          "echo_delays_beats": [
+            0.5,
+            0.75,
+            1.0
+          ],
           "echo_feedback": 0.5,
           "echo_send": 0.5,
+          "echo_tail_bars": [
+            1,
+            2
+          ],
+          "echo_tail_decay_db": 30.0,
           "echo_tail_s": 4.0,
           "express_blend_beats": 8,
           "express_crossfade_s": 3.0,
@@ -342,6 +370,15 @@
           "filter_fade_max_beats": 32,
           "filter_fade_max_dip_lu": 2.0,
           "filter_fade_min_beats": 8,
+          "filter_resonances": [
+            0.7070000171661377,
+            1.399999976158142
+          ],
+          "filter_sweeps": [
+            "outgoing",
+            "incoming",
+            "both"
+          ],
           "mix_point_candidates": 8,
           "phrase_bars": 8,
           "plain_crossfade_s": 6.0,
@@ -1014,6 +1051,26 @@
       },
       "additionalProperties": false
     },
+    "FilterSweep": {
+      "description": "Which song a filter fade sweeps (ADR 0033).",
+      "oneOf": [
+        {
+          "description": "A's low-pass closes over the whole fade while B rises unfiltered: A recedes into a\nmuffled distance.",
+          "type": "string",
+          "const": "outgoing"
+        },
+        {
+          "description": "B's high-pass opens over the whole fade while A fades unfiltered: B arrives thin and\nfills out.",
+          "type": "string",
+          "const": "incoming"
+        },
+        {
+          "description": "B's high-pass opens over the whole fade and A's low-pass closes over its second half:\nthe two trade the spectrum.",
+          "type": "string",
+          "const": "both"
+        }
+      ]
+    },
     "GainConfig": {
       "description": "Loudness normalization and the master limiter.",
       "type": "object",
@@ -1570,6 +1627,8 @@
             "exit_from_fraction": 0.5,
             "hole_tolerance_lu": 2.5,
             "hole_weight": 0.2,
+            "impact_bass_db": 6.0,
+            "impact_first_bar_lu": 2.0,
             "jump_tolerance_db": 3.5,
             "jump_weight": 0.15,
             "key_clash_max_s": 2.0,
@@ -1614,31 +1673,38 @@
           "default": {
             "blend_bass_swap": {
               "base": 0.0,
-              "tonal_overlap": 1.0
+              "tonal_overlap": 1.0,
+              "wow": 0.2
             },
             "cut_on_one": {
               "base": 0.35,
-              "tonal_overlap": 0.05
+              "tonal_overlap": 0.05,
+              "wow": 0.3
             },
             "echo_out": {
               "base": 0.3,
-              "tonal_overlap": 0.15
+              "tonal_overlap": 0.15,
+              "wow": 0.1
             },
             "filter_fade": {
               "base": 0.25,
-              "tonal_overlap": 0.5
+              "tonal_overlap": 0.5,
+              "wow": 0.2
             },
             "plain_crossfade": {
               "base": 0.8,
-              "tonal_overlap": 0.7
+              "tonal_overlap": 0.7,
+              "wow": 0.0
             },
             "quick_blend": {
               "base": 0.15,
-              "tonal_overlap": 0.6
+              "tonal_overlap": 0.6,
+              "wow": 0.1
             },
             "tempo_ramp_blend": {
               "base": 0.1,
-              "tonal_overlap": 1.0
+              "tonal_overlap": 1.0,
+              "wow": 0.2
             }
           }
         },
@@ -1658,6 +1724,11 @@
           "$ref": "#/$defs/TransitionConfig",
           "default": {
             "bass_swap_beats": 1.0,
+            "bass_swap_points": [
+              "early",
+              "middle",
+              "late"
+            ],
             "blend_incoming_level": 0.7099999785423279,
             "blend_lengths_beats": [
               16,
@@ -1667,10 +1738,24 @@
             "cue_candidates": 3,
             "cut_crossfade_max_ms": 10.0,
             "cut_crossfade_min_ms": 5.0,
+            "cut_gap_beats": [
+              0,
+              1
+            ],
             "echo_build_beats": 4,
             "echo_delay_beats": 0.75,
+            "echo_delays_beats": [
+              0.5,
+              0.75,
+              1.0
+            ],
             "echo_feedback": 0.5,
             "echo_send": 0.5,
+            "echo_tail_bars": [
+              1,
+              2
+            ],
+            "echo_tail_decay_db": 30.0,
             "echo_tail_s": 4.0,
             "express_blend_beats": 8,
             "express_crossfade_s": 3.0,
@@ -1679,6 +1764,15 @@
             "filter_fade_max_beats": 32,
             "filter_fade_max_dip_lu": 2.0,
             "filter_fade_min_beats": 8,
+            "filter_resonances": [
+              0.7070000171661377,
+              1.399999976158142
+            ],
+            "filter_sweeps": [
+              "outgoing",
+              "incoming",
+              "both"
+            ],
             "mix_point_candidates": 8,
             "phrase_bars": 8,
             "plain_crossfade_s": 6.0,
@@ -1826,6 +1920,18 @@
           "type": "number",
           "format": "double",
           "default": 0.2
+        },
+        "impact_bass_db": {
+          "description": "... and with its bass back within this of its body bass inside the first beat, dB (S16).",
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "impact_first_bar_lu": {
+          "description": "A technique that declares a moment must land on a first bar at most this far below the\nincoming song's body level, LU (the scorecard's S16); else it pays\n`predicted_gate_cost` (TX-02).",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
         },
         "jump_tolerance_db": {
           "description": "Predicted jump allowed at no cost, dB (inside the scorecard's 4 dB gate).",
@@ -2128,6 +2234,26 @@
       },
       "additionalProperties": false
     },
+    "SwapPoint": {
+      "description": "Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of\nthe overlap where B's own material carries the mix, else the overlap's last beat.",
+      "oneOf": [
+        {
+          "description": "From a quarter of the overlap: B's bass takes over early and carries most of the blend.",
+          "type": "string",
+          "const": "early"
+        },
+        {
+          "description": "From the middle (the M8 rule).",
+          "type": "string",
+          "const": "middle"
+        },
+        {
+          "description": "From three quarters: A's bass holds until late, B arrives as a lighter layer first.",
+          "type": "string",
+          "const": "late"
+        }
+      ]
+    },
     "TemplateCost": {
       "description": "Cost terms of one template.",
       "type": "object",
@@ -2141,6 +2267,12 @@
           "description": "How much tonal content of the two tracks overlaps, 0..1: scales the key-clash cost\n(a cut barely overlaps, a long blend fully).",
           "type": "number",
           "format": "double"
+        },
+        "wow": {
+          "description": "What the family adds to a set that a listener notices, 0..1, subtracted from its cost\nand scaled by the style (ADR 0033; until TX-10 the style is 0.5). A plain crossfade has\nnone.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
         }
       },
       "additionalProperties": false,
@@ -2158,7 +2290,8 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.0,
-            "tonal_overlap": 1.0
+            "tonal_overlap": 1.0,
+            "wow": 0.2
           }
         },
         "cut_on_one": {
@@ -2166,7 +2299,8 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.35,
-            "tonal_overlap": 0.05
+            "tonal_overlap": 0.05,
+            "wow": 0.3
           }
         },
         "echo_out": {
@@ -2174,7 +2308,8 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.3,
-            "tonal_overlap": 0.15
+            "tonal_overlap": 0.15,
+            "wow": 0.1
           }
         },
         "filter_fade": {
@@ -2182,7 +2317,8 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.25,
-            "tonal_overlap": 0.5
+            "tonal_overlap": 0.5,
+            "wow": 0.2
           }
         },
         "plain_crossfade": {
@@ -2190,7 +2326,8 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.8,
-            "tonal_overlap": 0.7
+            "tonal_overlap": 0.7,
+            "wow": 0.0
           }
         },
         "quick_blend": {
@@ -2198,7 +2335,8 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.15,
-            "tonal_overlap": 0.6
+            "tonal_overlap": 0.6,
+            "wow": 0.1
           }
         },
         "tempo_ramp_blend": {
@@ -2206,7 +2344,8 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.1,
-            "tonal_overlap": 1.0
+            "tonal_overlap": 1.0,
+            "wow": 0.2
           }
         }
       },
@@ -2295,6 +2434,18 @@
           "format": "double",
           "default": 1.0
         },
+        "bass_swap_points": {
+          "description": "Where a blend with a bass swap (32 beats or longer) or a tempo ride (32 beats) may hand\nthe bass over (ADR 0033); shorter ones swap from the middle.",
+          "type": "array",
+          "default": [
+            "early",
+            "middle",
+            "late"
+          ],
+          "items": {
+            "$ref": "#/$defs/SwapPoint"
+          }
+        },
         "blend_incoming_level": {
           "description": "B's fader level during the first half of a blend, while A still plays at full level\n(keeps the sum within the loudness of one track plus about 2 dB).",
           "type": "number",
@@ -2334,6 +2485,19 @@
           "format": "double",
           "default": 5.0
         },
+        "cut_gap_beats": {
+          "description": "Beats of silence a cut on the one may leave before B lands (ADR 0033).",
+          "type": "array",
+          "default": [
+            0,
+            1
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
         "echo_build_beats": {
           "description": "Beats over which the echo send rises before A's dry signal stops.",
           "type": "integer",
@@ -2347,6 +2511,19 @@
           "format": "double",
           "default": 0.75
         },
+        "echo_delays_beats": {
+          "description": "Echo delays an echo-out may use, beats of A (ADR 0033).",
+          "type": "array",
+          "default": [
+            0.5,
+            0.75,
+            1.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
         "echo_feedback": {
           "description": "Echo-out feedback; repeats decay by this factor.",
           "type": "number",
@@ -2358,6 +2535,25 @@
           "type": "number",
           "format": "float",
           "default": 0.5
+        },
+        "echo_tail_bars": {
+          "description": "How long an echo-out's echo may ring after A's dry signal stops, bars (ADR 0033).",
+          "type": "array",
+          "default": [
+            1,
+            2
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "echo_tail_decay_db": {
+          "description": "An echo-out's feedback is set so its repeats have fallen this far by the end of the\ntail, dB: a longer tail or a shorter delay feeds back more.",
+          "type": "number",
+          "format": "double",
+          "default": 30.0
         },
         "echo_tail_s": {
           "description": "How long A's echo tail is allowed to ring after its dry signal stops, in seconds.",
@@ -2410,6 +2606,30 @@
           "format": "uint32",
           "default": 8,
           "minimum": 0
+        },
+        "filter_resonances": {
+          "description": "Resonances (Q) a filter fade's filters may use; 0.707 has no peak (ADR 0033).",
+          "type": "array",
+          "default": [
+            0.7070000171661377,
+            1.399999976158142
+          ],
+          "items": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "filter_sweeps": {
+          "description": "Which song a filter fade may sweep (ADR 0033).",
+          "type": "array",
+          "default": [
+            "outgoing",
+            "incoming",
+            "both"
+          ],
+          "items": {
+            "$ref": "#/$defs/FilterSweep"
+          }
         },
         "mix_point_candidates": {
           "description": "How many of each track's best mix-map points are tried per pair, as exits and as\nentries (the predicted hole and jump then choose among them).",

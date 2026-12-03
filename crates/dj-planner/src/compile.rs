@@ -10,7 +10,9 @@ use dj_core::timeline::{
     AutomationLane, Clip, CurveShape, DeckLanes, LanePoint, MasterLanes, MediaRef,
     TIMELINE_SCHEMA_VERSION, Timeline, TimelineLimits, WarpAnchor, WarpMap,
 };
-use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
+use dj_core::transition::{
+    Declarations, FilterParams, FilterSweep, TemplateKind, TempoPlan, TransitionSpec,
+};
 
 use crate::PlanError;
 use crate::clock::SyncClock;
@@ -70,6 +72,8 @@ pub struct PlacedTransition {
     /// The planner's prediction of the scorecard's S5 (bass clash, beats) for this transition
     /// (TX-01), when both songs had the bass levels it needs.
     pub predicted_bass_clash_beats: Option<f64>,
+    /// What the technique declares to the scorecard (ADR 0033): a build, a moment at the pivot.
+    pub declares: Declarations,
 }
 
 /// A compiled set.
@@ -132,6 +136,7 @@ struct Lanes {
     eq_low: LaneB,
     hpf: LaneB,
     lpf: LaneB,
+    q: LaneB,
     send: LaneB,
     feedback: LaneB,
     delay: LaneB,
@@ -265,6 +270,7 @@ impl ClipB {
                 eq_low: l.eq_low.build(start),
                 hpf_hz: l.hpf.build(start),
                 lpf_hz: l.lpf.build(start),
+                filter_q: l.q.build(start),
                 echo_send: l.send.build(start),
                 echo_feedback: l.feedback.build(start),
                 echo_delay_samples: l.delay.build(start),
@@ -480,14 +486,15 @@ fn synced(
         }
         _ => {
             // B rises to its blend level by the midpoint (a bar line), A fades from there.
-            // The bass swaps at the first bar from the midpoint where B's own material is
-            // loud enough to carry the mix, else on the overlap's last beat (B's drop): A
-            // keeps its low end while B is still in a quiet intro.
+            // The bass swaps at the first bar from the swap point (ADR 0033: a quarter, half or
+            // three quarters of the overlap) where B's own material is loud enough to carry
+            // the mix, else on the overlap's last beat (B's drop): A keeps its low end while B
+            // is still in a quiet intro.
             let beats_per_bar = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
             let mid = ((len / 2.0) / beats_per_bar).floor().max(1.0) * beats_per_bar;
             let target = |m: f64| levels.before + (levels.after - levels.before) * (m / len);
             let mut swap = len;
-            let mut m = mid;
+            let mut m = swap_from(spec, len, beats_per_bar);
             while m < len {
                 if (levels.b)(m) >= target(m) - FILL_TOLERANCE_LU {
                     swap = m;
@@ -532,6 +539,7 @@ fn synced(
         end_s: tau(last_m) / sr,
         predicted: None,
         predicted_bass_clash_beats: None,
+        declares: spec.declarations(),
     };
     Ok((b_clip, placed))
 }
@@ -557,14 +565,25 @@ fn unsynced(
         TemplateKind::EchoOut => {
             let period = a.beat_period().unwrap_or(0.5);
             let build_start = pivot_s - f64::from(spec.length_beats) * period;
-            let delay = (tr.echo_delay_beats * period * sr) as f32;
+            let echo = echo_of(spec, a, cfg);
+            let delay = (echo.delay_beats * period * sr) as f32;
             let lanes = &mut a_clip.lanes;
             lanes
                 .delay
                 .at(at(build_start), delay.max(1.0), CurveShape::Hold);
             lanes
                 .feedback
-                .at(at(build_start), tr.echo_feedback, CurveShape::Hold);
+                .at(at(build_start), echo.feedback, CurveShape::Hold);
+            if let Some(e) = spec.params.echo {
+                // The tail rings its bars, then its feedback closes over the last beat.
+                let tail_end = pivot_s + echo.tail_s;
+                lanes.feedback.at(
+                    at((tail_end - period).max(pivot_s)),
+                    e.feedback,
+                    CurveShape::Linear,
+                );
+                lanes.feedback.at(at(tail_end), 0.0, CurveShape::Hold);
+            }
             lanes.send.at(at(build_start), 0.0, CurveShape::Linear);
             lanes.send.at(at(pivot_s), tr.echo_send, CurveShape::Hold);
             lanes
@@ -579,28 +598,32 @@ fn unsynced(
             (
                 build_start,
                 pivot_s + ECHO_DRY_STOP_S,
-                pivot_s + tr.echo_tail_s,
+                pivot_s + echo.tail_s,
             )
         }
         TemplateKind::CutOnOne => {
+            // A stops `cut_gap_beats` before B lands (ADR 0033); B lands on the pivot.
             let xf = len_s.max(1.0 / sr);
+            let stop = pivot_s
+                - f64::from(spec.params.cut_gap_beats) * a.beat_period().unwrap_or(0.5);
             a_clip
                 .lanes
                 .gain
-                .at(at(pivot_s - xf), 1.0, CurveShape::EqualPower);
-            a_clip.lanes.gain.at(at(pivot_s), 0.0, CurveShape::Hold);
+                .at(at(stop - xf), 1.0, CurveShape::EqualPower);
+            a_clip.lanes.gain.at(at(stop), 0.0, CurveShape::Hold);
             b_clip
                 .lanes
                 .gain
                 .at(at(pivot_s - xf), 0.0, CurveShape::EqualPower);
             b_clip.lanes.gain.at(at(pivot_s), 1.0, CurveShape::Hold);
-            (pivot_s - xf, pivot_s, pivot_s)
+            (stop - xf, stop, pivot_s)
         }
         TemplateKind::FilterFade => {
             let end = pivot_s + len_s;
             let mid = pivot_s + len_s / 2.0;
-            if b.beatless_until(spec.incoming_s).is_some() {
-                // B's beatless intro rises while A's low-pass closes.
+            let filter = filter_of(spec, b);
+            if matches!(filter.swept, FilterSweep::Outgoing) {
+                // A's low-pass closes over the whole fade.
                 a_clip
                     .lanes
                     .lpf
@@ -609,8 +632,9 @@ fn unsynced(
                     .lanes
                     .lpf
                     .at(at(end), tr.filter_closed_hz, CurveShape::Hold);
-            } else {
-                // A's beatless outro carries B in through an opening high-pass.
+            }
+            if matches!(filter.swept, FilterSweep::Incoming | FilterSweep::Both) {
+                // B arrives through an opening high-pass.
                 b_clip
                     .lanes
                     .hpf
@@ -619,6 +643,9 @@ fn unsynced(
                     .lanes
                     .hpf
                     .at(at(end), FILTER_OPEN_HZ, CurveShape::Hold);
+            }
+            if matches!(filter.swept, FilterSweep::Both) {
+                // ... while A's low-pass closes over the second half.
                 a_clip
                     .lanes
                     .lpf
@@ -627,6 +654,17 @@ fn unsynced(
                     .lanes
                     .lpf
                     .at(at(end), tr.filter_closed_hz, CurveShape::Hold);
+            }
+            if spec.params.filter.is_some() {
+                // The swept filters' resonance (no lane: no peak, as before TX-02).
+                let q = filter.resonance;
+                if !matches!(filter.swept, FilterSweep::Incoming) {
+                    a_clip.lanes.q.at(at(pivot_s), q, CurveShape::Hold);
+                }
+                if !matches!(filter.swept, FilterSweep::Outgoing) {
+                    b_clip.lanes.q.at(at(pivot_s), q, CurveShape::Hold);
+                    b_clip.lanes.q.at(at(end), DEFAULT_Q, CurveShape::Hold);
+                }
             }
             b_clip
                 .lanes
@@ -673,8 +711,67 @@ fn unsynced(
         end_s,
         predicted: None,
         predicted_bass_clash_beats: None,
+        declares: spec.declarations(),
     };
     (b_clip, placed)
+}
+
+/// Filter Q without a peak (Butterworth).
+pub(crate) const DEFAULT_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// Master beat from which a blend looks for its bass swap (ADR 0033): its swap point's share
+/// of the overlap, down to a bar line, at least one bar (the middle when the spec names none).
+pub(crate) fn swap_from(spec: &TransitionSpec, len: f64, beats_per_bar: f64) -> f64 {
+    let fraction = spec.params.bass_swap.map_or(0.5, |s| s.fraction());
+    ((len * fraction) / beats_per_bar).floor().max(1.0) * beats_per_bar
+}
+
+/// An echo-out's echo as played.
+pub(crate) struct EchoPlayed {
+    /// Delay, beats of A.
+    pub(crate) delay_beats: f64,
+    /// Feedback.
+    pub(crate) feedback: f32,
+    /// Seconds the echo rings after the pivot.
+    pub(crate) tail_s: f64,
+}
+
+/// The echo `spec` plays: its parameters, or the fixed echo of before TX-02.
+pub(crate) fn echo_of(
+    spec: &TransitionSpec,
+    a: &Prepared,
+    cfg: &dj_core::config::PlannerConfig,
+) -> EchoPlayed {
+    let tr = &cfg.transitions;
+    match spec.params.echo {
+        Some(e) => {
+            let period = a.beat_period().unwrap_or(0.5);
+            let bpb = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
+            EchoPlayed {
+                delay_beats: e.delay_beats,
+                feedback: e.feedback,
+                tail_s: f64::from(e.tail_bars) * bpb * period,
+            }
+        }
+        None => EchoPlayed {
+            delay_beats: tr.echo_delay_beats,
+            feedback: tr.echo_feedback,
+            tail_s: tr.echo_tail_s,
+        },
+    }
+}
+
+/// The filter `spec` plays: its parameters, or the fixed rule of before TX-02 (A's low-pass
+/// into a beatless intro, both songs swept otherwise, no peak).
+pub(crate) fn filter_of(spec: &TransitionSpec, b: &Prepared) -> FilterParams {
+    spec.params.filter.unwrap_or(FilterParams {
+        swept: if b.beatless_until(spec.incoming_s).is_some() {
+            FilterSweep::Outgoing
+        } else {
+            FilterSweep::Both
+        },
+        resonance: DEFAULT_Q,
+    })
 }
 
 /// Predicted levels around a synced overlap, in LUFS, by master beat.

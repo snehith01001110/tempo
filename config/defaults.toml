@@ -169,6 +169,34 @@ filter_closed_hz = 300.0
 filter_fade_max_dip_lu = 2.0
 quick_blend_hpf_hz = 1000.0
 plain_crossfade_s = 6.0
+bass_swap_points = [
+    "early",
+    "middle",
+    "late",
+]
+echo_delays_beats = [
+    0.5,
+    0.75,
+    1.0,
+]
+echo_tail_bars = [
+    1,
+    2,
+]
+echo_tail_decay_db = 30.0
+filter_sweeps = [
+    "outgoing",
+    "incoming",
+    "both",
+]
+filter_resonances = [
+    0.707,
+    1.4,
+]
+cut_gap_beats = [
+    0,
+    1,
+]
 express_blend_beats = 8
 express_echo_build_beats = 2
 express_crossfade_s = 3.0
@@ -176,30 +204,37 @@ express_crossfade_s = 3.0
 [planner.templates.blend_bass_swap]
 base = 0.0
 tonal_overlap = 1.0
+wow = 0.2
 
 [planner.templates.quick_blend]
 base = 0.15
 tonal_overlap = 0.6
+wow = 0.1
 
 [planner.templates.tempo_ramp_blend]
 base = 0.1
 tonal_overlap = 1.0
+wow = 0.2
 
 [planner.templates.echo_out]
 base = 0.3
 tonal_overlap = 0.15
+wow = 0.1
 
 [planner.templates.filter_fade]
 base = 0.25
 tonal_overlap = 0.5
+wow = 0.2
 
 [planner.templates.cut_on_one]
 base = 0.35
 tonal_overlap = 0.05
+wow = 0.3
 
 [planner.templates.plain_crossfade]
 base = 0.8
 tonal_overlap = 0.7
+wow = 0.0
 
 [planner.selection]
 tempo_weight = 0.3
@@ -225,6 +260,8 @@ key_clash_max_s = 2.0
 predicted_gate_cost = 3.0
 level_step_weight = 0.15
 level_step_tolerance_lu = 2.0
+impact_first_bar_lu = 2.0
+impact_bass_db = 6.0
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7

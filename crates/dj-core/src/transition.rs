@@ -9,11 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::TrackId;
 
-/// The transition techniques the planner can choose from.
+/// The transition techniques the planner can choose from: each is a **family** (ADR 0033), a kind
+/// of move whose parameters ([`TechniqueParams`]) are chosen per pair.
 ///
-/// Each template is a pure function from two cue points and their analysis to a
-/// [`TransitionSpec`]. Each has preconditions (checked by the planner) and an "express" variant
-/// that `skip` uses to leave a track quickly without a hard cut.
+/// Each family is a pure function from two cue points, their analysis and its parameters to a
+/// [`TransitionSpec`]. Each has preconditions (checked by the planner), declarations
+/// ([`TemplateKind::declarations`]) and an "express" variant that `skip` uses to leave a track
+/// quickly without a hard cut. The type keeps its M3 name, `TemplateKind`, so records written
+/// before families had parameters still load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateKind {
@@ -46,6 +49,8 @@ pub enum TemplateKind {
     FilterFade,
     /// A clean edit on a phrase boundary: A stops and B starts on its one, joined by a 5 to 10 ms
     /// crossfade so the cut cannot click. Works for any pair; the classic way to switch genre.
+    /// With a gap ([`TechniqueParams::cut_gap_beats`]) A stops that many beats early, and the
+    /// floor holds its breath for a beat before B lands: a moment.
     CutOnOne,
     /// An equal-power crossfade without beat alignment. The fallback when analysis is missing
     /// or untrusted, and the fail-safe when no other plan is valid near the end of a track.
@@ -53,6 +58,40 @@ pub enum TemplateKind {
 }
 
 impl TemplateKind {
+    /// Every family, in a fixed order.
+    pub const ALL: [TemplateKind; 7] = [
+        TemplateKind::BlendBassSwap,
+        TemplateKind::QuickBlend,
+        TemplateKind::TempoRampBlend,
+        TemplateKind::EchoOut,
+        TemplateKind::FilterFade,
+        TemplateKind::CutOnOne,
+        TemplateKind::PlainCrossfade,
+    ];
+
+    /// The family's name on the wire and in reports (`blend_bass_swap`, `echo_out`, ...).
+    pub const fn name(self) -> &'static str {
+        match self {
+            TemplateKind::BlendBassSwap => "blend_bass_swap",
+            TemplateKind::QuickBlend => "quick_blend",
+            TemplateKind::TempoRampBlend => "tempo_ramp_blend",
+            TemplateKind::EchoOut => "echo_out",
+            TemplateKind::FilterFade => "filter_fade",
+            TemplateKind::CutOnOne => "cut_on_one",
+            TemplateKind::PlainCrossfade => "plain_crossfade",
+        }
+    }
+
+    /// What the family declares to the scorecard (ADR 0022, 0033): a cut contains a moment (B
+    /// lands on its one at the pivot, so S2 allows a drop's jump and S16 judges the landing);
+    /// no family of today contains a build.
+    pub const fn declarations(self) -> Declarations {
+        Declarations {
+            build: false,
+            moment: matches!(self, TemplateKind::CutOnOne),
+        }
+    }
+
     /// Whether the template aligns beat grids (and therefore needs trusted grids and meter).
     pub const fn is_synced(self) -> bool {
         matches!(
@@ -121,4 +160,153 @@ pub struct TransitionSpec {
     pub tempo: TempoPlan,
     /// Pitch shift applied to B for as long as it plays, in semitones (normally −1, 0 or +1).
     pub pitch_shift_semitones: i8,
+    /// The family's parameters chosen for this pair (ADR 0033). Absent in records written
+    /// before TX-02: every parameter then takes the value the family had fixed before.
+    #[serde(default)]
+    pub params: TechniqueParams,
+}
+
+impl TransitionSpec {
+    /// What this transition declares to the scorecard.
+    pub fn declarations(&self) -> Declarations {
+        self.template.declarations()
+    }
+
+    /// The variant: family, length and parameters (the set scorecard's V2 and the planner's
+    /// variety, ADR 0033). Two transitions with the same variant sound alike.
+    pub fn variant(&self) -> String {
+        let mut v = format!("{}/{}", self.template.name(), self.length_beats);
+        let p = &self.params;
+        if let Some(s) = p.bass_swap {
+            v.push_str(&format!("/swap-{}", s.name()));
+        }
+        if let Some(e) = p.echo {
+            v.push_str(&format!("/echo-{}b-{}bar", e.delay_beats, e.tail_bars));
+        }
+        if let Some(f) = p.filter {
+            v.push_str(&format!("/{}-q{}", f.swept.name(), f.resonance));
+        }
+        if p.cut_gap_beats > 0 {
+            v.push_str(&format!("/gap-{}", p.cut_gap_beats));
+        }
+        if self.express {
+            v.push_str("/express");
+        }
+        v
+    }
+}
+
+/// What a transition contains that the scorecard must know (ADR 0022, 0033).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Declarations {
+    /// It arrives quiet and builds on purpose: exempt from S4 (entry below body).
+    pub build: bool,
+    /// It contains a moment (a drop, a cut, a reset) that lands at the pivot on the incoming
+    /// song's downbeat: S2 allows a drop's jump and S16 judges the landing.
+    pub moment: bool,
+}
+
+/// Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of
+/// the overlap where B's own material carries the mix, else the overlap's last beat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SwapPoint {
+    /// From a quarter of the overlap: B's bass takes over early and carries most of the blend.
+    Early,
+    /// From the middle (the M8 rule).
+    Middle,
+    /// From three quarters: A's bass holds until late, B arrives as a lighter layer first.
+    Late,
+}
+
+impl SwapPoint {
+    /// Every swap point.
+    pub const ALL: [SwapPoint; 3] = [SwapPoint::Early, SwapPoint::Middle, SwapPoint::Late];
+
+    /// Its share of the overlap.
+    pub const fn fraction(self) -> f64 {
+        match self {
+            SwapPoint::Early => 0.25,
+            SwapPoint::Middle => 0.5,
+            SwapPoint::Late => 0.75,
+        }
+    }
+
+    /// Its name in variants.
+    pub const fn name(self) -> &'static str {
+        match self {
+            SwapPoint::Early => "early",
+            SwapPoint::Middle => "middle",
+            SwapPoint::Late => "late",
+        }
+    }
+}
+
+/// Which song a filter fade sweeps (ADR 0033).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterSweep {
+    /// A's low-pass closes over the whole fade while B rises unfiltered: A recedes into a
+    /// muffled distance.
+    Outgoing,
+    /// B's high-pass opens over the whole fade while A fades unfiltered: B arrives thin and
+    /// fills out.
+    Incoming,
+    /// B's high-pass opens over the whole fade and A's low-pass closes over its second half:
+    /// the two trade the spectrum.
+    Both,
+}
+
+impl FilterSweep {
+    /// Every sweep.
+    pub const ALL: [FilterSweep; 3] = [
+        FilterSweep::Outgoing,
+        FilterSweep::Incoming,
+        FilterSweep::Both,
+    ];
+
+    /// Its name in variants.
+    pub const fn name(self) -> &'static str {
+        match self {
+            FilterSweep::Outgoing => "sweep-out",
+            FilterSweep::Incoming => "sweep-in",
+            FilterSweep::Both => "sweep-both",
+        }
+    }
+}
+
+/// An echo-out's echo (ADR 0033).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EchoParams {
+    /// Delay, beats of A (½ is straight eighths, ¾ the dotted-eighth feel, 1 a quarter).
+    pub delay_beats: f64,
+    /// Feedback, chosen with the delay so the echo has faded by the end of the tail.
+    pub feedback: f32,
+    /// Bars the echo rings after A's dry signal stops; then its feedback closes.
+    pub tail_bars: u32,
+}
+
+/// A filter fade's filter (ADR 0033).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FilterParams {
+    /// Which song is swept.
+    pub swept: FilterSweep,
+    /// Resonance of the swept filters, as Q (0.707 is no peak).
+    pub resonance: f32,
+}
+
+/// A family's parameters (ADR 0033). Each is set only for the families it belongs to; an
+/// absent one means the value the family had fixed before TX-02, so old records replay as
+/// they played.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct TechniqueParams {
+    /// Blends with a bass swap and tempo rides: where the bass changes hands.
+    pub bass_swap: Option<SwapPoint>,
+    /// Echo-out: the echo.
+    pub echo: Option<EchoParams>,
+    /// Filter fade: the filter.
+    pub filter: Option<FilterParams>,
+    /// Cut on the one: beats of silence before B lands (0 or 1).
+    pub cut_gap_beats: u32,
 }
