@@ -68,7 +68,9 @@ test("the Next panel names each song title over artist, the whole name in a tool
   const { socket } = renderApp(c);
   act(() => socket().send(status()));
   const next = screen.getByRole("region", { name: "Next" });
-  const takes = await within(next).findAllByRole("button", { name: /^Take Fixture Ensemble – The Grand/ });
+  const takes = await within(next).findAllByRole("button", {
+    name: /^Take Fixture Ensemble – The Grand/,
+  });
   expect(takes.length).toBeGreaterThan(0);
   const named = next.querySelectorAll('[title^="Fixture Ensemble – The Grand Long Title"]');
   expect(named.length).toBe(takes.length);
