@@ -8,6 +8,19 @@
 # both its code and its published weights carry a license on the allowlist, and its
 # training-data terms have been read and recorded below.
 #
+# Provenance record (M10, RL-02), required for every entry and checked by dj-analysis's tests:
+#   code_license, code_license_url        the code that defines and converted the model
+#   weights_license, weights_license_url  the published weights
+#   training_data                         what it was trained on, as far as is known
+#   training_data_note                    what is known about the training data's terms
+#   license_files                         licence texts under models/licenses/ that travel with
+#                                         the file (to a mirror, into the app bundle)
+#   ship                                  "yes", "no", or "counsel" (not until a lawyer has
+#                                         answered; docs/release/questions-for-counsel.md)
+#   ship_note                             why
+# docs/release/models-mirror.md says which files a mirror holds and how scripts/fetch-models
+# is pointed at it (DJ_MODELS_BASE_URL).
+#
 # Format note: keep one `key = value` per line; scripts/fetch-models parses this file with awk.
 
 manifest_version = 1
@@ -19,13 +32,19 @@ sets = ["small", "full"]
 sha256 = "fdd59e65c515331308e4c8841edf99972deca646bdf6197744c2a5b7755e3de9"
 size_bytes = 270742
 url = "https://raw.githubusercontent.com/danigb/beat-this-rs/1ae768e78f1ad83b0ed3886241dc29ffde853c40/models/mel_spectrogram.onnx"
-license = "MIT"
-license_url = "https://github.com/danigb/beat-this-rs/blob/1ae768e78f1ad83b0ed3886241dc29ffde853c40/LICENSE"
+code_license = "MIT"
+code_license_url = "https://github.com/danigb/beat-this-rs/blob/1ae768e78f1ad83b0ed3886241dc29ffde853c40/LICENSE"
+weights_license = "MIT"
+weights_license_url = "https://github.com/danigb/beat-this-rs/blob/1ae768e78f1ad83b0ed3886241dc29ffde853c40/LICENSE"
 upstream = "https://github.com/CPJKU/beat_this"
 checkpoint = "none (log-mel spectrogram front end, no trained weights)"
 converted_by = "danigb/beat-this-rs at 1ae768e, scripts/ckpt2onnx.py"
 retrieved = "2026-11-30"
+training_data = "None: a fixed log-mel spectrogram front end exported from the upstream preprocessing code."
 training_data_note = "No trained parameters."
+license_files = ["licenses/beat-this-rs-MIT.txt", "licenses/beat_this-MIT.txt"]
+ship = "yes"
+ship_note = "No trained parameters; code MIT. Ships with both licence texts."
 
 [[model]]
 name = "beat_this_small"
@@ -34,13 +53,19 @@ sets = ["small"]
 sha256 = "a5f8d39d989f31859454ba27afe61c5317ca95e4d9373e6853e5361b8937172f"
 size_bytes = 10555592
 url = "https://raw.githubusercontent.com/danigb/beat-this-rs/1ae768e78f1ad83b0ed3886241dc29ffde853c40/models/beat_this_small.onnx"
-license = "MIT"
-license_url = "https://github.com/CPJKU/beat_this/blob/main/LICENSE"
+code_license = "MIT"
+code_license_url = "https://github.com/danigb/beat-this-rs/blob/1ae768e78f1ad83b0ed3886241dc29ffde853c40/LICENSE"
+weights_license = "MIT"
+weights_license_url = "https://github.com/CPJKU/beat_this/blob/b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c/LICENSE"
 upstream = "https://github.com/CPJKU/beat_this"
 checkpoint = "small1 (CPJKU cloud checkpoint, trained on all data except GTZAN)"
 converted_by = "danigb/beat-this-rs at 1ae768e, scripts/ckpt2onnx.py (commit e82b5de added the file)"
 retrieved = "2026-11-30"
+training_data = "Upstream README (read 2026-12-03): trained on all data except the GTZAN dataset, of the 16 datasets its training setup lists; the README does not name them. Paper: Foscarin, Schlueter, Widmer, 'Beat this! Accurate beat tracking without DBN postprocessing', ISMIR 2024."
 training_data_note = "Upstream README: 'The code and the published model weights are released under the MIT license. Note that some of the training files are fully copyrighted or under limited Creative Commons licenses, and it is up to the user to assess whether this may impact their use case.'"
+license_files = ["licenses/beat-this-rs-MIT.txt", "licenses/beat_this-MIT.txt"]
+ship = "counsel"
+ship_note = "Code and weights MIT; the training-data note is with counsel (questions-for-counsel.md, question 1). Without the model the DSP tracker takes over (RL-02 numbers in docs/acceptance/m10.md)."
 
 [[model]]
 name = "beat_this_full"
@@ -49,10 +74,16 @@ sets = ["full"]
 sha256 = "5f810debe53459b559127fb55bbad40035bb47cc567b20e501670f968c770f02"
 size_bytes = 83162650
 url = "https://github.com/danigb/beat-this-rs/releases/download/model-large/beat_this.onnx"
-license = "MIT"
-license_url = "https://github.com/CPJKU/beat_this/blob/main/LICENSE"
+code_license = "MIT"
+code_license_url = "https://github.com/danigb/beat-this-rs/blob/1ae768e78f1ad83b0ed3886241dc29ffde853c40/LICENSE"
+weights_license = "MIT"
+weights_license_url = "https://github.com/CPJKU/beat_this/blob/b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c/LICENSE"
 upstream = "https://github.com/CPJKU/beat_this"
 checkpoint = "final0 (CPJKU cloud checkpoint, trained on all data except GTZAN)"
 converted_by = "danigb/beat-this-rs, release asset model-large (asset id 432275383, uploaded 2026-05-28; release assets are mutable, so the hash is the pin)"
 retrieved = "2026-11-30"
+training_data = "Same as beat_this_small (checkpoint final0 of the main model)."
 training_data_note = "Same upstream statement as beat_this_small."
+license_files = ["licenses/beat-this-rs-MIT.txt", "licenses/beat_this-MIT.txt"]
+ship = "counsel"
+ship_note = "As beat_this_small. The source is a mutable release asset on a third party's repository: a release must fetch it from the owner's mirror (docs/release/models-mirror.md)."

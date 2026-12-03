@@ -42,10 +42,14 @@ pub struct ModelEntry {
     pub size_bytes: u64,
     /// Download URL (pinned to a commit or release asset).
     pub url: String,
-    /// SPDX license of the weights.
-    pub license: String,
-    /// Where the license text is.
-    pub license_url: String,
+    /// SPDX license of the code that defines and converted the model.
+    pub code_license: String,
+    /// Where the code's license text is.
+    pub code_license_url: String,
+    /// SPDX license of the published weights.
+    pub weights_license: String,
+    /// Where the weights' license text is.
+    pub weights_license_url: String,
     /// Upstream project.
     pub upstream: String,
     /// Which trained checkpoint the file was converted from.
@@ -54,8 +58,36 @@ pub struct ModelEntry {
     pub converted_by: String,
     /// Date the entry was verified.
     pub retrieved: String,
+    /// What the model was trained on, as far as is known.
+    pub training_data: String,
     /// What is known about the training data's terms.
     pub training_data_note: String,
+    /// License texts that travel with the file, relative to the manifest's directory
+    /// (`models/licenses/...`).
+    pub license_files: Vec<String>,
+    /// Whether the file may ship in the sellable build.
+    pub ship: Ship,
+    /// Why.
+    pub ship_note: String,
+}
+
+/// Whether a model file may ship in the sellable build (M10, RL-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ship {
+    /// Cleared to ship, with its license files beside it.
+    Yes,
+    /// Never ships (for example research-only weights).
+    No,
+    /// Does not ship until counsel has answered the question its `ship_note` names.
+    Counsel,
+}
+
+impl ModelEntry {
+    /// Whether this file may go into the sellable build today.
+    pub fn may_ship(&self) -> bool {
+        self.ship == Ship::Yes
+    }
 }
 
 impl Manifest {
@@ -199,12 +231,15 @@ mod tests {
             assert!(m.size_bytes > 0);
             assert!(m.url.starts_with("https://"), "{}", m.url);
             for field in [
-                &m.license_url,
+                &m.code_license_url,
+                &m.weights_license_url,
                 &m.upstream,
                 &m.checkpoint,
                 &m.converted_by,
                 &m.retrieved,
+                &m.training_data,
                 &m.training_data_note,
+                &m.ship_note,
             ] {
                 assert!(
                     !field.trim().is_empty(),
@@ -219,13 +254,63 @@ mod tests {
     fn model_licenses_are_on_the_cargo_deny_allowlist() {
         let allowed = allowed_licenses();
         for m in Manifest::embedded().unwrap().model {
-            assert!(
-                allowed.contains(&m.license),
-                "{}: license {} is not in deny.toml's allowlist",
-                m.name,
-                m.license
-            );
+            for license in [&m.code_license, &m.weights_license] {
+                assert!(
+                    allowed.contains(license),
+                    "{}: license {license} is not in deny.toml's allowlist",
+                    m.name
+                );
+            }
+            for url in [&m.code_license_url, &m.weights_license_url] {
+                assert!(url.starts_with("https://"), "{}: {url}", m.name);
+            }
         }
+    }
+
+    #[test]
+    fn every_entry_carries_its_license_texts() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models");
+        for m in Manifest::embedded().unwrap().model {
+            assert!(!m.license_files.is_empty(), "{}: no license_files", m.name);
+            for file in &m.license_files {
+                assert!(
+                    file.starts_with("licenses/") && !file.contains(".."),
+                    "{}: license file {file} must be under models/licenses/",
+                    m.name
+                );
+                let text = std::fs::read_to_string(dir.join(file))
+                    .unwrap_or_else(|e| panic!("{}: {file}: {e}", m.name));
+                assert!(
+                    text.contains("Copyright") && text.contains(&m.weights_license),
+                    "{}: {file} does not look like the {} license text",
+                    m.name,
+                    m.weights_license
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ship_decisions_are_explicit() {
+        // A file that may ship needs every licence text beside it (checked above) and a
+        // reason; one that may not names why. Today nothing trained is cleared.
+        let manifest: Manifest = Manifest::embedded().unwrap();
+        let shippable: Vec<&str> = manifest
+            .model
+            .iter()
+            .filter(|m| m.may_ship())
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(shippable, ["beat_this_mel"]);
+        let bad: Result<Manifest, _> =
+            toml::from_str(&MANIFEST_TOML.replacen("ship = \"yes\"", "ship = \"maybe\"", 1));
+        assert!(bad.is_err(), "an unknown ship value must not parse");
+        let missing: Result<Manifest, _> =
+            toml::from_str(&MANIFEST_TOML.replacen("training_data = ", "# training_data = ", 1));
+        assert!(
+            missing.is_err(),
+            "a missing provenance field must not parse"
+        );
     }
 
     #[test]

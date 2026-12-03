@@ -7,6 +7,10 @@
 #   --dir    destination directory (default: models/ next to the manifest)
 #   --check  verify files already present; download nothing
 #
+# DJ_MODELS_BASE_URL, if set, replaces every entry's `url` with "$DJ_MODELS_BASE_URL/<file>":
+# a mirror the owner controls (docs/release/models-mirror.md). It must start with https://
+# (or file:// for a local copy). Unset, the manifest's own sources are used.
+#
 # The engine works without any of these files (DSP fallbacks); see docs/adr/0005.
 set -euo pipefail
 
@@ -21,11 +25,21 @@ while [[ $# -gt 0 ]]; do
     --set) set_name="${2:?--set needs a value}"; shift 2 ;;
     --dir) dest="${2:?--dir needs a value}"; shift 2 ;;
     --check) check_only=1; shift ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 case "$set_name" in small|full|all) ;; *) echo "--set must be small, full or all" >&2; exit 2 ;; esac
+
+base_url="${DJ_MODELS_BASE_URL:-}"
+base_url="${base_url%/}"
+protocols='=https'
+case "$base_url" in
+  "") ;;
+  https://*) echo "mirror   $base_url" ;;
+  file://*) protocols='=file'; echo "mirror   $base_url" ;;
+  *) echo "DJ_MODELS_BASE_URL must start with https:// or file://" >&2; exit 2 ;;
+esac
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
@@ -71,10 +85,11 @@ while IFS='|' read -r name file sha size url sets; do
     failures=$((failures + 1))
     continue
   fi
+  if [[ -n "$base_url" ]]; then url="$base_url/$file"; fi
   echo "fetching $file ($size bytes)"
   part="$target.part"
   rm -f "$part"
-  if ! curl -fL --retry 3 --proto '=https' --tlsv1.2 -sS -o "$part" "$url"; then
+  if ! curl -fL --retry 3 --proto "$protocols" --tlsv1.2 -sS -o "$part" "$url"; then
     echo "FAILED   $file: download error" >&2
     rm -f "$part"; failures=$((failures + 1)); continue
   fi
