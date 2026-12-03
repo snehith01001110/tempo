@@ -16,6 +16,8 @@ type SharedSource = Arc<Mutex<Box<dyn FrameSource>>>;
 
 /// A stream whose callback has not run for this long is treated as lost.
 const STALL: Duration = Duration::from_secs(2);
+/// While a reopen waits, how often the system's output device is checked for a change.
+const MOVE_CHECK: Duration = Duration::from_millis(250);
 /// After a change of output device, the longest wait for the rerouted stream to fade out
 /// before it is closed anyway.
 const RETIRE_WAIT: Duration = Duration::from_millis(50);
@@ -67,6 +69,8 @@ pub struct CpalOutput {
     retire_at: Option<Instant>,
     /// The device the last failed attempt used (`None`: there was none).
     failed_on: Option<cpal::Device>,
+    /// When the system's output device was last checked for a change.
+    move_checked: Instant,
 }
 
 impl CpalOutput {
@@ -90,6 +94,7 @@ impl CpalOutput {
             seen: (0, Instant::now()),
             retire_at: None,
             failed_on: None,
+            move_checked: Instant::now(),
         }
     }
 
@@ -316,6 +321,10 @@ impl AudioOutput for CpalOutput {
             }
         }
         if !self.pacing.due(now) {
+            if now.duration_since(self.move_checked) < MOVE_CHECK {
+                return Ok(None);
+            }
+            self.move_checked = now;
             if !self.device_moved() {
                 return Ok(None);
             }
