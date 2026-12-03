@@ -11,8 +11,11 @@ const PORT = 7979;
 
 /** A screenshot for reviewers (an agent cannot see the UI), attached to the report too. */
 async function shot(page: Page, name: string) {
-  mkdirSync(SHOTS, { recursive: true });
-  const path = join(SHOTS, `${name}.png`);
+  // WebKit's run (RL-06) writes its screenshots in a folder of its own.
+  const project = test.info().project.name;
+  const dir = project === "chromium" ? SHOTS : join(SHOTS, project);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${name}.png`);
   await page.screenshot({ path, fullPage: true });
   await test.info().attach(name, { path, contentType: "image/png" });
 }

@@ -11,9 +11,18 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : [["list"]],
   use: {
-    browserName: "chromium",
     viewport: { width: 1280, height: 800 },
     colorScheme: "dark",
     trace: "retain-on-failure",
   },
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    // The app shows the console in a WKWebView (RL-06, ADR 0040): WebKit runs the console's
+    // flow and the show's frozen frames too. Its screenshots go under `screens/webkit/`.
+    {
+      name: "webkit",
+      use: { browserName: "webkit" },
+      testMatch: ["console.spec.ts", "showscreen.spec.ts"],
+    },
+  ],
 });

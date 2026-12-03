@@ -11,8 +11,12 @@ import { faults, textBoxes, truncated } from "./text.ts";
 
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
 const KIT_DIST = process.env.DJ_UI_KIT_DIST ?? join(import.meta.dirname, "..", "dist-kit");
-const OUT = join(import.meta.dirname, "..", "test-results");
-const SHOTS = join(OUT, "screens", "show");
+const RESULTS = join(import.meta.dirname, "..", "test-results");
+// WebKit's run (RL-06) writes beside Chromium's, in a folder of its own.
+const forProject = (dir: string) =>
+  test.info().project.name === "chromium" ? dir : join(dir, test.info().project.name);
+const OUT_DIR = () => forProject(RESULTS);
+const SHOTS_DIR = () => forProject(join(RESULTS, "screens", "show"));
 const SIZES = [
   { width: 1280, height: 720 },
   { width: 1440, height: 900 },
@@ -45,6 +49,8 @@ test("the show's frozen frames: a song at three points and every still state; no
   browser,
 }) => {
   test.setTimeout(300_000);
+  const SHOTS = SHOTS_DIR();
+  const OUT = OUT_DIR();
   mkdirSync(SHOTS, { recursive: true });
   const engine = await startEngine({ home: workspace().home, port: 7995, ui: KIT_DIST });
   const errors: string[] = [];
@@ -98,6 +104,9 @@ test("the show's frozen frames: a song at three points and every still state; no
 test("the live console: no text overlaps at three sizes", async ({ browser }) => {
   test.setTimeout(180_000);
   const engine = await startEngine({ ...workspace(), port: 7996, ui: DIST });
+  const SHOTS = SHOTS_DIR();
+  const OUT = OUT_DIR();
+  mkdirSync(SHOTS, { recursive: true });
   const errors: string[] = [];
   const report: Record<string, string[]> = {};
   try {
@@ -135,6 +144,8 @@ test("the mix: frames of each moment and five points through three transitions",
   browser,
 }) => {
   test.setTimeout(300_000);
+  const SHOTS = SHOTS_DIR();
+  const OUT = OUT_DIR();
   mkdirSync(SHOTS, { recursive: true });
   const engine = await startEngine({ home: workspace().home, port: 7997, ui: KIT_DIST });
   const errors: string[] = [];
@@ -200,6 +211,8 @@ test("the mix: frames of each moment and five points through three transitions",
 test("the live console: a skip's caption, and the gate counting down to it", async ({ page }) => {
   test.setTimeout(180_000);
   const engine = await startEngine({ ...workspace(), port: 7998, ui: DIST });
+  const SHOTS = SHOTS_DIR();
+  mkdirSync(SHOTS, { recursive: true });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(engine.console());
