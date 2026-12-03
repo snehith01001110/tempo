@@ -19,6 +19,11 @@ const q = (v: number[], p: number) => {
 
 type Perf = { draws?: Record<string, number[]>; frames?: Record<string, number[]> };
 
+// The browser on the DJ Mac draws the show's WebGL on the GPU; headless Chromium draws it in
+// software (SwiftShader) unless told otherwise, which loads the CPU the engine renders on.
+// On a Mac, ask for the GPU through Metal, as the show's own budget test does (ADR 0031).
+test.use({ launchOptions: { args: process.platform === "darwin" ? ["--use-angle=metal"] : [] } });
+
 test("the display stays within its frame budget", async ({ page, context }) => {
   test.setTimeout(400_000);
   const results: Record<string, unknown> = {};
