@@ -37,3 +37,4 @@ Superseded records stay, with their status updated.
 | [0029](0029-steering.md) | Steering the DJ's choices: take, veto, technique | Accepted |
 | [0030](0030-host-ui.md) | The host UI: two surfaces, pure scenes, one encoding, drawing, time | Accepted; amended by 0031 |
 | [0031](0031-the-show.md) | The show: one screen, the music as a landscape, a pulse within limits, one theme (amends 0018, 0030) | Accepted |
+| [0037](0037-memory-and-background-work.md) | Memory and background work on an 8 GB Mac: analysis in pieces, workers by memory, priority by what plays (amends 0011, 0015) | Accepted |

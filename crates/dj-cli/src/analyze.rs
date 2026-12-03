@@ -40,6 +40,10 @@ pub(crate) struct AnalyzeArgs {
     /// Also write a report (markdown, JSON and click-overlay WAVs) to this folder.
     #[arg(long)]
     pub(crate) report: Option<PathBuf>,
+    /// Run the workers at background priority, as while a set plays; otherwise they run at
+    /// utility priority (ADR 0037).
+    #[arg(long)]
+    pub(crate) background: bool,
 }
 
 /// `dj analyze-worker`.
@@ -50,6 +54,9 @@ pub(crate) struct WorkerArgs {
     /// Identifier the orchestrator tracks this worker by.
     #[arg(long)]
     pub(crate) worker_id: u32,
+    /// Background priority (a set is playing) instead of utility.
+    #[arg(long)]
+    pub(crate) background: bool,
 }
 
 /// Loads the configuration file, or the defaults.
@@ -94,6 +101,10 @@ fn model_key(tracker: &str, config: &dj_core::config::Config) -> String {
 /// Most workers that may crash and be replaced in one run before giving up.
 const MAX_RESTARTS: usize = 16;
 
+/// A worker whose footprint is above this between tracks exits, and the supervisor starts a
+/// fresh one: half the worker budget, so the next track's peak cannot carry the last one's.
+const RECYCLE_ABOVE_BYTES: u64 = dj_core::config::WORKER_MEMORY_BYTES / 2;
+
 #[allow(clippy::print_stdout)] // progress for the operator
 pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     let config = load_config(args.common.config.as_deref())?;
@@ -130,9 +141,23 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         let workers = args
             .workers
-            .unwrap_or_else(|| config.library.workers_for(cores))
+            .unwrap_or_else(|| {
+                config
+                    .library
+                    .workers_for(cores, crate::ffi::physical_memory())
+            })
             .clamp(1, pending);
-        supervise(&args.common, &db, workers, &mut lib, max_attempts, &key)?;
+        supervise(
+            &args.common,
+            &db,
+            Workers {
+                count: workers,
+                background: args.background,
+            },
+            &mut lib,
+            max_attempts,
+            &key,
+        )?;
     }
 
     let counts = lib.job_counts()?;
@@ -160,27 +185,53 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// Runs `workers` child processes until the queue is empty, replacing crashed ones.
+/// How many workers, and at which priority.
+struct Workers {
+    count: usize,
+    /// Background priority (a set is playing), else utility.
+    background: bool,
+}
+
+/// Threads for each worker's model runtime: the performance cores shared among the workers,
+/// at least one. The runtime (rten) otherwise starts a pool as wide as the performance cores
+/// in every worker, and several workers then spend their time yielding to each other.
+fn model_threads(performance_cores: usize, workers: usize) -> usize {
+    (performance_cores / workers.max(1)).max(1)
+}
+
+/// The variable the model runtime reads its thread count from (rten 0.24,
+/// `threading.rs`: `RTEN_NUM_THREADS`, else the performance cores). It does not read
+/// `RAYON_NUM_THREADS`, which earlier builds set to no effect.
+const MODEL_THREADS_VAR: &str = "RTEN_NUM_THREADS";
+
+/// Runs `workers.count` child processes until the queue is empty, replacing crashed ones.
 #[allow(clippy::print_stdout)]
 fn supervise(
     common: &Common,
     db: &Path,
-    workers: usize,
+    workers: Workers,
     lib: &mut Library,
     max_attempts: u32,
     key: &CacheKeyParts,
 ) -> anyhow::Result<()> {
     let exe = std::env::current_exe().context("locating the dj executable")?;
-    // Each worker's model runtime would start a thread pool as wide as the machine: with
-    // several workers that is several times more threads than cores, and they spend most of
-    // their time yielding to each other. Each worker gets its share of the cores.
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    let threads = (cores / workers.max(1)).max(1);
+    let threads = model_threads(crate::ffi::performance_cores(), workers.count);
+    let background = workers.background;
+    let workers = workers.count;
     let spawn = |id: u32| -> anyhow::Result<Child> {
         let mut cmd = Command::new(&exe);
-        cmd.env("RAYON_NUM_THREADS", threads.to_string());
-        cmd.arg("analyze-worker")
-            .arg("--db")
+        cmd.env(MODEL_THREADS_VAR, threads.to_string());
+        // Apple's allocator keeps freed memory for reuse by default: a worker's resident size
+        // then grows to the sum of every stage's peak, about 900 MB for a 15-minute track. In
+        // its space-efficient mode it gives freed pages back, and the worker's peak is the
+        // largest stage's (under 700 MB), at the same speed (measured in PF-02, ADR 0037).
+        // Read by libmalloc when the process starts; ignored where it is not known.
+        cmd.env("MallocSpaceEfficient", "1");
+        cmd.arg("analyze-worker");
+        if background {
+            cmd.arg("--background");
+        }
+        cmd.arg("--db")
             .arg(db)
             .arg("--worker-id")
             .arg(id.to_string())
@@ -204,10 +255,12 @@ fn supervise(
     let mut last_report = Instant::now();
     loop {
         let mut exited = Vec::new();
+        let mut crashed = 0;
         for (i, (id, child)) in children.iter_mut().enumerate() {
             if let Some(status) = child.try_wait()? {
                 if !status.success() {
                     tracing::warn!("analysis worker {id} exited with {status}");
+                    crashed += 1;
                 }
                 exited.push(i);
             }
@@ -220,11 +273,13 @@ fn supervise(
         if died_unexpectedly {
             lib.recover_orphans(&live, max_attempts, key)?;
         }
+        // A worker that left with success between tracks (to give back memory) is replaced
+        // without counting against the restarts; one that crashed counts.
+        restarts += crashed;
         let counts = lib.job_counts()?;
-        if counts.queued > 0 && children.len() < workers && restarts < MAX_RESTARTS {
+        while counts.queued > 0 && children.len() < workers && restarts < MAX_RESTARTS {
             children.push((next_id, spawn(next_id)?));
             next_id += 1;
-            restarts += 1;
         }
         if children.is_empty() {
             break;
@@ -245,8 +300,14 @@ fn supervise(
 
 /// The worker: claims jobs until none are left.
 pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
-    if !crate::ffi::enter_background_priority() {
-        tracing::debug!("could not enter background priority");
+    // Background while a set plays: throttled, it can never compete with audio. Otherwise
+    // utility: background is about four times slower, which made a cold start take minutes.
+    if args.background {
+        if !crate::ffi::enter_background_priority() {
+            tracing::debug!("could not enter background priority");
+        }
+    } else if !crate::ffi::enter_utility_priority() {
+        tracing::debug!("could not enter utility priority");
     }
     let config = load_config(args.common.config.as_deref())?;
     let db = args
@@ -294,6 +355,14 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
                 tracing::error!("{}: analysis panicked", job.path.display());
                 lib.fail_job(&job, "analysis panicked", config.library.max_attempts, &key)?;
             }
+        }
+        // A worker still holding more than half its budget between tracks (memory the
+        // allocator kept) leaves, and the supervisor starts a fresh one for the next track, so
+        // one track's peak never carries into the next's (ADR 0037).
+        if crate::ffi::process_usage(std::process::id())
+            .is_some_and(|u| u.footprint_bytes > RECYCLE_ABOVE_BYTES)
+        {
+            return Ok(ExitCode::SUCCESS);
         }
     }
     Ok(ExitCode::SUCCESS)

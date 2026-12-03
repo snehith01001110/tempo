@@ -991,7 +991,7 @@
       "type": "object",
       "properties": {
         "analysis_workers": {
-          "description": "Number of `dj analyze-worker` processes. 0 means half the CPU cores (at least one).",
+          "description": "Number of `dj analyze-worker` processes. 0 means as many as the machine has room for:\nhalf the CPU cores, and no more than fit in its memory beside everything else\n([`LibraryConfig::workers_for`]). While a set plays, one (PF-07).",
           "type": "integer",
           "format": "uint32",
           "default": 0,

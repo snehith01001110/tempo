@@ -141,7 +141,7 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         anyhow::bail!("--style must be within 0..=1");
     }
     let config = load_config(args.common.config.as_deref())?;
-    let library = crate::library::tracks(&args.dir, &args.common, args.workers, &config)?;
+    let library = crate::library::tracks(&args.dir, &args.common, args.workers, &config, false)?;
     let planner = Planner::new(library.plan.clone(), &config);
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan

@@ -102,7 +102,7 @@ pub(crate) fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
         .clone()
         .context("dj play needs a folder of music")?;
     let config = load_config(args.common.config.as_deref())?;
-    let library = tracks(&dir, &args.common, args.workers, &config)?;
+    let library = tracks(&dir, &args.common, args.workers, &config, false)?;
     let state_dir = state_dir(&args)?;
     let db = args
         .common
@@ -388,9 +388,11 @@ impl Supervisor<'_> {
             self.config.clone(),
         );
         let dir = folder.clone();
+        // While a set plays, one worker at background priority (ADR 0037).
+        let playing = self.set.is_some();
         let thread = std::thread::Builder::new()
             .name("dj-analysis".into())
-            .spawn(move || tracks(&dir, &common, workers, &config));
+            .spawn(move || tracks(&dir, &common, workers, &config, playing));
         let thread = match thread {
             Ok(t) => t,
             Err(e) => return FolderAck::refused(shown, format!("could not start analysis: {e}")),

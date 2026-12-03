@@ -74,14 +74,17 @@ impl Tracks {
     }
 }
 
-/// Brings the library up to date for `dir` (background analysis workers) and collects its
-/// playable tracks. A track whose analysis failed for good is kept, without analysis (plain
-/// crossfades only), if it decodes.
+/// Brings the library up to date for `dir` (analysis workers) and collects its playable
+/// tracks. A track whose analysis failed for good is kept, without analysis (plain crossfades
+/// only), if it decodes. While a set plays (`playing`), analysis runs in one worker at
+/// background priority; otherwise in as many as the machine has room for, at utility priority
+/// (ADR 0037).
 pub(crate) fn tracks(
     dir: &Path,
     common: &Common,
     workers: Option<usize>,
     config: &Config,
+    playing: bool,
 ) -> anyhow::Result<Tracks> {
     // One spelling of the folder for scanning and for looking its tracks up again, whatever
     // path led here (`/var` and `/private/var` on macOS, symlinks).
@@ -92,8 +95,9 @@ pub(crate) fn tracks(
     crate::analyze::run(AnalyzeArgs {
         dir: dir.to_owned(),
         common: common.clone(),
-        workers,
+        workers: if playing { Some(1) } else { workers },
         report: None,
+        background: playing,
     })?;
     let db = common.db.clone().unwrap_or_else(crate::paths::default_db);
     let library = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;

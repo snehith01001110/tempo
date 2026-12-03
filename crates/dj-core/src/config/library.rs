@@ -10,7 +10,9 @@ use super::check::ensure;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LibraryConfig {
-    /// Number of `dj analyze-worker` processes. 0 means half the CPU cores (at least one).
+    /// Number of `dj analyze-worker` processes. 0 means as many as the machine has room for:
+    /// half the CPU cores, and no more than fit in its memory beside everything else
+    /// ([`LibraryConfig::workers_for`]). While a set plays, one (PF-07).
     pub analysis_workers: u32,
     /// Attempts per track before its analysis is recorded as failed for good (the track then
     /// stays playable with a plain crossfade only).
@@ -40,12 +42,54 @@ impl LibraryConfig {
         )
     }
 
-    /// Workers to start on a machine with `cores` cores.
-    pub fn workers_for(&self, cores: usize) -> usize {
-        if self.analysis_workers == 0 {
-            (cores / 2).max(1)
-        } else {
-            self.analysis_workers as usize
+    /// Workers to start on a machine with `cores` cores and `memory_bytes` of physical memory
+    /// (`None` when unknown): the configured number, or with 0 configured
+    /// `min(cores / 2, (memory - RESERVED_MEMORY_BYTES) / WORKER_MEMORY_BYTES)`, at least one
+    /// (ADR 0037). On an 8 GB Mac with 8 cores that is 4.
+    pub fn workers_for(&self, cores: usize, memory_bytes: Option<u64>) -> usize {
+        if self.analysis_workers != 0 {
+            return self.analysis_workers as usize;
         }
+        let by_cores = cores / 2;
+        let by_memory = memory_bytes.map_or(usize::MAX, |m| {
+            (m.saturating_sub(RESERVED_MEMORY_BYTES) / WORKER_MEMORY_BYTES) as usize
+        });
+        by_cores.min(by_memory).max(1)
+    }
+}
+
+/// Memory one analysis worker may use at most, at any track length up to 15 minutes: the
+/// budget `dj bench analysis` checks (PF-02), and the unit [`LibraryConfig::workers_for`]
+/// divides the machine's memory by.
+pub const WORKER_MEMORY_BYTES: u64 = 700 * 1024 * 1024;
+
+/// Memory left to the system, the engine and the console before analysis workers are counted
+/// (ADR 0037).
+pub const RESERVED_MEMORY_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GB: u64 = 1024 * 1024 * 1024;
+
+    #[test]
+    fn workers_fit_the_cores_and_the_memory() {
+        let auto = LibraryConfig::default();
+        // An 8 GB Mac with 8 cores: (8 - 3) / 0.7 = 7 by memory, 4 by cores.
+        assert_eq!(auto.workers_for(8, Some(8 * GB)), 4);
+        // The dev Mac: 18 cores, 64 GB.
+        assert_eq!(auto.workers_for(18, Some(64 * GB)), 9);
+        // Memory decides: 4 GB leaves room for one.
+        assert_eq!(auto.workers_for(18, Some(4 * GB)), 1);
+        assert_eq!(auto.workers_for(18, Some(5 * GB)), 2);
+        // Never none, and unknown memory falls back to the cores.
+        assert_eq!(auto.workers_for(1, Some(2 * GB)), 1);
+        assert_eq!(auto.workers_for(12, None), 6);
+        let fixed = LibraryConfig {
+            analysis_workers: 3,
+            ..LibraryConfig::default()
+        };
+        assert_eq!(fixed.workers_for(18, Some(4 * GB)), 3);
     }
 }
