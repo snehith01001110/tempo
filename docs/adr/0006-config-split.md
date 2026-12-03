@@ -1,6 +1,6 @@
 # ADR 0006: Configuration split and the analysis cache key
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); amended by 0024 (`analysis.stems` is not in the fingerprint)
 
 ## Context
 

@@ -41,6 +41,8 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features --locked
+      - name: The wall between the two builds, on the default build (ADR 0024)
+        run: cargo test --locked -p dj-analysis --lib models && cargo test --locked -p dj-cli --test research_wall
       - name: Engine render speed (release, at least 20x real time)
         run: cargo test --release --locked -p dj-engine --test acceptance_m2 renders_at_least_20x_real_time -- --nocapture
 

@@ -1,0 +1,93 @@
+# ADR 0024: Stem separators, research-only models and the two builds
+
+Status: Accepted (2026-12-03). Amends 0002, 0003, 0005, 0006 and 0017.
+
+## Context
+
+Stems make the transitions the owner asked for in M10 (mashups, vocal-aware mix points, stem
+blends). No open four-stem weights have a clean chain for sale: the dataset nearly all of them
+train on (MUSDB18) is read by its maintainers as forbidding commercial inference, and the
+Demucs author says its weights "are provided only for scientific purposes"
+(`docs/m10/plan.md` section 2.4, `models/licenses/htdemucs-weights-research-only.txt`).
+
+The owner decided (2026-12-02, `docs/acceptance/m8.md`; 2026-12-03, `docs/m10/plan.md`
+section 1) that there are two builds: a personal one that may use the best research-only
+splitter on the owner's Mac, and a sellable one that uses only cleared components. They must
+not leak into each other. This ADR was reserved in M8 and written in M10 (ST-01).
+
+## Decision
+
+**Separators are a boundary with several implementations.** Each implements `StemSeparator`
+(`dj-analysis`) and declares (`dj_core::stems::SeparatorDeclaration`):
+
+- an **id**: name, weights hash prefix and the version of its own code. Stems and everything
+  computed from them are keyed by it;
+- the **stems it really isolates** (a stem it does not list is never taken from it);
+- a **grade**: `analysis` (good to measure from: activity, levels, notes) or `playback` (good
+  to be heard rebalanced);
+- whether it **may ship**: code, weights and training data all cleared.
+
+**Research-only weights** (HTDemucs, SCNet and any other trained on data whose terms forbid
+commercial use) may be used on the owner's Mac and may never be distributed. Two locks, both
+needed:
+
+1. **Compile time.** The cargo feature `research-models`, off by default, on `dj-analysis`
+   and passed through by `dj-cli`. Research-only manifest entries live in a second file,
+   `models/MANIFEST.research.toml`, embedded only with the feature, together with the
+   separators that use it. Without the feature they are not in the binary: a test reads the
+   built `dj` binary and fails if any research entry's hash or address is in it
+   (`crates/dj-cli/tests/research_wall.rs`), and CI runs it on the default build.
+2. **Run time.** The setting `analysis.stems.allow_research_models`, off by default. With the
+   feature and the setting off, `ModelStore` refuses research entries
+   (`ModelStore::with_research_models`).
+
+The main manifest (`models/MANIFEST.toml`) stays what every build embeds; its tests (licences
+on the allow list, licence texts present) guard it unchanged, and another test proves no
+research entry, hash or file name is in it. Research entries carry the same provenance record
+(RL-02) with `ship = "no"`, `sets = ["research"]` and a `LicenseRef-` weights licence: there is
+no allow-list licence for them, which is why they are in the other file.
+
+`scripts/fetch-models --set research` fetches them from their source at the pinned hash after
+printing the terms; it ignores `DJ_MODELS_BASE_URL` (research weights never go on a mirror).
+`scripts/console --research` builds with the feature and turns the setting on for that run.
+A release cannot be built with the feature (RL-11's release script refuses it).
+
+**The two builds** (`docs/m10/plan.md` section 5):
+
+| | Personal build | Sellable build |
+|---|---|---|
+| Made with | `--features research-models` and `analysis.stems.allow_research_models = true` | default features |
+| Splitter | `htdemucs` on rten (playback grade); others on trial (ST-02) | none that plays audio until the owner licenses one or clears open weights; a seat behind `StemSeparator` (ST-06) |
+| Vocal awareness | from the vocal stem | Apple's Music Understanding activity analysis (analysis grade, macOS 27; ST-06), else none |
+| Distribution | never | signed and notarized when the owner has an account |
+
+Routes to stems in a sellable build, none taken yet: a licensed on-device library (vendors in
+`docs/release/stem-vendors.md`, ST-06); Spleeter once a person has cleared its weights with
+Deezer; training our own on licensed multitracks (not in M10). A set never depends on stems
+being ready, in either build.
+
+**Amendments.**
+
+- **0002:** the "HTDemucs pretrained weights" exclusion becomes: research-only weights are
+  banned from anything distributable and allowed only behind `research-models`.
+- **0003:** a separator may depend on `rten` directly (same version as beat-this's, so one
+  runtime), and only behind `research-models` while every separator is research-only.
+  `ort` stays banned.
+- **0005:** a second manifest for research-only files, same record, same verification;
+  `fetch-models --set research`.
+- **0006:** `analysis.stems` is in `AnalysisConfig` but not in its fingerprint: the separator
+  choice and the research switch must never redo the beat analysis, and stem products are
+  keyed by the separator id. The fingerprint is now taken over the JSON value with sorted keys
+  and `stems` removed (this changed the default fingerprint once).
+- **0017:** "No implementation ships" now reads: none ships in the sellable build; the
+  personal build has research-only ones. Wiring a separator into analysis and playback
+  follows (ST-02 to ST-05).
+
+## Consequences
+
+- `cargo build --workspace` and every release build contain no research-only model. CI's
+  test jobs run with `--all-features` (the personal build's code is tested); a separate step
+  runs the wall tests with default features.
+- Anyone adding a model trained on restricted data adds it to `MANIFEST.research.toml`, never
+  to `MANIFEST.toml`.
+- Stems from a research separator stay on the owner's Mac in the stem store, keyed by its id.

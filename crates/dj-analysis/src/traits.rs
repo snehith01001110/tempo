@@ -98,11 +98,21 @@ pub trait StructureAnalyzer {
 /// Separated sources of one track.
 pub type Stems = dj_core::stems::StemAudio;
 
-/// Separates a track into stems. No implementation or weights ship (ADR 0002); every
-/// transition works without stems (ADR 0017).
+/// Separates a track into stems (ADR 0017, 0024).
+///
+/// Each implementation has an id, declares the stems it really isolates, a grade and whether
+/// it may ship ([`dj_core::stems::SeparatorDeclaration`]). Research-only implementations
+/// exist only with the `research-models` feature and load their weights through a
+/// [`crate::models::ModelStore`] that allows them. No implementation ships in the sellable
+/// build today; every transition works without stems.
 pub trait StemSeparator {
-    /// Identity recorded in analysis provenance.
+    /// Identity recorded in provenance and in the stem store's key: the separator's name,
+    /// its weights' hash prefix and the version of its own code (e.g. `htdemucs:abaac48b:1`).
+    /// Stems made under another id are a different entry.
     fn id(&self) -> String;
+
+    /// What it isolates, its grade, and whether it may ship.
+    fn declaration(&self) -> dj_core::stems::SeparatorDeclaration;
 
     /// Separates `audio`.
     fn separate(&mut self, audio: &DecodedAudio) -> Result<Stems, AnalysisError>;

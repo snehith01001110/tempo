@@ -2,6 +2,12 @@
 //!
 //! `scripts/fetch-models` downloads the files; this module is what the analyzers use to verify
 //! a file before loading it, so a model swapped on disk can never be used silently.
+//!
+//! Research-only models (ADR 0024) are listed in a second file,
+//! `models/MANIFEST.research.toml`, which is compiled in only with the cargo feature
+//! `research-models`. Without the feature they do not exist in the binary; with it, a
+//! [`ModelStore`] still refuses them unless it was made with research models allowed
+//! (`analysis.stems.allow_research_models`).
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -15,6 +21,14 @@ use crate::traits::AnalysisError;
 
 /// The manifest text as built into the binary.
 pub const MANIFEST_TOML: &str = include_str!("../../../models/MANIFEST.toml");
+
+/// The research-only manifest (ADR 0024). Exists only in a build with the `research-models`
+/// feature, which is never distributed.
+#[cfg(feature = "research-models")]
+pub const MANIFEST_RESEARCH_TOML: &str = include_str!("../../../models/MANIFEST.research.toml");
+
+/// Whether this build contains the research-only models (the `research-models` feature).
+pub const RESEARCH_MODELS_BUILT: bool = cfg!(feature = "research-models");
 
 /// Parsed manifest.
 #[derive(Clone, Debug, Deserialize)]
@@ -96,6 +110,22 @@ impl Manifest {
         toml::from_str(MANIFEST_TOML)
     }
 
+    /// The research-only manifest built into this binary: empty without the `research-models`
+    /// feature (ADR 0024).
+    pub fn research() -> Result<Self, toml::de::Error> {
+        #[cfg(feature = "research-models")]
+        {
+            toml::from_str(MANIFEST_RESEARCH_TOML)
+        }
+        #[cfg(not(feature = "research-models"))]
+        {
+            Ok(Self {
+                manifest_version: 1,
+                model: Vec::new(),
+            })
+        }
+    }
+
     /// Looks up an entry by name.
     pub fn get(&self, name: &str) -> Option<&ModelEntry> {
         self.model.iter().find(|m| m.name == name)
@@ -105,21 +135,45 @@ impl Manifest {
 /// A directory of model files, verified against the embedded manifest before use.
 ///
 /// Verification (size and SHA-256) runs once per file per process. A missing or mismatched
-/// file yields [`AnalysisError::ModelUnavailable`], and the caller falls back to DSP.
+/// file yields [`AnalysisError::ModelUnavailable`], and the caller falls back to DSP. So does a
+/// research-only model when the store does not allow them (ADR 0024).
 pub struct ModelStore {
     dir: PathBuf,
     manifest: Option<Manifest>,
+    research: Option<Manifest>,
+    allow_research: bool,
     verified: Mutex<HashMap<String, Result<PathBuf, String>>>,
 }
 
 impl ModelStore {
-    /// A store rooted at `dir`.
+    /// A store rooted at `dir` that refuses research-only models.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self::with_research_models(dir, false)
+    }
+
+    /// A store rooted at `dir`; research-only models are usable only when `allow` is true
+    /// (`analysis.stems.allow_research_models`) and this build has them
+    /// ([`RESEARCH_MODELS_BUILT`]).
+    pub fn with_research_models(dir: impl Into<PathBuf>, allow: bool) -> Self {
         Self {
             dir: dir.into(),
             manifest: Manifest::embedded().ok(),
+            research: Manifest::research().ok(),
+            allow_research: allow,
             verified: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Whether `name` is a research-only model of this build.
+    pub fn is_research(&self, name: &str) -> bool {
+        self.research
+            .as_ref()
+            .is_some_and(|m| m.get(name).is_some())
+    }
+
+    /// Whether research-only models may be used through this store.
+    pub fn research_allowed(&self) -> bool {
+        RESEARCH_MODELS_BUILT && self.allow_research
     }
 
     /// The directory.
@@ -127,9 +181,13 @@ impl ModelStore {
         &self.dir
     }
 
-    /// The manifest entry for `name`.
+    /// The manifest entry for `name`, from the main manifest or, in a build that has them, the
+    /// research-only one (listed whether or not they are allowed).
     pub fn entry(&self, name: &str) -> Option<&ModelEntry> {
-        self.manifest.as_ref()?.get(name)
+        self.manifest
+            .as_ref()
+            .and_then(|m| m.get(name))
+            .or_else(|| self.research.as_ref()?.get(name))
     }
 
     /// Whether `name` is present and verifies.
@@ -154,6 +212,12 @@ impl ModelStore {
         let entry = self
             .entry(name)
             .ok_or_else(|| format!("{name} is not in the model manifest"))?;
+        if self.is_research(name) && !self.research_allowed() {
+            return Err(format!(
+                "{name} is a research-only model (ADR 0024); it is used only when \
+                 analysis.stems.allow_research_models is on"
+            ));
+        }
         let path = self.dir.join(&entry.file);
         let meta = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if meta.len() != entry.size_bytes {
@@ -362,10 +426,152 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn research_text_on_disk() -> String {
+        std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/MANIFEST.research.toml"),
+        )
+        .unwrap()
+    }
+
+    fn research_on_disk() -> Manifest {
+        toml::from_str(&research_text_on_disk()).unwrap()
+    }
+
+    #[test]
+    fn research_entries_never_enter_the_main_manifest() {
+        // The wall (ADR 0024): the main manifest is what every build embeds, so nothing
+        // research-only may appear in it, not even its hash or file name.
+        let research = research_on_disk();
+        assert!(!research.model.is_empty());
+        let main = Manifest::embedded().unwrap();
+        for r in &research.model {
+            assert!(main.get(&r.name).is_none(), "{} in MANIFEST.toml", r.name);
+            assert!(
+                !MANIFEST_TOML.contains(&r.sha256),
+                "{}: hash in MANIFEST.toml",
+                r.name
+            );
+            assert!(
+                !MANIFEST_TOML.contains(&r.file),
+                "{}: file in MANIFEST.toml",
+                r.name
+            );
+        }
+        for m in &main.model {
+            assert!(
+                !m.sets.iter().any(|s| s == "research"),
+                "{}: the research set belongs in MANIFEST.research.toml",
+                m.name
+            );
+        }
+    }
+
+    #[test]
+    fn research_entries_are_complete_and_never_ship() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models");
+        let research = research_on_disk();
+        assert_eq!(research.manifest_version, 1);
+        for m in &research.model {
+            assert_eq!(m.ship, Ship::No, "{}: research weights never ship", m.name);
+            assert!(!m.may_ship());
+            assert_eq!(m.sets, ["research"], "{}", m.name);
+            assert_eq!(m.sha256.len(), 64, "{}", m.name);
+            assert!(
+                m.sha256
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            );
+            assert!(m.size_bytes > 0);
+            // Pinned to a commit: Hugging Face `resolve/<commit>/` or a raw GitHub commit URL.
+            let pinned = m
+                .url
+                .split('/')
+                .any(|part| part.len() == 40 && part.bytes().all(|c| c.is_ascii_hexdigit()));
+            assert!(
+                m.url.starts_with("https://") && pinned,
+                "{}: {}",
+                m.name,
+                m.url
+            );
+            for field in [
+                &m.code_license,
+                &m.code_license_url,
+                &m.weights_license,
+                &m.weights_license_url,
+                &m.upstream,
+                &m.checkpoint,
+                &m.converted_by,
+                &m.retrieved,
+                &m.training_data,
+                &m.training_data_note,
+                &m.ship_note,
+            ] {
+                assert!(
+                    !field.trim().is_empty(),
+                    "{}: provenance field empty",
+                    m.name
+                );
+            }
+            assert!(!m.license_files.is_empty(), "{}", m.name);
+            for file in &m.license_files {
+                assert!(
+                    file.starts_with("licenses/") && !file.contains(".."),
+                    "{file}"
+                );
+                let text = std::fs::read_to_string(dir.join(file))
+                    .unwrap_or_else(|e| panic!("{}: {file}: {e}", m.name));
+                assert!(!text.trim().is_empty(), "{}: {file} is empty", m.name);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "research-models"))]
+    #[test]
+    fn the_default_build_has_no_research_models() {
+        const { assert!(!RESEARCH_MODELS_BUILT) };
+        assert!(Manifest::research().unwrap().model.is_empty());
+        // Even a store told to allow them cannot see them: they are not in the binary.
+        let store = ModelStore::with_research_models(std::env::temp_dir(), true);
+        assert!(!store.research_allowed());
+        for r in research_on_disk().model {
+            assert!(store.entry(&r.name).is_none(), "{}", r.name);
+            assert!(!store.is_research(&r.name));
+            let err = store.verified_path(&r.name).unwrap_err().to_string();
+            assert!(err.contains("not in the model manifest"), "{err}");
+        }
+    }
+
+    #[cfg(feature = "research-models")]
+    #[test]
+    fn research_models_are_refused_unless_allowed() {
+        const { assert!(RESEARCH_MODELS_BUILT) };
+        assert_eq!(MANIFEST_RESEARCH_TOML, research_text_on_disk());
+        let research = Manifest::research().unwrap();
+        assert!(!research.model.is_empty());
+        let dir = std::env::temp_dir().join(format!("dj-models-research-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for r in &research.model {
+            let refused = ModelStore::new(&dir);
+            assert!(refused.is_research(&r.name));
+            assert!(!refused.research_allowed());
+            let err = refused.verified_path(&r.name).unwrap_err().to_string();
+            assert!(err.contains("research-only"), "{err}");
+            // Allowed, the file is checked like any other (here it is missing).
+            let allowed = ModelStore::with_research_models(&dir, true);
+            assert!(allowed.research_allowed());
+            let err = allowed.verified_path(&r.name).unwrap_err().to_string();
+            assert!(!err.contains("research-only"), "{err}");
+            // Main models are unaffected by the switch.
+            assert!(!allowed.is_research("beat_this_mel"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn manifest_stays_parseable_by_the_fetch_script() {
-        // scripts/fetch-models reads the file with awk: one `key = value` per line.
-        for (i, line) in MANIFEST_TOML.lines().enumerate() {
+        // scripts/fetch-models reads both files with awk: one `key = value` per line.
+        let research = research_text_on_disk();
+        for (i, line) in MANIFEST_TOML.lines().chain(research.lines()).enumerate() {
             let line = line.trim();
             let ok = line.is_empty()
                 || line.starts_with('#')
@@ -375,7 +581,7 @@ mod tests {
                         && k.bytes()
                             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
                 });
-            assert!(ok, "MANIFEST.toml line {}: {line:?}", i + 1);
+            assert!(ok, "manifest line {}: {line:?}", i + 1);
         }
     }
 }

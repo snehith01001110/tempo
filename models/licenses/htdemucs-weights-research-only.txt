@@ -1,0 +1,27 @@
+Terms of the htdemucs pretrained weights, as read at their sources on 2026-12-03.
+This file travels with models/MANIFEST.research.toml (ADR 0024). It is not a licence: the
+weights have no licence that permits anything but scientific use.
+
+1. Demucs code: MIT, Copyright (c) Meta Platforms, Inc. and affiliates
+   (demucs-MIT.txt; https://github.com/facebookresearch/demucs, README "License").
+
+2. The weights. The Demucs author, answering "License of pre-trained models":
+   "The model weights are not covered by the MIT license, and are provided only for
+   scientific purposes."
+   https://github.com/facebookresearch/demucs/issues/327
+
+3. The ONNX export used here (Hugging Face HRSadeghi/demucs-onnx, commit
+   9128f6ee0f1b8e333b5b8d12613aefb3bebc249a) says in its model card: "The weights are
+   Meta's, and carry the terms of the Demucs licence - non-commercial (CC BY-NC 4.0) for the
+   v3/v4 checkpoints. Check that before you put this in a product." The same project's
+   GitHub LICENSE (demucs-onnx-MIT.txt) says the weights are MIT. The two statements
+   conflict, and neither is Meta's; item 2 is the author's and governs here.
+
+4. Training data. Demucs README: htdemucs was "Trained on MusDB + 800 songs". The MUSDB18
+   maintainers read its terms as covering commercial inference with a pretrained model:
+   https://github.com/sigsep/sigsep-mus-db/issues/87
+
+Consequence (ADR 0024): the weights may be used on the owner's Mac in the personal build
+(--features research-models and analysis.stems.allow_research_models = true; owner's
+go-ahead 2026-12-02, docs/acceptance/m8.md). They are never committed, never uploaded,
+never put on a mirror and never included in anything distributed.

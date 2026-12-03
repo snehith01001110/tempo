@@ -23,6 +23,8 @@ and M9).
 | Lint (CI runs exactly this) | `cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && scripts/check-unsafe` |
 | License and advisory audit | `cargo deny check` |
 | Fetch all models (full + small) | `scripts/fetch-models` |
+| Fetch the research-only weights (personal build only, ADR 0024) | `scripts/fetch-models --set research` |
+| The personal build (research-only models allowed) | `cargo build --release -p dj-cli --features research-models`; `scripts/console --research` |
 | Write fixtures to disk | `cargo run -p dj-fixtures --release -- fixtures/out` |
 | Regenerate golden files | `DJ_UPDATE_GOLDEN=1 cargo test -p dj-core -p dj-server`, then review the diff |
 | Regenerate third-party notices (after a dependency, UI package, `notices/hand-kept.toml` or model manifest change) | `npm run notices` in `ui/` if a UI package changed, then `DJ_UPDATE_GOLDEN=1 cargo test -p dj-cli --test notices`; `dj licenses` prints them |
@@ -116,7 +118,11 @@ the analyzer. `dj-fixtures` shares no code with what it tests and is never a dep
 before adding an npm package; both use the allow list in `deny.toml` (ADR 0002, 0020). A model
 needs an entry in `models/MANIFEST.toml` that covers the license of its weights and the terms of its training
 data (ADR 0002, 0005). Banned: Essentia, libKeyFinder, aubio, Rubber Band, madmom models,
-allin1, S-KEY weights, HTDemucs weights, libfdk-aac, `ort`.
+allin1, S-KEY weights, libfdk-aac, `ort`. Research-only weights (HTDemucs, SCNet and any other
+trained on restricted data) are banned from anything distributable: they are listed only in
+`models/MANIFEST.research.toml` and compiled in only behind the `research-models` feature,
+which no distributed build has, and run only with `analysis.stems.allow_research_models` on
+(ADR 0024). Never commit, upload or mirror their weights.
 
 **No Python at runtime.** Developer scripts in `scripts/` are bash. The UI's own tooling
 under `ui/scripts/` is Node (ADR 0018). Python tooling, if ever needed, stays outside the build.
@@ -156,7 +162,8 @@ crates/dj-cli       the `dj` binary
 crates/dj-fixtures  synthetic fixtures with ground truth (test support only)
 config/             generated default configuration
 schemas/            generated JSON schemas (config, timeline, API) and example timeline
-models/             MANIFEST.toml (model files are fetched, not committed)
+models/             MANIFEST.toml, MANIFEST.research.toml (personal build only, ADR 0024);
+                    model files are fetched, not committed
 fixtures/mp3/       small committed MP3 fixtures
 scripts/            fetch-models, make-mp3-fixtures, check-unsafe, console, record-ui-fixtures, eval-real
 ui/                 the operator console and room display: React + TypeScript on Vite (ADR 0018,

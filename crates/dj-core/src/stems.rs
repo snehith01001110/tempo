@@ -1,8 +1,9 @@
-//! Stem-aware data model (ADR 0017).
+//! Stem-aware data model (ADR 0017, 0024).
 //!
-//! No stem separator ships: the commercial status of the usable pretrained weights is
-//! unresolved (ADR 0002). Transitions work with EQ and filters alone; stems, when a separator
-//! provides them, add per-stem lanes and vocal activity.
+//! No stem separator ships in the sellable build: no usable pretrained weights are cleared
+//! (ADR 0002, 0024). The personal build may run research-only ones. Transitions work with EQ
+//! and filters alone; stems, when a separator provides them, add per-stem lanes and vocal
+//! activity.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,30 @@ impl Stem {
             Stem::Other => "other",
         }
     }
+}
+
+/// What a separator's stems are good for (ADR 0024).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SeparatorGrade {
+    /// Good enough to measure from (activity, levels, notes), not to be heard on its own.
+    Analysis,
+    /// Good enough to be heard: a stem lane may play it alone or rebalanced.
+    Playback,
+}
+
+/// What a separator declares about itself (ADR 0024). The planner and the analysis use a
+/// separator's output only as far as this says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SeparatorDeclaration {
+    /// The stems it really isolates. A stem not listed is never taken from it.
+    pub stems: Vec<Stem>,
+    /// What its stems are good for.
+    pub grade: SeparatorGrade,
+    /// Whether it may be part of the sellable build: its code, its weights and its training
+    /// data are all cleared. Research-only separators say `false` and exist only in a build
+    /// with the `research-models` feature.
+    pub may_ship: bool,
 }
 
 /// Separated sources of one track, planar per stem, at one sample rate. Summed, the stems

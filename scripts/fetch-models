@@ -2,8 +2,10 @@
 # Downloads the model files listed in models/MANIFEST.toml and verifies their pinned SHA-256
 # and size. Nothing is executed from the downloads; a file that fails verification is deleted.
 #
-# Usage: scripts/fetch-models [--set small|full|all] [--dir DIR] [--check]
-#   --set    which models to fetch (default: all). CI uses `small`.
+# Usage: scripts/fetch-models [--set small|full|all|research] [--dir DIR] [--check]
+#   --set    which models to fetch (default: all, meaning small and full). CI uses `small`.
+#            `research` fetches the research-only weights of models/MANIFEST.research.toml
+#            (ADR 0024): personal build only, from their source, never from a mirror.
 #   --dir    destination directory (default: models/ next to the manifest)
 #   --check  verify files already present; download nothing
 #
@@ -25,13 +27,26 @@ while [[ $# -gt 0 ]]; do
     --set) set_name="${2:?--set needs a value}"; shift 2 ;;
     --dir) dest="${2:?--dir needs a value}"; shift 2 ;;
     --check) check_only=1; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-case "$set_name" in small|full|all) ;; *) echo "--set must be small, full or all" >&2; exit 2 ;; esac
+case "$set_name" in small|full|all|research) ;; *) echo "--set must be small, full, all or research" >&2; exit 2 ;; esac
 
 base_url="${DJ_MODELS_BASE_URL:-}"
+if [[ "$set_name" == research ]]; then
+  manifest="$root/models/MANIFEST.research.toml"
+  # Research-only weights never go on a mirror (docs/release/models-mirror.md).
+  if [[ -n "$base_url" ]]; then echo "research weights come from their source; DJ_MODELS_BASE_URL ignored"; fi
+  base_url=""
+  cat <<'NOTE'
+Research-only weights (ADR 0024). Their terms allow scientific use only: they are for the
+personal build on this Mac (cargo --features research-models, with
+analysis.stems.allow_research_models = true). Never commit them, upload them, put them on a
+mirror or include them in anything distributed. Terms as read at the source:
+models/licenses/htdemucs-weights-research-only.txt
+NOTE
+fi
 base_url="${base_url%/}"
 protocols='=https'
 case "$base_url" in
@@ -48,17 +63,18 @@ sha256_of() {
 
 size_of() { wc -c < "$1" | tr -d ' '; }
 
-# Emits one line per model: name|file|sha256|size|url|sets
+# Emits one line per model: name|file|sha256|size|url|sets|ship_note
 parse_manifest() {
   awk '
-    function flush() { if (name != "") print name "|" file "|" sha "|" size "|" url "|" sets }
+    function flush() { if (name != "") print name "|" file "|" sha "|" size "|" url "|" sets "|" note }
     function val(line) { sub(/^[^=]*=[ \t]*/, "", line); gsub(/^"|"$/, "", line); return line }
-    /^\[\[model\]\]/ { flush(); name = file = sha = size = url = sets = ""; next }
+    /^\[\[model\]\]/ { flush(); name = file = sha = size = url = sets = note = ""; next }
     /^name[ \t]*=/       { name = val($0) }
     /^file[ \t]*=/       { file = val($0) }
     /^sha256[ \t]*=/     { sha = val($0) }
     /^size_bytes[ \t]*=/ { size = val($0) }
     /^url[ \t]*=/        { url = val($0) }
+    /^ship_note[ \t]*=/  { note = val($0) }
     /^sets[ \t]*=/       { s = $0; sub(/^[^=]*=[ \t]*/, "", s); gsub(/[][" \t]/, "", s); sets = s }
     END { flush() }
   ' "$manifest"
@@ -71,10 +87,11 @@ verify() { # path sha size -> 0 if ok
 mkdir -p "$dest"
 failures=0
 selected=0
-while IFS='|' read -r name file sha size url sets; do
+while IFS='|' read -r name file sha size url sets note; do
   [[ -z "$name" ]] && continue
   if [[ "$set_name" != "all" && ",$sets," != *",$set_name,"* ]]; then continue; fi
   selected=$((selected + 1))
+  if [[ "$set_name" == research ]]; then echo "note     $name: $note"; fi
   target="$dest/$file"
   if verify "$target" "$sha" "$size"; then
     echo "ok       $file"

@@ -62,6 +62,9 @@
           "threshold_dbfs": -60.0,
           "window_ms": 10.0
         },
+        "stems": {
+          "allow_research_models": false
+        },
         "structure": {
           "boundary_threshold": 0.30000001192092896,
           "min_section_bars": 2,
@@ -396,6 +399,13 @@
           "default": {
             "threshold_dbfs": -60.0,
             "window_ms": 10.0
+          }
+        },
+        "stems": {
+          "description": "Stem separation: which separator runs and whether research-only models may (ADR 0024).\nNot part of [`AnalysisConfig::fingerprint`]: stems and what is computed from them are\nkeyed by the separator's id and version, so the beat analysis is never redone because\nof a setting here.",
+          "$ref": "#/$defs/StemsConfig",
+          "default": {
+            "allow_research_models": false
           }
         },
         "structure": {
@@ -1551,6 +1561,18 @@
           "type": "number",
           "format": "float",
           "default": 10.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "StemsConfig": {
+      "description": "Stem separation (ADR 0024). A separator runs only in a build that has one; the research-only\nones exist only in the personal build (`--features research-models`) and run only when\n[`StemsConfig::allow_research_models`] is also on.",
+      "type": "object",
+      "properties": {
+        "allow_research_models": {
+          "description": "Allow separators whose weights are research-only (trained on data whose terms forbid\ncommercial use, such as `htdemucs`). Off by default. It has an effect only in a build\nmade with the `research-models` feature, which is never distributed; a sellable build\ndoes not contain those models at all.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

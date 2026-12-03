@@ -1,0 +1,38 @@
+# Research-only model files (ADR 0024). Personal build only.
+#
+# This file is compiled into dj-analysis only with the cargo feature `research-models`, which
+# no distributed build has (the release scripts refuse it). With the feature, a file listed
+# here is still refused unless the setting analysis.stems.allow_research_models is on.
+#
+# The weights here may not be distributed: never commit them, never upload them, never put
+# them on a mirror. `scripts/fetch-models --set research` fetches them from their source, at
+# the pinned hash, after printing each entry's ship_note; DJ_MODELS_BASE_URL is ignored.
+#
+# Every entry carries the full provenance record of models/MANIFEST.toml (RL-02), with
+# `ship = "no"` and `sets = ["research"]`. Its weights licence is a LicenseRef: there is no
+# licence on the allow list for them, which is why they are here and not in MANIFEST.toml.
+#
+# Format note: keep one `key = value` per line; scripts/fetch-models parses this file with awk.
+
+manifest_version = 1
+
+[[model]]
+name = "htdemucs"
+file = "htdemucs.onnx"
+sets = ["research"]
+sha256 = "abaac48bc8fd55fa672268c8f13228b9b00f52f0c4cd10945048982eca4643bc"
+size_bytes = 168683222
+url = "https://huggingface.co/HRSadeghi/demucs-onnx/resolve/9128f6ee0f1b8e333b5b8d12613aefb3bebc249a/htdemucs.onnx"
+code_license = "MIT"
+code_license_url = "https://github.com/facebookresearch/demucs/blob/e976d93ecc3865e5757426930257e200846a520a/LICENSE"
+weights_license = "LicenseRef-Demucs-weights-scientific-use-only"
+weights_license_url = "https://github.com/facebookresearch/demucs/issues/327"
+upstream = "https://github.com/facebookresearch/demucs"
+checkpoint = "htdemucs (Demucs v4 hybrid transformer, the single non-fine-tuned model, as demucs' own loader downloads it)"
+converted_by = "HRSadeghi/demucs-onnx (MIT, GitHub 757ab9f), python/tools/export_onnx.py: opset 17, graph cut at the complex boundary (STFT, ISTFT and overlap-add are host code); Hugging Face commit 9128f6ee"
+retrieved = "2026-12-03"
+training_data = "Demucs README: 'Trained on MusDB + 800 songs' (MUSDB18-HQ and an extra set of 800 songs that is not described further)."
+training_data_note = "The MUSDB18 maintainers read its terms as covering commercial inference with a pretrained model (https://github.com/sigsep/sigsep-mus-db/issues/87). The author says the weights 'are provided only for scientific purposes' (issue 327). See licenses/htdemucs-weights-research-only.txt."
+license_files = ["licenses/demucs-MIT.txt", "licenses/demucs-onnx-MIT.txt", "licenses/htdemucs-weights-research-only.txt"]
+ship = "no"
+ship_note = "Research-only weights: personal build only (ADR 0024, owner's go-ahead 2026-12-02). Never distributed, never on the mirror."

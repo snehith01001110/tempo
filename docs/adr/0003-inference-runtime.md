@@ -1,6 +1,6 @@
 # ADR 0003: Inference runtime
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); amended by 0024 (a separator may use rten directly)
 
 ## Context
 

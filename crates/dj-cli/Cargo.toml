@@ -11,6 +11,11 @@ publish.workspace = true
 name = "dj"
 path = "src/main.rs"
 
+[features]
+# The personal build (ADR 0024): research-only models such as the htdemucs splitter. Never
+# distributed; the release scripts refuse it. `scripts/console --research` builds with it.
+research-models = ["dj-analysis/research-models"]
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true

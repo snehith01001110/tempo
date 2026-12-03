@@ -1,6 +1,6 @@
 # ADR 0002: Licensing policy and enforcement
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); amended by 0024 (research-only weights and the two builds)
 
 ## Context
 
@@ -40,7 +40,7 @@ Excluded components and why:
 | madmom models | CC BY-NC-SA |
 | allin1 | depends on madmom and Demucs |
 | S-KEY weights (`skey.pt`) | non-commercial research only (ADR 0004) |
-| HTDemucs pretrained weights | commercial status unresolved; nothing stem-related ships (M6 is interfaces only) |
+| Research-only weights (HTDemucs, SCNet and any other trained on restricted data) | banned from anything distributable; allowed only behind the `research-models` feature in the personal build, listed in `models/MANIFEST.research.toml` (ADR 0024) |
 | libfdk-aac (symphonia adapter) | Fraunhofer FDK AAC license, not on the allowlist |
 
 Developer tools used offline are not dependencies and may carry other licenses, as long as

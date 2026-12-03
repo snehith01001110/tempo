@@ -81,8 +81,10 @@ provenance, read at the sources on 2026-12-03, so the entries start complete:
 | Whisper (AN-07 spike) | MIT, "Copyright (c) 2022 OpenAI" (`https://github.com/openai/whisper/blob/main/LICENSE`) | Same licence file (the repository states no separate weights licence) | "680,000 hours of audio and the corresponding transcripts collected from the internet" (`https://github.com/openai/whisper/blob/main/model-card.md`) | counsel (questions-for-counsel.md, questions 5 and 10) |
 
 The `weights_license` field takes an SPDX identifier that is on the allow list; research-only
-weights such as `htdemucs` have none, so ST-01's research manifest decides how they are
-recorded (ADR 0024).
+weights such as `htdemucs` have none. They are recorded in `models/MANIFEST.research.toml`
+with a `LicenseRef-` weights licence, `ship = "no"` and `sets = ["research"]`, compiled in only
+with the `research-models` feature (ADR 0024). `scripts/fetch-models --set research` ignores
+`DJ_MODELS_BASE_URL`: those files never go on the mirror.
 
 ## When an entry is added
 

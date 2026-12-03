@@ -107,6 +107,19 @@ fn every_analysis_change_moves_the_fingerprint() {
 }
 
 #[test]
+fn stem_settings_do_not_touch_the_analysis_fingerprint() {
+    // Stems are keyed by separator id and version (ADR 0024): allowing research models or
+    // choosing a separator must never redo the beat analysis of a library.
+    let base = AnalysisConfig::default();
+    let mut changed = base.clone();
+    changed.stems.allow_research_models = true;
+    assert_eq!(base.fingerprint().unwrap(), changed.fingerprint().unwrap());
+    let parsed = Config::from_toml_str("[analysis.stems]\nallow_research_models = true\n").unwrap();
+    assert!(parsed.analysis.stems.allow_research_models);
+    assert!(!Config::default().analysis.stems.allow_research_models);
+}
+
+#[test]
 fn fingerprint_is_stable() {
     // If this changes, every cached analysis is invalidated. That is sometimes intended (a
     // default changed); update the constant deliberately, never casually.

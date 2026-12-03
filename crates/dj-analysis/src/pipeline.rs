@@ -57,11 +57,13 @@ pub struct Diagnostics {
 }
 
 impl Analyzer {
-    /// An analyzer with the given configuration; `models_dir` may hold Beat This! files.
+    /// An analyzer with the given configuration; `models_dir` may hold Beat This! files (and,
+    /// in the personal build with `analysis.stems.allow_research_models`, research-only ones).
     pub fn new(cfg: AnalysisConfig, models_dir: Option<&Path>) -> Self {
+        let allow_research = cfg.stems.allow_research_models;
         Self {
             cfg,
-            models: models_dir.map(ModelStore::new),
+            models: models_dir.map(|d| ModelStore::with_research_models(d, allow_research)),
             cached_beats: None,
             #[cfg(feature = "beat-this")]
             loaded: None,

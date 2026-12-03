@@ -1,6 +1,6 @@
 # ADR 0017: Stem interfaces
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by 0024 (separators, research-only models, two builds)
 
 ## Context
 

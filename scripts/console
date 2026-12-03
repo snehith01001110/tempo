@@ -16,6 +16,10 @@
 #                  Save a .tsx or .css file and the page updates without restarting anything.
 #   --test         The synthetic test tracks instead of your music.
 #   --mock         Silent virtual device instead of the sound card.
+#   --research     The personal build (ADR 0024): builds with the research-models feature and
+#                  turns analysis.stems.allow_research_models on for this run. Research-only
+#                  weights (scripts/fetch-models --set research) are for this Mac only; never
+#                  distribute that build.
 #   --resume       Continue the last set (same track, position, requests) instead of a new one.
 #   --reanalyze    Forget cached analysis for this state and analyse the folder again.
 #   --reset        Delete this state (library cache, saved session, command log) first.
@@ -43,7 +47,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ui="$root/ui"
 
-dev=0 mock="" test=0 resume=0 reanalyze=0 reset=0 real=0 open_browser=1 build=1
+dev=0 mock="" test=0 research=0 resume=0 reanalyze=0 reset=0 real=0 open_browser=1 build=1
 first="" port=7878 ui_port=5173 music=""
 extra=()
 while [ $# -gt 0 ]; do
@@ -51,6 +55,7 @@ while [ $# -gt 0 ]; do
     --dev) dev=1 ;;
     --mock) mock=1 ;;
     --test) test=1 ;;
+    --research) research=1 ;;
     --resume) resume=1 ;;
     --reanalyze) reanalyze=1 ;;
     --reset) reset=1 ;;
@@ -171,7 +176,12 @@ need_node() {
 }
 if [ "$build" = 1 ]; then
   start=$(date +%s)
-  cargo build --quiet --release -p dj-cli || die "the engine did not build (see above)"
+  if [ "$research" = 1 ]; then
+    cargo build --quiet --release -p dj-cli --features research-models ||
+      die "the engine did not build (see above)"
+  else
+    cargo build --quiet --release -p dj-cli || die "the engine did not build (see above)"
+  fi
   need_node
   if [ ! -d "$ui/node_modules" ] || [ "$ui/package-lock.json" -nt "$ui/node_modules/.package-lock.json" ]; then
     say "installing UI dependencies"
@@ -199,6 +209,14 @@ fi
 # --- Run ----------------------------------------------------------------------------------
 args=(serve ${music:+"$music"} --models "$models" --listen "127.0.0.1:$port")
 [ "$mock" = 1 ] && args+=(--mock)
+if [ "$research" = 1 ]; then
+  # The switch, for this run only: a configuration file in the state directory.
+  research_config="$home/research.toml"
+  printf '# Written by scripts/console --research (ADR 0024).\n[analysis.stems]\nallow_research_models = true\n' \
+    >"$research_config"
+  args+=(--config "$research_config")
+  say "personal build: research-only models allowed for this run (never distribute this build)"
+fi
 if [ "$resume" = 1 ]; then
   args+=(--resume)
 elif [ -n "$first" ]; then

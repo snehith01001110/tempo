@@ -1,6 +1,6 @@
 # ADR 0005: Model files, provenance and selection
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); amended by 0024 (a second manifest for research-only files)
 
 ## Context
 

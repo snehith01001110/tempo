@@ -38,6 +38,11 @@ pub struct AnalysisConfig {
     pub cues: CueConfig,
     /// The mix map: level beat by beat, how a track opens and ends, mix points (M8, TR-08).
     pub mix_map: MixMapConfig,
+    /// Stem separation: which separator runs and whether research-only models may (ADR 0024).
+    /// Not part of [`AnalysisConfig::fingerprint`]: stems and what is computed from them are
+    /// keyed by the separator's id and version, so the beat analysis is never redone because
+    /// of a setting here.
+    pub stems: StemsConfig,
 }
 
 impl Default for AnalysisConfig {
@@ -54,6 +59,7 @@ impl Default for AnalysisConfig {
             descriptors: DescriptorConfig::default(),
             cues: CueConfig::default(),
             mix_map: MixMapConfig::default(),
+            stems: StemsConfig::default(),
         }
     }
 }
@@ -61,9 +67,15 @@ impl Default for AnalysisConfig {
 impl AnalysisConfig {
     /// A stable hash of every analysis parameter, used in the analysis cache key.
     ///
-    /// Two configurations have the same fingerprint exactly when they serialize identically.
+    /// Two configurations have the same fingerprint exactly when they serialize identically
+    /// apart from [`AnalysisConfig::stems`], which keys its own layer (ADR 0024). The hash is
+    /// taken over the JSON value with its keys in sorted order.
     pub fn fingerprint(&self) -> Result<Digest, serde_json::Error> {
-        let bytes = serde_json::to_vec(self)?;
+        let mut value = serde_json::to_value(self)?;
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("stems");
+        }
+        let bytes = serde_json::to_vec(&value)?;
         Ok(Digest::of_bytes(&bytes))
     }
 
@@ -649,4 +661,17 @@ impl Default for CueConfig {
             max_candidates_each: 4,
         }
     }
+}
+
+/// Stem separation (ADR 0024). A separator runs only in a build that has one; the research-only
+/// ones exist only in the personal build (`--features research-models`) and run only when
+/// [`StemsConfig::allow_research_models`] is also on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct StemsConfig {
+    /// Allow separators whose weights are research-only (trained on data whose terms forbid
+    /// commercial use, such as `htdemucs`). Off by default. It has an effect only in a build
+    /// made with the `research-models` feature, which is never distributed; a sellable build
+    /// does not contain those models at all.
+    pub allow_research_models: bool,
 }

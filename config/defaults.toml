@@ -76,6 +76,9 @@ drums_min_pulse = 0.3
 drums_max_low_below_body_db = 25.0
 pitched_min_harmonic_share = 0.35
 
+[analysis.stems]
+allow_research_models = false
+
 [planner.tempo]
 sync_freely_max = 0.05
 sync_with_ramp_max = 0.1
