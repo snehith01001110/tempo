@@ -808,6 +808,8 @@ struct LiveSet {
     realtime: Arc<RealTime>,
     /// Frames per device callback, as opened.
     device_buffer: Option<u32>,
+    /// The output device's last reopen error, as logged (logged again only when it changes).
+    device_error: Option<String>,
     command_log: File,
     logged: usize,
     /// Identifies this set in statuses and transition ids.
@@ -971,10 +973,12 @@ impl LiveSet {
             spawn_mock(Box::new(source), sr, Arc::clone(&stop));
             (None, Some(MOCK_BUFFER_FRAMES))
         } else {
-            let retry = Duration::from_millis(u64::from(config.engine.output.reopen_retry_ms));
-            let mut out = CpalOutput::new(sr, config.engine.output.device_buffer_frames, retry);
+            let mut out = CpalOutput::new(sr, &config.engine.output);
             match out.start(Box::new(source)) {
-                Ok(info) => (Some(out), info.buffer_frames),
+                Ok(info) => {
+                    log_device_format(&info, sr, "opened");
+                    (Some(out), info.buffer_frames)
+                }
                 Err(e) => {
                     stop.store(true, Ordering::Release);
                     let _ = render_thread.join();
@@ -994,6 +998,7 @@ impl LiveSet {
             device,
             realtime,
             device_buffer,
+            device_error: None,
             command_log,
             logged: 0,
             session_id: session_id(),
@@ -1276,10 +1281,29 @@ impl LiveSet {
             }
         }
         self.ctl.collect();
-        if let Some(out) = self.device.as_mut()
-            && let Err(e) = out.maintain()
-        {
-            tracing::warn!("output device: {e}");
+        if let Some(out) = self.device.as_mut() {
+            // A failure is logged once per distinct error, not at every paced retry (ADR 0044);
+            // the Health sheet shows it while it lasts.
+            match out.maintain() {
+                Ok(Some(info)) => {
+                    log_device_format(&info, self.sr, "reopened");
+                    self.device_buffer = info.buffer_frames;
+                    self.device_error = None;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let e = e.to_string();
+                    if self.device_error.as_deref() != Some(e.as_str()) {
+                        tracing::warn!(
+                            "output device: {e}; retrying, at most every {} s",
+                            self.config.engine.output.reopen_retry_max_ms / 1000
+                        );
+                        self.device_error = Some(e);
+                    } else {
+                        tracing::debug!("output device: still failing: {e}");
+                    }
+                }
+            }
         }
         for entry in &self.session.log()[self.logged..] {
             let written = serde_json::to_string(entry)
@@ -1380,6 +1404,20 @@ impl LiveSet {
         v.metrics.realtime_refused = self.realtime.refused.load(Ordering::Acquire);
         v.metrics.in_audio_workgroup = self.realtime.in_workgroup.load(Ordering::Acquire);
         v.metrics.device_buffer_frames = self.device_buffer;
+        match self.device.as_ref().map(dj_engine::AudioOutput::status) {
+            Some(out) => {
+                v.metrics.device_rate_hz = out.open.map(|i| i.sample_rate_hz);
+                v.metrics.device_channels = out.open.map(|i| i.channels);
+                v.metrics.device_resampled = out.open.is_some_and(|i| i.resampled);
+                v.metrics.device_error = out.open.is_none().then_some(out.error).flatten();
+                v.metrics.device_reopens = out.reopens;
+            }
+            // The silent virtual device runs at the engine's rate, in stereo.
+            None => {
+                v.metrics.device_rate_hz = Some(self.sr);
+                v.metrics.device_channels = Some(2);
+            }
+        }
         v.metrics.page_ins = crate::ffi::process_usage(std::process::id()).map_or(0, |u| u.pageins);
         v
     }
@@ -1762,6 +1800,20 @@ fn load_window(
         }
     }
     timeline
+}
+
+/// Logs the format the output device runs at, and whether the engine's frames are converted.
+fn log_device_format(info: &dj_engine::OutputInfo, engine_hz: u32, what: &str) {
+    let conversion = if info.resampled {
+        format!(", converted from the engine's {engine_hz} Hz")
+    } else {
+        String::new()
+    };
+    tracing::info!(
+        "output device {what} at {} Hz, {} channels{conversion}",
+        info.sample_rate_hz,
+        info.channels
+    );
 }
 
 /// Drives a mock device's callbacks at the real-time rate on its own thread.

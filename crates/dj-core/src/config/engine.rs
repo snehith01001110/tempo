@@ -159,6 +159,12 @@ impl EngineConfig {
             "must be at least 100",
         )?;
         ensure(
+            self.output.reopen_retry_ms >= 10
+                && self.output.reopen_retry_max_ms >= self.output.reopen_retry_ms,
+            "engine.output.reopen_retry_max_ms",
+            "reopen_retry_ms must be at least 10 and reopen_retry_max_ms at least reopen_retry_ms",
+        )?;
+        ensure(
             (32..=4096).contains(&self.output.device_buffer_frames),
             "engine.output.device_buffer_frames",
             "must be within 32..=4096",
@@ -295,8 +301,12 @@ pub struct OutputConfig {
     pub dead_air_max_s: f64,
     /// Session state is persisted this often, in milliseconds.
     pub persist_interval_ms: u32,
-    /// After device loss, reopening is retried this often, in milliseconds.
+    /// After device loss, the first reopen is retried after this many milliseconds; each
+    /// further failure doubles the wait up to `reopen_retry_max_ms` (ADR 0044). A change of the
+    /// system's output device retries at once.
     pub reopen_retry_ms: u32,
+    /// Longest wait between reopen attempts while the device keeps failing, in milliseconds.
+    pub reopen_retry_max_ms: u32,
     /// Frames per device callback, asked of the output device instead of taking its default
     /// (PF-05, ADR 0038); clamped to what the device allows. The render ring
     /// (`engine.lookahead_ms`) is what absorbs a late render thread; this sets how often the
@@ -312,6 +322,7 @@ impl Default for OutputConfig {
             dead_air_max_s: 2.0,
             persist_interval_ms: 1_000,
             reopen_retry_ms: 500,
+            reopen_retry_max_ms: 8_000,
             device_buffer_frames: 512,
         }
     }

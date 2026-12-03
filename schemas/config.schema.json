@@ -140,6 +140,7 @@
           "dead_air_threshold_dbfs": -50.0,
           "device_buffer_frames": 512,
           "persist_interval_ms": 1000,
+          "reopen_retry_max_ms": 8000,
           "reopen_retry_ms": 500,
           "underrun_fade_ms": 3.0
         },
@@ -801,6 +802,7 @@
             "dead_air_threshold_dbfs": -50.0,
             "device_buffer_frames": 512,
             "persist_interval_ms": 1000,
+            "reopen_retry_max_ms": 8000,
             "reopen_retry_ms": 500,
             "underrun_fade_ms": 3.0
           }
@@ -1269,8 +1271,15 @@
           "default": 1000,
           "minimum": 0
         },
+        "reopen_retry_max_ms": {
+          "description": "Longest wait between reopen attempts while the device keeps failing, in milliseconds.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8000,
+          "minimum": 0
+        },
         "reopen_retry_ms": {
-          "description": "After device loss, reopening is retried this often, in milliseconds.",
+          "description": "After device loss, the first reopen is retried after this many milliseconds; each\nfurther failure doubles the wait up to `reopen_retry_max_ms` (ADR 0044). A change of the\nsystem's output device retries at once.",
           "type": "integer",
           "format": "uint32",
           "default": 500,

@@ -264,6 +264,21 @@ pub struct MetricsView {
     /// Frames per device callback, as the device was opened; `null` when the device chose.
     #[serde(default)]
     pub device_buffer_frames: Option<u32>,
+    /// The output device's rate, Hz; `null` while it is closed (ADR 0044).
+    #[serde(default)]
+    pub device_rate_hz: Option<u32>,
+    /// The output device's channels; `null` while it is closed.
+    #[serde(default)]
+    pub device_channels: Option<u16>,
+    /// The device runs at another rate than the engine, so the output is resampled.
+    #[serde(default)]
+    pub device_resampled: bool,
+    /// Why the output device cannot be (re)opened, while it stays closed; `null` when it plays.
+    #[serde(default)]
+    pub device_error: Option<String>,
+    /// Times the output device was reopened after a loss or a change of output device.
+    #[serde(default)]
+    pub device_reopens: u64,
     /// Pages the engine's process read back from disk since it started (major page faults):
     /// how a shortage of memory reaches the audio. Rising while a set plays is a warning.
     #[serde(default)]

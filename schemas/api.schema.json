@@ -1123,6 +1123,47 @@
             "null"
           ]
         },
+        "device_channels": {
+          "default": null,
+          "description": "The output device's channels; `null` while it is closed.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "device_error": {
+          "default": null,
+          "description": "Why the output device cannot be (re)opened, while it stays closed; `null` when it plays.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device_rate_hz": {
+          "default": null,
+          "description": "The output device's rate, Hz; `null` while it is closed (ADR 0044).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "device_reopens": {
+          "default": 0,
+          "description": "Times the output device was reopened after a loss or a change of output device.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "device_resampled": {
+          "default": false,
+          "description": "The device runs at another rate than the engine, so the output is resampled.",
+          "type": "boolean"
+        },
         "dropped_timelines": {
           "description": "Timelines dropped because the renderer's queue was full.",
           "format": "uint64",
@@ -1224,6 +1265,11 @@
         "realtime_refused",
         "in_audio_workgroup",
         "device_buffer_frames",
+        "device_rate_hz",
+        "device_channels",
+        "device_resampled",
+        "device_error",
+        "device_reopens",
         "page_ins"
       ],
       "type": "object"

@@ -8,6 +8,7 @@
 //! HPF -> LPF -> fader -> echo send/return. Decks sum into the master bus -> master gain ->
 //! true-peak limiter. Every parameter is slew-limited.
 
+pub mod adapt;
 mod deck;
 pub mod device;
 pub mod engine;
@@ -18,6 +19,9 @@ pub mod offline;
 pub mod output;
 pub mod waveform;
 
+pub use adapt::{
+    DeviceAdapter, DeviceFormat, DeviceFormats, ReopenPacing, SupportedFormat, choose_format,
+};
 pub use device::CpalOutput;
 pub use engine::{Engine, PreparedTimeline, prepare};
 pub use live::{Controller, LiveStatus, Renderer, RingSource, live};
