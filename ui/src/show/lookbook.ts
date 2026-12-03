@@ -1,0 +1,276 @@
+// The show's fixture sets (SH-02, SH-03): scene inputs built from the recorded fixture songs
+// (`src/test/fixtures/visuals.json`, synthetic tracks from `dj-fixtures`), for unit tests, the
+// mock-ups and the look book. The recording has echo-outs only, so a beat-matched bass-swap
+// blend and a cut on the one are made here from the recorded songs, their beats and a
+// recorded transition's shape. Kit builds and tests only.
+
+import type { DeckView, TemplateKind, TransitionDetailView } from "../api/types.gen.ts";
+import type { Visuals } from "../display/model.ts";
+import { fromBase64, recordedVisuals } from "../test/recording.ts";
+import { parseWaveform } from "../waveform/data.ts";
+import type { SceneInput } from "./scene.ts";
+
+/** The recorded songs, by the start of their ids (`dj-fixtures` names). */
+export const SONGS = {
+  /** house_124_am: 124 BPM, 171 s; intro, full, full, quiet, full, outro. */
+  house: "0791f99d",
+  /** house_48k_124: 124 BPM, 140 s. */
+  house48: "34a73be3",
+  /** hiphop_85, analysed at 170 BPM, 68 s. */
+  hiphop: "9538d2df",
+} as const;
+
+export function fixtureVisuals(): Visuals {
+  const v: Visuals = { details: new Map(), waveforms: new Map() };
+  for (const [id, t] of Object.entries(recordedVisuals.tracks)) {
+    v.details.set(id, t.detail);
+    const w = t.waveform ? parseWaveform(fromBase64(t.waveform)) : null;
+    if (w) v.waveforms.set(id, w);
+  }
+  return v;
+}
+
+/** The full id of a recorded song whose id starts with `prefix`. */
+export function songId(v: Visuals, prefix: string): string {
+  const id = [...v.details.keys()].find((k) => k.startsWith(prefix));
+  if (!id) throw new Error(`no recorded song ${prefix}`);
+  return id;
+}
+
+const base = (): TransitionDetailView => {
+  const t = Object.values(recordedVisuals.transitions.planned)[0];
+  if (!t) throw new Error("no recorded transition");
+  return structuredClone(t);
+};
+
+function barTime(v: Visuals, id: string, bar: number): number {
+  const b = v.details.get(id)?.bars.find((x) => x.bar === bar);
+  if (!b) throw new Error(`no bar ${bar}`);
+  return b.time_s;
+}
+
+/**
+ * A transition out of `house` at its bar `fromBar` (it plays from output 0 at its own speed)
+ * into `into` at its bar 1. `matched`: the incoming beats are warped onto the outgoing ones;
+ * otherwise the incoming song plays at its own speed from the start.
+ */
+export function makeTransition(
+  v: Visuals,
+  opts: {
+    template: TemplateKind;
+    into: string;
+    fromBar: number;
+    bars: number;
+    matched: boolean;
+    id?: string;
+  },
+): TransitionDetailView {
+  const out = songId(v, SONGS.house);
+  const into = songId(v, opts.into);
+  const od = v.details.get(out);
+  const id = v.details.get(into);
+  if (!od || !id) throw new Error("missing fixture detail");
+  const start = barTime(v, out, opts.fromBar);
+  const beats = opts.bars * 4;
+  const cut = opts.template === "cut_on_one";
+  const end = cut ? start : barTime(v, out, opts.fromBar + opts.bars);
+  const pivot = cut ? start : barTime(v, out, opts.fromBar + Math.floor(opts.bars / 2));
+  const entry = barTime(v, into, 1);
+  const i0 = od.beats.findIndex((b) => Math.abs(b - start) < 0.002);
+  const j0 = id.beats.findIndex((b) => Math.abs(b - entry) < 0.002);
+  const warp: Array<[number, number]> = [];
+  if (opts.matched && !cut) {
+    for (let k = 0; k <= beats; k++) {
+      const u = od.beats[i0 + k];
+      const s = id.beats[j0 + k];
+      if (u === undefined || s === undefined) break;
+      warp.push([u, s]);
+    }
+  } else warp.push([start, entry]);
+  const last = warp[warp.length - 1] ?? [start, entry];
+  const songEnd = id.track.duration_s ?? 60;
+  warp.push([last[0] + (songEnd - last[1]), songEnd]);
+  const outLanes: DeckView["lanes"] = cut
+    ? [
+        {
+          param: "gain",
+          points: [
+            [start - 0.01, 1],
+            [start, 0],
+          ],
+        },
+      ]
+    : [
+        {
+          param: "gain",
+          points: [
+            [start, 1],
+            [pivot, 0.9],
+            [end, 0],
+          ],
+        },
+        {
+          param: "eq_low",
+          points: [
+            [pivot - 0.02, 1],
+            [pivot, 0],
+          ],
+        },
+      ];
+  const inLanes: DeckView["lanes"] = cut
+    ? [
+        {
+          param: "gain",
+          points: [
+            [start - 0.01, 0],
+            [start, 1],
+          ],
+        },
+      ]
+    : [
+        {
+          param: "gain",
+          points: [
+            [start, 0],
+            [pivot, 0.9],
+            [end, 1],
+          ],
+        },
+        {
+          param: "eq_low",
+          points: [
+            [pivot - 0.02, 0],
+            [pivot, 1],
+          ],
+        },
+      ];
+  const t = base();
+  const bpm = (d: typeof od) => {
+    const n = d.beats.length;
+    return n > 1 ? (60 * (n - 1)) / ((d.beats[n - 1] ?? 0) - (d.beats[0] ?? 0)) : null;
+  };
+  t.id = opts.id ?? `lookbook:${opts.template}`;
+  t.recipe = `${opts.template}-${opts.matched ? "matched" : "native"}`;
+  t.template = opts.template;
+  t.cause = "planned";
+  t.from = out;
+  t.to = into;
+  t.start_s = cut ? start - 0.01 : start;
+  t.pivot_s = pivot;
+  t.outgoing_end_s = end;
+  t.end_s = cut ? start : end;
+  t.spec = {
+    ...t.spec,
+    template: opts.template,
+    express: false,
+    outgoing: out,
+    incoming: into,
+    outgoing_bar: opts.fromBar,
+    outgoing_s: start,
+    incoming_bar: 1,
+    incoming_s: entry,
+    length_beats: cut ? 0 : beats,
+    length_s: end - start,
+  };
+  t.decks = [
+    {
+      track: out,
+      lanes: outLanes,
+      native_bpm: bpm(od),
+      played_bpm: bpm(od),
+      pitch_semitones: 0,
+      trim_db: 0,
+      warp: [
+        [0, 0],
+        [end + 0.01, end + 0.01],
+      ],
+    },
+    {
+      track: into,
+      lanes: inLanes,
+      native_bpm: bpm(id),
+      played_bpm: opts.matched ? bpm(od) : bpm(id),
+      pitch_semitones: 0,
+      trim_db: 0,
+      warp,
+    },
+  ];
+  return t;
+}
+
+/** The look book's two timelines: a 16-bar bass-swap blend, and a cut on the one. */
+export type Story = "blend" | "cut";
+
+export interface StoryOpts {
+  /** Into the 170 BPM song at its own speed: a blend that is not beat-matched. */
+  unmatched?: boolean;
+  /** Output meter and 3 s level, LUFS. */
+  meterLufs?: number | null;
+  levelLufs?: number | null;
+  reduceMotion?: boolean;
+}
+
+/** The transition a fixture story turns on. */
+export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): TransitionDetailView {
+  return story === "blend"
+    ? makeTransition(v, {
+        template: "blend_bass_swap",
+        into: o.unmatched ? SONGS.hiphop : SONGS.house48,
+        fromBar: 73,
+        bars: 16,
+        matched: !o.unmatched,
+      })
+    : makeTransition(v, {
+        template: "cut_on_one",
+        into: SONGS.hiphop,
+        fromBar: 57,
+        bars: 0,
+        matched: false,
+      });
+}
+
+/** A fixture story as a function of output time (the transition is made once). */
+export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number) => SceneInput {
+  const tr = storyTransition(v, story, o);
+  const house = songId(v, SONGS.house);
+  const next = { id: tr.id, skipping: false };
+  const playing = { track: house, position: 0, rate: 1, at: 0 };
+  const transitions = [tr];
+  return (t) => ({
+    t,
+    visuals: v,
+    playing: t < tr.start_s ? playing : null,
+    transitions,
+    next: t < tr.end_s ? next : null,
+    meterLufs: o.meterLufs === undefined ? -12 : o.meterLufs,
+    levelLufs: o.levelLufs === undefined ? -13 : o.levelLufs,
+    reduceMotion: o.reduceMotion ?? false,
+  });
+}
+
+/** Everything the show needs at output time `t` of a fixture story. */
+export function storyInput(v: Visuals, story: Story, t: number, o: StoryOpts = {}): SceneInput {
+  return storyAt(v, story, o)(t);
+}
+
+/** The look book's frames: a name, a story and an output time (SH-03). */
+export function lookbook(v: Visuals): { name: string; story: Story; at: number }[] {
+  const blend = storyTransition(v, "blend");
+  const cut = storyTransition(v, "cut");
+  const span = blend.end_s - blend.start_s;
+  return [
+    { name: "quiet-intro", story: "blend", at: 6 },
+    { name: "loud-hook", story: "blend", at: 72 },
+    { name: "drop", story: "blend", at: barTime(v, songId(v, SONGS.house), 57) },
+    { name: "before-gate", story: "blend", at: blend.start_s - 10 },
+    { name: "blend-25", story: "blend", at: blend.start_s + span * 0.25 },
+    { name: "blend-50", story: "blend", at: blend.start_s + span * 0.5 },
+    { name: "blend-75", story: "blend", at: blend.start_s + span * 0.75 },
+    { name: "moment", story: "cut", at: cut.pivot_s + 0.05 },
+  ];
+}
+
+/** Output time of a bar's first beat in the blend story while the first song plays alone. */
+export function onTheBar(v: Visuals, bar = 38): number {
+  return barTime(v, songId(v, SONGS.house), bar);
+}

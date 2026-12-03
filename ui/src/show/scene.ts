@@ -1,0 +1,705 @@
+// The show as data (ADR 0031, `docs/m10/4-show.md` sections 2 and 3): one pure function from
+// what the engine serves and an output time to everything the show draws. No canvas, no
+// clock, no randomness: the same input gives the same description, which is what frozen
+// frames, the renderers and the tests stand on.
+//
+// World units: `z` is output seconds ahead of the now line (negative behind it); sideways
+// positions are in road widths (the road is 1 wide, centred on 0); heights are 0..1 of full
+// scale. `project.ts` turns these into screen pixels.
+
+import type {
+  DeckView,
+  LaneKind,
+  SectionRole,
+  TemplateKind,
+  TrackDetailView,
+  TransitionDetailView,
+} from "../api/types.gen.ts";
+import type { Visuals } from "../display/model.ts";
+import { mixerGain } from "../display/model.ts";
+import { TEMPLATE_LABELS } from "../screens/now/templates.ts";
+import {
+  laneAt,
+  peakOver,
+  secondsPerPoint,
+  steady,
+  type TimeMap,
+  type Waveform,
+  warped,
+} from "../waveform/data.ts";
+
+/** Seconds of output time shown ahead of the now line. */
+export const AHEAD_S = 28;
+/** Seconds behind the now line over which played music fades out. */
+export const BEHIND_S = 3;
+/** Beyond this, only beat lines are drawn, s. */
+export const BEATS_ONLY_S = 12;
+/** Beyond this, only bar lines are drawn, s. */
+export const BARS_ONLY_S = 20;
+/** Over this much distance a level of detail fades out instead of popping, s. */
+const LOD_FADE_S = 2;
+/** A song without a beat grid is cut every 8 ms of music (section 2.1). */
+const GRIDLESS_STEP_S = 0.008;
+/** ...and, so the far field still has lines, treated as "beats" every 0.5 s, "bars" every 2 s. */
+const GRIDLESS_BEAT_S = 0.5;
+const GRIDLESS_BAR_S = 2;
+/** Farthest a deck moves sideways, at no share of the mix, road widths. */
+export const MAX_OFFSET = 1.2;
+/** Bar numbers every this many bars; labels drawn this far ahead, s. */
+const BAR_LABEL_EVERY = 4;
+const LABEL_AHEAD_S = 12;
+/** The beat pulse (section 2.6): kick sizes, decay, and the fastest pulse rate. */
+export const PULSE_BEAT = 0.35;
+export const PULSE_BAR = 0.5;
+export const PULSE_DECAY_S = 0.18;
+/** Above this tempo the pulse falls on beats 1 and 3 only (≤ 2.5 pulses a second). */
+export const PULSE_MAX_BPM = 150;
+/** Loudness shown as 0 and as 1 by the pulse light and the horizon band, LUFS. */
+const LEVEL_FLOOR_LUFS = -40;
+const LEVEL_TOP_LUFS = -6;
+
+/** The four zones across the road, from the centre out: spine, inner, middle, shoulders. */
+export type Zones = [number, number, number, number];
+/** Outer edge of each zone, as a fraction of the road's half-width. */
+export const ZONE_EDGES: Zones = [0.08, 0.3, 0.6, 1];
+/** Which lane fills each zone: with stems, and without (the mixer's bands). */
+export const STEM_ZONES: [LaneKind, LaneKind, LaneKind, LaneKind] = [
+  "vocals",
+  "drums",
+  "other",
+  "bass",
+];
+export const BAND_ZONES: [LaneKind, LaneKind, LaneKind, LaneKind] = ["high", "mid", "mid", "low"];
+
+export type LineKind = "sixteenth" | "beat" | "bar";
+
+/** One song on the road. */
+export interface SceneDeck {
+  track: string;
+  /** The lane drawn in each zone, centre out. */
+  zones: [LaneKind, LaneKind, LaneKind, LaneKind];
+  stems: boolean;
+}
+
+/** A cross-section of one song's terrain: a line across the road at one point of its grid. */
+export interface Ridge {
+  /** Index into `Scene.decks`. */
+  deck: number;
+  /** Output time it sounds at, s. */
+  u: number;
+  /** Seconds ahead of the now line (negative: played). */
+  z: number;
+  /** Song time, s. */
+  s: number;
+  kind: LineKind;
+  /** The bar's number on a bar line that has one. */
+  bar: number | null;
+  /** Height per zone, centre out, 0..1: the lane's peak over this sixteenth times the mixer. */
+  zones: Zones;
+  /** 0..1: brighter on beats and bars, fading with distance and behind the now line. */
+  brightness: number;
+  /** Sideways position of this song's road at `u`, road widths (outgoing left, incoming right). */
+  offset: number;
+  /** Bar lines span the road even where the terrain is flat. */
+  fullWidth: boolean;
+}
+
+/** Where the next transition starts: an arch across the road. */
+export interface Gate {
+  /** The transition's id. */
+  id: string;
+  u: number;
+  z: number;
+  template: TemplateKind;
+  /** The technique in plain words. */
+  label: string;
+  /** Bars of the playing song until the gate. */
+  barsUntil: number | null;
+  /** A pending skip (ADR 0026): drawn in the warning colour, says "Skipping". */
+  skipping: boolean;
+}
+
+/** Words that travel with the terrain. */
+export interface Label {
+  kind: "bar" | "section";
+  text: string;
+  deck: number;
+  u: number;
+  z: number;
+  offset: number;
+  /** Bar numbers at the road's left edge, section names at its right. */
+  side: "left" | "right";
+  opacity: number;
+}
+
+/** The light where the terrain meets the now line (section 2.6). */
+export interface Pulse {
+  /** The output meter, 0..1. */
+  level: number;
+  /** The beat's kick, 0..PULSE_BAR, decaying over PULSE_DECAY_S. 0 with Reduce Motion. */
+  kick: number;
+  /** Sideways position of the loudest deck, road widths. */
+  offset: number;
+}
+
+/** The whole song along the bottom (section 2.2). */
+export interface Strip {
+  track: string;
+  /** Song seconds now. */
+  position: number;
+  duration: number;
+  /** Song time where the DJ will leave, if planned. */
+  exit: number | null;
+}
+
+export interface Scene {
+  t: number;
+  decks: SceneDeck[];
+  /** Far to near, so a renderer can paint them in order. */
+  ridges: Ridge[];
+  gate: Gate | null;
+  labels: Label[];
+  pulse: Pulse;
+  /** The horizon band's light, 0..1, from the output level over 3 s. */
+  horizon: number;
+  strip: Strip | null;
+}
+
+export interface SceneInput {
+  /** Output time drawn at the now line, s (the heard time). */
+  t: number;
+  visuals: Visuals;
+  /** The song playing at its steady rate: at song second `position` at output time `at`. */
+  playing: { track: string; position: number; rate: number; at: number } | null;
+  /** Details of the transition running and of those planned, as far as they are known. */
+  transitions: TransitionDetailView[];
+  /** The transition the gate stands for (the pending skip's, or the next one). */
+  next: { id: string; skipping: boolean } | null;
+  /** The output meter: momentary loudness, LUFS. */
+  meterLufs: number | null;
+  /** The output level averaged over the last 3 s, LUFS. */
+  levelLufs: number | null;
+  /** macOS Reduce Motion: no pulse. */
+  reduceMotion: boolean;
+}
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const level01 = (lufs: number | null) =>
+  lufs === null || !Number.isFinite(lufs)
+    ? 0
+    : clamp01((lufs - LEVEL_FLOOR_LUFS) / (LEVEL_TOP_LUFS - LEVEL_FLOOR_LUFS));
+
+/** One way a song is placed on the output timeline: a transition's deck, or a steady play. */
+interface Source {
+  map: TimeMap;
+  /** Output times it covers. */
+  from: number;
+  to: number;
+  /** The transition's start, or -∞ for a steady play (a transition's warp is preferred). */
+  since: number;
+  deck: DeckView | null;
+  /** The transition it belongs to, and which side of it. */
+  transition: TransitionDetailView | null;
+  side: -1 | 1;
+}
+
+interface DeckState {
+  track: string;
+  detail: TrackDetailView | null;
+  waveform: Waveform | null;
+  sources: Source[];
+}
+
+/** The source that places the song at output time `u`, or null where it does not play. */
+function sourceAt(d: DeckState, u: number): Source | null {
+  let best: Source | null = null;
+  for (const src of d.sources) {
+    if (u < src.from || u > src.to || src.map.song(u) === null) continue;
+    if (!best) best = src;
+    else {
+      // The most recent transition that has started by `u` wins; before any has, the earliest.
+      const a = src.since <= u;
+      const b = best.since <= u;
+      if ((a && !b) || (a === b && (a ? src.since > best.since : src.since < best.since)))
+        best = src;
+    }
+  }
+  return best;
+}
+
+/** The fader of a deck at `u` (0 where it does not play). */
+function fader(d: DeckState, u: number): number {
+  const src = sourceAt(d, u);
+  if (!src) return 0;
+  if (!src.deck) return 1;
+  return clamp01(laneAt(src.deck.lanes.find((l) => l.param === "gain")?.points, u, 1));
+}
+
+/** What the mixer lets through of `lane` at `u`. */
+function through(src: Source, u: number, lane: LaneKind): number {
+  return src.deck ? mixerGain(src.deck, u, lane) : 1;
+}
+
+/**
+ * Sideways offset of every deck at output time `u`: 0 for a deck that is alone; otherwise
+ * it moves out as its share of the summed faders falls, to MAX_OFFSET at no share. The curve
+ * is squared, so the song that dominates stays near the centre and two equal songs overlap
+ * (they slide through each other). Outgoing songs move left, incoming ones right. Depends on
+ * the gain lanes only.
+ */
+function offsets(decks: DeckState[], u: number): number[] {
+  const gains = decks.map((d) => fader(d, u));
+  const playing = decks.map((d) => sourceAt(d, u) !== null);
+  const sounding = playing.filter(Boolean).length;
+  const sum = gains.reduce((a, b) => a + b, 0);
+  return decks.map((d, k) => {
+    if (!playing[k] || sounding <= 1) return 0;
+    const share = sum > 0 ? (gains[k] ?? 0) / sum : 1 / sounding;
+    const side = sourceAt(d, u)?.side ?? 1;
+    return side * MAX_OFFSET * (1 - share) ** 2;
+  });
+}
+
+/** Whether deck `k` holds most of the mix, given every deck's offset (ties: the earlier deck). */
+function leadsAt(offs: number[], k: number): boolean {
+  const mine = Math.abs(offs[k] ?? 0);
+  return offs.every((o, j) => j === k || Math.abs(o) > mine || (Math.abs(o) === mine && j > k));
+}
+
+/** A grid point of a song: its song time, kind, bar number and the next point's time. */
+interface GridPoint {
+  s: number;
+  next: number;
+  kind: LineKind;
+  bar: number | null;
+  /** Beat index inside its bar (0 on the bar's first beat), for beats and bars. */
+  beat: number;
+}
+
+/** The song's sixteenth-note grid between song times `a` and `b`. */
+function grid(d: TrackDetailView | null, a: number, b: number): GridPoint[] {
+  const out: GridPoint[] = [];
+  const beats = d?.beats ?? [];
+  if (!d || beats.length < 2) {
+    // No grid: a cut every 8 ms of music.
+    const k0 = Math.ceil(Math.max(0, a) / GRIDLESS_STEP_S);
+    const k1 = Math.floor(b / GRIDLESS_STEP_S);
+    const perBeat = Math.round(GRIDLESS_BEAT_S / GRIDLESS_STEP_S);
+    const perBar = Math.round(GRIDLESS_BAR_S / GRIDLESS_STEP_S);
+    for (let k = k0; k <= k1; k++) {
+      const kind: LineKind = k % perBar === 0 ? "bar" : k % perBeat === 0 ? "beat" : "sixteenth";
+      out.push({
+        s: k * GRIDLESS_STEP_S,
+        next: (k + 1) * GRIDLESS_STEP_S,
+        kind,
+        bar: null,
+        beat: Math.floor((k % perBar) / perBeat),
+      });
+    }
+    return out;
+  }
+  const bpb = d.beats_per_bar ?? 4;
+  const idx = beatIndex(d);
+  const first = beats[0] ?? 0;
+  const last = beats[beats.length - 1] ?? 0;
+  const p0 = (beats[1] ?? first + 0.5) - first;
+  const p1 = last - (beats[beats.length - 2] ?? last - 0.5);
+  const beatTime = (i: number) =>
+    i < 0
+      ? first + i * p0
+      : i >= beats.length
+        ? last + (i - beats.length + 1) * p1
+        : (beats[i] ?? 0);
+  /** Bar number (or null) and beat-in-bar of beat `i`, continuing the grid past its ends. */
+  const placeOf = (i: number): { bar: number | null; inBar: number } => {
+    if (i >= 0 && i < beats.length) {
+      const n = idx.bar[i] ?? -1;
+      return { bar: n >= 0 ? n : null, inBar: idx.inBar[i] ?? 0 };
+    }
+    const anchor = i < 0 ? idx.first : idx.last;
+    if (!anchor) return { bar: null, inBar: 0 };
+    const rel = i - anchor.index;
+    const inBar = ((rel % bpb) + bpb) % bpb;
+    const bar = inBar === 0 ? anchor.bar + rel / bpb : null;
+    return { bar: bar !== null && bar >= 1 ? bar : null, inBar };
+  };
+  // Beat indices that cover [a, b], extrapolating past the analysed grid at its end tempi.
+  const lo = a < first ? Math.floor((a - first) / p0) - 1 : lowerBound(beats, a) - 1;
+  const hi = b > last ? beats.length - 1 + Math.ceil((b - last) / p1) : lowerBound(beats, b);
+  for (let i = lo; i <= hi; i++) {
+    const s0 = beatTime(i);
+    const s1 = beatTime(i + 1);
+    if (s1 < 0) continue;
+    const place = placeOf(i);
+    const isBar = place.bar !== null || (i >= 0 && i < beats.length && (idx.bar[i] ?? -1) >= 0);
+    for (let q = 0; q < 4; q++) {
+      const s = s0 + ((s1 - s0) * q) / 4;
+      if (s < a || s > b || s < 0) continue;
+      out.push({
+        s,
+        next: s0 + ((s1 - s0) * (q + 1)) / 4,
+        kind: q > 0 ? "sixteenth" : isBar ? "bar" : "beat",
+        bar: q === 0 ? place.bar : null,
+        beat: place.inBar,
+      });
+    }
+  }
+  return out;
+}
+
+interface BeatIndex {
+  /** Bar number at each analysed beat, -1 where no bar starts. */
+  bar: Int32Array;
+  /** Beat index inside its bar at each analysed beat. */
+  inBar: Int16Array;
+  /** The first and last bar lines, to continue the grid from. */
+  first: { index: number; bar: number } | null;
+  last: { index: number; bar: number } | null;
+}
+
+const beatIndexCache = new WeakMap<TrackDetailView, BeatIndex>();
+
+/** Bars and beats-in-bar of a song's analysed beats (cached per detail; derived, not state). */
+function beatIndex(d: TrackDetailView): BeatIndex {
+  const hit = beatIndexCache.get(d);
+  if (hit) return hit;
+  const n = d.beats.length;
+  const bar = new Int32Array(n).fill(-1);
+  const inBar = new Int16Array(n);
+  let first: BeatIndex["first"] = null;
+  let last: BeatIndex["last"] = null;
+  for (const b of d.bars) {
+    const i = lowerBound(d.beats, b.time_s - 0.002);
+    if (i < n && Math.abs((d.beats[i] ?? 0) - b.time_s) < 0.002) {
+      bar[i] = b.bar;
+      if (!first) first = { index: i, bar: b.bar };
+      last = { index: i, bar: b.bar };
+    }
+  }
+  const bpb = d.beats_per_bar ?? 4;
+  let since = -1;
+  for (let i = 0; i < n; i++) {
+    if ((bar[i] ?? -1) >= 0) since = i;
+    inBar[i] = since >= 0 ? i - since : first ? (((i - first.index) % bpb) + bpb) % bpb : i % bpb;
+  }
+  const out = { bar, inBar, first, last };
+  beatIndexCache.set(d, out);
+  return out;
+}
+
+/** First index of `xs` (sorted) not below `x`. */
+function lowerBound(xs: number[], x: number): number {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((xs[mid] ?? 0) < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+const BASE: Record<LineKind, number> = { sixteenth: 0.5, beat: 0.75, bar: 1 };
+
+/** Brightness of a line `z` seconds ahead: dimmer with distance, gone 3 s behind, LOD fades. */
+function brightness(kind: LineKind, z: number): number {
+  if (z < -BEHIND_S || z > AHEAD_S) return 0;
+  const along = z < 0 ? 1 + z / BEHIND_S : 1 - 0.75 * (z / AHEAD_S);
+  const lod =
+    kind === "sixteenth"
+      ? clamp01((BEATS_ONLY_S - z) / LOD_FADE_S)
+      : kind === "beat"
+        ? clamp01((BARS_ONLY_S - z) / LOD_FADE_S)
+        : 1;
+  return BASE[kind] * along * lod;
+}
+
+/** "intro", "full", "quiet", "outro": the section roles the analysis has today (AN-02 adds more). */
+export const SECTION_WORDS: Record<SectionRole, string> = {
+  intro: "intro",
+  high: "full",
+  low: "quiet",
+  outro: "outro",
+};
+
+function decksOf(input: SceneInput): DeckState[] {
+  const byTrack = new Map<string, DeckState>();
+  const deck = (track: string) => {
+    let d = byTrack.get(track);
+    if (!d) {
+      d = {
+        track,
+        detail: input.visuals.details.get(track) ?? null,
+        waveform: input.visuals.waveforms.get(track) ?? null,
+        sources: [],
+      };
+      byTrack.set(track, d);
+    }
+    return d;
+  };
+  const ordered = [...input.transitions].sort((a, b) => a.start_s - b.start_s);
+  for (const tr of ordered) {
+    tr.decks.forEach((dv, k) => {
+      const first = dv.warp[0];
+      const last = dv.warp[dv.warp.length - 1];
+      if (!first || !last) return;
+      deck(dv.track).sources.push({
+        map: warped(dv.warp),
+        from: first[0],
+        to: last[0],
+        since: tr.start_s,
+        deck: dv,
+        transition: tr,
+        side: k === 0 ? -1 : 1,
+      });
+    });
+  }
+  const p = input.playing;
+  if (p) {
+    deck(p.track).sources.push({
+      map: steady(p.at, p.position, p.rate),
+      from: Number.NEGATIVE_INFINITY,
+      to: Number.POSITIVE_INFINITY,
+      since: Number.NEGATIVE_INFINITY,
+      deck: null,
+      transition: null,
+      side: 1,
+    });
+  }
+  return [...byTrack.values()];
+}
+
+/** The song-time range a deck covers inside output times [a, b]. */
+function songRange(d: DeckState, a: number, b: number): [number, number] | null {
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  for (const src of d.sources) {
+    const x = Math.max(a, src.from);
+    const y = Math.min(b, src.to);
+    if (x > y) continue;
+    const sx = src.map.song(x);
+    const sy = src.map.song(y);
+    if (sx === null || sy === null) continue;
+    lo = Math.min(lo, sx, sy);
+    hi = Math.max(hi, sx, sy);
+  }
+  return lo <= hi ? [lo, hi] : null;
+}
+
+/** Output time of song time `s` on this deck, through the source that owns that output time. */
+function outputOf(d: DeckState, s: number): number | null {
+  for (const src of d.sources) {
+    const u = src.map.output(s);
+    if (u === null || u < src.from || u > src.to) continue;
+    if (sourceAt(d, u) === src) return u;
+  }
+  return null;
+}
+
+function zoneHeights(
+  w: Waveform | null,
+  zones: SceneDeck["zones"],
+  src: Source,
+  u: number,
+  s0: number,
+  s1: number,
+): Zones {
+  const out: Zones = [0, 0, 0, 0];
+  if (!w) return out;
+  const spp = secondsPerPoint(w);
+  const end = w.points * spp;
+  if (s1 < 0 || s0 > end) return out;
+  zones.forEach((kind, k) => {
+    const lane = w.lanes.find((l) => l.kind === kind);
+    if (!lane) return;
+    const peak = peakOver(lane.data, s0 / spp, s1 / spp) / 255;
+    out[k] = peak * through(src, u, kind);
+  });
+  return out;
+}
+
+/** Describes the show at output time `input.t`. Pure: same input, same output. */
+export function describeScene(input: SceneInput): Scene {
+  const t = input.t;
+  const states = decksOf(input);
+  const decks: SceneDeck[] = states.map((d) => {
+    const stems = d.waveform?.lanes.some((l) => l.kind === "vocals" || l.kind === "drums") ?? false;
+    return { track: d.track, zones: stems ? STEM_ZONES : BAND_ZONES, stems };
+  });
+  const a = t - BEHIND_S;
+  const b = t + AHEAD_S;
+  const ridges: Ridge[] = [];
+  const labels: Label[] = [];
+  states.forEach((d, k) => {
+    const range = songRange(d, a, b);
+    const deck = decks[k];
+    if (!range || !deck) return;
+    for (const g of grid(d.detail, range[0], range[1])) {
+      const u = outputOf(d, g.s);
+      if (u === null || u < a || u > b) continue;
+      const z = u - t;
+      if (z > BEATS_ONLY_S + LOD_FADE_S && g.kind === "sixteenth") continue;
+      if (z > BARS_ONLY_S + LOD_FADE_S && g.kind !== "bar") continue;
+      const light = brightness(g.kind, z);
+      if (light <= 0) continue;
+      const src = sourceAt(d, u);
+      if (!src) continue;
+      const offs = offsets(states, u);
+      const offset = offs[k] ?? 0;
+      ridges.push({
+        deck: k,
+        u,
+        z,
+        s: g.s,
+        kind: g.kind,
+        bar: g.bar,
+        zones: zoneHeights(d.waveform, deck.zones, src, u, g.s, g.next),
+        brightness: light,
+        offset,
+        // A silent song's bar lines do not cross the road.
+        fullWidth: g.kind === "bar" && fader(d, u) > 0.02,
+      });
+      // Words for the song that holds most of the mix there (two sets would cross the road).
+      const leads = leadsAt(offs, k);
+      if (leads && g.kind === "bar" && g.bar !== null && (g.bar - 1) % BAR_LABEL_EVERY === 0) {
+        if (z >= -1 && z <= LABEL_AHEAD_S)
+          labels.push({
+            kind: "bar",
+            text: String(g.bar),
+            deck: k,
+            u,
+            z,
+            offset,
+            side: "left",
+            opacity: clamp01(light),
+          });
+      }
+    }
+    for (const sec of d.detail?.sections ?? []) {
+      const u = outputOf(d, sec.start_s);
+      if (u === null || u - t < -1 || u - t > LABEL_AHEAD_S) continue;
+      const offs = offsets(states, u);
+      const offset = offs[k] ?? 0;
+      if (!leadsAt(offs, k)) continue;
+      labels.push({
+        kind: "section",
+        text: SECTION_WORDS[sec.role],
+        deck: k,
+        u,
+        z: u - t,
+        offset,
+        side: "right",
+        opacity: clamp01(1 - Math.max(0, u - t) / (LABEL_AHEAD_S + 2)),
+      });
+    }
+  });
+  ridges.sort((x, y) => y.z - x.z || x.deck - y.deck);
+  labels.sort((x, y) => y.z - x.z || x.deck - y.deck || x.kind.localeCompare(y.kind));
+  return {
+    t,
+    decks,
+    ridges,
+    gate: gateOf(input, states),
+    labels,
+    pulse: pulseOf(input, states),
+    horizon: level01(input.levelLufs),
+    strip: stripOf(input, states),
+  };
+}
+
+/** The deck with the largest fader at `t`, if any plays. */
+function loudest(states: DeckState[], t: number): number | null {
+  let best: number | null = null;
+  let g = -1;
+  states.forEach((d, k) => {
+    if (!sourceAt(d, t)) return;
+    const f = fader(d, t);
+    if (f > g) {
+      g = f;
+      best = k;
+    }
+  });
+  return best;
+}
+
+function pulseOf(input: SceneInput, states: DeckState[]): Pulse {
+  const t = input.t;
+  const k = loudest(states, t);
+  const d = k === null ? null : states[k];
+  const offset = k === null ? 0 : (offsets(states, t)[k] ?? 0);
+  const level = level01(input.meterLufs);
+  if (!d || input.reduceMotion) return { level, kick: 0, offset };
+  const s = sourceAt(d, t)?.map.song(t);
+  if (s === undefined || s === null) return { level, kick: 0, offset };
+  // The beats around now, in output time.
+  const pts = grid(d.detail, s - 2, s + 0.01).filter((g) => g.kind !== "sixteenth");
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const g = pts[i];
+    if (!g) continue;
+    const u = outputOf(d, g.s);
+    if (u === null || u > t + 1e-9) continue;
+    const dt = t - u;
+    if (dt > PULSE_DECAY_S) break;
+    const nextU = outputOf(d, g.next + (g.next - g.s) * 3) ?? u + 0.5;
+    // One beat, in output seconds.
+    const period = nextU - u;
+    const fast = period > 0 && 60 / period > PULSE_MAX_BPM;
+    if (fast && g.beat !== 0 && g.beat !== 2) break;
+    const size = g.kind === "bar" ? PULSE_BAR : PULSE_BEAT;
+    return { level, kick: size * (1 - dt / PULSE_DECAY_S), offset };
+  }
+  return { level, kick: 0, offset };
+}
+
+function gateOf(input: SceneInput, states: DeckState[]): Gate | null {
+  const n = input.next;
+  const tr = n ? input.transitions.find((x) => x.id === n.id) : undefined;
+  if (!n || !tr) return null;
+  const z = tr.start_s - input.t;
+  if (z < -BEHIND_S || z > AHEAD_S) return null;
+  // Bars of the outgoing song between now and the gate.
+  const out = states.find((d) => d.track === tr.decks[0]?.track);
+  let bars: number | null = null;
+  if (out?.detail && out.detail.bars.length > 0) {
+    bars = 0;
+    for (const bar of out.detail.bars) {
+      const u = outputOf(out, bar.time_s);
+      if (u !== null && u > input.t && u <= tr.start_s + 1e-6) bars += 1;
+    }
+  }
+  return {
+    id: tr.id,
+    u: tr.start_s,
+    z,
+    template: tr.template,
+    label: TEMPLATE_LABELS[tr.template],
+    barsUntil: z >= 0 ? bars : null,
+    skipping: n.skipping,
+  };
+}
+
+function stripOf(input: SceneInput, states: DeckState[]): Strip | null {
+  const k = loudest(states, input.t);
+  const d = k === null ? null : states[k];
+  if (!d) return null;
+  const s = sourceAt(d, input.t)?.map.song(input.t);
+  const duration = d.detail?.track.duration_s ?? null;
+  if (s === undefined || s === null || duration === null) return null;
+  const leaving = input.transitions
+    .filter((x) => x.decks[0]?.track === d.track && x.start_s >= input.t - BEHIND_S)
+    .sort((x, y) => x.start_s - y.start_s)[0];
+  return {
+    track: d.track,
+    position: s,
+    duration,
+    exit: leaving ? leaving.spec.outgoing_s : null,
+  };
+}
+
+/** The frozen frame a URL asks for: `?at=<seconds>&hold=1` (section 3). */
+export function frozenAt(search: string): { at: number | null; hold: boolean } {
+  const q = new URLSearchParams(search);
+  const raw = q.get("at");
+  const at = raw === null || raw.trim() === "" ? null : Number(raw);
+  return { at: at !== null && Number.isFinite(at) ? at : null, hold: q.get("hold") === "1" };
+}
