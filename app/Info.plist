@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The app's Info.plist (RL-06, ADR 0040). scripts/app fills in the name, identifier,
+     version, build and update settings; the rest is fixed here. Playing audio needs no usage
+     description, and the app never records, so there is none for the microphone. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleName</key>
+	<string></string>
+	<key>CFBundleDisplayName</key>
+	<string></string>
+	<key>CFBundleExecutable</key>
+	<string></string>
+	<key>CFBundleIdentifier</key>
+	<string></string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string></string>
+	<key>CFBundleVersion</key>
+	<string></string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSArchitecturePriority</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.music</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Music you choose in your Documents folder is analysed and played.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Music you choose on your Desktop is analysed and played.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Music you choose in your Downloads folder is analysed and played.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Music you choose on an external drive is analysed and played.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Music you choose on a network share is analysed and played.</string>
+	<key>DJBuildCommit</key>
+	<string></string>
+	<key>DJBuildKind</key>
+	<string>sellable</string>
+	<key>SUFeedURL</key>
+	<string></string>
+	<key>SUPublicEDKey</key>
+	<string></string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+</dict>
+</plist>

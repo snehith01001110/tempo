@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# The app's own end-to-end check (RL-06, ADR 0040), on the bundle `scripts/app` built.
+#
+#   scripts/app-check [APP]      (default target/app/<name>.app)
+#
+# On a silent device (DJ_APP_MOCK=1), with DJ_HOME under target/app-check:
+#   1. A library made by the command line is only read: the app starts, the engine answers,
+#      the app quits, and the library's files are byte for byte the same.
+#   2. A folder is chosen in the native open panel (DJ_APP_TEST_PANEL_FOLDER makes the panel
+#      open on it and answers it as Open does), the set plays through a transition, the app
+#      quits on SIGTERM (as from the menu), and no process of the bundle is left.
+#   3. The app is killed outright while the folder is analysed: the engine and its workers
+#      stop by themselves.
+# Opens windows on this Mac's screen while it runs (about three minutes).
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
+app="${1:-$root/target/app/$name.app}"
+shell="$app/Contents/MacOS/$name"
+[ -x "$shell" ] || {
+  echo "app-check: no app at $app (run scripts/app)" >&2
+  exit 1
+}
+app="$(cd "$app" && pwd)"
+work="$root/target/app-check"
+music="$work/music"
+fixtures="$root/fixtures/out"
+
+say() { printf '\033[1mapp-check:\033[0m %s\n' "$*"; }
+fail() {
+  printf '\033[1;31mapp-check: FAIL\033[0m %s\n' "$*" >&2
+  pkill -KILL -f "$app/Contents/MacOS/" 2>/dev/null || true
+  exit 1
+}
+running() { pgrep -f "$app/Contents/MacOS/" 2>/dev/null | wc -l | tr -d ' '; }
+wait_gone() { # seconds
+  local i
+  for ((i = 0; i < $1 * 10; i++)); do
+    [ "$(running)" = 0 ] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+wait_line() { # file pattern seconds
+  local i
+  for ((i = 0; i < $3 * 5; i++)); do
+    grep -q "$2" "$1" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  return 1
+}
+launch() { # home [panel folder]
+  DJ_HOME="$1" DJ_APP_MOCK=1 DJ_APP_TEST_PANEL_FOLDER="${2:-}" "$shell" >>"$work/shell.log" 2>&1 &
+  echo $!
+}
+
+[ "$(running)" = 0 ] || fail "the app is already running; quit it first"
+[ -f "$fixtures/house_124_am.wav" ] || cargo run --quiet --release -p dj-fixtures -- "$fixtures" >/dev/null
+rm -rf "$work"
+mkdir -p "$music" "$work/empty-models"
+for t in house_124_am house_48k_124 drift_linear_122_126 hiphop_85; do cp "$fixtures/$t.wav" "$music/"; done
+: >"$work/shell.log"
+
+# --- 1. A library made by the command line is only read -----------------------------------
+home="$work/cli-home"
+mkdir -p "$home"
+say "1. a library made by the command line"
+DJ_HOME="$home" "$root/target/release/dj" analyze "$music" --db "$home/library.sqlite" \
+  --models "$work/empty-models" >/dev/null 2>&1 || fail "dj analyze failed"
+before="$(cd "$home" && shasum -a 256 library.sqlite* | sort)"
+pid="$(launch "$home")"
+wait_line "$home/app-engine.log" '^API on http://' 60 || fail "the engine did not answer in 60 s"
+sleep 3
+kill -TERM "$pid"
+wait_gone 20 || fail "processes left 20 s after quitting: $(running)"
+after="$(cd "$home" && shasum -a 256 library.sqlite* | sort)"
+[ "$before" = "$after" ] || fail "the command line's library changed: $before -> $after"
+say "   the engine answered; the library is unchanged; nothing left running"
+
+# --- 2. The native panel, a transition, a clean quit --------------------------------------
+home="$work/home"
+mkdir -p "$home"
+say "2. a folder chosen in the native panel, played through a transition"
+start=$(date +%s)
+pid="$(launch "$home" "$music")"
+wait_line "$home/app-engine.log" '^analysing ' 60 || fail "no folder reached the engine in 60 s"
+wait_line "$home/app-engine.log" 'now playing' 180 || fail "nothing played in 180 s"
+for ((i = 0; i < 300; i++)); do
+  [ -s "$home/transitions.jsonl" ] && break
+  kill -0 "$pid" 2>/dev/null || fail "the app stopped"
+  sleep 1
+done
+[ -s "$home/transitions.jsonl" ] || fail "no transition was played in 300 s"
+say "   a transition after $(($(date +%s) - start)) s"
+kill -TERM "$pid"
+wait_gone 20 || fail "processes left 20 s after quitting: $(running)"
+grep -q 'standard input closed: quitting' "$home/app-engine.log" || fail "the engine did not stop by itself"
+grep -q '^stopped at ' "$home/app-engine.log" || fail "the engine did not stop the set"
+! grep -qi 'token' "$home/app-engine.log" || fail "the engine's log names the token"
+say "   quit: the engine stopped the set; nothing left running; no token in the log"
+
+# --- 3. Killed outright during analysis ---------------------------------------------------
+home="$work/killed-home"
+mkdir -p "$home"
+say "3. the app killed while the folder is analysed"
+pid="$(launch "$home" "$music")"
+wait_line "$home/app-engine.log" '^analysing ' 60 || fail "no folder reached the engine in 60 s"
+sleep 1
+kill -KILL "$pid"
+wait_gone 20 || fail "processes left 20 s after the app was killed: $(running)"
+say "   the engine and its workers stopped by themselves"
+
+say "PASS"

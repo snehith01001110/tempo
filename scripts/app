@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Builds the app: a macOS bundle with the engine inside (RL-06, ADR 0040).
+#
+#   scripts/app [--out DIR]
+#
+# The sellable configuration only (docs/m10/plan.md section 5): the engine with default
+# features (the research-models feature is refused: the personal build is
+# `scripts/console --research`, never an app), the models marked `ship = "yes"` in
+# models/MANIFEST.toml with their licence texts, the third-party notices and the built console.
+# Ad-hoc signed with the hardened runtime, so it runs on this Mac; `scripts/release` signs it
+# for distribution. Apple Silicon only. Works from a clean checkout (installs the UI's packages
+# when they are missing).
+#
+# Writes DIR/<name>.app (default target/app), where <name> is dj_core::PRODUCT_NAME.
+#
+# Settings read from the environment (all optional):
+#   DJ_BUNDLE_ID          the bundle identifier (default local.<name>.app; the owner sets the
+#                         real one with the name)
+#   DJ_BUILD_NUMBER       CFBundleVersion, what updates compare (default: commits on HEAD)
+#   DJ_UPDATE_FEED_URL    the update feed (RL-07); empty: updates are off
+#   DJ_UPDATE_PUBLIC_KEY  the feed's EdDSA public key, base64 (RL-07); empty: updates are off
+#
+# Run it with `DJ_HOME` under target/ and `DJ_APP_MOCK=1` for a silent device:
+#   DJ_HOME=$PWD/target/app-home DJ_APP_MOCK=1 target/app/dj.app/Contents/MacOS/dj
+# `scripts/app-check` runs the app's own end-to-end check.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/target/app"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out)
+      out="${2:?--out needs a directory}"
+      shift
+      ;;
+    --features | --features=* | --research | --all-features)
+      echo "app: the app is the sellable build only; research-models never goes into it (ADR 0024)." >&2
+      echo "app: the personal build is scripts/console --research." >&2
+      exit 2
+      ;;
+    -h | --help)
+      sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "app: unknown argument $1 (see --help)" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+say() { printf '\033[1mapp:\033[0m %s\n' "$*"; }
+die() {
+  printf '\033[1;31mapp:\033[0m %s\n' "$*" >&2
+  exit 1
+}
+
+[ "$(uname -s)" = Darwin ] || die "the app is built on macOS"
+[ "$(uname -m)" = arm64 ] || die "the app is for Apple Silicon only (this Mac is $(uname -m))"
+command -v swiftc >/dev/null || die "swiftc is missing (install the Xcode command-line tools)"
+# Cargo reads features from nowhere but the command line, but a configuration file could add
+# `--features` through an alias; the built binary is checked below as well.
+[ -z "${CARGO_BUILD_FEATURES:-}" ] || die "CARGO_BUILD_FEATURES is set; the app is built with default features only"
+
+name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
+[ -n "$name" ] || die "could not read dj_core::PRODUCT_NAME"
+version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)"
+[ -n "$version" ] || die "could not read the workspace version"
+id_name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
+bundle_id="${DJ_BUNDLE_ID:-local.$id_name.app}"
+build="${DJ_BUILD_NUMBER:-$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)}"
+commit="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then commit="$commit+changes"; fi
+
+# --- The engine ---------------------------------------------------------------------------
+say "building the engine (default features)"
+(cd "$root" && cargo build --quiet --release --locked -p dj-cli) || die "the engine did not build"
+engine="$root/target/release/dj"
+# The wall (ST-01): no research entry's hash may be inside the binary.
+while read -r hash; do
+  if LC_ALL=C grep -qF "$hash" "$engine"; then
+    die "the engine contains a research-only model's hash ($hash): it was built with research-models"
+  fi
+done < <(sed -n 's/^sha256 = "\([0-9a-f]*\)"$/\1/p' "$root/models/MANIFEST.research.toml")
+
+# --- The console --------------------------------------------------------------------------
+command -v node >/dev/null || die "Node is missing (brew install node@26, see ui/.nvmrc)"
+if [ ! -d "$root/ui/node_modules" ] || [ "$root/ui/package-lock.json" -nt "$root/ui/node_modules/.package-lock.json" ]; then
+  say "installing the UI's packages"
+  (cd "$root/ui" && npm ci --no-audit --no-fund --loglevel=error) || die "npm ci failed"
+fi
+say "building the console"
+(cd "$root/ui" && npx vite build --logLevel error) || die "the console did not build"
+
+# --- The shell ----------------------------------------------------------------------------
+work="$root/target/app-build"
+rm -rf "$work"
+mkdir -p "$work"
+say "building the shell"
+swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library \
+  "$root"/app/Sources/*.swift -o "$work/shell" || die "the shell did not build"
+
+# --- The bundle ---------------------------------------------------------------------------
+app="$out/$name.app"
+rm -rf "$app"
+contents="$app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources/models"
+cp "$work/shell" "$contents/MacOS/$name"
+cp "$engine" "$contents/MacOS/dj-engine"
+cp -R "$root/ui/dist" "$contents/Resources/ui"
+cp "$root/THIRD-PARTY-NOTICES" "$contents/Resources/THIRD-PARTY-NOTICES"
+
+# The shippable models, each checked against its hash, with the licence texts beside them,
+# and the manifest that records their provenance (RL-02).
+shipped=0
+while IFS='|' read -r file sha licences; do
+  src="$root/models/$file"
+  [ -f "$src" ] || die "models/$file is missing (scripts/fetch-models --set small)"
+  [ "$(shasum -a 256 "$src" | cut -d' ' -f1)" = "$sha" ] || die "models/$file does not match its hash"
+  cp "$src" "$contents/Resources/models/$file"
+  for lic in $licences; do
+    mkdir -p "$contents/Resources/models/$(dirname "$lic")"
+    cp "$root/models/$lic" "$contents/Resources/models/$lic"
+  done
+  shipped=$((shipped + 1))
+done < <(awk '
+  /^\[\[model\]\]/ { if (file != "" && ship == "yes") print file "|" sha "|" lic; file = ""; ship = ""; sha = ""; lic = "" }
+  /^file = /          { gsub(/^file = "|"$/, ""); file = $0 }
+  /^sha256 = /        { gsub(/^sha256 = "|"$/, ""); sha = $0 }
+  /^ship = /          { gsub(/^ship = "|"$/, ""); ship = $0 }
+  /^license_files = / { gsub(/^license_files = \[|\]$|"|,/, ""); lic = $0 }
+  END { if (file != "" && ship == "yes") print file "|" sha "|" lic }
+' "$root/models/MANIFEST.toml")
+cp "$root/models/MANIFEST.toml" "$contents/Resources/models/MANIFEST.toml"
+
+plist="$contents/Info.plist"
+cp "$root/app/Info.plist" "$plist"
+set_plist() { plutil -replace "$1" -string "$2" "$plist"; }
+set_plist CFBundleName "$name"
+set_plist CFBundleDisplayName "$name"
+set_plist CFBundleExecutable "$name"
+set_plist CFBundleIdentifier "$bundle_id"
+set_plist CFBundleShortVersionString "$version"
+set_plist CFBundleVersion "$build"
+set_plist DJBuildCommit "$commit"
+set_plist DJBuildKind "sellable"
+set_plist SUFeedURL "${DJ_UPDATE_FEED_URL:-}"
+set_plist SUPublicEDKey "${DJ_UPDATE_PUBLIC_KEY:-}"
+plutil -lint -s "$plist" || die "Info.plist is not valid"
+
+# --- Ad-hoc signature with the hardened runtime -------------------------------------------
+say "signing ad hoc (hardened runtime)"
+codesign --force --sign - --options runtime --timestamp=none \
+  --identifier "$bundle_id.engine" --entitlements "$root/app/entitlements.plist" \
+  "$contents/MacOS/dj-engine"
+codesign --force --sign - --options runtime --timestamp=none \
+  --entitlements "$root/app/entitlements.plist" "$app"
+codesign --verify --strict --deep "$app" || die "the signature does not verify"
+
+say "built $app ($(du -sh "$app" | cut -f1), version $version build $build, $shipped shippable model file(s))"

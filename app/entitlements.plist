@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Entitlements for the shell and the engine, signed with the hardened runtime (ADR 0040).
+     Empty on purpose: playing audio needs none, the web view's JIT runs in WebKit's own
+     process, the engine loads no code it did not link, and nothing may attach a debugger. -->
+<plist version="1.0">
+<dict/>
+</plist>
