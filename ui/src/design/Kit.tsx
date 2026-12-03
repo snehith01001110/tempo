@@ -1,7 +1,6 @@
 // Every primitive in every state, for review and for the in-browser accessibility check
 // (UI-18). Included in development builds, and in production builds made with VITE_KIT=1.
 
-import { useState } from "react";
 import { clock, countdown, minutes, trackLabel } from "./format.ts";
 import {
   Badge,
@@ -15,21 +14,12 @@ import {
 } from "./primitives.tsx";
 
 export function Kit() {
-  const [theme, setTheme] = useState<"dark" | "light">(
-    () => (document.documentElement.dataset.theme as "dark" | "light" | undefined) ?? "dark",
-  );
-  const switchTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    setTheme(next);
-  };
   return (
     <main
       style={{ display: "grid", gap: "var(--space-5)", padding: "var(--space-5)", maxWidth: 1100 }}
     >
       <header style={{ display: "flex", alignItems: "center", gap: "var(--space-4)" }}>
         <h1 style={{ margin: 0, fontSize: "var(--text-xl)" }}>Component kit</h1>
-        <Button onClick={switchTheme}>Theme: {theme}</Button>
       </header>
 
       <Panel title="Buttons">

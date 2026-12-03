@@ -1,10 +1,9 @@
 /*
- * Design tokens (ADR 0018). Dark first: the console is read in a dark booth, at arm's length.
- * Components use only these variables. Text colours meet WCAG AA (4.5:1) on every surface;
- * src/design/tokens.test.ts checks it.
+ * Design tokens (ADR 0018). One theme, dark (ADR 0031): the show is light on a near-black
+ * plain and has no light version. Components use only these variables. Text colours meet
+ * WCAG AA (4.5:1) on every surface; src/design/tokens.test.ts checks it.
  */
-:root,
-:root[data-theme="dark"] {
+:root {
   color-scheme: dark;
   --color-bg: #0b0e13;
   --color-surface: #141921;
@@ -20,44 +19,6 @@
   --color-on-danger: #1b0505;
   --color-focus: #ffd84d;
   --color-track: #2a3342;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --color-bg: #f4f6f9;
-  --color-surface: #ffffff;
-  --color-surface-raised: #eef1f5;
-  --color-border: #c9d1dc;
-  --color-text: #101722;
-  --color-text-muted: #4a5566;
-  --color-accent: #0a5fae;
-  --color-on-accent: #ffffff;
-  --color-ok: #146c35;
-  --color-warn: #7a4f00;
-  --color-danger: #b0241b;
-  --color-on-danger: #ffffff;
-  --color-focus: #7a4f00;
-  --color-track: #d9dfe7;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --color-bg: #f4f6f9;
-    --color-surface: #ffffff;
-    --color-surface-raised: #eef1f5;
-    --color-border: #c9d1dc;
-    --color-text: #101722;
-    --color-text-muted: #4a5566;
-    --color-accent: #0a5fae;
-    --color-on-accent: #ffffff;
-    --color-ok: #146c35;
-    --color-warn: #7a4f00;
-    --color-danger: #b0241b;
-    --color-on-danger: #ffffff;
-    --color-focus: #7a4f00;
-    --color-track: #d9dfe7;
-  }
 }
 
 :root {

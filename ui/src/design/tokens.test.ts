@@ -27,10 +27,8 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const themes = {
-  dark: theme(':root[data-theme="dark"]'),
-  light: theme(':root[data-theme="light"]'),
-};
+// One theme (ADR 0031): the first `:root` block.
+const themes = { dark: theme(":root {") };
 
 test.each(Object.entries(themes))("%s theme text meets WCAG AA on every surface", (_, t) => {
   for (const surface of ["bg", "surface", "surface-raised"]) {
@@ -47,9 +45,8 @@ test.each(Object.entries(themes))("%s theme text meets WCAG AA on every surface"
   }
 });
 
-test("the system light theme repeats the explicit light theme", () => {
-  const system = theme("@media (prefers-color-scheme: light)");
-  expect(system).toEqual(themes.light);
+test("there is one theme: no light tokens", () => {
+  expect(css).not.toMatch(/data-theme|prefers-color-scheme/);
 });
 
 /** A `--name: #hex` token from the first `:root` block that declares it. */
