@@ -5,6 +5,7 @@
 
 import type { ReactNode } from "react";
 import { folderName } from "../app/music.tsx";
+import { PRODUCT_NAME } from "../product.ts";
 import s from "./show.module.css";
 
 export type StillKind = "empty" | "analysing" | "ready" | "failed" | "stopped";
@@ -27,11 +28,12 @@ export function Still({ kind, folder, pending, message, actions }: StillProps) {
       {kind === "empty" && (
         <>
           <span className={s.brand} aria-hidden="true">
-            dj
+            {PRODUCT_NAME}
           </span>
           <h3 className={s.stillTitle}>No music yet</h3>
           <p className={s.stillLine}>
-            Choose a folder of music on this Mac. dj analyses it once, then mixes it into a set.
+            Choose a folder of music on this Mac. {PRODUCT_NAME} analyses it once, then mixes it
+            into a set.
           </p>
         </>
       )}

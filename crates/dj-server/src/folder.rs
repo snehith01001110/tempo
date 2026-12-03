@@ -138,6 +138,12 @@ pub fn pick_folder() -> Result<Option<PathBuf>, String> {
     let output = if let Ok(cmd) = std::env::var("DJ_FOLDER_PICKER") {
         std::process::Command::new("sh").args(["-c", &cmd]).output()
     } else if cfg!(target_os = "macos") {
+        // Quotes and backslashes are dropped, so the name cannot end the AppleScript string.
+        let choose = format!(
+            "POSIX path of (choose folder with prompt \"Choose a folder of music for {}\" \
+             default location (path to music folder))",
+            dj_core::PRODUCT_NAME.replace(['"', '\\'], "")
+        );
         std::process::Command::new("osascript")
             .args([
                 "-e",
@@ -145,8 +151,7 @@ pub fn pick_folder() -> Result<Option<PathBuf>, String> {
                 "-e",
                 "tell me to activate",
                 "-e",
-                "POSIX path of (choose folder with prompt \"Choose a folder of music for dj\" \
-                 default location (path to music folder))",
+                &choose,
                 "-e",
                 "end timeout",
             ])

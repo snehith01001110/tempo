@@ -49,12 +49,15 @@ pub fn api_schema() -> Result<Value, String> {
         "$schema".into(),
         "https://json-schema.org/draft/2020-12/schema".into(),
     );
-    doc.insert("title".into(), "dj API".into());
+    let name = dj_core::PRODUCT_NAME;
+    doc.insert("title".into(), format!("{name} API").into());
     doc.insert(
         "description".into(),
-        "Wire types of the dj HTTP and WebSocket API (docs/api.md). Generated from dj-server; \
-         do not edit."
-            .into(),
+        format!(
+            "Wire types of the {name} HTTP and WebSocket API (docs/api.md). Generated from \
+             dj-server; do not edit."
+        )
+        .into(),
     );
     doc.insert("$defs".into(), Value::Object(defs));
     Ok(Value::Object(doc))

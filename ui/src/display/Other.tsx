@@ -4,6 +4,7 @@
 
 import type { MeasuredView, TemplateKind } from "../api/types.gen.ts";
 import { fixed } from "../host/kit.tsx";
+import { PRODUCT_NAME } from "../product.ts";
 import s from "./display.module.css";
 import { technique } from "./words.ts";
 
@@ -42,7 +43,7 @@ export function Idle() {
   return (
     <div className={s.safe} style={{ gridTemplateRows: "1fr" }}>
       <div className={s.center}>
-        <span className={s.brand}>dj</span>
+        <span className={s.brand}>{PRODUCT_NAME}</span>
         <span className={s.state}>Choose music on the control screen</span>
       </div>
     </div>
@@ -65,7 +66,7 @@ export function Stopped() {
   return (
     <div className={s.safe} style={{ gridTemplateRows: "1fr" }}>
       <div className={s.center}>
-        <span className={s.brand}>dj</span>
+        <span className={s.brand}>{PRODUCT_NAME}</span>
         <span className={s.state}>Stopped</span>
       </div>
     </div>
