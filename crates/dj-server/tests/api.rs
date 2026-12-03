@@ -6,6 +6,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use dj_core::analysis::MixCapability;
+use dj_server::auth::ApiToken;
 use dj_server::{
     Ack, ApiKind, ApiOptions, HEARTBEAT, KeyNotation, LibraryTrack, LibraryView, MetricsView,
     PlayingView, StatusView, TrackView, serve,
@@ -275,4 +276,140 @@ fn the_library_is_listed_from_memory() {
     // Without a UI, nothing is served outside the API.
     let (code, _) = http(server.addr(), "GET", "/", &[], "");
     assert_eq!(code, 404);
+}
+
+const TOKEN: &str = "test-token-0123456789abcdef";
+
+fn with_token() -> ApiOptions {
+    ApiOptions {
+        token: Some(ApiToken::from_text(TOKEN).unwrap()),
+        ..options()
+    }
+}
+
+/// RL-05: without the token a request that changes something, or reads anything naming a
+/// song, is refused with a clear error; with it, it works.
+#[test]
+fn the_api_needs_its_token() {
+    let (server, mut link) = serve("127.0.0.1:0".parse().unwrap(), with_token()).unwrap();
+    let addr = server.addr();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let loop_thread = std::thread::spawn(move || {
+        while !stop2.load(std::sync::atomic::Ordering::Acquire) {
+            if let Some(req) = link.try_recv() {
+                let _ = req.reply.send(Ack {
+                    request_id: req.command.request_id.clone(),
+                    accepted: true,
+                    effective_at_s: None,
+                    message: "ok".into(),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    let command = r#"{"caller":"t","request_id":"r-1","kind":"veto"}"#;
+    let json = ("Content-Type", "application/json");
+    let bearer = format!("Bearer {TOKEN}");
+
+    // Without it: refused, saying what to do.
+    let (code, body) = http(addr, "POST", "/v1/commands", &[json], command);
+    assert_eq!(code, 401, "{body}");
+    assert!(body.contains("needs the API token"), "{body}");
+    for path in [
+        "/v1/status",
+        "/v1/library",
+        "/v1/transitions",
+        "/v1/tracks/ab",
+    ] {
+        let (code, _) = http(addr, "GET", path, &[], "");
+        assert_eq!(code, 401, "{path}");
+    }
+    // A wrong token is no token.
+    let wrong = format!("Bearer {TOKEN}x");
+    let (code, _) = http(
+        addr,
+        "POST",
+        "/v1/commands",
+        &[json, ("Authorization", &wrong)],
+        command,
+    );
+    assert_eq!(code, 401);
+    // The event stream too: the upgrade is refused before it starts.
+    let upgrade = [
+        ("Upgrade", "websocket"),
+        ("Connection", "Upgrade"),
+        ("Sec-WebSocket-Version", "13"),
+        ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="),
+    ];
+    let (code, _) = http(addr, "GET", "/v1/events", &upgrade, "");
+    assert_eq!(code, 401);
+    let (code, _) = http(
+        addr,
+        "GET",
+        &format!("/v1/events?token={TOKEN}"),
+        &upgrade,
+        "",
+    );
+    // Past the token check: this bare client also says `Connection: close`, so the upgrade
+    // itself is refused as malformed (400), not for want of the token (the end-to-end tests
+    // stream with it).
+    assert_eq!(code, 400, "a browser's WebSocket carries it in the query");
+
+    // With it: a command, the status, the library.
+    let (code, body) = http(
+        addr,
+        "POST",
+        "/v1/commands",
+        &[json, ("Authorization", &bearer)],
+        command,
+    );
+    assert_eq!(code, 200, "{body}");
+    let (code, _) = http(addr, "GET", "/v1/status", &[("Authorization", &bearer)], "");
+    assert_eq!(code, 200);
+    let (code, _) = http(addr, "GET", &format!("/v1/library?token={TOKEN}"), &[], "");
+    assert_eq!(code, 200, "an <img> or a WebSocket carries it in the query");
+
+    // Open without it: the notices and the metrics, which name no song.
+    for path in ["/v1/licenses", "/v1/metrics"] {
+        let (code, _) = http(addr, "GET", path, &[], "");
+        assert_eq!(code, 200, "{path}");
+    }
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    loop_thread.join().unwrap();
+}
+
+#[test]
+fn without_a_token_the_api_is_open_as_before() {
+    let (server, _link) = serve("127.0.0.1:0".parse().unwrap(), options()).unwrap();
+    let (code, _) = http(server.addr(), "GET", "/v1/library", &[], "");
+    assert_eq!(code, 200);
+}
+
+/// Commands are limited per client, generously: a burst passes, a flood is told to wait.
+#[test]
+fn commands_are_rate_limited() {
+    let (server, _link) = serve("127.0.0.1:0".parse().unwrap(), with_token()).unwrap();
+    let bearer = format!("Bearer {TOKEN}");
+    let headers = [
+        ("Content-Type", "application/json"),
+        ("Authorization", bearer.as_str()),
+    ];
+    // Malformed bodies: answered at once, after the limit is counted.
+    let codes: Vec<u16> = (0..150)
+        .map(|_| http(server.addr(), "POST", "/v1/commands", &headers, "{").0)
+        .collect();
+    let limited = codes.iter().filter(|c| **c == 429).count();
+    let passed = codes.iter().filter(|c| **c != 429).count();
+    assert!(passed >= dj_server::auth::RATE_BURST as usize, "{codes:?}");
+    assert!(limited > 0, "a flood is limited: {codes:?}");
+    // Reads are not limited.
+    let (code, _) = http(
+        server.addr(),
+        "GET",
+        "/v1/status",
+        &[("Authorization", &bearer)],
+        "",
+    );
+    assert_eq!(code, 200);
 }

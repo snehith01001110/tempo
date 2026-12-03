@@ -1,6 +1,7 @@
 # ADR 0019: Host and Origin checks in front of the API
 
-Status: Accepted (2026-12-01). Amends a consequence of ADR 0016.
+Status: Accepted (2026-12-01). Amends a consequence of ADR 0016. Amended 2026-12-03 (M10, RL-05):
+a token in front of the API, and a rate limit on commands.
 
 ## Context
 
@@ -33,7 +34,40 @@ The UI dev server proxies `/v1` to the engine with `changeOrigin`, so the engine
 ## Consequences
 
 - Every documented curl command keeps working.
-- This is not authentication. Anything that can send raw HTTP to the port, without a
-  browser's rules, is still trusted. Listening beyond loopback, the booth tablet and guests
-  still wait for the backlog item "API authentication and rate limits".
+- This is not authentication: anything that can send raw HTTP to the port, without a
+  browser's rules, would still be trusted. The amendment below closes that.
 - Reaching the API by another name (a `.local` name, a LAN address) needs `--allow-host`.
+
+## Amendment (2026-12-03, M10, RL-05): a token, and a rate limit
+
+Before the app is on other people's Macs, the API answers only its own console.
+
+- **A token per start.** `dj serve` makes 32 random bytes (`/dev/urandom`, 64 hex digits) and
+  prints them once; a script that starts the engine may choose the token with `DJ_API_TOKEN`
+  (`scripts/console`, the end-to-end tests, the recorders, `dj bench`), so nothing has to
+  parse it. `--no-token` keeps the behaviour before M10, for development and tests only; the
+  app bundle (RL-06) will never pass it.
+- **What needs it.** Everything under `/v1/` that changes something or names a song: every
+  `POST`, the event stream, the status (it names the playing song), the library, tracks,
+  waveforms, artwork, transitions, ratings. Open without it: `/v1/licenses`, `/v1/metrics`
+  (numbers only) and the console's own files, which are the same for everyone and must load
+  before the page has a token. A refusal is `401` with `WWW-Authenticate: Bearer` and a
+  sentence saying where the token comes from. The token is compared in constant time.
+- **How it travels.** `Authorization: Bearer <token>`; or `?token=<token>` where a browser
+  cannot set a header: the WebSocket and `<img>` artwork. The console is opened at
+  `/?token=…`; the page takes it out of the address bar at once (`history.replaceState`)
+  and keeps it in memory and in the tab's session storage, so a reload works and nothing
+  persists past the tab. It hands it to the display window it opens the same way.
+- **Order.** Host and Origin checks run first (`403`), then the token (`401`), then the rate
+  limit (`429`).
+- **Rate limit.** `POST` requests are counted per client address in a token bucket: 100 at
+  once, 50 a second sustained. A held key repeats at about 30 a second and is never refused;
+  a runaway loop is. All local clients share 127.0.0.1, so in practice it is one budget for
+  the Mac, still far above what a person sends.
+
+Consequences: the documented curl commands carry `-H "Authorization: Bearer $token"`. A
+restarted engine has a new token, so an open console shows that the engine refused its key and
+says to open the console again from the engine's link. Same-user programs that can read the
+engine's environment or the browser's memory are out of scope: the boundary is "another
+program that only reaches the port". Guests and a booth tablet beyond loopback still need more
+(per-device tokens, TLS); that stays in the backlog.

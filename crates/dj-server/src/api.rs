@@ -24,6 +24,9 @@
 //!   under `/v1` is always `404`.
 //! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change, and at least
 //!   once every [`HEARTBEAT`] while nothing changes.
+//!
+//! Everything under `/v1/` but the licences and the metrics needs the API token, and commands
+//! are rate-limited per client ([`crate::auth`]).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -321,6 +324,9 @@ pub struct ApiOptions {
     /// More origins whose pages may call the API, besides the API's own (for example the
     /// Vite dev server, `http://localhost:5173`).
     pub allow_origins: Vec<String>,
+    /// The token a request must carry (ADR 0019, [`crate::auth`]); `None` turns the check
+    /// off (`dj serve --no-token`, development and tests only).
+    pub token: Option<crate::auth::ApiToken>,
     /// Whether the console may offer number-and-letter key codes
     /// ([`LibraryView::letter_key_codes`]); the personal build only (ADR 0041).
     pub letter_key_codes: bool,
@@ -459,6 +465,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
     let addr = std_listener.local_addr()?;
     // Checked against the address the listener got (port 0 binds a real port).
     let guard = Guard::new(addr, &options.allow_hosts, &options.allow_origins);
+    let auth = crate::auth::Auth::new(options.token.clone());
     let (req_tx, req_rx) = mpsc::channel(QUEUE);
     let (music_tx, music_rx) = mpsc::channel(4);
     let (feedback_tx, feedback_rx) = mpsc::channel(QUEUE);
@@ -521,7 +528,12 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/stop", post(stop))
                     .fallback(fallback)
                     .with_state(state)
+                    .layer(axum::middleware::from_fn_with_state(
+                        auth,
+                        crate::auth::check,
+                    ))
                     .layer(axum::middleware::from_fn_with_state(guard, guard::check));
+                let app = app.into_make_service_with_connect_info::<SocketAddr>();
                 let _ = axum::serve(listener, app)
                     .with_graceful_shutdown(async {
                         let _ = shutdown_rx.await;

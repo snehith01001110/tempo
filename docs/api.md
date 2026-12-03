@@ -3,8 +3,8 @@
 `dj serve [dir]` plays a live set and answers on `--listen` (default `127.0.0.1:7878`). The
 API answers at once: the folder is analysed in the background, and without a folder (and none
 remembered from last time) nothing plays until a client chooses one (ADR 0021). The
-API runs on its own thread and never touches the audio path (ADR 0016). There is no
-authentication yet: bind it to localhost or a trusted network.
+API runs on its own thread and never touches the audio path (ADR 0016). It answers only a
+caller that shows its token (below); still, bind it to localhost.
 
 ## Who may call it
 
@@ -18,6 +18,36 @@ Both answer `403` with a reason.
   (a UI served with `--ui`) or one added with `--allow-origin <origin>` (repeatable), such as
   the UI dev server `http://localhost:5173`. This covers WebSocket upgrades, which CORS does
   not. Requests without `Origin` (curl, scripts) pass.
+
+### The token
+
+Host and Origin checks stop other websites' pages, not another program on the Mac. So the
+engine makes a random token at start (64 hex digits) and prints it once
+(`API token: …`; with `--ui`, the console's address carries it: `UI on
+http://127.0.0.1:7878/?token=…`). A script that starts the engine may choose the token
+instead with `DJ_API_TOKEN` (at least 16 letters, digits, `-` or `_`); the engine then
+prints `API token: from DJ_API_TOKEN`. `--no-token` turns the check off, for development
+and tests only (ADR 0019).
+
+- **Needs the token:** everything under `/v1/` except the two below: every command, the
+  event stream, the status, the library, tracks, waveforms, artwork, transitions and
+  ratings, since they change the set or name songs.
+- **Open:** `GET /v1/licenses` and `GET /v1/metrics` (numbers only, no song), and the console's
+  own files.
+- **How:** `Authorization: Bearer <token>`, or the query parameter `token=<token>` where a
+  browser cannot set a header (the WebSocket, an `<img>`). Without it, or with a wrong one,
+  the answer is `401` with `WWW-Authenticate: Bearer` and a sentence saying what to do.
+- **The console** is opened at `/?token=…` (`scripts/console` does this); the page moves the
+  token out of the address bar into memory (and the tab's session storage, so a reload
+  works), and passes it to the display window it opens. A new engine has a new token: open
+  the console again from its link.
+- **Rate limit.** `POST` requests are limited per client address: 100 at once, refilled at 50 a
+  second, far above a held key's repeat. Over it: `429` with `Retry-After: 1`.
+
+```sh
+token=…   # the line dj serve printed
+curl -s localhost:7878/v1/status -H "Authorization: Bearer $token"
+```
 
 ## Commands
 
@@ -35,7 +65,7 @@ Both answer `403` with a reason.
 
 ```sh
 curl -s -X POST localhost:7878/v1/commands -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: booth-17' \
+  -H "Authorization: Bearer $token" -H 'Idempotency-Key: booth-17' \
   -d '{"caller":"booth","request_id":"17","kind":"play_soon","track":"house_124","within":2}'
 ```
 
