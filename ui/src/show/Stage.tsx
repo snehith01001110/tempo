@@ -4,7 +4,6 @@
 // a frozen frame) from the same input.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { Waveform } from "../waveform/data.ts";
 import type { RendererKind } from "./governor.ts";
 import { Hud } from "./Hud.tsx";
 import { type HudFacts, type HudModel, hudOf } from "./hud.ts";
@@ -50,8 +49,6 @@ export interface StageProps {
   bottomLeft?: ReactNode;
   /** The console's top bar sits above the words: they move down to leave it room. */
   bar?: boolean;
-  /** The set as a journey, above the song strip (the console's, SH-09). */
-  journey?: ReactNode;
   /** Leave the candidate tiles out (the console's Next panel shows the same songs). */
   noTiles?: boolean;
   /** Over the show (controls). */
@@ -87,15 +84,16 @@ const keyOf = (m: HudModel) =>
     m.next.inS === null ? "" : Math.ceil(m.next.inS),
     m.next.bars,
     m.next.skipping,
-    m.strip?.detail?.track.id,
     m.strip?.position.toFixed(1),
+    m.strip?.duration,
     m.strip?.exit,
+    m.nextTitle,
   ].join("|");
 
 export function Stage(p: StageProps) {
   const props = useRef(p);
   props.current = p;
-  const [words, setWords] = useState<{ m: HudModel; w: Waveform | null } | null>(null);
+  const [words, setWords] = useState<HudModel | null>(null);
   const [shown2, setMoments] = useState<{ m: Moments; tail: string } | null>(null);
   const momentsShown = useRef("");
   const shown = useRef("");
@@ -110,12 +108,10 @@ export function Stage(p: StageProps) {
         next: pr.next,
         fallback: pr.fallback?.() ?? null,
       });
-      const id = m.strip?.detail?.track.id;
-      const w = id ? (input.visuals.waveforms.get(id) ?? null) : null;
-      const k = `${keyOf(m)}|${w ? "w" : ""}`;
+      const k = keyOf(m);
       if (k !== shown.current) {
         shown.current = k;
-        setWords({ m, w });
+        setWords(m);
       }
       const mo = pr.moments?.(t) ?? null;
       const tail = mo?.mixing ? (pr.mixingTail?.(t) ?? "") : "";
@@ -135,7 +131,6 @@ export function Stage(p: StageProps) {
       className={s.stage}
       data-dimmed={p.dimmed ?? false}
       data-bar={p.bar ?? false}
-      data-journey={p.journey ? "true" : "false"}
       data-inspecting={p.inspecting ? "true" : "false"}
     >
       <ShowCanvas
@@ -148,11 +143,7 @@ export function Stage(p: StageProps) {
         {...(p.noPulse === undefined ? {} : { noPulse: p.noPulse })}
         {...(p.xruns === undefined ? {} : { xruns: p.xruns })}
       />
-      {words && p.words !== false && (
-        <Hud model={words.m} waveform={words.w}>
-          {p.hudChildren}
-        </Hud>
-      )}
+      {words && p.words !== false && <Hud model={words}>{p.hudChildren}</Hud>}
       {(!words || p.words === false) && p.hudChildren && (
         <section className={s.hud} aria-label="Now playing">
           {p.hudChildren}
@@ -168,7 +159,6 @@ export function Stage(p: StageProps) {
           />
         </>
       )}
-      {p.journey && <div className={s.journeyBox}>{p.journey}</div>}
       {(p.bottomLeft || shown2?.m.chip) && (
         <div className={s.bottomLeft}>
           {p.bottomLeft}

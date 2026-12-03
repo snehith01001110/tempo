@@ -17,7 +17,6 @@ import { KeyHint } from "../host/kit.tsx";
 import { RateCard } from "../screens/now/RateCard.tsx";
 import { useControls } from "./controls.ts";
 import { InspectContext, LiveInspector } from "./LiveInspector.tsx";
-import { LiveJourney } from "./LiveJourney.tsx";
 import { plainInput } from "./live.ts";
 import { closeSheet, Sheet, type SheetKind } from "./Sheet.tsx";
 import { KeysSheet, TechniqueMenu, TopBar, toggleFullscreen } from "./ShowControls.tsx";
@@ -251,7 +250,6 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         mixingTail={show.mixingTail}
         reduceMotion={show.reduceMotion}
         bar
-        journey={<LiveJourney onOpen={openInspector} />}
         onChip={openInspector}
         onInspect={inspectNext}
         inspecting={inspect !== null}

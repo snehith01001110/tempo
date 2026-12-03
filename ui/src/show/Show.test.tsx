@@ -22,7 +22,7 @@ const hudAt = (t: number) => {
   const input = storyInput(v, "blend", t);
   return hudOf(glance(input), v, {
     t,
-    next: t < blend.start_s ? { start_s: blend.start_s, skipping: false } : null,
+    next: t < blend.start_s ? { start_s: blend.start_s, skipping: false, title: "next" } : null,
     fallback: null,
   });
 };
@@ -60,15 +60,36 @@ test("the countdown: seconds and bars until the mix, far from the gate and near 
 
 test("the words as a view: the region, the heading, the facts, the timer, the progress bar", () => {
   const m = hudAt(72);
-  render(<Hud model={m} waveform={v.waveforms.get(house) ?? null} />);
+  render(<Hud model={m} />);
   const now = screen.getByRole("region", { name: "Now playing" });
   expect(within(now).getByRole("heading", { level: 3, name: "house_124_am" })).toBeInTheDocument();
   expect(now).toHaveTextContent(`${(detail.track.bpm ?? 0).toFixed(1)} BPM`);
   expect(within(now).getByRole("timer", { name: "Next mix in" })).toHaveTextContent(/^\d:\d\d$/);
   expect(now).toHaveTextContent(`in ${m.next.bars} bars`);
   const bar = within(now).getByRole("progressbar", { name: "Position in the track" });
-  expect(bar).toHaveAttribute("aria-valuetext", "1:12 of 2:51");
+  const exit = blend.spec.outgoing_s;
+  const at = `${Math.floor(exit / 60)}:${String(Math.floor(exit % 60)).padStart(2, "0")}`;
+  expect(bar).toHaveAttribute("aria-valuetext", `1:12 of 2:51; the mix into next · ${at}`);
   expect(Number(bar.getAttribute("aria-valuenow"))).toBeCloseTo(72, 1);
+});
+
+test("the line along the bottom: time played, time left, one labelled marker for the mix", () => {
+  const m = hudAt(72);
+  render(<Hud model={m} />);
+  const now = screen.getByRole("region", { name: "Now playing" });
+  const line = within(now).getByRole("progressbar").parentElement as HTMLElement;
+  // Time played, the line, time left; and above the line only the marker's words.
+  expect(line.firstElementChild).toHaveTextContent("1:12");
+  expect(line.lastElementChild).toHaveTextContent(
+    `−${Math.floor((detail.track.duration_s - 72) / 60)}:`,
+  );
+  expect(within(now).getAllByText(/^→ next · \d:\d\d$/)).toHaveLength(1);
+  // No waveform, no canvas, no journey: nothing else.
+  expect(now.querySelector("canvas")).toBeNull();
+  // Once the mix has begun there is no marker.
+  const during = hudAt(blend.start_s + 1);
+  render(<Hud model={during} />);
+  expect(screen.getAllByText(/^→ /)).toHaveLength(1);
 });
 
 test("unknown numbers show a dash, never a made-up value", () => {
@@ -82,7 +103,7 @@ test("unknown numbers show a dash, never a made-up value", () => {
       duration: null,
     },
   });
-  render(<Hud model={m} waveform={null} />);
+  render(<Hud model={m} />);
   const now = screen.getByRole("region", { name: "Now playing" });
   expect(within(now).getByRole("heading", { level: 3 })).toHaveTextContent("untagged");
   expect(now).toHaveTextContent("— BPM");

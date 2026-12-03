@@ -163,7 +163,10 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
     [store],
   );
   const nextFacts = useMemo(
-    () => (next ? { start_s: next.start_s, skipping } : null),
+    () =>
+      next
+        ? { start_s: next.start_s, skipping, title: next.to.title?.trim() || next.to.name }
+        : null,
     [next, skipping],
   );
   // The playing song as the status has it, moved on to the heard time.

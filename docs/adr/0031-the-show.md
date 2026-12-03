@@ -292,6 +292,20 @@ simplicity) and are constants in `ui/src/show/`:
   score is small tabular digits. The chosen song's title wraps the same way instead of being
   cut. An artwork tile with no cover and no key is plain: no "—" in it (a dash means an unknown
   number, not a missing picture).
+- **One line along the bottom; the journey goes** (amends SH-04's song strip and SH-09). The
+  owner, about the journey strip over the song's waveform: "this bottom bar needs improvement.
+  its not clear what it is and its also not aesthetic. keep it minimal and simple and clear. it
+  should have a clear purpose. so remove it or make it have a clear purpose." Its purpose now:
+  where we are in this song, and when the mix into the next one starts. A 4 px line, the part
+  played lit, a dot at now; the time played at its left and the time left at its right
+  ("1:12", "−1:39", tabular digits); one white mark where the mix starts, labelled "→ <next
+  title> · <song time>" ("Skip → …" for a pending skip), gone once the mix has begun. Nothing
+  else: no waveform (the landscape shows the music), no sections, no hover. The row of facts
+  under the title loses "left", which the line says. The journey (songs played and coming,
+  techniques, ratings) is no longer drawn: the Set log sheet lists every played transition
+  with its technique and rating and opens each in the inspector, and the next song is in the
+  Next panel. The line is in the words over the show, so the room display shows it too: it is
+  the same fact for the room, and it carries no control or rating.
 
 ## Consequences
 

@@ -19,7 +19,9 @@ export interface HudModel {
   leftS: number | null;
   /** The next mix: seconds and bars of this song until it starts, and whether it is a skip. */
   next: { inS: number | null; bars: number | null; skipping: boolean };
-  /** The whole song along the bottom (without its detail yet: a plain bar from the status). */
+  /** The next song's title, for the mix's marker on the line along the bottom. */
+  nextTitle: string | null;
+  /** The song along the bottom (without its detail yet: from the status, no mix marker). */
   strip: {
     detail: TrackDetailView | null;
     position: number;
@@ -32,7 +34,7 @@ export interface HudFacts {
   /** Output time now, s. */
   t: number;
   /** The next transition's start (output s), and whether it is a pending skip. */
-  next: { start_s: number; skipping: boolean } | null;
+  next: { start_s: number; skipping: boolean; title?: string | null } | null;
   /** The playing song from the status, and where it is, shown until the scene knows more. */
   fallback: { track: TrackView; position: number | null; duration: number | null } | null;
 }
@@ -79,6 +81,7 @@ export function hudOf(g: Glance, visuals: Visuals, facts: HudFacts): HudModel {
     key: d?.track.key ?? null,
     leftS,
     next: { inS, bars: next ? bars : null, skipping: next?.skipping ?? false },
+    nextTitle: next?.title ?? null,
     strip:
       detail && g.strip && g.strip.track === detail.track.id
         ? {

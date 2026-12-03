@@ -277,6 +277,13 @@ Next panel frames: `ui/test-results/screens/show/next-console-{1280x720,1440x900
       and Take, with the key at its left.
 - [ ] A tile with no cover and no key reads as "no picture", not as a missing value.
 
+The line along the bottom: `hud-*-{1280x720,1440x900,1728x1117}.png` and `console-*.png` in
+`ui/test-results/screens/show/` (`e2e/showscreen.spec.ts`).
+
+- [ ] The line says "where we are, and when the next mix starts" without a legend.
+- [ ] The marker's words read as belonging to the mark, at either end of the line.
+- [ ] Nothing along the bottom draws the eye from the show.
+
 ## M10: the Licences sheet (RL-03)
 
 Screenshot `ui/test-results/screens/licences.png` (from `npx playwright test e2e/licences.spec.ts`).

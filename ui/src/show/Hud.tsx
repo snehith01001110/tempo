@@ -1,24 +1,23 @@
 // The words over the show (SH-04, `docs/m10/4-show.md` section 2.2): top left the song (its
 // artwork, title, artist and a row of facts), top right the countdown to the next mix in time
-// and in bars, along the bottom the whole song. A pure view of `HudModel`. The region is
+// and in bars, along the bottom one thin line: where we are in the song and where the mix into
+// the next one starts (owner request, ADR 0031). A pure view of `HudModel`. The region is
 // "Now playing", its level-3 heading the title, as the console's tests know them.
 
 import type { ReactNode } from "react";
 import { Artwork } from "../design/Artwork.tsx";
 import { fixed, mss } from "../host/kit.tsx";
-import type { Waveform } from "../waveform/data.ts";
 import { type HudModel, titleOf } from "./hud.ts";
-import { SongStrip } from "./SongStrip.tsx";
+import { ProgressLine } from "./ProgressLine.tsx";
 import s from "./show.module.css";
 
 export interface HudProps {
   model: HudModel;
-  waveform: Waveform | null;
   /** Anything else that belongs to "Now playing" (the console's still states). */
   children?: ReactNode;
 }
 
-export function Hud({ model: m, waveform, children }: HudProps) {
+export function Hud({ model: m, children }: HudProps) {
   const bars = m.next.bars;
   return (
     <section className={s.hud} aria-label="Now playing">
@@ -34,7 +33,6 @@ export function Hud({ model: m, waveform, children }: HudProps) {
             <p className={s.facts}>
               <span>{fixed(m.bpm, 1)} BPM</span>
               <span>{m.key ?? "—"}</span>
-              <span>{mss(m.leftS)} left</span>
             </p>
           </div>
         </div>
@@ -53,12 +51,12 @@ export function Hud({ model: m, waveform, children }: HudProps) {
       )}
       {m.strip && (
         <div className={s.stripBox}>
-          <SongStrip
-            detail={m.strip.detail}
-            waveform={waveform}
+          <ProgressLine
             position={m.strip.position}
-            exit={m.strip.exit}
             duration={m.strip.duration}
+            exit={m.next.inS === null ? null : m.strip.exit}
+            nextTitle={m.nextTitle}
+            skipping={m.next.skipping}
           />
         </div>
       )}

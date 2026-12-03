@@ -28,8 +28,8 @@ test("frozen frames with the inspector open: no text overlaps", async ({ browser
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(e.message));
       for (const [name, query] of [
-        ["next", "story=blend&at=60&hold=1&moments=1&inspect=next&journey=8"],
-        ["played", "story=echo&at=150&hold=1&moments=1&inspect=played&journey=8"],
+        ["next", "story=blend&at=60&hold=1&moments=1&inspect=next"],
+        ["played", "story=echo&at=150&hold=1&moments=1&inspect=played"],
       ] as const) {
         await page.goto("about:blank");
         await page.goto(`${engine.url}/?${query}#/mock/show`);

@@ -7,8 +7,8 @@
 // them; `tags=1` gives the songs a long title and an artist; `state=empty|analysing|ready|
 // failed|stopped|lost` shows a still state (stopped and lost over the picture at `at`);
 // `sheet=library|log|health` draws that sheet over the show with the top bar, on the recorded
-// set's last status, library and transitions (SH-08). `journey=<n>` adds the journey of n
-// songs (SH-09). `inspect=next|played` opens the inspector on the story's transition, as the
+// set's last status, library and transitions (SH-08). `inspect=next|played` opens the
+// inspector on the story's transition, as the
 // next one (Take beside the others) or as played and measured (SH-07).
 
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
@@ -20,15 +20,11 @@ import { ToastProvider } from "../app/toasts.tsx";
 import { LostVeil } from "../display/Other.tsx";
 import { recordedLibrary, recordedSet, recordedVisuals } from "../test/recording.ts";
 import { Inspector } from "./Inspector.tsx";
-import { JourneyStrip } from "./JourneyStrip.tsx";
-import { describeJourney } from "./journey.ts";
 import { plainInput } from "./live.ts";
 import {
   fixtureVisuals,
   lookbook,
   MEASURED_OK,
-  manyEnergy,
-  manySongs,
   mixFrames,
   onTheBar,
   type Story,
@@ -144,7 +140,14 @@ export function ShowFrame({ search }: { search: string }) {
   const next = useMemo(() => {
     const i = input(at ?? 0);
     const tr = i.next ? i.transitions.find((x) => x.id === i.next?.id) : undefined;
-    return tr ? { start_s: tr.start_s, skipping: i.next?.skipping ?? false } : null;
+    const to = tr ? i.visuals.details.get(tr.to)?.track : undefined;
+    return tr
+      ? {
+          start_s: tr.start_s,
+          skipping: i.next?.skipping ?? false,
+          title: to ? to.title?.trim() || to.name : null,
+        }
+      : null;
   }, [input, at]);
 
   if (state === "lost" || (state && STILLS.includes(state as StillKind))) {
@@ -196,26 +199,6 @@ export function ShowFrame({ search }: { search: string }) {
       </Recorded>
     );
   }
-  const songs = Number(q.get("journey") ?? "0");
-  const journey =
-    songs > 0 ? (
-      <JourneyStrip
-        journey={(() => {
-          const steps = manySongs(songs);
-          // The playing song is song k: k transitions played, the rest planned.
-          const k = Math.round(((songs - 1) * 2) / 3);
-          const track = steps[k - 1]?.to ?? steps[0]?.from;
-          return describeJourney({
-            played: steps.slice(0, k),
-            running: null,
-            upcoming: steps.slice(k),
-            playing: track ? { track, position_s: 40, duration_s: 120 } : null,
-            energy: manyEnergy,
-          });
-        })()}
-        onOpen={() => undefined}
-      />
-    ) : undefined;
   const inspect = q.get("inspect");
   if (inspect === "next" || inspect === "played") {
     const v = fixtureVisuals();
@@ -226,7 +209,6 @@ export function ShowFrame({ search }: { search: string }) {
       <Recorded>
         <main style={{ position: "fixed", inset: 0 }}>
           <Stage
-            {...(journey ? { journey } : {})}
             input={input}
             clock={clock}
             hold={hold}
@@ -256,7 +238,6 @@ export function ShowFrame({ search }: { search: string }) {
     return (
       <main style={{ position: "fixed", inset: 0 }}>
         <Stage
-          {...(journey ? { journey, bar: false } : {})}
           input={input}
           clock={clock}
           hold={hold}

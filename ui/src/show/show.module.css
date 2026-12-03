@@ -144,47 +144,73 @@
   color: var(--color-text-muted);
 }
 
-/* Bottom: the whole song. */
+/* Bottom (owner request, ADR 0031): one thin line, where we are in this song and where the mix
+   into the next one starts. Neutral: lane colours mean sound. */
 .stripBox {
   position: absolute;
   left: 24px;
   right: 24px;
   bottom: 24px;
-  height: 56px;
   pointer-events: auto;
 }
-.strip {
+.progress {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding-top: 28px;
+}
+.progressTime {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+  text-shadow: 0 0 8px #05060a;
+}
+.progressLine {
   position: relative;
-  height: 100%;
-  border-radius: 6px;
-  background: rgb(255 255 255 / 0.02);
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(230 233 240 / 0.16);
 }
-.stripCanvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 6px;
-}
-.playhead {
+.progressPlayed {
   position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 2px;
-  margin-left: -1px;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: rgb(230 233 240 / 0.7);
+}
+.progressHead {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
   background: var(--playhead);
 }
-.inspect {
+.mixMark {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--color-text);
+}
+.mixLabel {
   position: absolute;
   bottom: calc(100% + 8px);
-  transform: translateX(-50%);
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: rgb(10 12 20 / 0.86);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+  font-size: 15px;
   white-space: nowrap;
+  color: var(--color-text);
+  text-shadow: 0 0 8px #05060a;
+}
+.mixLabel[data-side="left"] {
+  transform: translateX(calc(-100% + 1px));
+}
+.mixLabel[data-side="right"] {
+  transform: translateX(-1px);
 }
 
 /* Still states (section 2.8). */
@@ -569,123 +595,8 @@ button.chip {
   padding: 16px 24px 20px;
 }
 
-/* The set as a journey (SH-09): 24 px above the song strip, neutral (lane colours mean sound). */
-.journeyBox {
-  position: absolute;
-  left: 24px;
-  right: 24px;
-  bottom: 88px;
-  height: 24px;
-  pointer-events: auto;
-}
-.journey {
-  position: relative;
-  height: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.segment {
-  position: absolute;
-  bottom: 0;
-  box-sizing: border-box;
-  border-right: 1px solid #05060a;
-  background: rgb(230 233 240 / 0.5);
-}
-.segment[data-when="played"] {
-  background: rgb(230 233 240 / 0.22);
-}
-.segment[data-when="now"] {
-  background: rgb(230 233 240 / 0.8);
-}
-.segment[data-when="ahead"] {
-  background: rgb(230 233 240 / 0.1);
-  border-top: 1px dashed rgb(230 233 240 / 0.5);
-}
-.segment[data-unknown="true"] {
-  background: none;
-  border-top: 1px dotted rgb(230 233 240 / 0.5);
-}
-.journeyNow {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--playhead);
-}
-.tick {
-  position: absolute;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  margin: -8px 0 0 -8px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgb(230 233 240 / 0.45);
-  border-radius: 4px;
-  background: #05060a;
-  color: var(--color-text);
-  font: inherit;
-}
-button.tick {
-  cursor: pointer;
-}
-.tick[data-when="ahead"] {
-  border-style: dashed;
-  color: var(--color-text-muted);
-}
-/* The rating: a dot on the tick's corner, filled for good, a ring for bad. */
-.tick[data-rating="up"]::after,
-.tick[data-rating="down"]::after {
-  content: "";
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  box-sizing: border-box;
-}
-.tick[data-rating="up"]::after {
-  background: var(--color-text);
-}
-.tick[data-rating="down"]::after {
-  border: 1.5px solid var(--color-text);
-  background: #05060a;
-}
-.glyph {
-  display: block;
-  width: 10px;
-  height: 10px;
-}
-.journeyLabel {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: rgb(10 12 20 / 0.86);
-  font-size: 13px;
-  white-space: nowrap;
-  pointer-events: none;
-}
-/* With the journey the things above the song strip move up by its height and a gap. */
-.stage[data-journey="true"] .bottomLeft,
-.stage[data-journey="true"] .controls {
-  bottom: 128px;
-}
-.stage[data-journey="true"] .panel {
-  bottom: 200px;
-}
-.stage[data-journey="true"] .viewSheet {
-  bottom: 128px;
-}
-
 /* The inspector (SH-07): 40 % of the width from the right, over the running show; the show
-   stays undimmed beside it. Above the journey and the song strip, below the top bar. */
+   stays undimmed beside it. Above the line along the bottom, below the top bar. */
 .inspector {
   position: absolute;
   z-index: 4;
@@ -718,9 +629,6 @@ button.tick {
   .inspector {
     animation: none;
   }
-}
-.stage[data-journey="true"] .inspector {
-  bottom: 128px;
 }
 .inspectHead {
   display: flex;
