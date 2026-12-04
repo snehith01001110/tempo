@@ -628,6 +628,104 @@ fn playback_stems(args: &BenchArgs, music: &Path, db: &Path, r: &mut Report) -> 
                 && peak <= PLAYING_STEMS_PEAK_MB,
         ),
     );
+    r.verdict(
+        "everything while a set plays, storing stems (folder separator)",
+        "≤ 2.7 GB",
+        format!(
+            "{ingest_peak:.0} MB ({} of {} songs stored in {ingest_s:.0} s)",
+            ready.0, ready.1
+        ),
+        Some(ready.1 > 0 && ready.0 >= ready.1 && ingest_peak <= EVERYTHING_PLAYING_MB),
+    );
+    separating_behind_a_set(args, music, db, r)
+}
+
+const SEPARATING_WHAT: &str = "everything while a set plays, separating (htdemucs)";
+
+#[cfg(not(feature = "research-models"))]
+fn separating_behind_a_set(
+    _args: &BenchArgs,
+    _music: &Path,
+    _db: &Path,
+    r: &mut Report,
+) -> anyhow::Result<()> {
+    r.not_built(SEPARATING_WHAT, "≤ 2.7 GB");
+    Ok(())
+}
+
+/// The personal build's separator behind a playing set (ST-04's job, streamed): the engine's
+/// process while htdemucs separates the set's songs one after another into a fresh store, for
+/// a few songs or a few minutes.
+#[cfg(feature = "research-models")]
+fn separating_behind_a_set(
+    args: &BenchArgs,
+    music: &Path,
+    db: &Path,
+    r: &mut Report,
+) -> anyhow::Result<()> {
+    /// Songs separated before the pass stops.
+    const SEPARATING_SONGS: u64 = 3;
+    /// Longest the pass runs, seconds.
+    const SEPARATING_S: f64 = 420.0;
+    let out = args.out.join("separating");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out)?;
+    let lib = out.join("lib.sqlite");
+    for ext in ["", "-wal", "-shm"] {
+        let from = PathBuf::from(format!("{}{ext}", db.display()));
+        if from.is_file() {
+            std::fs::copy(&from, format!("{}{ext}", lib.display()))?;
+        }
+    }
+    let config = out.join("htdemucs.toml");
+    std::fs::write(
+        &config,
+        "[analysis.stems]\nseparator = \"htdemucs\"\nallow_research_models = true\n",
+    )?;
+    let config_arg = config.display().to_string();
+    let (child, addr) = serve_with(
+        Some(music),
+        &lib,
+        &out.join("state"),
+        &args.models,
+        &["--config", &config_arg],
+    )?;
+    let started = Instant::now();
+    first_audio(&addr, started, 600.0).context("no audio while separating within 10 minutes")?;
+    let (mut peak, mut ready, mut separator) = (0.0f64, 0u64, String::new());
+    let mut last = serde_json::Value::Null;
+    while started.elapsed().as_secs_f64() < SEPARATING_S && ready < SEPARATING_SONGS {
+        peak = peak.max(rss_mb(child.id()).0);
+        if let Some(s) = status(&addr) {
+            let st = &s["library"]["stems"];
+            ready = st["ready"].as_u64().unwrap_or(0);
+            separator = st["separator"].to_string();
+            last = s;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let wall = started.elapsed().as_secs_f64();
+    stop(child);
+    let _ = std::fs::remove_dir_all(out.join("stems"));
+    let m = &last["metrics"];
+    r.parts.insert(
+        "separating_behind_a_set".into(),
+        serde_json::json!({
+            "separator": separator,
+            "songs_separated": ready,
+            "seconds": wall,
+            "everything_peak_mb": peak,
+            "render_max_us": m["render_max_us"],
+            "xruns": m["xruns"],
+            "plan_errors": m["plan_errors"],
+        }),
+    );
+    r.verdict(
+        SEPARATING_WHAT,
+        "≤ 2.7 GB",
+        format!("{peak:.0} MB ({ready} songs separated in {wall:.0} s)"),
+        Some(ready > 0 && peak <= EVERYTHING_PLAYING_MB),
+    );
     Ok(())
 }
 
