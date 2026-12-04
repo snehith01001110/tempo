@@ -90,8 +90,10 @@ the cache beyond the analyzer version.
 - **Title words** (`dj_core::words`, `TrackAnalysis::title_words`): lower case; bracketed
   parts, a guest credit ("feat.", "ft.", "featuring") and a dash before a version word
   ("remaster", "edit", "version", "mix", …) removed; apostrophes dropped; an English stop list.
-  From the title tag, or the file name (underscores as spaces) when there is none, and for
-  nothing else.
+  From the title tag only: the analysis belongs to the audio (one cached analysis serves
+  every copy of a file, and streamed and whole analyses must agree), so a file name never
+  enters it. Without a title tag, a caller holding the path takes
+  `dj_core::words::file_name_words` (the stem, underscores as spaces).
 - **Sound character** (`dj_core::character::SoundCharacter`, `TrackAnalysis::character`):
   sixteen raw numbers from what the analysis already has: tempo folded to 80–160 BPM; the share
   of energy below 250 Hz, to 4 kHz and above (the engine EQ's bands); the percussive share;

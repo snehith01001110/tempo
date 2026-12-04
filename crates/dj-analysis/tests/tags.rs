@@ -1,5 +1,5 @@
 //! Tags and title words (AN-06): every tag the library reads, from ID3v2 (the committed tagged
-//! MP3), and title words from the title tag or, without one, from the file name. FLAC, Ogg and
+//! MP3), and title words from the title tag or, without one, from the file name by its path. FLAC, Ogg and
 //! MP4 tags reach the same code through symphonia's standard tags. A WAV's INFO chunk is read
 //! by symphonia 0.6.1 and then dropped (its reader keeps only external metadata), so a WAV's
 //! tags are unknown: shown here, and its title words come from its file name.
@@ -132,12 +132,17 @@ fn title_words_come_from_the_title_tag_else_the_file_name() {
         Some("House"),
         "tags stay in the analysis"
     );
-    // No title tag: the file name, underscores as spaces.
+    // No title tag: none in the analysis (it belongs to the audio, whatever the file is
+    // called); the file name gives them where the path is known, underscores as spaces.
     let untitled = dir.path().join("Tonight_In_The_City (Club Mix).wav");
     wav_with_info(&untitled, 8, &[(b"IART", "Invented Artist")]);
     let (b, _) = analyzer()
         .analyze_file(&SymphoniaDecoder, &untitled, id)
         .unwrap();
-    assert_eq!(b.title_words, ["tonight", "city"]);
+    assert!(b.title_words.is_empty());
     assert_eq!(b.tags.title, None, "the file name is not a title tag");
+    assert_eq!(
+        dj_core::words::file_name_words(&untitled),
+        ["tonight", "city"]
+    );
 }

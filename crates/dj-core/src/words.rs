@@ -31,6 +31,15 @@ const VERSION_WORDS: &[&str] = &[
     "extended",
 ];
 
+/// The title words a file's name gives (its stem, underscores as spaces): for a track without
+/// a title tag, where [`crate::analysis::TrackAnalysis::title_words`] is empty.
+pub fn file_name_words(path: &std::path::Path) -> Vec<String> {
+    path.file_stem()
+        .and_then(|n| n.to_str())
+        .map(|n| title_words(&n.replace('_', " ")))
+        .unwrap_or_default()
+}
+
 /// The words of `title`, normalised, in order, without stop words or repeats.
 pub fn title_words(title: &str) -> Vec<String> {
     let lower = title.to_lowercase();

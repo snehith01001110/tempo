@@ -147,13 +147,7 @@ impl Analyzer {
         }
         decoded?;
         let tags = decoder.read_tags(path).unwrap_or_default();
-        let untitled = tags.title.is_none();
-        let mut out = self.analyze_front(front, tags, track_id, decoder.id())?;
-        // No title tag: the file name stands in for the title's words, and for nothing else.
-        if untitled && let Some(name) = path.file_stem().and_then(|n| n.to_str()) {
-            out.0.title_words = dj_core::words::title_words(&name.replace('_', " "));
-        }
-        Ok(out)
+        self.analyze_front(front, tags, track_id, decoder.id())
     }
 
     /// Uses `raw`, an earlier output of the beat model `tracker` (its provenance id) on the

@@ -112,8 +112,10 @@ pub struct TrackAnalysis {
     /// without trusting a key name.
     #[serde(default)]
     pub beat_notes: Vec<[u8; 12]>,
-    /// The title's words (AN-06, [`crate::words::title_words`]): from the title tag, or the file
-    /// name when there is none. Empty in analyses made before it existed.
+    /// The title tag's words (AN-06, [`crate::words::title_words`]); empty without a title tag
+    /// and in analyses made before it existed. The analysis belongs to the audio (one cached
+    /// analysis serves every copy of a file), so a file name never enters it: a caller with
+    /// the path falls back to [`crate::words::file_name_words`].
     #[serde(default)]
     pub title_words: Vec<String>,
     /// What the song sounds like (AN-06), in raw units; the planner scales it across the
