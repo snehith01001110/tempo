@@ -398,7 +398,7 @@ fn a_deck_starting_inside_a_tail_reads_where_one_playing_through_would() {
             limiter: false,
             clips: None,
         },
-        &mut |_| Ok(media.get(&id("src")).map(|a| (*a).clone()).unwrap()),
+        &mut |_| Ok(media.get(&id("src")).unwrap()),
         &mut |l, _| {
             part.extend_from_slice(l);
             Ok(())
