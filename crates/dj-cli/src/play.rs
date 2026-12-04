@@ -363,11 +363,18 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         std::thread::sleep(TICK);
     }
     drop(server);
-    if let Some(sep) = sup.separation.take() {
-        sep.stop();
-    }
+    // The set is saved first: a separation (personal build) finishes its chunk before it
+    // stops, which under load takes longer than the app waits before ending the engine.
     if let Some(set) = sup.set.take() {
         set.stop()?;
+    }
+    if let Some(sep) = sup.separation.take() {
+        if parent_left {
+            // Asked to stop, not waited for: the process group ends below.
+            drop(sep);
+        } else {
+            sep.stop();
+        }
     }
     if parent_left {
         // Analysis workers are processes of their own; they leave with the engine.
@@ -381,6 +388,10 @@ fn stdin_closed() -> mpsc::Receiver<()> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        // Whoever started the engine is gone: its analysis workers go now, before a print to
+        // the closed output panics and leaves them running (found with the personal app,
+        // whose beat model keeps workers busy longer). The control loop still saves the set.
+        crate::ffi::end_workers_in_own_group();
         let _ = tx.send(());
     });
     rx

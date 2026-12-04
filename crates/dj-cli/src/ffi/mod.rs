@@ -257,10 +257,32 @@ pub(crate) fn pause_process(pid: u32, stop: bool) -> bool {
     unsafe { libc::kill(pid, signal) == 0 }
 }
 
+/// Ends the other processes in this process's group (its analysis workers, paused or not)
+/// with SIGTERM and keeps this one running: SIGTERM is ignored here first. For the moment the
+/// app that started the engine is gone (its standard input closed): the workers go before
+/// anything else can fail, since a print to the dead app's pipe panics, and a panic would
+/// leave them running. Does nothing when this process does not lead its group.
+pub(crate) fn end_workers_in_own_group() {
+    // SAFETY: getpgrp and getpid take no arguments and touch no memory.
+    let (group, me) = unsafe { (libc::getpgrp(), libc::getpid()) };
+    if group != me {
+        return;
+    }
+    // SAFETY: signal with SIG_IGN installs no handler code, only the "ignore" disposition for
+    // this process (the workers are already running, so they do not inherit it); killpg takes
+    // plain integers on this process's own group, which it leads (see `end_own_process_group`).
+    unsafe {
+        libc::signal(libc::SIGTERM, libc::SIG_IGN);
+        libc::killpg(group, libc::SIGCONT);
+        libc::killpg(group, libc::SIGTERM);
+    }
+}
+
 /// Ends every other process in this process's group (its analysis workers, paused or not)
 /// with SIGTERM, when this process leads the group, as it does when the app starts it. Then
-/// this process ends too (it is in the group). Does nothing when it does not lead its group,
-/// so it never signals a terminal's job or a test runner.
+/// this process ends too (it is in the group), unless it ignores SIGTERM
+/// ([`end_workers_in_own_group`]). Does nothing when it does not lead its group, so it never
+/// signals a terminal's job or a test runner.
 pub(crate) fn end_own_process_group() {
     // SAFETY: getpgrp and getpid take no arguments and touch no memory.
     let (group, me) = unsafe { (libc::getpgrp(), libc::getpid()) };
