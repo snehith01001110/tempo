@@ -2,7 +2,7 @@
 import { render } from "@testing-library/react";
 import type { Client } from "../api/client.ts";
 import { StatusStore } from "../api/status.ts";
-import type { Ack, LibraryView } from "../api/types.gen.ts";
+import type { Ack, LibraryView, LicenceAck, LicenceView } from "../api/types.gen.ts";
 import { App } from "../app/App.tsx";
 import { FakeSocket } from "./fake-socket.ts";
 
@@ -40,6 +40,34 @@ export const fakeClient = (over: Partial<Client> = {}): Client & { sent: unknown
     },
     async getLicences() {
       return "THIRD-PARTY NOTICES\n\nreact 19.3.1\n  Licence: MIT";
+    },
+    async getLicence() {
+      return {
+        checked: false,
+        state: "off",
+        licensee: null,
+        id: null,
+        major: null,
+        expires: null,
+        trial_days_left: null,
+        problem: null,
+      } satisfies LicenceView;
+    },
+    async addLicence() {
+      return {
+        accepted: false,
+        message: "this build does not check a licence: nothing to add",
+        licence: {
+          checked: false,
+          state: "off",
+          licensee: null,
+          id: null,
+          major: null,
+          expires: null,
+          trial_days_left: null,
+          problem: null,
+        },
+      } satisfies LicenceAck;
     },
     async getLibrary() {
       return {

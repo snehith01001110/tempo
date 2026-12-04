@@ -121,6 +121,35 @@ export function replayClient(
     async getLicences() {
       return "THIRD-PARTY NOTICES (mock mode: run the engine to see the real list)";
     },
+    // A build without the licence check, as every build is by default (RL-08).
+    async getLicence() {
+      return {
+        checked: false,
+        state: "off",
+        licensee: null,
+        id: null,
+        major: null,
+        expires: null,
+        trial_days_left: null,
+        problem: null,
+      };
+    },
+    async addLicence() {
+      return {
+        accepted: false,
+        message: "this build does not check a licence: nothing to add",
+        licence: {
+          checked: false,
+          state: "off",
+          licensee: null,
+          id: null,
+          major: null,
+          expires: null,
+          trial_days_left: null,
+          problem: null,
+        },
+      };
+    },
     async getTrack(id) {
       const { recordedVisuals } = await import("../test/recording.ts");
       return recordedVisuals.tracks[id]?.detail ?? null;

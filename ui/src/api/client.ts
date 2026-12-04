@@ -14,6 +14,8 @@ import type {
   FeedbackCommand,
   FolderAck,
   LibraryView,
+  LicenceAck,
+  LicenceView,
   SetLogView,
   TrackDetailView,
   TransitionDetailView,
@@ -108,6 +110,20 @@ function isFolderAck(x: unknown): x is FolderAck {
   );
 }
 
+function isLicenceView(x: unknown): x is LicenceView {
+  if (typeof x !== "object" || x === null) return false;
+  const v = x as Record<string, unknown>;
+  return typeof v.checked === "boolean" && typeof v.state === "string";
+}
+
+function isLicenceAck(x: unknown): x is LicenceAck {
+  if (typeof x !== "object" || x === null) return false;
+  const a = x as Record<string, unknown>;
+  return (
+    typeof a.accepted === "boolean" && typeof a.message === "string" && isLicenceView(a.licence)
+  );
+}
+
 function isLibrary(x: unknown): x is LibraryView {
   if (typeof x !== "object" || x === null) return false;
   const l = x as Record<string, unknown>;
@@ -135,6 +151,10 @@ export interface Client {
   getSetLog(): Promise<SetLogView>;
   /** The third-party notices, plain text (RL-03). */
   getLicences(): Promise<string>;
+  /** Where the product licence stands (RL-08); `checked: false` in a build without the check. */
+  getLicence(): Promise<LicenceView>;
+  /** Hands a licence file's text to the engine, which stores it only if it verifies. */
+  addLicence(text: string): Promise<LicenceAck>;
   /**
    * Opens the folder picker on the engine's Mac and waits (as long as the person needs) for a
    * folder; the engine then analyses and plays it. A closed picker is `cancelled`, not an error.
@@ -342,6 +362,37 @@ export function createClient(options: ClientOptions = {}): Client {
       const res = await doFetch(`${base}/v1/licenses`);
       if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
       return await res.text();
+    },
+
+    async getLicence() {
+      const body = await request("/v1/licence", { method: "GET" });
+      if (!isLicenceView(body)) {
+        throw new ApiError(
+          "malformed",
+          "The licence was not understood.",
+          200,
+          JSON.stringify(body),
+        );
+      }
+      return body;
+    },
+
+    async addLicence(text) {
+      // Adding the same file twice is harmless, so a retry is too.
+      const body = await request("/v1/licence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!isLicenceAck(body)) {
+        throw new ApiError(
+          "malformed",
+          "The engine's answer was not understood.",
+          200,
+          JSON.stringify(body),
+        );
+      }
+      return body;
     },
 
     async pickFolder() {

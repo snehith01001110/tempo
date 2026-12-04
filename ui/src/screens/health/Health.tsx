@@ -1,8 +1,8 @@
 // Health (HU-18), a sheet over the show (SH-08): the fault counters, each with its unit and a
 // plain sentence when it is not fine; the budgets of `dj bench` (PF-01) that can be read live,
-// as they stand; what runs in the background; the ratings; the licences; and, in the personal
-// build, that it is never to be distributed (ADR 0024). In words, not colours (colours mean
-// sound over the show).
+// as they stand; what runs in the background; the ratings; the product licence when the build
+// checks one (RL-08); the licences; and, in the personal build, that it is never to be
+// distributed (ADR 0024). In words, not colours (colours mean sound over the show).
 
 import { useEffect, useState } from "react";
 import { shallowEqual, useStatus } from "../../api/hooks.tsx";
@@ -13,6 +13,7 @@ import { Panel } from "../../design/primitives.tsx";
 import { type ShowStats, showStats } from "../../show/stats.ts";
 import s from "./health.module.css";
 import { Licences } from "./Licences.tsx";
+import { ProductLicence } from "./ProductLicence.tsx";
 
 /** PF-01's render budget: the worst block at most this share of the block's real time. */
 export const RENDER_BUDGET_SHARE = 0.25;
@@ -280,6 +281,7 @@ export function Health() {
       </Panel>
       <Budgets />
       <Ratings />
+      <ProductLicence />
       <Licences />
     </div>
   );
