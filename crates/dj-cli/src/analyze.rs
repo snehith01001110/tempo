@@ -622,7 +622,13 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    while let Some(job) = lib.claim_job(args.worker_id)? {
+    // The process that started this worker; if it goes (killed, crashed), the worker is
+    // adopted by another and leaves before its next track instead of analysing the rest of
+    // the queue on its own (its tracks are queued again at the next start).
+    let parent = std::os::unix::process::parent_id();
+    while std::os::unix::process::parent_id() == parent
+        && let Some(job) = lib.claim_job(args.worker_id)?
+    {
         if job.cache_key != key.key() {
             // Queued under a different setup (another run changed config or models).
             lib.fail_job(&job, "analysis setup changed while queued", 1, &key)?;

@@ -214,3 +214,70 @@ fn a_second_analysis_of_the_same_library_stops_with_a_clear_message() {
     let stdout = analyze(&dir, &db, &no_models);
     assert!(stdout.contains("library:"), "{stdout}");
 }
+
+#[test]
+fn workers_leave_before_their_next_track_when_the_process_that_started_them_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("music");
+    std::fs::create_dir_all(&dir).unwrap();
+    let songs = dj_fixtures::songs();
+    let total = songs.len().min(12);
+    for spec in songs.iter().take(total) {
+        let r = render(spec);
+        write_fixture(&dir, &r, WavFormat::Pcm16).unwrap();
+        std::fs::remove_file(dir.join(format!("{}.truth.json", spec.name))).unwrap();
+    }
+    let db = tmp.path().join("library.sqlite");
+    let mut supervisor = dj()
+        .args(["analyze"])
+        .arg(&dir)
+        .arg("--db")
+        .arg(&db)
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .args(["--workers", "1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let analysed = || {
+        Library::open(&db)
+            .ok()
+            .and_then(|l| l.outcome_counts().ok())
+            .map_or(0, |c| c.complete)
+    };
+    let started = std::time::Instant::now();
+    while analysed() == 0 {
+        assert!(started.elapsed().as_secs() < 300, "nothing was analysed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // The supervisor dies (as `dj serve` killed mid-analysis would).
+    let seen = analysed();
+    supervisor.kill().unwrap();
+    supervisor.wait().unwrap();
+    let workers = || {
+        let out = Command::new("pgrep")
+            .arg("-f")
+            .arg(format!("analyze-worker --db {}", db.display()))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().count()
+    };
+    let killed = std::time::Instant::now();
+    while workers() > 0 {
+        assert!(
+            killed.elapsed().as_secs() < 120,
+            "a worker outlived its supervisor"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // It finished the track it was on, at most, and left the rest queued.
+    let done = analysed();
+    let lib = Library::open(&db).unwrap();
+    let counts = lib.job_counts().unwrap();
+    println!(
+        "{done} of {total} analysed when the worker left; {} queued",
+        counts.queued
+    );
+    assert!(done <= seen + 2 && done < total, "{done} (seen {seen})");
+    assert_eq!(counts.running, 0);
+}

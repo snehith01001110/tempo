@@ -117,7 +117,8 @@ one pure function of the jobs and the conditions, tested without threads.
   after the track they are on (a `retired_workers` row in the library's `meta` table, read by
   the worker between tracks); new workers start at background priority. Choosing another
   folder stops the run at once: its workers are killed and their tracks queued again without
-  counting an attempt.
+  counting an attempt. A worker whose parent process is gone (the live process killed or
+  crashed) leaves before its next track rather than analyse the rest of the queue alone.
 - **A track may not repeat within half the pool it was chosen from.** The history window and
   the session's invariant use the pool's size at the time of each choice (it grows and
   shrinks), not every track the planner holds. When no track not yet played fits (a small pool
