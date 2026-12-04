@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the app: a macOS bundle with the engine inside (RL-06, ADR 0040).
 #
-#   scripts/app [--out DIR] [--sign IDENTITY]
+#   scripts/app [--out DIR] [--sign IDENTITY] [--licence-check]
 #   scripts/app --personal [--out DIR]
 #
 # Default: the sellable configuration (docs/m10/plan.md section 5): the engine with default
@@ -20,6 +20,13 @@
 # bundle identifier (<id>.personal) and state folder (~/Library/Application Support/dj
 # Personal, or $DJ_HOME), so it sits beside the sellable app. Ad hoc only (`--sign` is
 # refused), updates always off, never in a disk image: `scripts/release` refuses it.
+#
+# `--licence-check` builds the sellable engine with its one other allowed feature,
+# `licence-check` (RL-08, docs/release/licensing.md): a 14-day trial, then a licence file is
+# needed for a new set; the app gets Add Licence File… in its menu and the licence line in
+# About. Off by default, and never with --personal. While dj_licence::PUBLIC_KEYS are the empty
+# placeholders no licence verifies, so such a build is for testing only (it says so;
+# scripts/release refuses it).
 #
 # Writes DIR/<name>.app or DIR/<name> Personal.app (default DIR target/app), where <name> is
 # dj_core::PRODUCT_NAME.
@@ -41,6 +48,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/target/app"
 identity="-"
 personal=0
+licence_check=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
@@ -53,6 +61,9 @@ while [ $# -gt 0 ]; do
       ;;
     --personal)
       personal=1
+      ;;
+    --licence-check)
+      licence_check=1
       ;;
     --features | --features=* | --research | --all-features)
       echo "app: features are not chosen by hand; research-models goes only into the personal app (ADR 0024)." >&2
@@ -74,6 +85,10 @@ done
 # The wall (ADR 0024): the personal app is never signed for distribution.
 if [ "$personal" = 1 ] && [ "$identity" != "-" ]; then
   echo "app: the personal app is signed ad hoc only and never distributed; --sign is refused (ADR 0024)." >&2
+  exit 2
+fi
+if [ "$personal" = 1 ] && [ "$licence_check" = 1 ]; then
+  echo "app: the personal app checks no licence; --licence-check is for the sellable app (RL-08)." >&2
   exit 2
 fi
 
@@ -112,7 +127,9 @@ if [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then commit="$comm
 # --- The engine ---------------------------------------------------------------------------
 research_hashes() { sed -n 's/^sha256 = "\([0-9a-f]*\)"$/\1/p' "$root/models/MANIFEST.research.toml"; }
 engine="$root/target/release/dj"
+engine_features=""
 if [ "$personal" = 1 ]; then
+  engine_features="research-models"
   say "building the engine (personal: research-models)"
   (cd "$root" && cargo build --quiet --release --locked -p dj-cli --features research-models) ||
     die "the engine did not build"
@@ -121,8 +138,19 @@ if [ "$personal" = 1 ]; then
     LC_ALL=C grep -qF "$hash" "$engine" || die "the engine lacks a research-only model's hash ($hash): not built with research-models"
   done < <(research_hashes)
 else
-  say "building the engine (default features)"
-  (cd "$root" && cargo build --quiet --release --locked -p dj-cli) || die "the engine did not build"
+  features=()
+  if [ "$licence_check" = 1 ]; then
+    features=(--features licence-check)
+    engine_features="licence-check"
+    if ! grep '^pub const PUBLIC_KEYS' "$root/crates/dj-licence/src/lib.rs" | grep -qE '"[0-9a-f]{64}"'; then
+      printf '\033[1;33mapp:\033[0m %s\n' "the licence keys are the empty placeholders: no licence verifies, the trial ends after $(sed -n 's/^pub const TRIAL_DAYS: u32 = \([0-9]*\);$/\1/p' "$root/crates/dj-licence/src/lib.rs") days. For testing only." >&2
+    fi
+    say "building the engine (default features and licence-check)"
+  else
+    say "building the engine (default features)"
+  fi
+  (cd "$root" && cargo build --quiet --release --locked -p dj-cli ${features[@]+"${features[@]}"}) ||
+    die "the engine did not build"
   # The wall (ST-01): no research entry's hash may be inside the binary.
   while read -r hash; do
     if LC_ALL=C grep -qF "$hash" "$engine"; then
@@ -130,6 +158,9 @@ else
     fi
   done < <(research_hashes)
 fi
+# The licence check is in the engine exactly when it was asked for (RL-08).
+if LC_ALL=C grep -qF "BEGIN DJ LICENCE" "$engine"; then has_check=1; else has_check=0; fi
+[ "$has_check" = "$licence_check" ] || die "the engine's licence check ($has_check) is not what was asked for ($licence_check)"
 
 # --- The console --------------------------------------------------------------------------
 command -v node >/dev/null || die "Node is missing (brew install node@26, see ui/.nvmrc)"
@@ -231,6 +262,8 @@ set_plist CFBundleVersion "$build"
 set_plist DJBuildCommit "$commit"
 set_plist DJBuildKind "$kind"
 set_plist DJStateFolder "$state_folder"
+set_plist DJEngineFeatures "$engine_features"
+if [ "$licence_check" = 1 ]; then set_plist DJLicenceCheck on; else set_plist DJLicenceCheck off; fi
 if [ "$personal" = 1 ]; then
   # Never updated from a feed (ADR 0024): the shell also refuses to start the updater.
   set_plist SUFeedURL ""

@@ -212,6 +212,24 @@ and never interrupts what is playing.
 the public key of a private key file (a 32-byte seed in hex) and signs licences. It is never
 part of the app or the bundle.
 
+**Adding a licence file, and seeing where it stands** (added after RL-08, 2026-12-03). The
+engine is the only one that verifies: `GET /v1/licence` says whether the build checks a licence
+and where it stands (licensed with the licensee, id, version and expiry; the trial with its whole
+days left, rounded up; ended; and why a stored file was not accepted), and `POST /v1/licence`
+takes a file's text (at most 16 KB), verifies it with `dj-licence` and stores it as
+`licence.txt` (written beside it, then renamed) only when it verifies; a file that does not
+verify changes nothing, so a good licence is never replaced by a bad one. Both need the API
+token, since a licence names a person. `dj-server` knows only a `Licensing` trait; the `dj`
+binary hands it one only with `licence-check`, so without the feature the endpoint answers
+`checked: false` and refuses a file, and still no licence code is in the binary. The app's menu
+gains Add Licence File… (a file panel, the text sent to the engine, the answer in an alert) and
+About gains the licence line, both only when its Info.plist says `DJLicenceCheck = on`, which
+`scripts/app --licence-check` writes (the option builds the engine with the feature; every
+other feature is still refused). Health in the console shows the same line and takes a file
+through the page's own file input (the shell answers WebKit's open-panel request); it shows
+nothing when `checked` is false. `scripts/release --licence-check` is refused while
+`dj_licence::PUBLIC_KEYS` are the placeholders, since no licence could ever verify.
+
 ## Consequences
 
 - The shell is about 1,000 lines of Swift and depends on Sparkle only; the engine is unchanged
@@ -227,11 +245,14 @@ part of the app or the bundle.
 - The app analyses with the DSP tracker until a beat model may ship.
 - `ed25519-dalek` 3 and its dependencies (`curve25519-dalek`, `ed25519`, `signature`,
   `subtle`, `zeroize`, `fiat-crypto`; BSD-3-Clause, MIT/Apache-2.0) are in the workspace but
-  not in the default `dj` binary; `cargo deny check` passes. The third-party notices are generated for
-  the default build and so do not list them; a build with the check on needs its notices made
-  with the feature (to be handled with RL-11's release dry run).
+  not in the default `dj` binary; `cargo deny check` passes. The third-party notices list the
+  crates a build with the check adds, each marked "Only in a build with the licence check", so
+  one file serves both builds and the bundle carries the same notices either way.
 - Switching the check on is a build flag (`--features licence-check`) plus the owner's two
   public keys in `dj_licence::PUBLIC_KEYS`; `docs/release/licensing.md` gives the steps and how a
   purchase becomes a file.
-- The app (RL-06) still needs a way to put a licence file into the state directory, and a place
-  to show the trial's days left; neither is built while the check is off.
+- `scripts/app-check` part 4 proves both builds: without the check the app says and stores
+  nothing about licences even when handed a file; with it the trial's days are shown and a file
+  handed in as Add Licence File… does (`DJ_APP_TEST_LICENCE_FILE`) reaches the engine and is
+  refused there (signed by a throwaway key), leaving nothing stored. A good licence's path is
+  proven in `dj-cli`'s unit tests with keys made in the test.

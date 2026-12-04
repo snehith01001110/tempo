@@ -226,6 +226,11 @@ final class Engine {
         }
     }
 
+    /// Adds a line of the shell's own to the engine's log (what the app's check reads).
+    func note(_ line: String) {
+        keep("app: \(line)")
+    }
+
     private func keep(_ line: String) {
         lastLines.append(line)
         if lastLines.count > 30 { lastLines.removeFirst(lastLines.count - 30) }

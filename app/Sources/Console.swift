@@ -183,6 +183,19 @@ final class Console: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
 
+    /// `<input type="file">` in the console (Health's licence file): the system's open panel.
+    func webView(
+        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        // Out of WebKit's callback, as the folder panel is.
+        later(0) { completionHandler(panel.runModal() == .OK ? panel.urls : nil) }
+    }
+
     // MARK: - The page's requests
 
     func userContentController(

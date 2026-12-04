@@ -43,8 +43,10 @@ no real key exists anywhere.
   ```
 
 - **Where the app reads it**: `licence.txt` in the state directory (`~/Library/Application
-  Support/dj`). The app (RL-06) will need a way to put it there (a menu item, or opening the
-  file); that is not built.
+  Support/dj`). The buyer adds it with the app's menu, *Add Licence File…*, or with *Add a
+  licence file…* in the console's Health sheet: the engine verifies it and stores it only if it
+  verifies (`POST /v1/licence`, `docs/api.md`). About and Health show who it is licensed to, or
+  the trial's days left. With the check off none of this appears.
 
 ## What the owner has to do, in order
 
@@ -57,12 +59,15 @@ no real key exists anywhere.
    (`crates/dj-licence/src/lib.rs`), replacing the empty placeholders. Public keys are not
    secret.
 3. **Choose how a purchase becomes a file** (below).
-4. **Switch the check on** for the sellable build: build with
-   `cargo build --release -p dj-cli --features licence-check` (the app script, RL-06, would
-   pass it). Without the feature the check is not compiled in at all
-   (`crates/dj-cli/tests/sellable_build.rs` proves the default build carries none of it).
-   The third-party notices must then be generated for that build too: the signature crates
-   (BSD-3-Clause, MIT/Apache-2.0) are in it.
+4. **Switch the check on** for the sellable build: `scripts/release --licence-check` (it passes
+   `--licence-check` to `scripts/app`, which builds the engine with the `licence-check` feature
+   and shows the licence in the app). It is refused while the keys are the placeholders. To try
+   the app with the check on before that, `scripts/app --licence-check` builds it anyway and says
+   that nothing will verify. Without the feature the check is not compiled in at all
+   (`crates/dj-cli/tests/sellable_build.rs` proves the default build carries none of it). The
+   third-party notices already list the signature crates (BSD-3-Clause, MIT/Apache-2.0), marked
+   as being in that build only. `scripts/release-check --licence-check` then expects the check on
+   (the dry run, RL-11, checks the default: off).
 5. Decide the trial's length, and whether licences expire (most desktop apps' do not; an
    expiry here ends the licence, not just updates).
 

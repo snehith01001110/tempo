@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The app's own end-to-end check (RL-06, ADR 0040), on the bundle `scripts/app` built.
 #
-#   scripts/app-check [APP]                (default target/app/<name>.app)
-#   scripts/app-check --personal [APP]     (default target/app/<name> Personal.app)
+#   scripts/app-check [--licence-only] [APP]              (default target/app/<name>.app)
+#   scripts/app-check --personal [--licence-only] [APP]   (default target/app/<name> Personal.app)
 #
 # On a silent device (DJ_APP_MOCK=1), with DJ_HOME under target/app-check (target/
 # app-check-personal for the personal app):
@@ -16,6 +16,12 @@
 #   4. Without DJ_HOME (and HOME pointed under target/), the engine keeps its state in the
 #      bundle's own folder: ~/Library/Application Support/dj, or "dj Personal" for the
 #      personal app.
+#   5. The licence (RL-08). A build without the check (the default, and the personal app) says
+#      and stores nothing about licences even when handed a licence file. One built with
+#      `scripts/app --licence-check` shows the trial's days, and a licence file handed to it the
+#      way Add Licence File… does (DJ_APP_TEST_LICENCE_FILE) reaches the engine and is refused
+#      there (signed by a throwaway key, which the build's keys do not include), leaving no
+#      licence stored. `--licence-only` runs part 0 and this part alone.
 # The personal app also: is the personal build (Info.plist, config.toml, the Beat This! and
 # research weights inside), analyses the fixtures with the Beat This! model (the library keeps
 # its output for every track), and is refused by scripts/release --check.
@@ -26,10 +32,15 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
 personal=0
-if [ "${1:-}" = --personal ]; then
-  personal=1
+only_licence=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --personal) personal=1 ;;
+    --licence-only) only_licence=1 ;;
+    *) break ;;
+  esac
   shift
-fi
+done
 if [ "$personal" = 1 ]; then
   app_name="$name Personal"
   work="$root/target/app-check-personal"
@@ -85,12 +96,49 @@ wait_line() { # file pattern seconds
   done
   return 1
 }
-launch() { # home [panel folder]
-  DJ_HOME="$1" DJ_APP_MOCK=1 DJ_APP_TEST_PANEL_FOLDER="${2:-}" "$shell" >>"$work/shell.log" 2>&1 &
+launch() { # home [panel folder] [licence file]
+  DJ_HOME="$1" DJ_APP_MOCK=1 DJ_APP_TEST_PANEL_FOLDER="${2:-}" DJ_APP_TEST_LICENCE_FILE="${3:-}" \
+    "$shell" >>"$work/shell.log" 2>&1 &
   echo $!
 }
 
 plist_get() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist" 2>/dev/null || true; }
+
+# --- 5. The licence -------------------------------------------------------------------------
+licence_part() {
+  local home="$work/licence-home" key="$work/throwaway-licence-key" file="$work/licence.txt" pid
+  mkdir -p "$home"
+  local check
+  check="$(/usr/libexec/PlistBuddy -c 'Print :DJLicenceCheck' "$app/Contents/Info.plist" 2>/dev/null || echo off)"
+  say "5. the licence (this build's check: $check)"
+  # A key made here and deleted at the end: it signs one test licence and nothing else.
+  openssl rand -hex 32 >"$key"
+  (cd "$root" && cargo run --quiet --release -p dj-licence-sign -- sign --key "$key" \
+    --licensee "App Check <check@example.com>" --major 0 --issued 2026-12-03 --id APP-CHECK-1 \
+    --out "$file") || fail "dj-licence-sign failed"
+  rm -f "$key"
+  grep -q 'BEGIN DJ LICENCE' "$file" || fail "no licence file was written"
+  pid="$(launch "$home" "" "$file")"
+  wait_line "$home/app-engine.log" '^API on http://' 60 || fail "the engine did not answer in 60 s"
+  if [ "$check" = on ]; then
+    wait_line "$home/app-engine.log" '^app: licence: Trial: [0-9]* days\{0,1\} left\.$' 20 ||
+      fail "the app did not show the trial: $(grep '^app: ' "$home/app-engine.log" || true)"
+    wait_line "$home/app-engine.log" '^app: licence file refused: ' 20 ||
+      fail "the licence file did not reach the engine: $(grep '^app: ' "$home/app-engine.log" || true)"
+    [ -f "$home/trial.json" ] || fail "the trial was not started"
+    [ ! -e "$home/licence.txt" ] || fail "a licence that does not verify was stored"
+    say "   $(grep -m1 '^app: licence: ' "$home/app-engine.log" | sed 's/^app: //')"
+    say "   $(grep -m1 '^app: licence file ' "$home/app-engine.log" | sed 's/^app: //')"
+  else
+    sleep 5
+    ! grep -q '^app: licence' "$home/app-engine.log" || fail "a build without the check spoke of a licence"
+    [ ! -e "$home/trial.json" ] && [ ! -e "$home/licence.txt" ] ||
+      fail "a build without the check stored licence state: $(ls "$home")"
+    say "   nothing about licences: no line, no trial, nothing stored"
+  fi
+  kill -TERM "$pid"
+  wait_gone 20 || fail "processes left 20 s after quitting: $(running)"
+}
 
 [ "$(running)" = 0 ] || fail "the app is already running; quit it first"
 
@@ -116,6 +164,14 @@ if [ "$personal" = 1 ]; then
 else
   [ "$kind" = sellable ] || fail "the build kind is \"$kind\", not sellable"
   "$root/scripts/release" --check "$app" >/dev/null || fail "scripts/release --check refused the sellable app"
+fi
+if [ "$only_licence" = 1 ]; then
+  rm -rf "$work"
+  mkdir -p "$work"
+  : >"$work/shell.log"
+  licence_part
+  say "PASS"
+  exit 0
 fi
 [ -f "$fixtures/house_124_am.wav" ] || cargo run --quiet --release -p dj-fixtures -- "$fixtures" >/dev/null
 rm -rf "$work"
@@ -194,5 +250,7 @@ wait_gone 20 || fail "processes left 20 s after quitting: $(running)"
 [ -f "$expect/session.json" ] || [ -f "$expect/commands.jsonl" ] || [ -f "$expect/app-engine.log" ] ||
   fail "nothing was written to $expect"
 say "   the engine's state and log are in $folder"
+
+licence_part
 
 say "PASS"

@@ -26,6 +26,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var terminating = false
     private var signalSources: [DispatchSourceSignal] = []
     private let updates = Updates()
+    private let licence = Licence()
 
     static func main() {
         let app = NSApplication.shared
@@ -81,6 +82,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func engineReady(_ endpoint: EngineEndpoint) {
         console?.open(endpoint)
+        if Licence.checked {
+            licence.refresh(endpoint) { [weak self] summary in
+                self?.engine.note("licence: \(summary?.line ?? "the engine did not say")")
+                // The app's own check (`scripts/app-check`): this file is added as if chosen in
+                // the panel from the menu.
+                if let file = ProcessInfo.processInfo.environment["DJ_APP_TEST_LICENCE_FILE"], !file.isEmpty {
+                    self?.addLicence(URL(fileURLWithPath: file), endpoint, alert: false)
+                }
+            }
+        }
         // The app's own check (`scripts/app-check`): the native panel opens on this folder and
         // is answered as if the person pressed Open, then the folder goes to the engine.
         if let folder = ProcessInfo.processInfo.environment["DJ_APP_TEST_PANEL_FOLDER"], !folder.isEmpty {
@@ -156,6 +167,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    // MARK: - The licence
+
+    /// App menu > Add Licence File… (a build with the licence check only): the file panel, then
+    /// the file to the engine, which verifies it; the answer in an alert.
+    @objc func addLicenceFile(_ sender: Any?) {
+        guard case .ready(let endpoint) = engine.state else { return }
+        let panel = Licence.panel()
+        later(0) { [weak self] in
+            NSApp.activate()
+            guard panel.runModal() == .OK, let url = panel.urls.first else { return }
+            self?.addLicence(url, endpoint, alert: true)
+        }
+    }
+
+    private func addLicence(_ url: URL, _ endpoint: EngineEndpoint, alert: Bool) {
+        licence.add(url, to: endpoint) { [weak self] accepted, message in
+            guard let self else { return }
+            let line = self.licence.summary?.line ?? ""
+            self.engine.note("licence file \(accepted ? "accepted" : "refused"): \(message)")
+            self.engine.note("licence: \(line)")
+            guard alert, let window = self.console?.window else { return }
+            let a = NSAlert()
+            a.alertStyle = accepted ? .informational : .warning
+            a.messageText = accepted ? "Licence added" : "The licence file was not added"
+            a.informativeText = "\(message.prefix(1).uppercased())\(message.dropFirst()).\n\n\(line)"
+            a.beginSheetModal(for: window, completionHandler: nil)
+        }
+    }
+
     // MARK: - Menu actions
 
     @objc func openDisplay(_ sender: Any?) {
@@ -203,6 +243,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if App.personal {
             credits += "\nPersonal build — not for distribution. It may use research-only models."
         }
+        if Licence.checked, let line = licence.summary?.line, !line.isEmpty {
+            credits += "\n\(line)"
+        }
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: App.name,
             .applicationVersion: version,
@@ -220,7 +263,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(checkForUpdates(_:)): return updates.enabled
-        case #selector(chooseMusic(_:)), #selector(openDisplay(_:)):
+        case #selector(chooseMusic(_:)), #selector(openDisplay(_:)), #selector(addLicenceFile(_:)):
             if case .ready = engine.state { return true }
             return false
         default: return true
@@ -236,6 +279,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let appMenu = NSMenu(title: name)
         appMenu.addItem(item("About \(name)", #selector(showAbout(_:))))
         appMenu.addItem(item("Check for Updates…", #selector(checkForUpdates(_:))))
+        // Nothing about licences in a build without the check (every build by default).
+        if Licence.checked {
+            appMenu.addItem(item("Add Licence File…", #selector(addLicenceFile(_:))))
+        }
         appMenu.addItem(.separator())
         appMenu.addItem(item("Hide \(name)", #selector(NSApplication.hide(_:)), "h", target: NSApp))
         let others = item(

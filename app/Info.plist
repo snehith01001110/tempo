@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The app's Info.plist (RL-06, ADR 0040). scripts/app fills in the name, identifier,
-     version, build, build kind (sellable or personal), state folder and update settings; the
-     rest is fixed here. Playing audio needs no usage
+     version, build, build kind (sellable or personal), state folder, engine features,
+     licence check and update settings; the rest is fixed here. Playing audio needs no usage
      description, and the app never records, so there is none for the microphone. -->
 <plist version="1.0">
 <dict>
@@ -61,6 +61,10 @@
 	<string>sellable</string>
 	<key>DJStateFolder</key>
 	<string>dj</string>
+	<key>DJEngineFeatures</key>
+	<string></string>
+	<key>DJLicenceCheck</key>
+	<string>off</string>
 	<key>SUFeedURL</key>
 	<string></string>
 	<key>SUPublicEDKey</key>
