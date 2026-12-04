@@ -23,6 +23,8 @@ export const TILES_CHOOSE_S = 4;
 /** The technique and why: this long before the gate, for CAPTION_S. */
 export const WHY_LEAD_S = 20;
 export const CAPTION_S = 6;
+/** A vocal clip quieter than this fader is not named in the caption. */
+const VOICE_MIN = 0.05;
 /** With less warning than this, no tiles: the caption says what comes, at once. */
 export const SHORT_WARNING_S = 8;
 /** The result chip stays this long after a transition ends, s. */
@@ -114,6 +116,8 @@ export interface Mixing {
   to: string;
   /** The incoming song's share of the mix, 0..1. */
   share: number;
+  /** A song's vocal laid over the other's music now (a mashup, SH-10): whose is whose. */
+  voice: { voice: string; music: string } | null;
 }
 
 export interface Chip {
@@ -240,7 +244,22 @@ function mixingOf(i: MomentsInput): Mixing | null {
   };
   const a = gain(0);
   const b = gain(1);
+  // A clip that plays only a song's vocal (EN-02), sounding now: whose voice over whose music.
+  const sung = d?.decks.find((dv) => {
+    if (dv.sources?.length !== 1 || dv.sources[0] !== "vocals") return false;
+    const first = dv.warp[0]?.[0];
+    const last = dv.warp[dv.warp.length - 1]?.[0];
+    if (first === undefined || last === undefined || i.t < first || i.t > last) return false;
+    return laneAt(dv.lanes.find((l) => l.param === "gain")?.points, i.t, 1) >= VOICE_MIN;
+  });
+  const voice = sung
+    ? {
+        voice: titleOf(i, sung.track),
+        music: titleOf(i, sung.track === r.from ? r.to : r.from),
+      }
+    : null;
   return {
+    voice,
     technique: TEMPLATE_LABELS[r.template],
     bar: Math.min(of, Math.floor(k * of) + 1),
     of,
@@ -284,7 +303,12 @@ export function moments(i: MomentsInput): Moments {
   const mixing = mixingOf(i);
   let caption: Caption | null = null;
   if (mixing) {
-    caption = { kind: "mixing", text: `Mixing · bar ${mixing.bar} of ${mixing.of}` };
+    caption = {
+      kind: "mixing",
+      text: mixing.voice
+        ? `Voice of ${mixing.voice.voice} · music of ${mixing.voice.music} · bar ${mixing.bar} of ${mixing.of}`
+        : `Mixing · bar ${mixing.bar} of ${mixing.of}`,
+    };
   } else if (i.skip && i.next && i.t < i.next.start_s) {
     const left = Math.max(0, Math.ceil(i.next.start_s - i.t));
     const mss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;

@@ -125,7 +125,8 @@ export function MoveCurves({ d, now }: { d: TransitionDetailView; now?: number }
       .filter((l) => ["gain", "eq_low", "eq_mid", "eq_high", "echo_send"].includes(l.param))
       .filter((l) => new Set(l.points.map(([, v]) => v.toFixed(3))).size > 1)
       .map((l) => ({
-        label: `${k === 0 ? "A" : "B"} ${l.param.replace("eq_", "").replace("gain", "fader").replace("echo_send", "echo")}`,
+        // A clip the transition added (EN-02) says what it is: "B voice fader", "B tease fader".
+        label: `${deck.track === d.from ? "A" : "B"}${k > 1 ? ` ${deck.role === "acapella" ? "voice" : deck.role}` : ""} ${l.param.replace("eq_", "").replace("gain", "fader").replace("echo_send", "echo")}`,
         // Held at its value at both edges, so a lane set long before the window still shows.
         points: [
           [from, laneAt(l.points, from, 1)] as [number, number],

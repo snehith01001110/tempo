@@ -1,7 +1,9 @@
 // What the show draws from the engine's M10 work (SH-10), as frozen frames of the kit's
 // `#/mock/show` on recorded fixture songs: the song recorded with its stems alone (its sung
 // lines on the spine, the build and the drop named ahead, the four zones), a blend into it, and
-// a loop (its repeat marks on the road, and the mix panel saying which pass plays). Frames go to
+// a loop (its repeat marks on the road, and the mix panel saying which pass plays); and the
+// second half's clips (a tease to the right that leaves again, a mashup's voice laid over the
+// other song, its caption). Frames go to
 // `test-results/screens/show/sh10-*.png` to be looked at; each is checked for text over text or
 // out of the window, and the sung frames for the vocals' colour on the spine.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -82,10 +84,12 @@ test("SH-10 frames: the song with stems, its sung lines, events ahead, a loop; n
         ["loop-pass-2", "loop"],
         ["loop-ahead", "loop"],
         ["stems-50", "stems"],
+        ["mashup-passage", "mashup"],
       ] as const) {
         const f = story(n);
         if (!f) throw new Error(`no frame ${n}`);
-        await open(page, engine.url, `?story=${s}&at=${f.at}&hold=1&hud=1&console=1`);
+        const moments = s === "mashup" ? "&moments=1" : "";
+        await open(page, engine.url, `?story=${s}&at=${f.at}&hold=1&hud=1&console=1${moments}`);
         const name = `sh10-now-${n}-${tag}`;
         if (s === "edm")
           await expect(page.getByRole("region", { name: "Now playing" })).toContainText("stems");
@@ -96,6 +100,11 @@ test("SH-10 frames: the song with stems, its sung lines, events ahead, a loop; n
         if (n === "loop-ahead")
           await expect(page.getByRole("region", { name: "The mix" })).toContainText(
             "A repeats 4 beats ×4",
+          );
+        // A mashup (SH-10): the caption says whose voice and whose music.
+        if (n === "mashup-passage")
+          await expect(page.getByRole("region", { name: "Transition" })).toContainText(
+            "Voice of pop_hook_first_118 · music of edm_drop_128 · bar 5 of 16",
           );
         await page.screenshot({ path: join(SHOTS, `${name}.png`) });
         report[name] = [...faults(await textBoxes(page), size.width, size.height)];

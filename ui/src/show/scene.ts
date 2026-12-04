@@ -8,11 +8,13 @@
 // scale. `project.ts` turns these into screen pixels.
 
 import type {
+  ClipRole,
   DeckView,
   LaneKind,
   SectionKind,
   SectionRole,
   SectionView,
+  Stem,
   TemplateKind,
   TrackDetailView,
   TransitionDetailView,
@@ -78,12 +80,20 @@ export const BAND_ZONES: [LaneKind, LaneKind, LaneKind, LaneKind] = ["high", "mi
 
 export type LineKind = "sixteenth" | "beat" | "bar";
 
-/** One song on the road. */
+/** One song on the road: a song as the set plays it, or a clip a transition added (EN-02). */
 export interface SceneDeck {
   track: string;
   /** The lane drawn in each zone, centre out. */
   zones: [LaneKind, LaneKind, LaneKind, LaneKind];
   stems: boolean;
+  /** A clip a transition added (`tease`, `acapella`, `loop`; SH-10): drawn as a road of its
+   * own; null for a song as the set plays it. */
+  role: ClipRole | null;
+  /** The stems it plays; null: the whole song. */
+  sources: Stem[] | null;
+  /** It gives only its vocal (a mashup, section 2.3): its terrain is the golden spine alone,
+   * laid over the song it sings over (that song's sideways offset, no share of its own). */
+  voice: boolean;
 }
 
 /** A cross-section of one song's terrain: a line across the road at one point of its grid. */
@@ -134,8 +144,9 @@ export interface Gate {
 
 /** Words that travel with the terrain. */
 export interface Label {
-  /** A bar number, a section's name, or a loop's repeat mark (SH-10, EN-01). */
-  kind: "bar" | "section" | "repeat";
+  /** A bar number, a section's name, a loop's repeat mark (SH-10, EN-01), or what an added
+   * clip is ("tease", "voice", "loop"; SH-10, EN-02). */
+  kind: "bar" | "section" | "repeat" | "clip";
   text: string;
   deck: number;
   u: number;
@@ -239,7 +250,17 @@ interface DeckState {
   detail: TrackDetailView | null;
   waveform: Waveform | null;
   sources: Source[];
+  /** An added clip's role, and its stems (EN-02); null for a song as the set plays it. */
+  role: ClipRole | null;
+  only: Stem[] | null;
+  /** Its vocal alone: laid over another song (a mashup). */
+  voice: boolean;
 }
+
+/** The roles of clips a transition adds, each drawn as a road of its own (EN-02). */
+const ADDED: ClipRole[] = ["tease", "acapella", "loop"];
+/** Stem lanes, which a clip that names its stems plays only if it names them. */
+const STEM_LANES: LaneKind[] = ["vocals", "drums", "bass", "other"];
 
 /** The source that places the song at output time `u`, or null where it does not play. */
 function sourceAt(d: DeckState, u: number): Source | null {
@@ -301,9 +322,21 @@ export function filterGain(deck: DeckView, u: number, hz: number): number {
   return g;
 }
 
+/** What of `lane` a clip plays (EN-02): a stem it does not name is silent; without stems the
+ * mix plays if it names the drums and nothing otherwise, as the engine does (ADR 0025). */
+export function clipPlays(only: Stem[] | null | undefined, lane: LaneKind): number {
+  if (!only) return 1;
+  if (STEM_LANES.includes(lane)) return only.includes(lane as Stem) ? 1 : 0;
+  return only.includes("drums") ? 1 : 0;
+}
+
 /** What the mixer lets through of `lane` at `u`: fader, band or stem, and filter. */
 function through(src: Source, u: number, lane: LaneKind): number {
-  return src.deck ? mixerGain(src.deck, u, lane) * filterGain(src.deck, u, LANE_HZ[lane]) : 1;
+  return src.deck
+    ? mixerGain(src.deck, u, lane) *
+        filterGain(src.deck, u, LANE_HZ[lane]) *
+        clipPlays(src.deck.sources, lane)
+    : 1;
 }
 
 /**
@@ -314,22 +347,33 @@ function through(src: Source, u: number, lane: LaneKind): number {
  * the gain lanes only.
  */
 function offsets(decks: DeckState[], u: number): number[] {
-  const gains = decks.map((d) => fader(d, u));
-  const playing = decks.map((d) => sourceAt(d, u) !== null);
+  // A song's vocal alone takes no share: it lies over the song it sings over (section 2.3).
+  const gains = decks.map((d) => (d.voice ? 0 : fader(d, u)));
+  const playing = decks.map((d) => !d.voice && sourceAt(d, u) !== null);
   const sounding = playing.filter(Boolean).length;
   const sum = gains.reduce((a, b) => a + b, 0);
-  return decks.map((d, k) => {
+  const out = decks.map((d, k) => {
     if (!playing[k] || sounding <= 1) return 0;
     const share = sum > 0 ? (gains[k] ?? 0) / sum : 1 / sounding;
     const side = sourceAt(d, u)?.side ?? 1;
     return side * MAX_OFFSET * (1 - share) ** 2;
   });
+  // The body under a voice: the loudest other song sounding there.
+  let body = -1;
+  for (let k = 0; k < decks.length; k++)
+    if (playing[k] && (body < 0 || (gains[k] ?? 0) > (gains[body] ?? 0))) body = k;
+  return decks.map((d, k) => (d.voice ? (out[body] ?? 0) : (out[k] ?? 0)));
 }
 
-/** Whether deck `k` holds most of the mix, given every deck's offset (ties: the earlier deck). */
-function leadsAt(offs: number[], k: number): boolean {
+/** Whether deck `k` holds most of the mix, given every deck's offset (ties: the earlier deck).
+ * A vocal laid over another song never leads (its words would be the body's). */
+function leadsAt(offs: number[], k: number, states?: DeckState[]): boolean {
+  if (states?.[k]?.voice) return false;
   const mine = Math.abs(offs[k] ?? 0);
-  return offs.every((o, j) => j === k || Math.abs(o) > mine || (Math.abs(o) === mine && j > k));
+  return offs.every(
+    (o, j) =>
+      j === k || !!states?.[j]?.voice || Math.abs(o) > mine || (Math.abs(o) === mine && j > k),
+  );
 }
 
 /** A grid point of a song: its song time, kind, bar number and the next point's time. */
@@ -628,16 +672,28 @@ function sungAt(d: TrackDetailView | null, s: number): boolean {
 
 function decksOf(input: SceneInput): DeckState[] {
   const byTrack = new Map<string, DeckState>();
-  const deck = (track: string) => {
-    let d = byTrack.get(track);
+  // A song as the set plays it is one deck by its track; a clip a transition added is a deck
+  // of its own (the same song may play twice at once, EN-02).
+  const deck = (
+    track: string,
+    dv: DeckView | null = null,
+    tr: TransitionDetailView | null = null,
+  ) => {
+    const added = dv && ADDED.includes(dv.role) ? dv : null;
+    const key = added ? `${track}|${added.role}|${tr?.id ?? ""}|${added.warp[0]?.[0] ?? 0}` : track;
+    let d = byTrack.get(key);
     if (!d) {
+      const only = added?.sources ?? null;
       d = {
         track,
         detail: input.visuals.details.get(track) ?? null,
         waveform: input.visuals.waveforms.get(track) ?? null,
         sources: [],
+        role: added?.role ?? null,
+        only,
+        voice: !!only && only.length === 1 && only[0] === "vocals",
       };
-      byTrack.set(track, d);
+      byTrack.set(key, d);
     }
     return d;
   };
@@ -648,7 +704,7 @@ function decksOf(input: SceneInput): DeckState[] {
         const first = piece[0];
         const last = piece[piece.length - 1];
         if (!first || !last) return;
-        deck(dv.track).sources.push({
+        deck(dv.track, dv, tr).sources.push({
           map: warped(piece),
           from: first[0],
           to: last[0],
@@ -656,7 +712,9 @@ function decksOf(input: SceneInput): DeckState[] {
           piece: n,
           deck: dv,
           transition: tr,
-          side: k === 0 ? -1 : 1,
+          // Outgoing to the left; the incoming song and what it brings (a tease) from the right;
+          // an added clip of the outgoing song stays on its side.
+          side: k === 0 || (k > 1 && dv.track === tr.from) ? -1 : 1,
         });
       });
     });
@@ -671,7 +729,8 @@ function decksOf(input: SceneInput): DeckState[] {
       piece: 0,
       deck: null,
       transition: null,
-      side: 1,
+      // The song playing gives way to the left of anything that sounds beside it (a tease).
+      side: -1,
     });
   }
   return [...byTrack.values()];
@@ -733,7 +792,14 @@ export function describeScene(input: SceneInput): Scene {
   const states = decksOf(input);
   const decks: SceneDeck[] = states.map((d) => {
     const stems = d.waveform?.lanes.some((l) => l.kind === "vocals" || l.kind === "drums") ?? false;
-    return { track: d.track, zones: stems ? STEM_ZONES : BAND_ZONES, stems };
+    return {
+      track: d.track,
+      zones: stems ? STEM_ZONES : BAND_ZONES,
+      stems,
+      role: d.role,
+      sources: d.only,
+      voice: d.voice,
+    };
   });
   const a = t - BEHIND_S;
   const b = t + AHEAD_S;
@@ -784,7 +850,7 @@ export function describeScene(input: SceneInput): Scene {
       });
       ridges.push(...echoesOf(states, k, src, g, u, t, zones));
       // Words for the song that holds most of the mix there (two sets would cross the road).
-      const leads = leadsAt(offs, k);
+      const leads = leadsAt(offs, k, states);
       if (leads && g.kind === "bar" && g.bar !== null && (g.bar - 1) % BAR_LABEL_EVERY === 0) {
         if (z >= 0 && z <= LABEL_AHEAD_S)
           labels.push({
@@ -808,7 +874,7 @@ export function describeScene(input: SceneInput): Scene {
         const u = j.u;
         if (u - t < 0 || u - t > LABEL_AHEAD_S || sourceAt(d, u) !== via) continue;
         const offs = offsets(states, u);
-        if (!leadsAt(offs, k)) continue;
+        if (!leadsAt(offs, k, states)) continue;
         seams.push(u);
         labels.push({
           kind: "repeat",
@@ -828,7 +894,7 @@ export function describeScene(input: SceneInput): Scene {
       if (seams.some((x) => Math.abs(x - u) < 0.05)) continue;
       const offs = offsets(states, u);
       const offset = offs[k] ?? 0;
-      if (!leadsAt(offs, k)) continue;
+      if (!leadsAt(offs, k, states)) continue;
       labels.push({
         kind: "section",
         text: sectionWord(sec),
@@ -841,17 +907,45 @@ export function describeScene(input: SceneInput): Scene {
       });
     }
   }
+  // What an added clip is, where it starts (SH-10, EN-02): a tease, a voice, a loop, at the
+  // right edge of its own road. It takes the place of a section's name at the same point, as a
+  // repeat mark does (one word at a time on that edge).
+  const clipAt: number[] = [];
+  states.forEach((d, k) => {
+    if (!d.role) return;
+    const first = d.sources.reduce<Source | null>(
+      (x, src) => (x === null || src.from < x.from ? src : x),
+      null,
+    );
+    if (!first) return;
+    const u = first.from;
+    if (u - t < 0 || u - t > LABEL_AHEAD_S) return;
+    clipAt.push(u);
+    labels.push({
+      kind: "clip",
+      text: CLIP_WORDS[d.voice ? "acapella" : d.role],
+      deck: k,
+      u,
+      z: u - t,
+      offset: offsets(states, u)[k] ?? 0,
+      side: "right",
+      opacity: labelOpacity(u),
+    });
+  });
   function labelOpacity(u: number): number {
     return clamp01(1 - Math.max(0, u - t) / (LABEL_AHEAD_S + 2)) * clamp01((u - t) / LABEL_LEAVE_S);
   }
+  const words = labels.filter(
+    (l) => l.kind !== "section" || !clipAt.some((u) => Math.abs(u - l.u) < CLIP_WORD_S),
+  );
   ridges.sort((x, y) => y.z - x.z || x.deck - y.deck);
-  labels.sort((x, y) => y.z - x.z || x.deck - y.deck || x.kind.localeCompare(y.kind));
+  words.sort((x, y) => y.z - x.z || x.deck - y.deck || x.kind.localeCompare(y.kind));
   return {
     t,
     decks,
     ridges,
     gate: gateOf(input, states),
-    labels,
+    labels: words,
     pulse: pulseOf(input, states),
     horizon: level01(input.levelLufs),
     landing: landingOf(input),
@@ -874,12 +968,24 @@ function landingOf(input: SceneInput): number {
   return 0;
 }
 
-/** The deck with the largest fader at `t`, if any plays. */
+/** A section's name this close to where an added clip starts gives way to the clip's, s. */
+const CLIP_WORD_S = 1;
+/** What the road calls an added clip (SH-10). */
+export const CLIP_WORDS: Record<ClipRole, string> = {
+  outgoing: "",
+  incoming: "",
+  tease: "tease",
+  acapella: "voice",
+  loop: "loop",
+};
+
+/** The deck with the largest fader at `t`, if any plays (a vocal laid over another song is
+ * not the song playing). */
 function loudest(states: DeckState[], t: number): number | null {
   let best: number | null = null;
   let g = -1;
   states.forEach((d, k) => {
-    if (!sourceAt(d, t)) return;
+    if (d.voice || !sourceAt(d, t)) return;
     const f = fader(d, t);
     if (f > g) {
       g = f;

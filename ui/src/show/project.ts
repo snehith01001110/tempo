@@ -9,7 +9,7 @@
 // DEPTH_S / (DEPTH_S + z).
 
 import type { LaneKind } from "../api/types.gen.ts";
-import { BEHIND_S, type Ridge, type Scene, ZONE_EDGES, type Zones } from "./scene.ts";
+import { BEHIND_S, type Label, type Ridge, type Scene, ZONE_EDGES, type Zones } from "./scene.ts";
 
 export const NOW_FROM_BOTTOM = 0.24;
 export const HORIZON_FROM_TOP = 0.4;
@@ -92,7 +92,7 @@ export interface ProjectedRidge {
 }
 
 export interface ProjectedLabel {
-  kind: "bar" | "section" | "repeat";
+  kind: Label["kind"];
   text: string;
   x: number;
   y: number;

@@ -85,9 +85,11 @@ export function makeTransition(
     loop?: { atBar: number; bars: number; passes: number };
     /** The incoming song's vocal stem rises with its fader (a song with stems, SH-10). */
     stemVocals?: boolean;
+    /** The outgoing song (house_124_am when left out). */
+    from?: string;
   },
 ): TransitionDetailView {
-  const out = songId(v, SONGS.house);
+  const out = songId(v, opts.from ?? SONGS.house);
   const into = songId(v, opts.into);
   const od = v.details.get(out);
   const id = v.details.get(into);
@@ -289,10 +291,178 @@ export function makeTransition(
  * and for SH-10 the blend into the song with stems (entering on its sung breakdown), the blend
  * with the outgoing song playing its bar 77 four times before the pivot, and the song with
  * stems alone. */
-export type Story = "blend" | "cut" | "echo" | "stems" | "loop" | "edm" | "pop";
+export type Story =
+  | "blend"
+  | "cut"
+  | "echo"
+  | "stems"
+  | "loop"
+  | "edm"
+  | "pop"
+  | "tease"
+  | "mashup";
 
 /** The stories a URL may ask for. */
-export const STORIES: Story[] = ["blend", "cut", "echo", "stems", "loop", "edm", "pop"];
+export const STORIES: Story[] = [
+  "blend",
+  "cut",
+  "echo",
+  "stems",
+  "loop",
+  "edm",
+  "pop",
+  "tease",
+  "mashup",
+];
+
+/** `beats` beats of song `inId` from its bar `inBar`, warped onto song `outId`'s beats from its
+ * bar `outBar` (beat-matched): a clip's warp. */
+function beatWarp(
+  v: Visuals,
+  outId: string,
+  outBar: number,
+  inId: string,
+  inBar: number,
+  beats: number,
+): Array<[number, number]> {
+  const od = v.details.get(outId);
+  const id = v.details.get(inId);
+  if (!od || !id) throw new Error("missing fixture detail");
+  const i0 = od.beats.findIndex((b) => Math.abs(b - barTime(v, outId, outBar)) < 0.002);
+  const j0 = id.beats.findIndex((b) => Math.abs(b - barTime(v, inId, inBar)) < 0.002);
+  const out: Array<[number, number]> = [];
+  for (let k = 0; k <= beats; k++) {
+    const u = od.beats[i0 + k];
+    const s = id.beats[j0 + k];
+    if (u === undefined || s === undefined) break;
+    out.push([u, s]);
+  }
+  return out;
+}
+
+/** Gain in over `rise` s from `a`, held, out over `fall` s to `b`. */
+const envelope = (a: number, b: number, level: number, rise: number, fall: number) => ({
+  param: "gain",
+  points: [
+    [a, 0],
+    [a + rise, level],
+    [b - fall, level],
+    [b, 0],
+  ] as Array<[number, number]>,
+});
+
+/**
+ * A tease and recall (TX-08's shape, EN-02's clip; SH-10): four bars of the hook song's second
+ * hook (bars 17 to 21), without its vocal, beat-matched under house_124_am at its bars 53 to
+ * 57; then the real blend at bar 73 enters the song on that hook.
+ */
+function makeTease(v: Visuals): TransitionDetailView {
+  const house = songId(v, SONGS.house);
+  const pop = songId(v, SONGS.pop);
+  const t = makeTransition(v, {
+    template: "blend_bass_swap",
+    into: SONGS.pop,
+    fromBar: 73,
+    bars: 16,
+    matched: true,
+    entryBar: 17,
+    id: "lookbook:tease",
+  });
+  const warp = beatWarp(v, house, 53, pop, 17, 16);
+  const a = warp[0]?.[0] ?? 0;
+  const b = warp[warp.length - 1]?.[0] ?? 0;
+  const bar = (b - a) / 4;
+  const first = t.decks[1];
+  t.decks.push({
+    track: pop,
+    role: "tease",
+    sources: ["drums", "bass", "other"],
+    lanes: [envelope(a, b, 0.6, bar / 4, bar)],
+    native_bpm: first?.native_bpm ?? null,
+    played_bpm: first?.played_bpm ?? null,
+    pitch_semitones: 0,
+    trim_db: 0,
+    warp,
+  });
+  return t;
+}
+
+/**
+ * A mashup passage (TX-07's shape, EN-02's clips; SH-10): from edm_drop_128's second drop (bar
+ * 56) the hook song's vocal alone (its bars 17 to 25, beat-matched) sings for eight bars over
+ * it, edm's own vocal stem closed; at bar 64 the hook song comes in whole from its bar 25 and
+ * edm leaves over eight bars, the bass swapping at once.
+ */
+function makeMashup(v: Visuals): TransitionDetailView {
+  const edm = songId(v, SONGS.edm);
+  const pop = songId(v, SONGS.pop);
+  const t = makeTransition(v, {
+    template: "blend_bass_swap",
+    from: SONGS.edm,
+    into: SONGS.pop,
+    fromBar: 64,
+    bars: 8,
+    matched: true,
+    entryBar: 25,
+    id: "lookbook:mashup",
+  });
+  const a = barTime(v, edm, 56);
+  const pivot = barTime(v, edm, 64);
+  const end = barTime(v, edm, 72);
+  const [out, inc] = t.decks;
+  if (!out || !inc) throw new Error("no decks");
+  out.lanes = [
+    {
+      param: "gain",
+      points: [
+        [a, 1],
+        [pivot, 1],
+        [end, 0],
+      ],
+    },
+    {
+      param: "eq_low",
+      points: [
+        [pivot - 0.02, 1],
+        [pivot, 0],
+      ],
+    },
+    {
+      param: "stem_vocals",
+      points: [
+        [a - 0.02, 1],
+        [a, 0],
+      ],
+    },
+  ];
+  inc.lanes = [
+    {
+      param: "gain",
+      points: [
+        [pivot - 0.02, 0],
+        [pivot, 1],
+      ],
+    },
+  ];
+  const warp = beatWarp(v, edm, 56, pop, 17, 32);
+  t.decks.push({
+    track: pop,
+    role: "acapella",
+    sources: ["vocals"],
+    lanes: [envelope(a, pivot, 1, 0.02, 0.02)],
+    native_bpm: inc.native_bpm,
+    played_bpm: inc.played_bpm,
+    pitch_semitones: 0,
+    trim_db: 0,
+    warp,
+  });
+  t.start_s = a;
+  t.pivot_s = pivot;
+  t.outgoing_end_s = end;
+  t.end_s = end;
+  t.spec = { ...t.spec, outgoing_bar: 56, outgoing_s: a, length_beats: 64, length_s: end - a };
+  return t;
+}
 
 /** The stories of one song alone, with no transition. */
 export const SOLO: Partial<Record<Story, keyof typeof SONGS>> = { edm: "edm", pop: "pop" };
@@ -310,6 +480,8 @@ export interface StoryOpts {
 
 /** The transition a fixture story turns on. */
 export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): TransitionDetailView {
+  if (story === "tease") return makeTease(v);
+  if (story === "mashup") return makeMashup(v);
   if (story === "stems")
     return makeTransition(v, {
       template: "blend_bass_swap",
@@ -368,9 +540,8 @@ export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number
     return (t) => ({ t, visuals: v, playing, transitions: [], next: null, ...meter });
   }
   const tr = storyTransition(v, story, o);
-  const house = songId(v, SONGS.house);
   const next = { id: tr.id, skipping: o.skipping ?? false };
-  const playing = { track: house, position: 0, rate: 1, at: 0 };
+  const playing = { track: tr.from, position: 0, rate: 1, at: 0 };
   const transitions = [tr];
   return (t) => ({
     t,
@@ -425,6 +596,25 @@ export function engineFrames(v: Visuals): { name: string; story: Story; at: numb
     { name: "loop-ahead", story: "loop", at: loopAt - 6 },
     { name: "loop-pass-2", story: "loop", at: loopAt + bar * 0.5 },
     { name: "loop-pass-4", story: "loop", at: loopAt + bar * 2.5 },
+    ...clipFrames(v),
+  ];
+}
+
+/** SH-10's second half: a tease ahead, under the song and gone; a mashup ahead, in its
+ * passage and after it. */
+export function clipFrames(v: Visuals): { name: string; story: Story; at: number }[] {
+  const tease = storyTransition(v, "tease").decks[2]?.warp ?? [];
+  const a = tease[0]?.[0] ?? 0;
+  const b = tease[tease.length - 1]?.[0] ?? 0;
+  const mash = storyTransition(v, "mashup");
+  const bar = (mash.pivot_s - mash.start_s) / 8;
+  return [
+    { name: "tease-ahead", story: "tease", at: a - 6 },
+    { name: "tease-in", story: "tease", at: a + (b - a) / 2 },
+    { name: "tease-gone", story: "tease", at: b + 4 },
+    { name: "mashup-ahead", story: "mashup", at: mash.start_s - 5 },
+    { name: "mashup-passage", story: "mashup", at: mash.start_s + bar * 4.5 },
+    { name: "mashup-after", story: "mashup", at: mash.pivot_s + bar * 3.5 },
   ];
 }
 

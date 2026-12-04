@@ -117,9 +117,20 @@ function CaptionWords({
     <>
       {mixing ? (
         <>
-          <span>Mixing</span>
-          <span aria-hidden="true"> · </span>
-          <span>{mixing.technique}</span>
+          {mixing.voice ? (
+            // A mashup (SH-10): whose voice, whose music.
+            <>
+              <span>Voice of {mixing.voice.voice}</span>
+              <span aria-hidden="true"> · </span>
+              <span>music of {mixing.voice.music}</span>
+            </>
+          ) : (
+            <>
+              <span>Mixing</span>
+              <span aria-hidden="true"> · </span>
+              <span>{mixing.technique}</span>
+            </>
+          )}
           <span aria-hidden="true"> · </span>
           <span>
             bar {mixing.bar} of {mixing.of}
