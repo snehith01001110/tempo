@@ -28,6 +28,12 @@ pub(crate) const IDLE_MB: f64 = 50.0;
 pub(crate) const PLAYING_STEADY_MB: f64 = 400.0;
 /// Playing 4-minute tracks without stems: peak memory, MB.
 pub(crate) const PLAYING_PEAK_MB: f64 = 600.0;
+/// Playing 4-minute tracks with stems: steady memory, MB (ST-05).
+pub(crate) const PLAYING_STEMS_STEADY_MB: f64 = 1_200.0;
+/// Playing 4-minute tracks with stems: peak memory, MB (ST-05).
+pub(crate) const PLAYING_STEMS_PEAK_MB: f64 = 1_500.0;
+/// Longest the stems pass waits for the set's stems to be stored.
+const STEMS_READY_S: f64 = 600.0;
 /// Analysis: peak memory of one worker at any track length up to 15 minutes, MB.
 pub(crate) const ANALYSIS_WORKER_MB: f64 = 700.0;
 /// Analysis throughput with the full model and nothing playing, tracks a minute (dev Mac).
@@ -123,6 +129,8 @@ impl Report {
         });
     }
 
+    /// A budget whose feature is not in this build.
+    #[cfg(not(feature = "research-models"))]
     fn not_built(&mut self, what: &str, budget: &str) {
         self.verdict(what, budget, "not built".into(), None);
     }
@@ -485,9 +493,140 @@ fn playback(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
             Some(worst / budget <= RENDER_WORST_SHARE),
         );
     }
-    r.not_built(
-        "playing memory with stems",
-        "≤ 1.2 GB steady, ≤ 1.5 GB peak",
+    playback_stems(args, &music, &db, r)
+}
+
+/// The same set with stems (ST-05): the `folder` separator stores the set's exact stems (made
+/// by `scripts/perf-set --stems` into `<set>/stems`) behind a first run, whose peak is the
+/// separation job's (ST-04) and reported apart; a second run plays the set with every stem
+/// stored, where every transition between two songs with stems hands the vocals over (stem
+/// lanes, so stem windows), and is measured as playback is.
+fn playback_stems(args: &BenchArgs, music: &Path, db: &Path, r: &mut Report) -> anyhow::Result<()> {
+    const WHAT: &str = "playing memory with stems";
+    const BUDGET: &str = "≤ 1.2 GB steady, ≤ 1.5 GB peak";
+    let stems = args.set.join("stems");
+    if !stems.is_dir() {
+        r.not_measured(WHAT, BUDGET);
+        return Ok(());
+    }
+    let out = args.out.join("playback-stems");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out)?;
+    // The analysed library, copied: its stem store is made beside it.
+    let lib = out.join("lib.sqlite");
+    for ext in ["", "-wal", "-shm"] {
+        let from = PathBuf::from(format!("{}{ext}", db.display()));
+        if from.is_file() {
+            std::fs::copy(&from, format!("{}{ext}", lib.display()))?;
+        }
+    }
+    let config = out.join("stems.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[analysis.stems]\nseparator = \"folder\"\nfolder = {:?}\n",
+            stems.canonicalize()?.display().to_string()
+        ),
+    )?;
+    let config_arg = config.display().to_string();
+    let (child, addr) = serve_with(
+        Some(music),
+        &lib,
+        &out.join("state"),
+        &args.models,
+        &["--config", &config_arg],
+    )?;
+    let started = Instant::now();
+    first_audio(&addr, started, 600.0).context("no audio with stems within 10 minutes")?;
+    // Until every stem is stored (the set plays meanwhile).
+    let mut ingest_peak = 0.0f64;
+    let mut ready = (0u64, 0u64);
+    while started.elapsed().as_secs_f64() < STEMS_READY_S {
+        ingest_peak = ingest_peak.max(rss_mb(child.id()).0);
+        if let Some(s) = status(&addr) {
+            let st = &s["library"]["stems"];
+            ready = (
+                st["ready"].as_u64().unwrap_or(0),
+                st["total"].as_u64().unwrap_or(0),
+            );
+            if ready.1 > 0 && ready.0 >= ready.1 {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let ingest_s = started.elapsed().as_secs_f64();
+    stop(child);
+    // Playing, every stem stored.
+    let (child, addr) = serve_with(
+        Some(music),
+        &lib,
+        &out.join("state-playing"),
+        &args.models,
+        &["--config", &config_arg],
+    )?;
+    first_audio(&addr, Instant::now(), 600.0).context("no audio with stems stored")?;
+    let t0 = Instant::now();
+    let mut samples: Vec<(f64, f64)> = Vec::new();
+    let (mut stem_bytes_max, mut skips) = (0u64, 0);
+    let mut last = serde_json::Value::Null;
+    while t0.elapsed().as_secs_f64() < args.seconds {
+        let t = t0.elapsed().as_secs_f64();
+        samples.push((t, rss_mb(child.id()).0));
+        if (skips == 0 && t > 80.0) || (skips == 1 && t > 150.0) {
+            skips += 1;
+            let body =
+                format!(r#"{{"caller":"bench","request_id":"stem-skip-{skips}","kind":"skip"}}"#);
+            http(&addr, "POST", "/v1/commands", &body)?;
+        }
+        if let Some(s) = status(&addr) {
+            stem_bytes_max = stem_bytes_max.max(s["metrics"]["stem_bytes"].as_u64().unwrap_or(0));
+            last = s;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    stop(child);
+    let mut steady: Vec<f64> = samples
+        .iter()
+        .filter(|s| s.0 >= 30.0)
+        .map(|s| s.1)
+        .collect();
+    let peak = samples.iter().map(|s| s.1).fold(0.0, f64::max);
+    let steady = percentile(&mut steady, 0.5);
+    let m = &last["metrics"];
+    r.parts.insert(
+        "playback_stems".into(),
+        serde_json::json!({
+            "stems_ready": ready.0,
+            "stems_total": ready.1,
+            "stems_stored_after_s": ingest_s,
+            "separation_job_peak_mb": ingest_peak,
+            "seconds": args.seconds,
+            "skips": skips,
+            "steady_mb": steady,
+            "peak_mb": peak,
+            "stem_bytes_max": stem_bytes_max,
+            "render_p99_us": m["render_p99_us"],
+            "render_max_us": m["render_max_us"],
+            "block_budget_us": m["block_budget_us"],
+            "xruns": m["xruns"],
+            "plan_errors": m["plan_errors"],
+        }),
+    );
+    r.verdict(
+        WHAT,
+        BUDGET,
+        format!(
+            "{steady:.0} MB steady, {peak:.0} MB peak (stem windows up to {:.0} MB; {} of {} songs with stems; storing them peaked at {ingest_peak:.0} MB)",
+            stem_bytes_max as f64 / 1e6,
+            ready.0,
+            ready.1
+        ),
+        Some(
+            stem_bytes_max > 0
+                && steady <= PLAYING_STEMS_STEADY_MB
+                && peak <= PLAYING_STEMS_PEAK_MB,
+        ),
     );
     Ok(())
 }

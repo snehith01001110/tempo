@@ -4,9 +4,11 @@
 # (MP3 for eight, AAC for two, FLAC for two), plus one 10-minute and one 15-minute track
 # (FLAC), and one 4-minute track with a 0.3 s stop of digital silence in its middle (MP3).
 #
-#   scripts/perf-set <out dir> [--no-long] [--no-stop] [--wav]
+#   scripts/perf-set <out dir> [--no-long] [--no-stop] [--wav] [--stems]
 #
 # --wav keeps 16-bit WAV instead of encoding (no ffmpeg; CI runners have none).
+# --stems also writes the twelve 4-minute tracks' exact vocals, drums and bass as 16-bit WAV
+# into <out dir>/stems/<track>/, for the `folder` separator (`dj bench playback`, ST-05).
 #
 # Needs ffmpeg. The tracks are synthetic fixtures only (`dj-fixtures` is never a dependency of
 # the `dj` binary, so `dj bench` reads a folder this script made rather than rendering one).
@@ -18,12 +20,14 @@ out=""
 long=1
 stop=1
 wav_only=0
+stems=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-long) long=0; shift ;;
     --no-stop) stop=0; shift ;;
     --wav) wav_only=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --stems) stems=1; shift ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) out="$1"; shift ;;
   esac
 done
@@ -38,17 +42,36 @@ flac=(hiphop_85 halftime_140)
 mkdir -p "$out"
 want=$(( ${#mp3[@]} + ${#aac[@]} + ${#flac[@]} + 2 * long + stop ))
 have=$(find "$out" -maxdepth 1 -type f \( -name '*.mp3' -o -name '*.m4a' -o -name '*.flac' -o -name '*.wav' \) | wc -l)
-if [ "$have" -eq "$want" ]; then
-  echo "perf-set: $out already has $have tracks"
-  exit 0
-fi
+four=$(( ${#mp3[@]} + ${#aac[@]} + ${#flac[@]} ))
+have_stems=0
+if [ -d "$out/stems" ]; then have_stems=$(find "$out/stems" -name vocals.wav | wc -l); fi
 
 cargo build --quiet --release -p dj-fixtures --bin gen-fixtures
 gen="$root/target/release/gen-fixtures"
 wav="$out/.wav"
-mkdir -p "$wav"
 
 only() { local a=(); for n in "$@"; do a+=(--only "$n"); done; echo "${a[@]}"; }
+
+if [ "$stems" -eq 1 ] && [ "$have_stems" -lt "$four" ]; then
+  command -v ffmpeg >/dev/null || { echo "perf-set: --stems needs ffmpeg" >&2; exit 1; }
+  mkdir -p "$wav"
+  # shellcheck disable=SC2046
+  "$gen" "$wav" --length 240 --pcm16 --stems $(only "${mp3[@]}" "${aac[@]}" "${flac[@]}") >/dev/null
+  for d in "$wav"/stems/*; do
+    n=$(basename "$d")
+    mkdir -p "$out/stems/$n"
+    for s in vocals drums bass; do
+      ffmpeg -nostdin -loglevel error -y -i "$d/$s.wav" -c:a pcm_s16le "$out/stems/$n/$s.wav"
+    done
+  done
+  rm -rf "$wav"
+  echo "perf-set: wrote the stems of $four tracks to $out/stems"
+fi
+if [ "$have" -eq "$want" ]; then
+  echo "perf-set: $out already has $have tracks"
+  exit 0
+fi
+mkdir -p "$wav"
 
 # shellcheck disable=SC2046
 "$gen" "$wav" --length 240 --pcm16 $(only "${mp3[@]}" "${aac[@]}" "${flac[@]}") >/dev/null
