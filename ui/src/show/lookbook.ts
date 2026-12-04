@@ -24,6 +24,9 @@ export const SONGS = {
   /** edm_drop_128 with its stems (`songs.json`): breakdown with a sung hook at bar 16, build
    * at 24, drop at 32 (60 s), breakdown at 48, drop at 56; six vocal lines. */
   edm: "eac2bb55",
+  /** pop_hook_first_118 with its stems (`songs.json`): its hook (bars 1, 17 and 33) and
+   * verses between, ten vocal lines. */
+  pop: "ec097075",
 } as const;
 
 export function fixtureVisuals(): Visuals {
@@ -274,10 +277,13 @@ export function makeTransition(
  * and for SH-10 the blend into the song with stems (entering on its sung breakdown), the blend
  * with the outgoing song playing its bar 77 four times before the pivot, and the song with
  * stems alone. */
-export type Story = "blend" | "cut" | "echo" | "stems" | "loop" | "edm";
+export type Story = "blend" | "cut" | "echo" | "stems" | "loop" | "edm" | "pop";
 
 /** The stories a URL may ask for. */
-export const STORIES: Story[] = ["blend", "cut", "echo", "stems", "loop", "edm"];
+export const STORIES: Story[] = ["blend", "cut", "echo", "stems", "loop", "edm", "pop"];
+
+/** The stories of one song alone, with no transition. */
+export const SOLO: Partial<Record<Story, keyof typeof SONGS>> = { edm: "edm", pop: "pop" };
 
 export interface StoryOpts {
   /** Into the 170 BPM song at its own speed: a blend that is not beat-matched. */
@@ -343,10 +349,11 @@ export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number
     levelLufs: o.levelLufs === undefined ? -13 : o.levelLufs,
     reduceMotion: o.reduceMotion ?? false,
   };
-  if (story === "edm") {
-    // The song with stems alone, from its start.
-    const edm = { track: songId(v, SONGS.edm), position: 0, rate: 1, at: 0 };
-    return (t) => ({ t, visuals: v, playing: edm, transitions: [], next: null, ...meter });
+  const solo = SOLO[story];
+  if (solo) {
+    // A song with stems alone, from its start.
+    const playing = { track: songId(v, SONGS[solo]), position: 0, rate: 1, at: 0 };
+    return (t) => ({ t, visuals: v, playing, transitions: [], next: null, ...meter });
   }
   const tr = storyTransition(v, story, o);
   const house = songId(v, SONGS.house);
@@ -398,6 +405,8 @@ export function engineFrames(v: Visuals): { name: string; story: Story; at: numb
     { name: "edm-sung", story: "edm", at: 33 },
     { name: "edm-build-ahead", story: "edm", at: 41 },
     { name: "edm-drop-ahead", story: "edm", at: 50 },
+    // pop_hook_first_118: a verse from 16.3 s, the hook again from 32.5 s.
+    { name: "pop-hook-ahead", story: "pop", at: 27 },
     { name: "stems-25", story: "stems", at: stems.start_s + span * 0.25 },
     { name: "stems-50", story: "stems", at: stems.start_s + span * 0.5 },
     { name: "stems-100", story: "stems", at: stems.end_s + 2 },

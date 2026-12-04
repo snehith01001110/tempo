@@ -379,3 +379,25 @@ Build it with `scripts/app --personal`, then
       and the sentence under it. The sellable app's Health has no such panel.
 - [ ] Check for Updates is greyed out in the personal app, even when it was built with
       `DJ_UPDATE_FEED_URL` and `DJ_UPDATE_PUBLIC_KEY` set.
+
+## M10: what the show draws from the engine (SH-10)
+
+Frames: `cd ui && npm run build:kit && npx playwright test e2e/engineparts.spec.ts`, then
+`ui/test-results/screens/show/sh10-*.png`; or open `#/mock/show?story=edm&at=33&hold=1` (and
+`story=pop`, `stems`, `loop`) in a kit build.
+
+- [ ] The sung thread (`sh10-edm-sung-*`): on a song with stems the spine is already the vocals'
+      yellow; is the thread readable as "a line is sung here" on top of it, or does it vanish
+      into the yellow? Is it too bright where the vocals are loud?
+- [ ] The four zones (`sh10-edm-*`, `sh10-stems-*`): can the drums, other and bass zones be told
+      apart, and from a song drawn in three bands beside it in a blend?
+- [ ] The words ahead (`sh10-edm-drop-ahead-*`, `sh10-pop-hook-ahead-*`): are "drop", "build"
+      and "hook" at the road's right edge noticed before they arrive, at 3 m from a TV?
+- [ ] The loop (`sh10-loop-*`): does the looped bar read as the same bar coming again? The
+      repeat marks ("↻ 3 of 4") sit at the right edge over the incoming song's ridges and are
+      small and muted: are they legible there? The bar number of the looped bar (77) shows
+      once a pass: is that clear or confusing?
+- [ ] The mix panel with a loop (`sh10-now-loop-pass-2-*`): is "A repeats 4 beats · 2 of 4"
+      read in the time a pass takes (about 2 s)?
+- [ ] The library's quiet line while songs are still analysed and stems separate: one line,
+      or too much to take in?

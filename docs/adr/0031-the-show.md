@@ -345,6 +345,38 @@ simplicity) and are constants in `ui/src/show/`:
     the inspector", the words stay the description, and "Skipping · …" still never answers to
     "Skip". Its focus ring is drawn inside the caption.
 
+## Decisions made while building it (SH-10, the parts whose engine side has landed)
+
+- **Events are words on the road, not ticks on the line.** SH-10's table asks for ticks on the
+  song strip; the owner's amendment above made the strip one line with "nothing else". So
+  builds, drops, breakdowns and hooks are named where they start, at the road's right edge, as
+  the section names were: a section's name is its analysis label (AN-02: intro, verse, hook,
+  bridge, breakdown, build, drop, outro), and the coarse role ("full", "quiet") only when the
+  analysis gave none. The line keeps its one purpose.
+- **The four zones need the stem waveform's points to match the mix's.** A song whose stems
+  are ready is drawn with vocals on the spine, then drums, other and bass to the shoulders,
+  from `/v1/tracks/{id}/stems/waveform` merged into its waveform (`withStems`); with any other
+  point count it keeps its three bands. The console asks for a song's detail again when the
+  status counts more songs separated (stems arrive mid-set, ST-04); the title block's facts say
+  "stems" once they are drawn.
+- **A sung line is a thread, in the vocals' colour.** Where the song's vocal lines say a line
+  is sung, a 2 px line runs along the spine from one sung ridge to the next (not across a gap
+  of more than 2.5 s), as bright as the ridge and the vocal stem's gain. It is drawn per ridge
+  before the ridge's fill, so nearer ridges hide it as they hide each other; the WebGL buffer
+  keeps a fixed size per ridge (a thread quad, empty when not sung). Vocal lines are taken
+  when a set starts (from the vocal stem when ready, else Apple's activity analysis in the
+  sellable build, ST-06) and stay for the set; the library says which source it was.
+- **A loop draws its ridges again.** A warp's jump (EN-01: two points at one output time) splits
+  a song into stretches; each stretch maps song time to output time by itself, so a looped
+  bar's ridges arrive once a pass. At each seam the road names the pass at its right edge
+  ("↻ 2 of 4", small and tabular like bar numbers), in place of a section name there. The mix
+  panel says which song repeats and which pass plays ("A repeats 4 beats · 2 of 4").
+- **Recordings pin Apple's activity analysis off.** On macOS 27 it hears voices that are not in
+  a synthetic song; the recorders and the stems test set `system_activity = false`, so the
+  fixtures are the same on every Mac. The songs with stems are recorded apart
+  (`songs.json`), two runs in one state directory, so the first four songs' recording, and
+  the tests on it, did not move.
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

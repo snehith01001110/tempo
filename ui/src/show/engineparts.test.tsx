@@ -58,6 +58,17 @@ test("section names come from the analysis's labels, else from the coarse role",
   expect(drop?.u).toBeCloseTo(event?.start_s ?? Number.NaN, 1);
 });
 
+test("a hook is named where it starts, and the analysis's hook is its labelled sections", () => {
+  const pop = v.details.get(songId(v, SONGS.pop)) as TrackDetailView;
+  const hooks = pop.sections.filter((s) => s.label?.kind === "hook");
+  expect(hooks.map((s) => s.start_bar)).toEqual([1, 17, 33]);
+  expect(pop.hook?.occurrences.map((o) => o.start_bar)).toEqual([1, 17, 33]);
+  const scene = describeScene(storyInput(v, "pop", at("pop-hook-ahead")));
+  const hook = scene.labels.find((l) => l.kind === "section" && l.text === "hook");
+  expect(hook?.u).toBeCloseTo(hooks[1]?.start_s ?? Number.NaN, 3);
+  expect(shapeText(pop)).toBe("hook ×3, strongest from bar 33");
+});
+
 test("a song with stems is drawn in four zones, its vocals through its stem gain", () => {
   // The song with stems: vocals on the spine, drums, other, bass to the shoulders.
   const alone = describeScene(storyInput(v, "edm", at("edm-sung")));

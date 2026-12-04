@@ -145,7 +145,10 @@ export function vocalsText(d: TrackDetailView): string {
 /** Its hook and events in words (AN-02, AN-04): "hook ×3 · build, drop at bar 33". */
 export function shapeText(d: TrackDetailView): string {
   const parts: string[] = [];
-  if (d.hook) parts.push(`hook ×${d.hook.occurrences.length}`);
+  if (d.hook)
+    parts.push(
+      `hook ×${d.hook.occurrences.length}, strongest from bar ${d.hook.strongest.start_bar}`,
+    );
   for (const e of d.events)
     parts.push(e.kind === "drop" ? `drop at bar ${e.start_bar}` : `${e.kind} ${e.bars} bars`);
   return parts.length > 0 ? parts.join(" · ") : "no hook, build or drop found";
