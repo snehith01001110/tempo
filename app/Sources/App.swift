@@ -44,11 +44,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // SIGTERM (a logout, `kill`) quits the way the menu does: the engine is stopped first.
         for sig in [SIGTERM, SIGINT] {
             signal(sig, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            source.setEventHandler {
-                // A modal panel would hold the quit back: close it first.
-                if NSApp.modalWindow != nil { NSApp.abortModal() }
-                later(0) { NSApp.terminate(nil) }
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .global())
+            source.setEventHandler { @Sendable in
+                onMain {
+                    // A modal panel would hold the quit back: close it first.
+                    if NSApp.modalWindow != nil { NSApp.abortModal() }
+                    later(0) { NSApp.terminate(nil) }
+                }
             }
             source.resume()
             signalSources.append(source)
@@ -58,9 +60,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if terminating { return .terminateLater }
-        terminating = true
-        console?.showMessage("Stopping…")
+        if !terminating {
+            terminating = true
+            console?.showMessage("Stopping…")
+        }
+        if case .idle = engine.state { return .terminateNow }
+        // Asked again while stopping (a second quit): answered when the engine is gone too.
         engine.stop { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
@@ -74,9 +79,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The app's own check (`scripts/app-check`): the native panel opens on this folder and
         // is answered as if the person pressed Open, then the folder goes to the engine.
         if let folder = ProcessInfo.processInfo.environment["DJ_APP_TEST_PANEL_FOLDER"], !folder.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.chooseMusic(nil)
-            }
+            later(1) { [weak self] in self?.chooseMusic(nil) }
         }
     }
 
@@ -292,6 +295,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         item.submenu = menu
         return item
     }
+}
+
+// Work for the main thread goes through the main run loop in its common modes, never through
+// the main dispatch queue: a block on that queue (one of Sparkle's, a signal's) can open a
+// nested run loop (a modal panel, the wait before quitting), and the queue runs nothing else
+// until that block returns. Found twice: the folder panel and an update's quit both hung.
+
+/// Runs `body` on the main thread soon, in every run-loop mode.
+func onMain(_ body: @escaping @MainActor () -> Void) {
+    let main = CFRunLoopGetMain()
+    CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
+        MainActor.assumeIsolated { body() }
+    }
+    CFRunLoopWakeUp(main)
 }
 
 /// Runs `body` on the main run loop after `seconds`, in every run-loop mode (a modal panel's

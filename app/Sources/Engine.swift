@@ -104,11 +104,11 @@ final class Engine {
         stopWaiters.append(done)
         closeStdin()
         let pid = self.pid
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+        later(6) { [weak self] in
             guard let self, self.pid == pid, pid > 0 else { return }
             Engine.signalGroup(pid, SIGCONT)
             Engine.signalGroup(pid, SIGTERM)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            later(3) { [weak self] in
                 guard let self, self.pid == pid, pid > 0 else { return }
                 Engine.signalGroup(pid, SIGKILL)
             }
@@ -157,13 +157,12 @@ final class Engine {
         output = handle
         handle.readabilityHandler = { [weak self] h in
             let data = h.availableData
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.received(data) }
-            }
+            onMain { self?.received(data) }
         }
-        let source = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: .main)
-        source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.exited() }
+        let source = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: .global())
+        // Not isolated to the main actor: it runs on a global queue (Swift checks, and traps).
+        source.setEventHandler { @Sendable [weak self] in
+            onMain { self?.exited() }
         }
         exitSource = source
         source.resume()

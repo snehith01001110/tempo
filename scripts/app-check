@@ -30,6 +30,14 @@ fixtures="$root/fixtures/out"
 say() { printf '\033[1mapp-check:\033[0m %s\n' "$*"; }
 fail() {
   printf '\033[1;31mapp-check: FAIL\033[0m %s\n' "$*" >&2
+  local left
+  left="$(pgrep -f "$app/Contents/MacOS/" 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
+  if [ -n "$left" ]; then
+    echo "still running:" >&2
+    ps -o pid,ppid,pgid,stat,etime,command -p "$left" | cut -c1-160 >&2
+    for p in ${left//,/ }; do sample "$p" 1 -file "$work/sample-$p.txt" >/dev/null 2>&1 || true; done
+    echo "(stacks in $work/sample-*.txt)" >&2
+  fi
   pkill -KILL -f "$app/Contents/MacOS/" 2>/dev/null || true
   exit 1
 }
