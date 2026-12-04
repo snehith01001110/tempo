@@ -130,6 +130,10 @@ export function replayClient(
       const b64 = recordedVisuals.tracks[id]?.waveform;
       return b64 ? fromBase64(b64) : null;
     },
+    async getStemWaveform() {
+      // The recorded set has no stems (`songs.json` holds a song that has, for the look book).
+      return null;
+    },
     async getTransition(id) {
       const { recordedVisuals } = await import("../test/recording.ts");
       const t = recordedVisuals.transitions;

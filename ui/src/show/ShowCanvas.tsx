@@ -239,7 +239,7 @@ function placeWords(el: HTMLDivElement | null, f: Frame, scene: Scene) {
     y: l.y,
     size: l.size,
     opacity: l.opacity,
-    cls: (l.kind === "bar" ? s.bar : s.section) ?? "",
+    cls: (l.kind === "bar" ? s.bar : l.kind === "repeat" ? s.repeat : s.section) ?? "",
     align: l.align,
     kind: l.kind,
   }));

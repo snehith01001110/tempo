@@ -270,8 +270,9 @@ test("bar numbers every four bars on the left, section names on the right", () =
     expect((Number(l.text) - 1) % 4).toBe(0);
     expect(l.side).toBe("left");
   }
-  // The full section after the quiet one starts at 108.4 s.
+  // The full section after the quiet one starts at 108.4 s: the analysis labels it the drop
+  // (AN-02), and the road names it so (SH-10); without a label it would say "full".
   const sec = scene.labels.find((l) => l.kind === "section");
-  expect(sec?.text).toBe("full");
+  expect(sec?.text).toBe("drop");
   expect(sec?.side).toBe("right");
 });

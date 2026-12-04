@@ -3,6 +3,7 @@
 // it plays. Pure functions of data and an output time, so frozen frames can hold them.
 
 import type { TemplateKind, TrackView, TransitionDetailView } from "../api/types.gen.ts";
+import { jumpsOf } from "./scene.ts";
 
 /** The mix panel shows this long before a transition starts, s. */
 export const MIX_LEAD_S = 8;
@@ -37,6 +38,59 @@ export function mixAt(
     return { d, opacity: Math.max(0, opacity) };
   }
   return null;
+}
+
+/** A loop inside a transition (EN-01): which song repeats, how long a pass is (beats of the
+ * song, and output seconds), how many passes it plays, and the output times of its jumps. */
+export interface LoopRun {
+  deck: "A" | "B";
+  beats: number;
+  passS: number;
+  passes: number;
+  jumps: number[];
+}
+
+/** The loops of a transition's two songs, from their warps' jumps, in time order. */
+export function loopsOf(d: TransitionDetailView): LoopRun[] {
+  const out: LoopRun[] = [];
+  d.decks.forEach((deck, k) => {
+    const native = deck.native_bpm ?? 120;
+    const beat = 60 / Math.max(40, native);
+    const rate = (deck.played_bpm ?? native) / native;
+    let run: LoopRun | null = null;
+    for (const j of jumpsOf(deck.warp)) {
+      if (!run || j.pass === 2) {
+        run = {
+          deck: k === 0 ? "A" : "B",
+          beats: Math.round(((j.from - j.to) / beat) * 4) / 4,
+          passS: (j.from - j.to) / Math.max(0.01, rate),
+          passes: j.passes,
+          jumps: [],
+        };
+        out.push(run);
+      }
+      run.jumps.push(j.u);
+    }
+  });
+  return out.sort((x, y) => (x.jumps[0] ?? 0) - (y.jumps[0] ?? 0));
+}
+
+const beatWords = (b: number) =>
+  b === 0.5 ? "half a beat" : b === 1 ? "1 beat" : `${b.toLocaleString("en")} beats`;
+
+/** The mix panel's line for the loops at `t`: the one playing says which pass it is on;
+ * otherwise every loop, briefly. Null when the transition has none. */
+export function loopWords(d: TransitionDetailView, t: number): string | null {
+  const runs = loopsOf(d);
+  if (runs.length === 0) return null;
+  for (const r of runs) {
+    const first = r.jumps[0] ?? 0;
+    const last = r.jumps[r.jumps.length - 1] ?? 0;
+    if (t < first - r.passS || t >= last + r.passS) continue;
+    const pass = 1 + r.jumps.filter((u) => u <= t + 1e-9).length;
+    return `${r.deck} repeats ${beatWords(r.beats)} · ${pass} of ${r.passes}`;
+  }
+  return runs.map((r) => `${r.deck} repeats ${beatWords(r.beats)} ×${r.passes}`).join(", ");
 }
 
 /** Seconds until the next mix at `t`, whole and rounded up; null once it has begun. */

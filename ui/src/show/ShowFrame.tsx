@@ -1,6 +1,6 @@
 // The show on the fixture set, for the mock-ups, the look book and the frame budget (SH-03,
 // SH-04): `#/mock/show` in a kit build. The query sets what is drawn:
-// `?story=blend|cut&at=<output s>&hold=1&renderer=webgl|canvas&level=<0..5>&pulse=0&unmatched=1&reduce=1`.
+// `?story=blend|cut|echo|stems|loop|edm&at=<output s>&hold=1&renderer=webgl|canvas&level=<0..5>&pulse=0&unmatched=1&reduce=1`.
 // With `hold=1` it draws the frame at `at` and stops; without, it plays on from `at`.
 // `moments=1` (with `since`, `cause`, `rank`, `skip=1`) adds the DJ's choices as moments;
 // `hud=1` adds the words over the show (title, countdown, song strip) as the console shows
@@ -22,11 +22,13 @@ import { recordedLibrary, recordedSet, recordedVisuals } from "../test/recording
 import { Inspector } from "./Inspector.tsx";
 import { plainInput } from "./live.ts";
 import {
+  engineFrames,
   fixtureVisuals,
   lookbook,
   MEASURED_OK,
   mixFrames,
   onTheBar,
+  STORIES,
   type Story,
   storyAt,
   storyMoments,
@@ -91,7 +93,7 @@ export function ShowFrame({ search }: { search: string }) {
   const q = useMemo(() => new URLSearchParams(search), [search]);
   const { at, hold } = frozenAt(search);
   const st = q.get("story");
-  const story: Story = st === "cut" || st === "echo" ? st : "blend";
+  const story: Story = STORIES.find((x) => x === st) ?? "blend";
   const skipping = q.get("skip") === "1";
   const input = useMemo(
     () =>
@@ -128,6 +130,7 @@ export function ShowFrame({ search }: { search: string }) {
     (window as unknown as { __djLookbook: unknown }).__djLookbook = {
       frames: lookbook(v),
       mix: mixFrames(v),
+      engine: engineFrames(v),
       bar: onTheBar(v),
     };
   }, []);
@@ -243,10 +246,11 @@ export function ShowFrame({ search }: { search: string }) {
     // mix panel around the story's transition.
     const onConsole = q.get("console") === "1";
     const v = q.get("tags") === "1" ? tagged() : fixtureVisuals();
-    const tr = storyTransition(v, story, { skipping });
-    const to = v.details.get(tr.to);
+    // The song with stems alone (SH-10) has no transition: no card, no mix panel.
+    const tr = story === "edm" ? null : storyTransition(v, story, { skipping });
+    const to = tr ? v.details.get(tr.to) : undefined;
     const upNext = (t: number): UpNext | null =>
-      to && t < tr.start_s
+      tr && to && t < tr.start_s
         ? {
             track: {
               id: to.track.id,
@@ -272,7 +276,7 @@ export function ShowFrame({ search }: { search: string }) {
           noPulse={q.get("pulse") === "0"}
           reduceMotion={q.get("reduce") === "1"}
           {...(momentsFn ? { moments: momentsFn } : {})}
-          {...(onConsole ? { bar: true, noTiles: true, upNext, mix: () => [tr] } : {})}
+          {...(onConsole ? { bar: true, noTiles: true, upNext, mix: () => (tr ? [tr] : []) } : {})}
         />
       </main>
     );

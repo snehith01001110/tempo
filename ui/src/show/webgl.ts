@@ -17,16 +17,19 @@ import {
   type ShowRenderer,
   SOFT_ALPHA,
   SOFT_PX,
+  THREAD_RGB,
 } from "./canvas2d.ts";
 import { type Frame, hexRgb, PLAIN_BOTTOM, PLAIN_HORIZON, RIDGE_POINTS } from "./project.ts";
 
 /** Floats per vertex: x, y (CSS px), r, g, b, a, distance from the line's centre, half-width. */
 const STRIDE = 8;
-/** Vertices per ridge: the profile and its ground for the fill, four per line segment. */
+/** Vertices per ridge: the profile and its ground for the fill, four per line segment, and
+ * four for its sung line (SH-10; transparent where it has none). */
 const FILL_VERTS = RIDGE_POINTS * 2;
 const SEGMENTS = RIDGE_POINTS - 1;
-const RIDGE_VERTS = FILL_VERTS + SEGMENTS * 4;
-const RIDGE_INDICES = SEGMENTS * 6 * 2;
+const THREAD_AT = FILL_VERTS + SEGMENTS * 4;
+const RIDGE_VERTS = THREAD_AT + 4;
+const RIDGE_INDICES = SEGMENTS * 6 * 2 + 6;
 /** A fill's "half-width": far wider than any pixel, so it is solid. */
 const SOLID = 1e4;
 /** What counts as bright for the bloom, and how much of it is added back. */
@@ -263,6 +266,10 @@ export function webglRenderer(
     let k = 0;
     for (let r = 0; r < capacity; r++) {
       const b = r * RIDGE_VERTS;
+      // The sung line first: under this ridge's fill, over the ridges behind.
+      const t = b + THREAD_AT;
+      idx.set([t, t + 1, t + 2, t + 1, t + 3, t + 2], k);
+      k += 6;
       for (let i = 0; i < SEGMENTS; i++) {
         // Fill: profile point i, i+1 over their ground points.
         const p = b + i;
@@ -353,6 +360,23 @@ export function webglRenderer(
         );
         o += 4 * STRIDE;
       }
+      // The sung line: one soft-edged quad, or four transparent vertices.
+      const th = r.thread;
+      if (th && th.alpha > 0) {
+        const thw = th.width / 2;
+        const tex = thw + SOFT_PX + 1;
+        const len = Math.hypot(th.x1 - th.x0, th.y1 - th.y0) || 1;
+        const nx = (-(th.y1 - th.y0) / len) * tex;
+        const ny = ((th.x1 - th.x0) / len) * tex;
+        const [tr, tg, tb] = THREAD_RGB;
+        verts.set([th.x0 + nx, th.y0 + ny, tr, tg, tb, th.alpha, tex, thw], o);
+        verts.set([th.x0 - nx, th.y0 - ny, tr, tg, tb, th.alpha, -tex, thw], o + STRIDE);
+        verts.set([th.x1 + nx, th.y1 + ny, tr, tg, tb, th.alpha, tex, thw], o + 2 * STRIDE);
+        verts.set([th.x1 - nx, th.y1 - ny, tr, tg, tb, th.alpha, -tex, thw], o + 3 * STRIDE);
+      } else {
+        verts.fill(0, o, o + 4 * STRIDE);
+      }
+      o += 4 * STRIDE;
     }
     return o;
   };

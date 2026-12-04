@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { shallowEqual, useStatus } from "../../api/hooks.tsx";
 import type { LibraryStatus, MetricsView } from "../../api/types.gen.ts";
 import { useLibrary } from "../../app/library.tsx";
+import { trackLabel } from "../../design/format.ts";
 import { Panel } from "../../design/primitives.tsx";
 import { type ShowStats, showStats } from "../../show/stats.ts";
 import s from "./health.module.css";
@@ -159,6 +160,17 @@ export function background(lib: LibraryStatus | null): string {
   return "Nothing: every track is analysed.";
 }
 
+/** Where the stems stand (ST-04), in a line: who separates, how many are ready, which song is
+ * being separated now; or why there are none. */
+export function stemsLine(lib: LibraryStatus | null): string | null {
+  const st = lib?.stems;
+  if (!st) return null;
+  if (!st.separator) return `Stems: none. ${st.note ?? "No separator in this build."}`;
+  const now = st.separating ? `; separating ${trackLabel(st.separating)} now` : "";
+  const full = st.full ? " The stem store is full: only the plan and the shortlist are kept." : "";
+  return `Stems by ${st.separator}: ${st.ready} of ${st.total} songs ready${now}.${full}`;
+}
+
 function Table({ rows: list }: { rows: Row[] }) {
   return (
     <table className={s.table}>
@@ -207,6 +219,7 @@ function Budgets() {
             ))}
           </ol>
         )}
+        {stemsLine(lib) && <p>{stemsLine(lib)}</p>}
       </Panel>
     </>
   );

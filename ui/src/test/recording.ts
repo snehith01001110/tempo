@@ -10,6 +10,7 @@ import type {
 } from "../api/types.gen.ts";
 import libraryJson from "./fixtures/library.json";
 import setText from "./fixtures/set.jsonl?raw";
+import songsJson from "./fixtures/songs.json";
 import visualsJson from "./fixtures/visuals.json";
 
 export type Entry =
@@ -57,6 +58,14 @@ export interface RecordedVisuals {
 }
 
 export const recordedVisuals = visualsJson as unknown as RecordedVisuals;
+
+/** Songs recorded with their stems ready when the set started (`songs.json`, SH-10): the
+ * detail with events, labels and vocal lines, the mix waveform and the stem waveform. */
+export interface RecordedSongs {
+  tracks: Record<string, { detail: TrackDetailView; waveform: string; stems: string }>;
+}
+
+export const recordedSongs = songsJson as unknown as RecordedSongs;
 
 /** A base64 string's bytes. */
 export function fromBase64(b64: string): ArrayBuffer {

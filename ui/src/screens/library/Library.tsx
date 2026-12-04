@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStatus } from "../../api/hooks.tsx";
-import type { LibraryTrack, TrackDetailView } from "../../api/types.gen.ts";
+import type { LibraryStatus, LibraryTrack, TrackDetailView } from "../../api/types.gen.ts";
 import { useCommand } from "../../app/commands.ts";
 import { useClient } from "../../app/deps.tsx";
 import { useLibrary } from "../../app/library.tsx";
@@ -97,7 +97,10 @@ function Inspect({ track, onClose }: { track: LibraryTrack; onClose: () => void 
           <dd>
             {keyText(track, notation, "long")}
             {d?.key_confidence != null ? ` · ${Math.round(d.key_confidence * 100)} % sure` : ""}
+            {d?.key_margin != null ? ` · margin ${d.key_margin.toFixed(2)}` : ""}
           </dd>
+          <dt>Genre</dt>
+          <dd>{d ? [d.genre, d.year].filter((x) => x != null).join(" · ") || "—" : "—"}</dd>
           <dt>Length</dt>
           <dd>{mss(track.duration_s)}</dd>
           <dt>Loudness</dt>
@@ -106,6 +109,10 @@ function Inspect({ track, onClose }: { track: LibraryTrack; onClose: () => void 
           <dd>{d?.limited_because ?? CAPABILITY[track.capability]}</dd>
           <dt>Stems</dt>
           <dd>{d ? (d.stems ? "separated" : "not separated") : "—"}</dd>
+          <dt>Vocals</dt>
+          <dd>{d ? vocalsText(d) : "—"}</dd>
+          <dt>Shape</dt>
+          <dd>{d ? shapeText(d) : "—"}</dd>
         </dl>
         <Button onClick={onClose}>Close</Button>
       </div>
@@ -124,10 +131,33 @@ function Inspect({ track, onClose }: { track: LibraryTrack; onClose: () => void 
   );
 }
 
+/** Where the voice is, in words (AN-03, ST-06): how many lines and who heard them. */
+export function vocalsText(d: TrackDetailView): string {
+  const v = d.vocals;
+  if (!v) return "unknown";
+  const by = v.source === "stems" ? "from its stems" : "from the system's analysis";
+  if (v.lines.length === 0) return `no voice heard (${by})`;
+  const share = d.character?.vocal_share;
+  const sung = share != null ? ` · sung ${Math.round(share * 100)} %` : "";
+  return `${v.lines.length} ${v.lines.length === 1 ? "line" : "lines"}${sung} (${by})`;
+}
+
+/** Its hook and events in words (AN-02, AN-04): "hook ×3 · build, drop at bar 33". */
+export function shapeText(d: TrackDetailView): string {
+  const parts: string[] = [];
+  if (d.hook) parts.push(`hook ×${d.hook.occurrences.length}`);
+  for (const e of d.events)
+    parts.push(e.kind === "drop" ? `drop at bar ${e.start_bar}` : `${e.kind} ${e.bars} bars`);
+  return parts.length > 0 ? parts.join(" · ") : "no hook, build or drop found";
+}
+
 /** Details of the songs in view, fetched once each per engine session (no waveforms). */
 function useDetails(ids: string[]): Map<string, TrackDetailView> {
   const client = useClient();
   const epoch = useStatus((st) => st.sessionEpoch);
+  // Stems arrive while a set plays (ST-04): a song without them is asked about again when the
+  // status counts more separated.
+  const stemsReady = useStatus((st) => st.status?.library?.stems?.ready ?? 0);
   const store = useRef<{ epoch: number; got: Map<string, TrackDetailView>; asked: Set<string> }>({
     epoch,
     got: new Map(),
@@ -141,6 +171,8 @@ function useDetails(ids: string[]): Map<string, TrackDetailView> {
     let live = true;
     const cur = store.current;
     for (const id of key.split(",").filter(Boolean)) {
+      const had = cur.got.get(id);
+      if (had && !had.stems && stemsReady > 0) cur.asked.delete(id);
       if (cur.asked.has(id)) continue;
       cur.asked.add(id);
       client.getTrack(id).then(
@@ -155,7 +187,7 @@ function useDetails(ids: string[]): Map<string, TrackDetailView> {
     return () => {
       live = false;
     };
-  }, [client, key, epoch]);
+  }, [client, key, epoch, stemsReady]);
   return store.current.got;
 }
 
@@ -214,13 +246,25 @@ export function KeyNotationSetting() {
   );
 }
 
-/** The quiet line: how many songs, and how many are still being analysed. */
-function countLine(shown: number, all: number, pending: number | null, analysing: boolean) {
+/** The quiet line: how many songs, how many the set chooses from while the rest are still
+ * being analysed (PF-03), and how many have their stems (ST-04). */
+export function countLine(shown: number, all: number, lib: LibraryStatus | null): string {
   const songs = shown === all ? `${all} playable tracks` : `${shown} of ${all} playable tracks`;
-  if (!analysing) return songs;
-  return pending === null
-    ? `${songs} · more being analysed`
-    : `${songs} · ${pending} still being analysed`;
+  const parts = [songs];
+  const pending = lib?.pending ?? null;
+  if (lib?.state === "analysing" || (pending ?? 0) > 0) {
+    if (lib?.pool != null && lib.pool < all) parts.push(`${lib.pool} in the set`);
+    parts.push(pending === null ? "more being analysed" : `${pending} still being analysed`);
+  }
+  const st = lib?.stems;
+  if (st?.separator) {
+    parts.push(
+      st.separating
+        ? `stems ${st.ready} of ${st.total}, separating ${trackLabel(st.separating)}`
+        : `stems ${st.ready} of ${st.total}${st.full ? " (store full)" : ""}`,
+    );
+  }
+  return parts.join(" · ");
 }
 
 export function Library() {
@@ -278,14 +322,7 @@ export function Library() {
           onChange={(e) => setQ(e.target.value)}
         />
         <KeyNotationSetting />
-        <span className={s.muted}>
-          {countLine(
-            rows.length,
-            tracks.length,
-            status?.pending ?? null,
-            status?.state === "analysing" || (status?.pending ?? 0) > 0,
-          )}
-        </span>
+        <span className={s.muted}>{countLine(rows.length, tracks.length, status)}</span>
       </div>
       <div className={s.head}>
         <span />

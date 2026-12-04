@@ -2,11 +2,13 @@
 // (`src/test/fixtures/visuals.json`, synthetic tracks from `dj-fixtures`), for unit tests, the
 // mock-ups and the look book. The recording has echo-outs only, so a beat-matched bass-swap
 // blend and a cut on the one are made here from the recorded songs, their beats and a
-// recorded transition's shape. Kit builds and tests only.
+// recorded transition's shape. SH-10 adds a song recorded with its stems (`songs.json`: its
+// events, labels and vocal lines) and a loop made the same way. Kit builds and tests only.
 
 import type { DeckView, TemplateKind, TransitionDetailView } from "../api/types.gen.ts";
 import type { Visuals } from "../display/model.ts";
-import { fromBase64, recordedVisuals } from "../test/recording.ts";
+import { withStems } from "../host/visuals.tsx";
+import { fromBase64, recordedSongs, recordedVisuals } from "../test/recording.ts";
 import { parseWaveform } from "../waveform/data.ts";
 import { fromDetail, type Moments, moments } from "./moments.ts";
 import type { SceneInput } from "./scene.ts";
@@ -19,6 +21,9 @@ export const SONGS = {
   house48: "34a73be3",
   /** hiphop_85, analysed at 170 BPM, 68 s. */
   hiphop: "9538d2df",
+  /** edm_drop_128 with its stems (`songs.json`): breakdown with a sung hook at bar 16, build
+   * at 24, drop at 32 (60 s), breakdown at 48, drop at 56; six vocal lines. */
+  edm: "eac2bb55",
 } as const;
 
 export function fixtureVisuals(): Visuals {
@@ -27,6 +32,12 @@ export function fixtureVisuals(): Visuals {
     v.details.set(id, t.detail);
     const w = t.waveform ? parseWaveform(fromBase64(t.waveform)) : null;
     if (w) v.waveforms.set(id, w);
+  }
+  // The song with stems: its waveform carries the four stem lanes as the console adds them.
+  for (const [id, t] of Object.entries(recordedSongs.tracks)) {
+    v.details.set(id, t.detail);
+    const w = parseWaveform(fromBase64(t.waveform));
+    if (w) v.waveforms.set(id, withStems(w, parseWaveform(fromBase64(t.stems))));
   }
   return v;
 }
@@ -64,6 +75,13 @@ export function makeTransition(
     bars: number;
     matched: boolean;
     id?: string;
+    /** The incoming song's bar it enters at (1 when left out). */
+    entryBar?: number;
+    /** The outgoing song loops (EN-01): the `bars` before `atBar` play `passes` times, the
+     * first repeat starting where `atBar` would have. */
+    loop?: { atBar: number; bars: number; passes: number };
+    /** The incoming song's vocal stem rises with its fader (a song with stems, SH-10). */
+    stemVocals?: boolean;
   },
 ): TransitionDetailView {
   const out = songId(v, SONGS.house);
@@ -77,7 +95,7 @@ export function makeTransition(
   const echo = opts.template === "echo_out";
   const end = cut ? start : barTime(v, out, opts.fromBar + opts.bars);
   const pivot = cut ? start : barTime(v, out, opts.fromBar + Math.floor(opts.bars / 2));
-  const entry = barTime(v, into, 1);
+  const entry = barTime(v, into, opts.entryBar ?? 1);
   const i0 = od.beats.findIndex((b) => Math.abs(b - start) < 0.002);
   const j0 = id.beats.findIndex((b) => Math.abs(b - entry) < 0.002);
   const warp: Array<[number, number]> = [];
@@ -176,7 +194,31 @@ export function makeTransition(
               [pivot, 1],
             ],
           },
+          ...(opts.stemVocals
+            ? [
+                {
+                  param: "stem_vocals",
+                  points: [
+                    [start, 0],
+                    [pivot, 1],
+                  ] as Array<[number, number]>,
+                },
+              ]
+            : []),
         ];
+  // The outgoing song's warp: steady, or with a loop's jumps (two points at one output time).
+  const outWarp: Array<[number, number]> = [[0, 0]];
+  let lag = 0;
+  if (opts.loop) {
+    const a = barTime(v, out, opts.loop.atBar);
+    const len = a - barTime(v, out, opts.loop.atBar - opts.loop.bars);
+    for (let k = 0; k < opts.loop.passes - 1; k++) {
+      outWarp.push([a + k * len, a], [a + k * len, a - len]);
+    }
+    lag = (opts.loop.passes - 1) * len;
+    outWarp.push([a + lag, a]);
+  }
+  outWarp.push([end + 0.01, end + 0.01 - lag]);
   const t = base();
   const bpm = (d: typeof od) => {
     const n = d.beats.length;
@@ -213,10 +255,7 @@ export function makeTransition(
       played_bpm: bpm(od),
       pitch_semitones: 0,
       trim_db: 0,
-      warp: [
-        [0, 0],
-        [end + 0.01, end + 0.01],
-      ],
+      warp: outWarp,
     },
     {
       track: into,
@@ -231,8 +270,14 @@ export function makeTransition(
   return t;
 }
 
-/** The look book's timelines: a 16-bar bass-swap blend, a cut on the one, a 4-bar echo-out. */
-export type Story = "blend" | "cut" | "echo";
+/** The look book's timelines: a 16-bar bass-swap blend, a cut on the one, a 4-bar echo-out;
+ * and for SH-10 the blend into the song with stems (entering on its sung breakdown), the blend
+ * with the outgoing song playing its bar 77 four times before the pivot, and the song with
+ * stems alone. */
+export type Story = "blend" | "cut" | "echo" | "stems" | "loop" | "edm";
+
+/** The stories a URL may ask for. */
+export const STORIES: Story[] = ["blend", "cut", "echo", "stems", "loop", "edm"];
 
 export interface StoryOpts {
   /** Into the 170 BPM song at its own speed: a blend that is not beat-matched. */
@@ -247,6 +292,25 @@ export interface StoryOpts {
 
 /** The transition a fixture story turns on. */
 export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): TransitionDetailView {
+  if (story === "stems")
+    return makeTransition(v, {
+      template: "blend_bass_swap",
+      into: SONGS.edm,
+      fromBar: 73,
+      bars: 16,
+      matched: true,
+      entryBar: 16,
+      stemVocals: true,
+    });
+  if (story === "loop")
+    return makeTransition(v, {
+      template: "blend_bass_swap",
+      into: SONGS.house48,
+      fromBar: 73,
+      bars: 16,
+      matched: true,
+      loop: { atBar: 78, bars: 1, passes: 4 },
+    });
   if (story === "echo")
     return makeTransition(v, {
       template: "echo_out",
@@ -274,6 +338,16 @@ export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): Tr
 
 /** A fixture story as a function of output time (the transition is made once). */
 export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number) => SceneInput {
+  const meter = {
+    meterLufs: o.meterLufs === undefined ? -12 : o.meterLufs,
+    levelLufs: o.levelLufs === undefined ? -13 : o.levelLufs,
+    reduceMotion: o.reduceMotion ?? false,
+  };
+  if (story === "edm") {
+    // The song with stems alone, from its start.
+    const edm = { track: songId(v, SONGS.edm), position: 0, rate: 1, at: 0 };
+    return (t) => ({ t, visuals: v, playing: edm, transitions: [], next: null, ...meter });
+  }
   const tr = storyTransition(v, story, o);
   const house = songId(v, SONGS.house);
   const next = { id: tr.id, skipping: o.skipping ?? false };
@@ -285,9 +359,7 @@ export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number
     playing: t < tr.start_s ? playing : null,
     transitions,
     next: t < tr.end_s ? next : null,
-    meterLufs: o.meterLufs === undefined ? -12 : o.meterLufs,
-    levelLufs: o.levelLufs === undefined ? -13 : o.levelLufs,
-    reduceMotion: o.reduceMotion ?? false,
+    ...meter,
   });
 }
 
@@ -310,6 +382,28 @@ export function lookbook(v: Visuals): { name: string; story: Story; at: number }
     { name: "blend-50", story: "blend", at: blend.start_s + span * 0.5 },
     { name: "blend-75", story: "blend", at: blend.start_s + span * 0.75 },
     { name: "moment", story: "cut", at: cut.pivot_s + 0.05 },
+  ];
+}
+
+/** The look book's SH-10 frames: the song with stems alone (its build, drop and sung lines
+ * ahead), the blend into it, and the loop. */
+export function engineFrames(v: Visuals): { name: string; story: Story; at: number }[] {
+  const stems = storyTransition(v, "stems");
+  const span = stems.end_s - stems.start_s;
+  const house = songId(v, SONGS.house);
+  const loopAt = barTime(v, house, 78);
+  const bar = loopAt - barTime(v, house, 77);
+  return [
+    // edm_drop_128: the sung breakdown from 29.5 s, the build from 45 s, the drop at 60 s.
+    { name: "edm-sung", story: "edm", at: 33 },
+    { name: "edm-build-ahead", story: "edm", at: 41 },
+    { name: "edm-drop-ahead", story: "edm", at: 50 },
+    { name: "stems-25", story: "stems", at: stems.start_s + span * 0.25 },
+    { name: "stems-50", story: "stems", at: stems.start_s + span * 0.5 },
+    { name: "stems-100", story: "stems", at: stems.end_s + 2 },
+    { name: "loop-ahead", story: "loop", at: loopAt - 6 },
+    { name: "loop-pass-2", story: "loop", at: loopAt + bar * 0.5 },
+    { name: "loop-pass-4", story: "loop", at: loopAt + bar * 2.5 },
   ];
 }
 

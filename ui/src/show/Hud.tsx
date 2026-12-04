@@ -35,6 +35,7 @@ export function Hud({ model: m, children, large = false }: HudProps) {
             <p className={s.facts}>
               <span>{fixed(m.bpm, 1)} BPM</span>
               <span>{m.key ?? "—"}</span>
+              {m.stems && <span>stems</span>}
             </p>
           </div>
         </div>

@@ -85,10 +85,14 @@ export interface ProjectedRidge {
   /** Line width, CSS pixels (thinner far away). */
   lineWidth: number;
   kind: Ridge["kind"];
+  /** A sung line (SH-10): a thin line along the spine from the song's previous ridge to this
+   * one (x0, y0, x1, y1), drawn before this ridge's fill so nearer terrain hides it; null
+   * where the song does not sing here. */
+  thread: { x0: number; y0: number; x1: number; y1: number; alpha: number; width: number } | null;
 }
 
 export interface ProjectedLabel {
-  kind: "bar" | "section";
+  kind: "bar" | "section" | "repeat";
   text: string;
   x: number;
   y: number;
@@ -172,10 +176,20 @@ export function plainAt(v: Viewport, y: number): Rgb {
   return mix(hexRgb(PLAIN_HORIZON), hexRgb(PLAIN_BOTTOM), k);
 }
 
+/** A sung line is not drawn across a gap longer than this between two ridges, s (a song
+ * whose far field shows only bar lines still gets one; a jump in a warp does not). */
+const THREAD_GAP_S = 2.5;
+/** A sung line's width at the now line, CSS pixels, and its light against the ridge's. */
+const THREAD_WIDTH = 2;
+const THREAD_LIGHT = 0.9;
+
 /** Projects a scene onto a viewport. Pure. */
 export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAULT_PALETTE): Frame {
   const full = FULL_SCALE * v.height;
   const ridges: ProjectedRidge[] = [];
+  /** Each song's last ridge so far (far to near), for its sung line. */
+  const spine = new Map<number, { x: number; y: number; z: number; sung: number }>();
+  const centre = PROFILE.length - 1;
   scene.ridges.forEach((r, source) => {
     const deck = scene.decks[r.deck];
     if (!deck) return;
@@ -200,6 +214,23 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
       }
       raised[i] = Math.min(1, h * 12);
     }
+    let thread: ProjectedRidge["thread"] = null;
+    if (r.echo === 0) {
+      const top = { x: points[centre * 2] ?? 0, y: points[centre * 2 + 1] ?? 0 };
+      const prev = spine.get(r.deck);
+      if (prev && prev.sung > 0 && r.sung > 0 && prev.z - r.z <= THREAD_GAP_S) {
+        // Behind the far end, the sung line is as faint as the fainter of its two ridges.
+        thread = {
+          x0: prev.x,
+          y0: prev.y,
+          x1: top.x,
+          y1: top.y,
+          alpha: THREAD_LIGHT * r.brightness * Math.min(prev.sung, r.sung),
+          width: Math.max(1, THREAD_WIDTH * k),
+        };
+      }
+      spine.set(r.deck, { ...top, z: r.z, sung: r.sung });
+    }
     ridges.push({
       source,
       points,
@@ -211,6 +242,7 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
       fill: plainAt(v, y0),
       lineWidth: Math.max(1, (r.kind === "bar" ? 3 : r.kind === "beat" ? 2.4 : 1.8) * k),
       kind: r.kind,
+      thread,
     });
   });
   const ny = nowY(v);
@@ -224,7 +256,10 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
       text: l.text,
       x: screenX(v, l.z, edge) + (l.side === "left" ? -pad : pad),
       y: groundY(v, l.z),
-      size: Math.max(10, Math.min(l.kind === "bar" ? 14 : 20, (l.kind === "bar" ? 14 : 20) * k)),
+      size: Math.max(
+        10,
+        Math.min(l.kind === "section" ? 20 : 14, (l.kind === "section" ? 20 : 14) * k),
+      ),
       opacity: l.opacity,
       align: l.side === "left" ? "right" : "left",
     };

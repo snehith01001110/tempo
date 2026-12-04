@@ -29,6 +29,9 @@ export const fakeClient = (over: Partial<Client> = {}): Client & { sent: unknown
     async getWaveform() {
       return null;
     },
+    async getStemWaveform() {
+      return null;
+    },
     async getTransition() {
       return null;
     },

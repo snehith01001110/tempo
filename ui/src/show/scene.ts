@@ -10,7 +10,9 @@
 import type {
   DeckView,
   LaneKind,
+  SectionKind,
   SectionRole,
+  SectionView,
   TemplateKind,
   TrackDetailView,
   TransitionDetailView,
@@ -107,6 +109,10 @@ export interface Ridge {
   fullWidth: boolean;
   /** 0 for the sound itself; k for its k-th echo repeat (section 2.3). */
   echo: number;
+  /** Inside a sung line (SH-10, AN-03): what the mixer lets through of the vocals, 0..1; 0
+   * outside a line, where the lines are unknown, and on echo repeats. The renderers draw a
+   * thin line along the spine between consecutive sung ridges of a song. */
+  sung: number;
 }
 
 /** Where the next transition starts: an arch across the road. */
@@ -128,13 +134,14 @@ export interface Gate {
 
 /** Words that travel with the terrain. */
 export interface Label {
-  kind: "bar" | "section";
+  /** A bar number, a section's name, or a loop's repeat mark (SH-10, EN-01). */
+  kind: "bar" | "section" | "repeat";
   text: string;
   deck: number;
   u: number;
   z: number;
   offset: number;
-  /** Bar numbers at the road's left edge, section names at its right. */
+  /** Bar numbers at the road's left edge, section names and repeat marks at its right. */
   side: "left" | "right";
   opacity: number;
 }
@@ -210,7 +217,8 @@ const level01 = (lufs: number | null) =>
     ? 0
     : clamp01((lufs - LEVEL_FLOOR_LUFS) / (LEVEL_TOP_LUFS - LEVEL_FLOOR_LUFS));
 
-/** One way a song is placed on the output timeline: a transition's deck, or a steady play. */
+/** One way a song is placed on the output timeline: a transition's deck (one source per
+ * stretch between two jumps of its warp, EN-01), or a steady play. */
 interface Source {
   map: TimeMap;
   /** Output times it covers. */
@@ -218,6 +226,8 @@ interface Source {
   to: number;
   /** The transition's start, or -∞ for a steady play (a transition's warp is preferred). */
   since: number;
+  /** Which stretch of its deck's warp, counted from 0: after a jump the later one sounds. */
+  piece: number;
   deck: DeckView | null;
   /** The transition it belongs to, and which side of it. */
   transition: TransitionDetailView | null;
@@ -241,7 +251,11 @@ function sourceAt(d: DeckState, u: number): Source | null {
       // The most recent transition that has started by `u` wins; before any has, the earliest.
       const a = src.since <= u;
       const b = best.since <= u;
-      if ((a && !b) || (a === b && (a ? src.since > best.since : src.since < best.since)))
+      if (
+        (a && !b) ||
+        (a === b && (a ? src.since > best.since : src.since < best.since)) ||
+        (src.since === best.since && src.piece > best.piece)
+      )
         best = src;
     }
   }
@@ -516,18 +530,101 @@ function echoesOf(
       offset: offsets(states, v)[k] ?? 0,
       fullWidth: false,
       echo: n,
+      sung: 0,
     });
   }
   return out;
 }
 
-/** "intro", "full", "quiet", "outro": the section roles the analysis has today (AN-02 adds more). */
+/** "intro", "full", "quiet", "outro": a section's coarse role, for analyses without labels. */
 export const SECTION_WORDS: Record<SectionRole, string> = {
   intro: "intro",
   high: "full",
   low: "quiet",
   outro: "outro",
 };
+
+/** A section's name in song terms (AN-02), as the road names it. */
+export const LABEL_WORDS: Record<SectionKind, string> = {
+  intro: "intro",
+  verse: "verse",
+  hook: "hook",
+  bridge: "bridge",
+  breakdown: "breakdown",
+  build: "build",
+  drop: "drop",
+  outro: "outro",
+};
+
+/** What the road calls a section: its label (SH-10), else its coarse role. */
+export const sectionWord = (sec: SectionView): string =>
+  sec.label ? LABEL_WORDS[sec.label.kind] : SECTION_WORDS[sec.role];
+
+/** A warp's stretches between its jumps (EN-01: a jump is two points at one output time). */
+export function warpPieces(warp: Array<[number, number]>): Array<Array<[number, number]>> {
+  const out: Array<Array<[number, number]>> = [];
+  let cur: Array<[number, number]> = [];
+  for (const p of warp) {
+    const last = cur[cur.length - 1];
+    if (last && p[0] === last[0] && p[1] !== last[1]) {
+      out.push(cur);
+      cur = [];
+    }
+    cur.push(p);
+  }
+  if (cur.length > 0) out.push(cur);
+  return out.filter((x) => x.length >= 2);
+}
+
+/** A jump inside a deck's warp: output time, and the song times it leaves and lands on. */
+export interface Jump {
+  u: number;
+  from: number;
+  to: number;
+  /** Which pass of a loop starts here (2 for the first repeat) and how many passes the loop
+   * plays: consecutive jumps back to the same place are one loop. */
+  pass: number;
+  passes: number;
+}
+
+/** The jumps of a deck's warp, with each loop's passes counted. */
+export function jumpsOf(warp: Array<[number, number]>): Jump[] {
+  const raw: { u: number; from: number; to: number }[] = [];
+  for (let k = 1; k < warp.length; k++) {
+    const p = warp[k - 1];
+    const q = warp[k];
+    if (p && q && p[0] === q[0] && p[1] !== q[1]) raw.push({ u: p[0], from: p[1], to: q[1] });
+  }
+  const out: Jump[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    let j = i;
+    while (j + 1 < raw.length && Math.abs((raw[j + 1]?.to ?? 0) - (raw[i]?.to ?? 0)) < 0.001)
+      j += 1;
+    const passes = j - i + 2;
+    for (let k = i; k <= j; k++) {
+      const r = raw[k];
+      if (r) out.push({ ...r, pass: k - i + 2, passes });
+    }
+    i = j + 1;
+  }
+  return out;
+}
+
+/** Whether song time `s` lies inside one of the song's vocal lines. */
+function sungAt(d: TrackDetailView | null, s: number): boolean {
+  const lines = d?.vocals?.lines;
+  if (!lines) return false;
+  let lo = 0;
+  let hi = lines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((lines[mid]?.[1] ?? 0) <= s) lo = mid + 1;
+    else hi = mid;
+  }
+  const l = lines[lo];
+  return !!l && s >= l[0] && s < l[1];
+}
 
 function decksOf(input: SceneInput): DeckState[] {
   const byTrack = new Map<string, DeckState>();
@@ -547,17 +644,20 @@ function decksOf(input: SceneInput): DeckState[] {
   const ordered = [...input.transitions].sort((a, b) => a.start_s - b.start_s);
   for (const tr of ordered) {
     tr.decks.forEach((dv, k) => {
-      const first = dv.warp[0];
-      const last = dv.warp[dv.warp.length - 1];
-      if (!first || !last) return;
-      deck(dv.track).sources.push({
-        map: warped(dv.warp),
-        from: first[0],
-        to: last[0],
-        since: tr.start_s,
-        deck: dv,
-        transition: tr,
-        side: k === 0 ? -1 : 1,
+      warpPieces(dv.warp).forEach((piece, n) => {
+        const first = piece[0];
+        const last = piece[piece.length - 1];
+        if (!first || !last) return;
+        deck(dv.track).sources.push({
+          map: warped(piece),
+          from: first[0],
+          to: last[0],
+          since: tr.start_s,
+          piece: n,
+          deck: dv,
+          transition: tr,
+          side: k === 0 ? -1 : 1,
+        });
       });
     });
   }
@@ -568,6 +668,7 @@ function decksOf(input: SceneInput): DeckState[] {
       from: p.from ?? Number.NEGATIVE_INFINITY,
       to: p.until ?? Number.POSITIVE_INFINITY,
       since: Number.NEGATIVE_INFINITY,
+      piece: 0,
       deck: null,
       transition: null,
       side: 1,
@@ -576,31 +677,32 @@ function decksOf(input: SceneInput): DeckState[] {
   return [...byTrack.values()];
 }
 
-/** The song-time range a deck covers inside output times [a, b]. */
-function songRange(d: DeckState, a: number, b: number): [number, number] | null {
-  let lo = Number.POSITIVE_INFINITY;
-  let hi = Number.NEGATIVE_INFINITY;
-  for (const src of d.sources) {
-    const x = Math.max(a, src.from);
-    const y = Math.min(b, src.to);
-    if (x > y) continue;
-    const sx = src.map.song(x);
-    const sy = src.map.song(y);
-    if (sx === null || sy === null) continue;
-    lo = Math.min(lo, sx, sy);
-    hi = Math.max(hi, sx, sy);
-  }
-  return lo <= hi ? [lo, hi] : null;
+/** The song-time range one source covers inside output times [a, b]. */
+function songRangeOf(src: Source, a: number, b: number): [number, number] | null {
+  const x = Math.max(a, src.from);
+  const y = Math.min(b, src.to);
+  if (x > y) return null;
+  const sx = src.map.song(x);
+  const sy = src.map.song(y);
+  if (sx === null || sy === null) return null;
+  return [Math.min(sx, sy), Math.max(sx, sy)];
 }
 
-/** Output time of song time `s` on this deck, through the source that owns that output time. */
-function outputOf(d: DeckState, s: number): number | null {
+/** Output time of song time `s` through `src`, if `src` is what sounds there. */
+function outputVia(d: DeckState, src: Source, s: number): number | null {
+  const u = src.map.output(s);
+  if (u === null || u < src.from || u > src.to) return null;
+  return sourceAt(d, u) === src ? u : null;
+}
+
+/** Every output time song time `s` sounds at on this deck (more than one inside a loop). */
+function outputsOf(d: DeckState, s: number): number[] {
+  const out: number[] = [];
   for (const src of d.sources) {
-    const u = src.map.output(s);
-    if (u === null || u < src.from || u > src.to) continue;
-    if (sourceAt(d, u) === src) return u;
+    const u = outputVia(d, src, s);
+    if (u !== null) out.push(u);
   }
-  return null;
+  return out;
 }
 
 function zoneHeights(
@@ -638,19 +740,30 @@ export function describeScene(input: SceneInput): Scene {
   const ridges: Ridge[] = [];
   const labels: Label[] = [];
   states.forEach((d, k) => {
-    const range = songRange(d, a, b);
     const deck = decks[k];
-    if (!range || !deck) return;
+    if (!deck) return;
+    for (const via of d.sources) {
+      const range = songRangeOf(via, a, b);
+      if (!range) continue;
+      emitSource(d, k, deck, via, range);
+    }
+  });
+  function emitSource(
+    d: DeckState,
+    k: number,
+    deck: SceneDeck,
+    via: Source,
+    range: [number, number],
+  ) {
     for (const g of grid(d.detail, range[0], range[1])) {
-      const u = outputOf(d, g.s);
+      const u = outputVia(d, via, g.s);
       if (u === null || u < a || u > b) continue;
       const z = u - t;
       if (z > BEATS_ONLY_S + LOD_FADE_S && g.kind === "sixteenth") continue;
       if (z > BARS_ONLY_S + LOD_FADE_S && g.kind !== "bar") continue;
       const light = brightness(g.kind, z);
       if (light <= 0) continue;
-      const src = sourceAt(d, u);
-      if (!src) continue;
+      const src = via;
       const offs = offsets(states, u);
       const offset = offs[k] ?? 0;
       const zones = zoneHeights(d.waveform, deck.zones, src, u, g.s, g.next);
@@ -667,6 +780,7 @@ export function describeScene(input: SceneInput): Scene {
         // A silent song's bar lines do not cross the road.
         fullWidth: g.kind === "bar" && fader(d, u) > 0.02,
         echo: 0,
+        sung: sungAt(d.detail, g.s) ? through(src, u, "vocals") : 0,
       });
       ridges.push(...echoesOf(states, k, src, g, u, t, zones));
       // Words for the song that holds most of the mix there (two sets would cross the road).
@@ -685,25 +799,51 @@ export function describeScene(input: SceneInput): Scene {
           });
       }
     }
+    // Where a loop starts again (EN-01): a repeat mark at the road's right edge. It takes the
+    // place of a section's name at the same seam (a section heard again is no news).
+    const seams: number[] = [];
+    if (via.deck && via.piece > 0) {
+      for (const j of jumpsOf(via.deck.warp)) {
+        if (Math.abs(j.u - via.from) > 1e-9) continue;
+        const u = j.u;
+        if (u - t < 0 || u - t > LABEL_AHEAD_S || sourceAt(d, u) !== via) continue;
+        const offs = offsets(states, u);
+        if (!leadsAt(offs, k)) continue;
+        seams.push(u);
+        labels.push({
+          kind: "repeat",
+          text: `↻ ${j.pass} of ${j.passes}`,
+          deck: k,
+          u,
+          z: u - t,
+          offset: offs[k] ?? 0,
+          side: "right",
+          opacity: labelOpacity(u),
+        });
+      }
+    }
     for (const sec of d.detail?.sections ?? []) {
-      const u = outputOf(d, sec.start_s);
+      const u = outputVia(d, via, sec.start_s);
       if (u === null || u - t < 0 || u - t > LABEL_AHEAD_S) continue;
+      if (seams.some((x) => Math.abs(x - u) < 0.05)) continue;
       const offs = offsets(states, u);
       const offset = offs[k] ?? 0;
       if (!leadsAt(offs, k)) continue;
       labels.push({
         kind: "section",
-        text: SECTION_WORDS[sec.role],
+        text: sectionWord(sec),
         deck: k,
         u,
         z: u - t,
         offset,
         side: "right",
-        opacity:
-          clamp01(1 - Math.max(0, u - t) / (LABEL_AHEAD_S + 2)) * clamp01((u - t) / LABEL_LEAVE_S),
+        opacity: labelOpacity(u),
       });
     }
-  });
+  }
+  function labelOpacity(u: number): number {
+    return clamp01(1 - Math.max(0, u - t) / (LABEL_AHEAD_S + 2)) * clamp01((u - t) / LABEL_LEAVE_S);
+  }
   ridges.sort((x, y) => y.z - x.z || x.deck - y.deck);
   labels.sort((x, y) => y.z - x.z || x.deck - y.deck || x.kind.localeCompare(y.kind));
   return {
@@ -756,18 +896,20 @@ function pulseOf(input: SceneInput, states: DeckState[]): Pulse {
   const offset = k === null ? 0 : (offsets(states, t)[k] ?? 0);
   const level = level01(input.meterLufs);
   if (!d || input.reduceMotion) return { level, kick: 0, offset };
-  const s = sourceAt(d, t)?.map.song(t);
-  if (s === undefined || s === null) return { level, kick: 0, offset };
-  // The beats around now, in output time.
+  const src = sourceAt(d, t);
+  const s = src?.map.song(t);
+  if (!src || s === undefined || s === null) return { level, kick: 0, offset };
+  // The beats around now, in output time (through the stretch that sounds now: inside a loop
+  // a song time sounds more than once).
   const pts = grid(d.detail, s - 2, s + 0.01).filter((g) => g.kind !== "sixteenth");
   for (let i = pts.length - 1; i >= 0; i--) {
     const g = pts[i];
     if (!g) continue;
-    const u = outputOf(d, g.s);
+    const u = src.map.output(g.s);
     if (u === null || u > t + 1e-9) continue;
     const dt = t - u;
     if (dt > PULSE_DECAY_S) break;
-    const nextU = outputOf(d, g.next + (g.next - g.s) * 3) ?? u + 0.5;
+    const nextU = src.map.output(g.next + (g.next - g.s) * 3) ?? u + 0.5;
     // One beat, in output seconds.
     const period = nextU - u;
     const fast = period > 0 && 60 / period > PULSE_MAX_BPM;
@@ -790,8 +932,9 @@ function gateOf(input: SceneInput, states: DeckState[]): Gate | null {
   if (out?.detail && out.detail.bars.length > 0) {
     bars = 0;
     for (const bar of out.detail.bars) {
-      const u = outputOf(out, bar.time_s);
-      if (u !== null && u > input.t && u <= tr.start_s + 1e-6) bars += 1;
+      // Every time the bar sounds (a loop plays it again).
+      for (const u of outputsOf(out, bar.time_s))
+        if (u > input.t && u <= tr.start_s + 1e-6) bars += 1;
     }
   }
   return {

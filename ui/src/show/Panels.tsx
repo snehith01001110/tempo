@@ -10,7 +10,7 @@ import { technique } from "../display/words.ts";
 import { mss } from "../host/kit.tsx";
 import type { Tiles } from "./moments.ts";
 import s from "./show.module.css";
-import { type UpNext, untilMix } from "./upnext.ts";
+import { loopWords, type UpNext, untilMix } from "./upnext.ts";
 
 const titleOf = (t: { name: string; title: string | null }) => t.title?.trim() || t.name;
 
@@ -110,6 +110,8 @@ export interface MixPanelProps {
 /** The transition as it happens: who goes to whom, how, and the mixer's moves with now. */
 export function MixPanel({ d, t, opacity, name }: MixPanelProps) {
   const state = t < d.start_s ? "coming" : t <= d.end_s ? "mixing" : "done";
+  // Loops and jumps (EN-01), in words: which song repeats, and which pass is playing.
+  const loops = loopWords(d, t);
   return (
     <section className={s.mixPanel} aria-label="The mix" style={{ opacity }}>
       <p className={s.mixHead}>
@@ -130,6 +132,7 @@ export function MixPanel({ d, t, opacity, name }: MixPanelProps) {
         </span>
         <span className={s.mixTech}>{technique(d.template)}</span>
       </p>
+      {loops && <p className={s.mixLoops}>{loops}</p>}
       <div className={s.mixCurves}>
         <MoveCurves d={d} now={t} />
       </div>

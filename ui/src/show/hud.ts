@@ -15,6 +15,8 @@ export interface HudModel {
   bpm: number | null;
   /** Musical key, as the analysis names it. */
   key: string | null;
+  /** Its stems are ready, so the road shows its four kinds of sound (SH-10, ST-04). */
+  stems: boolean;
   /** Song time left at the speed it plays, s. */
   leftS: number | null;
   /** The next mix: seconds and bars of this song until it starts, and whether it is a skip. */
@@ -79,6 +81,7 @@ export function hudOf(g: Glance, visuals: Visuals, facts: HudFacts): HudModel {
     art: d?.art ?? false,
     bpm: Number.isFinite(bpm) ? bpm : null,
     key: d?.track.key ?? null,
+    stems: d?.stems ?? false,
     leftS,
     next: { inS, bars: next ? bars : null, skipping: next?.skipping ?? false },
     nextTitle: next?.title ?? null,

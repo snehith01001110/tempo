@@ -127,6 +127,8 @@ export interface Client {
   getTrack(id: string): Promise<TrackDetailView | null>;
   /** A track's waveform bytes; null before it has been made. */
   getWaveform(id: string, key: string): Promise<ArrayBuffer | null>;
+  /** A track's stems' waveform bytes (ST-04, the same layout); null before they are ready. */
+  getStemWaveform(id: string, key: string): Promise<ArrayBuffer | null>;
   /** A transition's detail (HU-05); null when it is no longer kept. */
   getTransition(id: string): Promise<TransitionDetailView | null>;
   /** This set's played transitions, newest first (HU-20). */
@@ -308,6 +310,15 @@ export function createClient(options: ClientOptions = {}): Client {
     async getWaveform(id, key) {
       const res = await doFetch(
         `${base}/v1/tracks/${encodeURIComponent(id)}/waveform?v=${encodeURIComponent(key)}`,
+      );
+      if (res.status === 404) return null;
+      if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);
+      return await res.arrayBuffer();
+    },
+
+    async getStemWaveform(id, key) {
+      const res = await doFetch(
+        `${base}/v1/tracks/${encodeURIComponent(id)}/stems/waveform?v=${encodeURIComponent(key)}`,
       );
       if (res.status === 404) return null;
       if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`, res.status);

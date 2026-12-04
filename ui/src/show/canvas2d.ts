@@ -1,9 +1,15 @@
 // The Canvas 2D renderer of the show (SH-03): the fallback, and the governor's last step. It
 // draws exactly what `project` returned, in the same order as the WebGL renderer, without the
-// bloom: the plain, the horizon band, every ridge far to near (fill, then line), the now line,
-// the gate, then the pulse.
+// bloom: the plain, the horizon band, every ridge far to near (its sung line, fill, then line),
+// the now line, the gate, then the pulse.
 
-import { type Frame, PLAIN_BOTTOM, PLAIN_HORIZON, type ProjectedRidge } from "./project.ts";
+import {
+  DEFAULT_PALETTE,
+  type Frame,
+  PLAIN_BOTTOM,
+  PLAIN_HORIZON,
+  type ProjectedRidge,
+} from "./project.ts";
 
 /** What both renderers offer the frame loop. */
 export interface ShowRenderer {
@@ -40,6 +46,8 @@ export const SOFT_PX = 3;
 export const SOFT_ALPHA = 0.25;
 /** Where the terrain is flat, a bar line still shows this much of itself. */
 export const BAR_FLOOR = 0.45;
+/** A sung line along the spine (SH-10): the vocals' lane colour, the one kind of sound it is. */
+export const THREAD_RGB = DEFAULT_PALETTE.lanes.vocals;
 
 const css = (rgb: readonly number[], a: number) =>
   `rgba(${Math.round((rgb[0] ?? 0) * 255)},${Math.round((rgb[1] ?? 0) * 255)},${Math.round(
@@ -88,6 +96,20 @@ export function canvasRenderer(canvas: HTMLCanvasElement): ShowRenderer | null {
         const x0 = r.points[0] ?? 0;
         const x1 = r.points[r.points.length - 2] ?? 0;
         if (x1 < 0 || x0 > f.width) continue;
+        // The sung line from the song's previous ridge, under this ridge's fill.
+        const th = r.thread;
+        if (th && th.alpha > 0) {
+          ctx.strokeStyle = css(THREAD_RGB, th.alpha);
+          ctx.beginPath();
+          ctx.moveTo(th.x0, th.y0);
+          ctx.lineTo(th.x1, th.y1);
+          ctx.globalAlpha = SOFT_ALPHA;
+          ctx.lineWidth = th.width + 2 * SOFT_PX;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = th.width;
+          ctx.stroke();
+        }
         // Fill: hides the ridges behind.
         ctx.beginPath();
         ctx.moveTo(x0, r.baseY);

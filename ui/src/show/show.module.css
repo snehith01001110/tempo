@@ -37,6 +37,12 @@
   font-family: var(--font-sans);
   letter-spacing: 0.04em;
 }
+/* A loop's repeat mark (SH-10, EN-01): small, tabular, muted, like the bar numbers. */
+.words > span.repeat {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
 .gate {
   font-family: var(--font-sans);
   font-weight: 600;
@@ -609,6 +615,13 @@ button.chip {
   white-space: nowrap;
 }
 .mixTech {
+  color: var(--color-text-muted);
+}
+/* Loops and jumps in words (SH-10, EN-01). */
+.mixLoops {
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-muted);
 }
 .mixCurves svg {
