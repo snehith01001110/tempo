@@ -70,8 +70,10 @@ fn expected_small_model(set: &str) -> Record {
         // TX-01: as with the fallback.
         "club" => record(14, 14, &[]),
         // TX-03: variety changes the songs' order and techniques; one more hole. TX-04: the
-        // same count; audition found no passing candidate for those two.
-        "songs" => record(7, 5, &[("hole", 2)]),
+        // same count; audition found no passing candidate for those two. TX-05 (c3a6a56,
+        // leaving and entering like a DJ): one hole gone; audition finds no passing
+        // candidate for the last one. Unchanged by TX-06 and TX-07.
+        "songs" => record(7, 6, &[("hole", 1)]),
         _ => unreachable!(),
     }
 }
