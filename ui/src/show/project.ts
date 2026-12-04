@@ -84,6 +84,8 @@ export interface ProjectedRidge {
   fill: Rgb;
   /** Line width, CSS pixels (thinner far away). */
   lineWidth: number;
+  /** 0..1: how much a reverb washes the ridge (its send, SH-10); the renderers soften its edge. */
+  wash: number;
   kind: Ridge["kind"];
   /** A sung line (SH-10): a thin line along the spine from the song's previous ridge to this
    * one (x0, y0, x1, y1), drawn before this ridge's fill so nearer terrain hides it; null
@@ -241,6 +243,7 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
       fullWidth: r.fullWidth,
       fill: plainAt(v, y0),
       lineWidth: Math.max(1, (r.kind === "bar" ? 3 : r.kind === "beat" ? 2.4 : 1.8) * k),
+      wash: r.wash,
       kind: r.kind,
       thread,
     });

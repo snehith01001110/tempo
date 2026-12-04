@@ -300,7 +300,9 @@ export type Story =
   | "edm"
   | "pop"
   | "tease"
-  | "mashup";
+  | "mashup"
+  | "brake"
+  | "wash";
 
 /** The stories a URL may ask for. */
 export const STORIES: Story[] = [
@@ -313,6 +315,8 @@ export const STORIES: Story[] = [
   "pop",
   "tease",
   "mashup",
+  "brake",
+  "wash",
 ];
 
 /** `beats` beats of song `inId` from its bar `inBar`, warped onto song `outId`'s beats from its
@@ -482,6 +486,7 @@ export interface StoryOpts {
 export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): TransitionDetailView {
   if (story === "tease") return makeTease(v);
   if (story === "mashup") return makeMashup(v);
+  if (story === "brake" || story === "wash") return makeEffect(v, story);
   if (story === "stems")
     return makeTransition(v, {
       template: "blend_bass_swap",
@@ -541,7 +546,8 @@ export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number
   }
   const tr = storyTransition(v, story, o);
   const next = { id: tr.id, skipping: o.skipping ?? false };
-  const playing = { track: tr.from, position: 0, rate: 1, at: 0 };
+  // As the live console bounds it: the steady play ends where the transition starts.
+  const playing = { track: tr.from, position: 0, rate: 1, at: 0, until: tr.start_s };
   const transitions = [tr];
   return (t) => ({
     t,
@@ -600,14 +606,58 @@ export function engineFrames(v: Visuals): { name: string; story: Story; at: numb
   ];
 }
 
+/**
+ * EN-03's effects on the cut into the 170 BPM song (SH-10): `brake`, house_124_am slows to a
+ * stop over the two beats before the cut (its varispeed falls from 1 to 0); `wash`, its reverb
+ * send rises over the two bars before the cut, so it dissolves into the reverb as it stops.
+ */
+function makeEffect(v: Visuals, kind: "brake" | "wash"): TransitionDetailView {
+  const t = makeTransition(v, {
+    template: "cut_on_one",
+    into: SONGS.hiphop,
+    fromBar: 57,
+    bars: 0,
+    matched: false,
+    id: `lookbook:${kind}`,
+  });
+  const house = songId(v, SONGS.house);
+  const cut = t.pivot_s;
+  const out = t.decks[0];
+  if (!out) throw new Error("no outgoing deck");
+  if (kind === "brake") {
+    const beat = (cut - barTime(v, house, 56)) / 4;
+    out.lanes.push({
+      param: "varispeed",
+      points: [
+        [cut - 2 * beat, 1],
+        [cut, 0],
+      ],
+    });
+  } else {
+    out.lanes.push({
+      param: "reverb_send",
+      points: [
+        [barTime(v, house, 55), 0],
+        [cut, 1],
+      ],
+    });
+  }
+  // The transition starts where its effect does.
+  const from = out.lanes.at(-1)?.points[0]?.[0] ?? t.start_s;
+  t.start_s = from;
+  t.spec = { ...t.spec, outgoing_s: from, length_s: cut - from };
+  return t;
+}
+
 /** SH-10's second half: a tease ahead, under the song and gone; a mashup ahead, in its
- * passage and after it. */
+ * passage and after it; a brake and a reverb wash ahead and as they happen. */
 export function clipFrames(v: Visuals): { name: string; story: Story; at: number }[] {
   const tease = storyTransition(v, "tease").decks[2]?.warp ?? [];
   const a = tease[0]?.[0] ?? 0;
   const b = tease[tease.length - 1]?.[0] ?? 0;
   const mash = storyTransition(v, "mashup");
   const bar = (mash.pivot_s - mash.start_s) / 8;
+  const cut = storyTransition(v, "brake").pivot_s;
   return [
     { name: "tease-ahead", story: "tease", at: a - 6 },
     { name: "tease-in", story: "tease", at: a + (b - a) / 2 },
@@ -615,6 +665,10 @@ export function clipFrames(v: Visuals): { name: string; story: Story; at: number
     { name: "mashup-ahead", story: "mashup", at: mash.start_s - 5 },
     { name: "mashup-passage", story: "mashup", at: mash.start_s + bar * 4.5 },
     { name: "mashup-after", story: "mashup", at: mash.pivot_s + bar * 3.5 },
+    { name: "brake-ahead", story: "brake", at: cut - 3 },
+    { name: "brake-in", story: "brake", at: cut - 0.4 },
+    { name: "wash-ahead", story: "wash", at: cut - 6 },
+    { name: "wash-in", story: "wash", at: cut - 1 },
   ];
 }
 

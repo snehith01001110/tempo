@@ -1,9 +1,27 @@
 // SH-10's second half on recorded fixture songs: clips a transition adds (EN-02). A tease of the
 // incoming song is a short road of its own to the right that leaves again; a song's vocal alone
 // (a mashup) is a golden spine laid over the other song's terrain, whose own spine is flat, and
-// the caption says whose voice and whose music.
-import { clipFrames, fixtureVisuals, SONGS, songId, storyInput, storyMoments } from "./lookbook.ts";
-import { clipPlays, describeScene, glance, MAX_OFFSET, STEM_ZONES } from "./scene.ts";
+// the caption says whose voice and whose music. And EN-03's effects: a brake as the ridges
+// slowing to a stop at the cut, a reverb wash as the ridges losing their edges.
+import {
+  clipFrames,
+  fixtureVisuals,
+  SONGS,
+  songId,
+  storyInput,
+  storyMoments,
+  storyTransition,
+} from "./lookbook.ts";
+import { project } from "./project.ts";
+import {
+  clipPlays,
+  describeScene,
+  glance,
+  MAX_OFFSET,
+  rateLevel,
+  STEM_ZONES,
+  underVarispeed,
+} from "./scene.ts";
 
 const v = fixtureVisuals();
 const pop = songId(v, SONGS.pop);
@@ -116,4 +134,77 @@ test("the description of a clip story is the same for the same input", () => {
       describeScene(storyInput(v, story, at(name))),
     );
   }
+});
+
+test("a varispeed lane: the song read at its rate from where the warp reached, to its stop", () => {
+  const warp: Array<[number, number]> = [
+    [0, 0],
+    [10, 10],
+  ];
+  // A brake from 4 s to 5 s: half a second of song over its second, then stopped.
+  const brake = underVarispeed(warp, [
+    [4, 1],
+    [5, 0],
+  ]);
+  expect(brake[0]).toEqual([0, 0]);
+  expect(brake.at(-1)?.[0]).toBeCloseTo(5, 9);
+  expect(brake.at(-1)?.[1]).toBeCloseTo(4.5, 9);
+  for (let k = 1; k < brake.length; k++)
+    expect(brake[k]?.[1] ?? 0).toBeGreaterThanOrEqual(brake[k - 1]?.[1] ?? 0);
+  // No lane: the warp as it was; a spin-back is drawn to where it turns.
+  expect(underVarispeed(warp, undefined)).toBe(warp);
+  const spin = underVarispeed(warp, [
+    [4, 1],
+    [4.5, -3],
+  ]);
+  expect(spin.at(-1)?.[0]).toBeCloseTo(4.125, 9);
+});
+
+test("a brake: the ridges slow to a stop at the cut, falling silent below a quarter speed", () => {
+  const tr = storyTransition(v, "brake");
+  const cut = tr.pivot_s;
+  const out = tr.decks[0];
+  if (!out) throw new Error("no deck");
+  const scene = describeScene(storyInput(v, "brake", at("brake-ahead")));
+  const h = scene.decks.findIndex((d) => d.track === house);
+  const own = scene.ridges
+    .filter((r) => r.deck === h && r.echo === 0 && r.u > cut - 2 && r.u <= cut + 1e-6)
+    .sort((a, b) => a.u - b.u);
+  // A sixteenth of the song takes longer and longer to play as it slows.
+  const gaps = own.slice(1).map((r, k) => r.u - (own[k]?.u ?? 0));
+  const beat = 60 / 124 / 4;
+  expect(gaps[0]).toBeCloseTo(beat, 2);
+  expect(Math.max(...gaps)).toBeGreaterThan(2 * beat);
+  // Nothing of it after the stop; its last ridges are flat (the level follows the rate).
+  expect(scene.ridges.filter((r) => r.deck === h && r.u > cut + 1e-3 && r.echo === 0)).toEqual([]);
+  const last = own.at(-1);
+  if (!last) throw new Error("no ridge");
+  expect(rateLevel(out, last.u)).toBeLessThan(1);
+  for (const r of own.filter((x) => rateLevel(out, x.u) === 0))
+    expect(Math.max(...r.zones)).toBe(0);
+  // The song strip slows with it.
+  const lead = glance(storyInput(v, "brake", at("brake-in"))).lead;
+  expect(lead?.track).toBe(house);
+  expect(lead?.rate ?? 1).toBeLessThan(0.9);
+});
+
+test("a reverb wash: each ridge carries the send, and its projection loses its edge", () => {
+  const tr = storyTransition(v, "wash");
+  const cut = tr.pivot_s;
+  const scene = describeScene(storyInput(v, "wash", at("wash-in")));
+  const h = scene.decks.findIndex((d) => d.track === house);
+  const own = scene.ridges.filter((r) => r.deck === h && r.echo === 0 && r.u < cut);
+  const send = tr.decks[0]?.lanes.find((l) => l.param === "reverb_send")?.points ?? [];
+  const from = send[0]?.[0] ?? cut;
+  for (const r of own) {
+    if (r.u <= from) expect(r.wash).toBe(0);
+    else expect(r.wash).toBeCloseTo((r.u - from) / (cut - from), 6);
+  }
+  expect(Math.max(...own.map((r) => r.wash))).toBeGreaterThan(0.9);
+  // The song after the cut is dry.
+  const k = scene.decks.findIndex((d) => d.track !== house);
+  for (const r of scene.ridges.filter((x) => x.deck === k)) expect(r.wash).toBe(0);
+  const frame = project(scene, { width: 1440, height: 900 });
+  const washed = frame.ridges.filter((r) => r.wash > 0.5);
+  expect(washed.length).toBeGreaterThan(0);
 });

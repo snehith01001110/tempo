@@ -44,6 +44,10 @@ export const horizonAlpha = (level: number) => 0.02 + 0.08 * level;
 /** A line's soft edge: a faint band this wide on each side, at this share of its light. */
 export const SOFT_PX = 3;
 export const SOFT_ALPHA = 0.25;
+/** A ridge a reverb washes (SH-10, section 2.3: "the ridges losing their edges"): its soft
+ * edge widens by up to this many pixels and its core fades by up to this share, with the send. */
+export const WASH_PX = 8;
+export const WASH_CORE = 0.6;
 /** Where the terrain is flat, a bar line still shows this much of itself. */
 export const BAR_FLOOR = 0.45;
 /** A sung line along the spine (SH-10): the vocals' lane colour, the one kind of sound it is. */
@@ -136,13 +140,14 @@ export function canvasRenderer(canvas: HTMLCanvasElement): ShowRenderer | null {
         ctx.beginPath();
         ctx.moveTo(x0, r.points[1] ?? 0);
         for (let i = 1; i < n; i++) ctx.lineTo(r.points[i * 2] ?? 0, r.points[i * 2 + 1] ?? 0);
-        // The soft edge, then the line.
-        ctx.globalAlpha = SOFT_ALPHA;
-        ctx.lineWidth = r.lineWidth + 2 * SOFT_PX;
+        // The soft edge, then the line; a washed ridge's edge is wider and its core fainter.
+        ctx.globalAlpha = SOFT_ALPHA * (1 + r.wash);
+        ctx.lineWidth = r.lineWidth + 2 * (SOFT_PX + WASH_PX * r.wash);
         ctx.stroke();
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = 1 - WASH_CORE * r.wash;
         ctx.lineWidth = r.lineWidth;
         ctx.stroke();
+        ctx.globalAlpha = 1;
       }
       // The now line.
       ctx.strokeStyle = css(NOW_LINE.rgb, nowAlpha(f.now.light));

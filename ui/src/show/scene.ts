@@ -123,6 +123,9 @@ export interface Ridge {
    * outside a line, where the lines are unknown, and on echo repeats. The renderers draw a
    * thin line along the spine between consecutive sung ridges of a song. */
   sung: number;
+  /** 0..1: the deck's reverb send here (EN-03): a reverb wash, drawn as the ridge losing its
+   * edges (section 2.3). */
+  wash: number;
 }
 
 /** Where the next transition starts: an arch across the road. */
@@ -330,13 +333,80 @@ export function clipPlays(only: Stem[] | null | undefined, lane: LaneKind): numb
   return only.includes("drums") ? 1 : 0;
 }
 
-/** What the mixer lets through of `lane` at `u`: fader, band or stem, and filter. */
+/** Below this playing rate a varispeed deck's level follows the rate (the engine's
+ * `engine.varispeed.fade_below_rate` default, EN-03). */
+export const VARISPEED_FADE_BELOW = 0.25;
+
+/** The deck's level from its varispeed at `u` (EN-03): 1 until the lane starts, then the rate
+ * over VARISPEED_FADE_BELOW where it is slower than that; 0 stopped or backwards. */
+export function rateLevel(deck: DeckView, u: number): number {
+  const pts = deck.lanes.find((l) => l.param === "varispeed")?.points;
+  const first = pts?.[0];
+  if (!pts || !first || u < first[0]) return 1;
+  return clamp01(laneAt(pts, u, 1) / VARISPEED_FADE_BELOW);
+}
+
+/** The deck's reverb send at `u`, 0..1 (EN-03). */
+function washAt(src: Source, u: number): number {
+  const pts = src.deck?.lanes.find((l) => l.param === "reverb_send")?.points;
+  return pts && pts.length > 0 ? clamp01(laneAt(pts, u, 0)) : 0;
+}
+
+/** What the mixer lets through of `lane` at `u`: fader, band or stem, filter and varispeed. */
 function through(src: Source, u: number, lane: LaneKind): number {
   return src.deck
     ? mixerGain(src.deck, u, lane) *
         filterGain(src.deck, u, LANE_HZ[lane]) *
-        clipPlays(src.deck.sources, lane)
+        clipPlays(src.deck.sources, lane) *
+        rateLevel(src.deck, u)
     : 1;
+}
+
+/** Steps per varispeed lane segment when its song time is integrated. */
+const VARISPEED_STEPS = 24;
+
+/**
+ * A warp under a varispeed lane (EN-03, ADR 0025): from the lane's first point the deck reads
+ * its song at the lane's rate (song seconds per output second) from where the warp had
+ * reached, until the clip ends or the rate reaches 0 (a brake stops there; a spin-back's
+ * backward part is not drawn). Points before the lane are kept; pieces after it are dropped
+ * (no jump may follow it).
+ */
+export function underVarispeed(
+  warp: Array<[number, number]>,
+  lane: Array<[number, number]> | undefined,
+): Array<[number, number]> {
+  const first = lane?.[0];
+  const last = warp[warp.length - 1];
+  if (!lane || !first || !last || first[0] >= last[0]) return warp;
+  const u0 = first[0];
+  const s0 = warped(warp).song(u0);
+  if (s0 === null) return warp;
+  const out: Array<[number, number]> = warp.filter(([u]) => u < u0);
+  out.push([u0, s0]);
+  const end = last[0];
+  // Integrate the rate (linear between the lane's points, held after the last) in small steps.
+  const cuts = [...lane.map(([u]) => u).filter((u) => u > u0 && u < end), end];
+  let u = u0;
+  let s = s0;
+  for (const b of cuts) {
+    const h = (b - u) / VARISPEED_STEPS;
+    for (let k = 0; k < VARISPEED_STEPS && h > 0; k++) {
+      const r0 = laneAt(lane, u, 1);
+      const r1 = laneAt(lane, u + h, 1);
+      if (r1 <= 0) {
+        // It stops inside this step: where the rate crosses 0.
+        const f = r0 > 0 ? r0 / (r0 - r1) : 0;
+        const stop = u + h * f;
+        out.push([stop, s + (r0 * (stop - u)) / 2]);
+        return out;
+      }
+      s += ((r0 + r1) / 2) * h;
+      u += h;
+      out.push([u, s]);
+    }
+  }
+  return out;
 }
 
 /**
@@ -575,6 +645,7 @@ function echoesOf(
       fullWidth: false,
       echo: n,
       sung: 0,
+      wash: washAt(src, v),
     });
   }
   return out;
@@ -700,7 +771,17 @@ function decksOf(input: SceneInput): DeckState[] {
   const ordered = [...input.transitions].sort((a, b) => a.start_s - b.start_s);
   for (const tr of ordered) {
     tr.decks.forEach((dv, k) => {
-      warpPieces(dv.warp).forEach((piece, n) => {
+      const vari = dv.lanes.find((l) => l.param === "varispeed")?.points;
+      const pieces = warpPieces(dv.warp);
+      // A varispeed lane (EN-03) takes over the stretch it starts in; none may follow it.
+      const at = vari?.[0]?.[0];
+      const n0 =
+        at === undefined
+          ? -1
+          : pieces.findIndex((p) => (p[0]?.[0] ?? 0) <= at && at < (p[p.length - 1]?.[0] ?? 0));
+      const placed =
+        n0 < 0 ? pieces : [...pieces.slice(0, n0), underVarispeed(pieces[n0] ?? [], vari)];
+      placed.forEach((piece, n) => {
         const first = piece[0];
         const last = piece[piece.length - 1];
         if (!first || !last) return;
@@ -847,6 +928,7 @@ export function describeScene(input: SceneInput): Scene {
         fullWidth: g.kind === "bar" && fader(d, u) > 0.02,
         echo: 0,
         sung: sungAt(d.detail, g.s) ? through(src, u, "vocals") : 0,
+        wash: washAt(src, u),
       });
       ridges.push(...echoesOf(states, k, src, g, u, t, zones));
       // Words for the song that holds most of the mix there (two sets would cross the road).

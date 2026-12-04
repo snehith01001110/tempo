@@ -18,11 +18,14 @@ import {
   SOFT_ALPHA,
   SOFT_PX,
   THREAD_RGB,
+  WASH_CORE,
+  WASH_PX,
 } from "./canvas2d.ts";
 import { type Frame, hexRgb, PLAIN_BOTTOM, PLAIN_HORIZON, RIDGE_POINTS } from "./project.ts";
 
-/** Floats per vertex: x, y (CSS px), r, g, b, a, distance from the line's centre, half-width. */
-const STRIDE = 8;
+/** Floats per vertex: x, y (CSS px), r, g, b, a, distance from the line's centre, half-width,
+ * and the soft edge's width (wider where a reverb washes the ridge, SH-10). */
+const STRIDE = 9;
 /** Vertices per ridge: the profile and its ground for the fill, four per line segment, and
  * four for its sung line (SH-10; transparent where it has none). */
 const FILL_VERTS = RIDGE_POINTS * 2;
@@ -37,9 +40,9 @@ const BLOOM_THRESHOLD = 0.12;
 const BLOOM_STRENGTH = 1.6;
 
 const VERT_GEO = `#version 300 es
-in vec2 aPos; in vec4 aColor; in vec2 aEdge;
+in vec2 aPos; in vec4 aColor; in vec3 aEdge;
 uniform vec2 uSize;
-out vec4 vColor; out vec2 vEdge;
+out vec4 vColor; out vec3 vEdge;
 void main() {
   vColor = aColor; vEdge = aEdge;
   vec2 c = aPos / uSize * 2.0 - 1.0;
@@ -47,12 +50,13 @@ void main() {
 }`;
 const FRAG_GEO = `#version 300 es
 precision mediump float;
-in vec4 vColor; in vec2 vEdge;
+in vec4 vColor; in vec3 vEdge;
 out vec4 o;
 void main() {
   float d = abs(vEdge.x);
-  float core = clamp(vEdge.y + 0.5 - d, 0.0, 1.0);
-  float tail = ${SOFT_ALPHA.toFixed(3)} * (1.0 - smoothstep(vEdge.y, vEdge.y + ${SOFT_PX.toFixed(1)}, d));
+  float wash = clamp((vEdge.z - ${SOFT_PX.toFixed(1)}) / ${WASH_PX.toFixed(1)}, 0.0, 1.0);
+  float core = clamp(vEdge.y + 0.5 - d, 0.0, 1.0) * (1.0 - ${WASH_CORE.toFixed(3)} * wash);
+  float tail = ${SOFT_ALPHA.toFixed(3)} * (1.0 + wash) * (1.0 - smoothstep(vEdge.y, vEdge.y + vEdge.z, d));
   float a = vColor.a * max(core, tail);
   o = vec4(vColor.rgb * a, a);
 }`;
@@ -203,7 +207,7 @@ function pushLine(
       [bx - nx, by - ny, -ext],
       [bx + nx, by + ny, ext],
     ] as const) {
-      out.set([x, y, rgb[0] ?? 1, rgb[1] ?? 1, rgb[2] ?? 1, alpha, d, hw], o);
+      out.set([x, y, rgb[0] ?? 1, rgb[1] ?? 1, rgb[2] ?? 1, alpha, d, hw, SOFT_PX], o);
       o += STRIDE;
     }
   }
@@ -250,7 +254,7 @@ export function webglRenderer(
   for (const [loc, size, off] of [
     [0, 2, 0],
     [1, 4, 2],
-    [2, 2, 6],
+    [2, 3, 6],
   ] as const) {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE * 4, off * 4);
@@ -298,7 +302,7 @@ export function webglRenderer(
   for (const [loc, size, off] of [
     [0, 2, 0],
     [1, 4, 2],
-    [2, 2, 6],
+    [2, 3, 6],
   ] as const) {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE * 4, off * 4);
@@ -319,16 +323,21 @@ export function webglRenderer(
       const [fr, fg, fb] = r.fill;
       // Fill: profile points, then the ground under each.
       for (let i = 0; i < RIDGE_POINTS; i++) {
-        verts.set([r.points[i * 2] ?? 0, r.points[i * 2 + 1] ?? 0, fr, fg, fb, 1, 0, SOLID], o);
+        verts.set(
+          [r.points[i * 2] ?? 0, r.points[i * 2 + 1] ?? 0, fr, fg, fb, 1, 0, SOLID, SOFT_PX],
+          o,
+        );
         o += STRIDE;
       }
       for (let i = 0; i < RIDGE_POINTS; i++) {
-        verts.set([r.points[i * 2] ?? 0, r.baseY, fr, fg, fb, 1, 0, SOLID], o);
+        verts.set([r.points[i * 2] ?? 0, r.baseY, fr, fg, fb, 1, 0, SOLID, SOFT_PX], o);
         o += STRIDE;
       }
       // Line: a quad per segment, each end its own colour and alpha.
       const hw = r.lineWidth / 2;
-      const ext = hw + SOFT_PX + 1;
+      // A washed ridge (reverb, SH-10) loses its edge: a wider soft band, a fainter core.
+      const soft = SOFT_PX + WASH_PX * r.wash;
+      const ext = hw + soft + 1;
       for (let i = 0; i < SEGMENTS; i++) {
         const ax = r.points[i * 2] ?? 0;
         const ay = r.points[i * 2 + 1] ?? 0;
@@ -345,17 +354,20 @@ export function webglRenderer(
         const ca = i * 3;
         const cb = ca + 3;
         const c = r.colours;
-        verts.set([ax + nx, ay + ny, c[ca] ?? 1, c[ca + 1] ?? 1, c[ca + 2] ?? 1, aa, ext, hw], o);
         verts.set(
-          [ax - nx, ay - ny, c[ca] ?? 1, c[ca + 1] ?? 1, c[ca + 2] ?? 1, aa, -ext, hw],
+          [ax + nx, ay + ny, c[ca] ?? 1, c[ca + 1] ?? 1, c[ca + 2] ?? 1, aa, ext, hw, soft],
+          o,
+        );
+        verts.set(
+          [ax - nx, ay - ny, c[ca] ?? 1, c[ca + 1] ?? 1, c[ca + 2] ?? 1, aa, -ext, hw, soft],
           o + STRIDE,
         );
         verts.set(
-          [bx + nx, by + ny, c[cb] ?? 1, c[cb + 1] ?? 1, c[cb + 2] ?? 1, ab, ext, hw],
+          [bx + nx, by + ny, c[cb] ?? 1, c[cb + 1] ?? 1, c[cb + 2] ?? 1, ab, ext, hw, soft],
           o + 2 * STRIDE,
         );
         verts.set(
-          [bx - nx, by - ny, c[cb] ?? 1, c[cb + 1] ?? 1, c[cb + 2] ?? 1, ab, -ext, hw],
+          [bx - nx, by - ny, c[cb] ?? 1, c[cb + 1] ?? 1, c[cb + 2] ?? 1, ab, -ext, hw, soft],
           o + 3 * STRIDE,
         );
         o += 4 * STRIDE;
@@ -369,10 +381,16 @@ export function webglRenderer(
         const nx = (-(th.y1 - th.y0) / len) * tex;
         const ny = ((th.x1 - th.x0) / len) * tex;
         const [tr, tg, tb] = THREAD_RGB;
-        verts.set([th.x0 + nx, th.y0 + ny, tr, tg, tb, th.alpha, tex, thw], o);
-        verts.set([th.x0 - nx, th.y0 - ny, tr, tg, tb, th.alpha, -tex, thw], o + STRIDE);
-        verts.set([th.x1 + nx, th.y1 + ny, tr, tg, tb, th.alpha, tex, thw], o + 2 * STRIDE);
-        verts.set([th.x1 - nx, th.y1 - ny, tr, tg, tb, th.alpha, -tex, thw], o + 3 * STRIDE);
+        verts.set([th.x0 + nx, th.y0 + ny, tr, tg, tb, th.alpha, tex, thw, SOFT_PX], o);
+        verts.set([th.x0 - nx, th.y0 - ny, tr, tg, tb, th.alpha, -tex, thw, SOFT_PX], o + STRIDE);
+        verts.set(
+          [th.x1 + nx, th.y1 + ny, tr, tg, tb, th.alpha, tex, thw, SOFT_PX],
+          o + 2 * STRIDE,
+        );
+        verts.set(
+          [th.x1 - nx, th.y1 - ny, tr, tg, tb, th.alpha, -tex, thw, SOFT_PX],
+          o + 3 * STRIDE,
+        );
       } else {
         verts.fill(0, o, o + 4 * STRIDE);
       }
