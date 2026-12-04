@@ -256,8 +256,11 @@ fn audit(tmp: &Path) -> Vec<Value> {
 /// replaced them (14, 14, 14) until the engine's stretcher engagement changed (ADR 0038,
 /// amended in M10): since then the audition measures their S2 jumps 0.5 to 0.9 dB under the
 /// audit's (3.3 to 3.9 dB against 4.2 to 4.7), passes them, and the four remain (recorded in
-/// docs/acceptance/m10.md, TX-04, not met).
-const PASSING: [usize; 3] = [14, 12, 12];
+/// docs/acceptance/m10.md, TX-04, not met). TX-05 (exits after hooks and lines, half phrases
+/// for short families) moves the exits: the four are no longer played; seed 1 now plays a
+/// blend whose S2 jump the audition measures at 3.9 dB and the audit at 4.7 dB, the same
+/// disagreement.
+const PASSING: [usize; 3] = [13, 14, 14];
 
 /// Gates the pairs allowed and the planner still missed, as recorded (TX-03: not met). Seed 2
 /// could have played five families where it played four: variety has no term for the range

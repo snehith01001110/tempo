@@ -251,6 +251,26 @@
           "max_pitch_shift_semitones": 1,
           "pitch_shift_penalty": 0.3
         },
+        "points": {
+          "after_hook": 1.0,
+          "before_breakdown": 0.6,
+          "drop_phrase_end": 0.8,
+          "enabled": true,
+          "entry_without_drums": 0.15,
+          "event_share": 0.4,
+          "exit_without_drums": 0.1,
+          "hooks_heard": 2,
+          "intro_with_beat": 0.8,
+          "late_entries": 3,
+          "late_entry_min_remaining_s": 90.0,
+          "line_ended": 0.8,
+          "line_ended_beats": 4.0,
+          "min_play_s": 60.0,
+          "overlap_into_ending": 0.15,
+          "pitched_entry_unsure_key": 0.1,
+          "verse_top": 0.6,
+          "vocal_first_blend": 0.2
+        },
         "requests": {
           "play_next_min_dwell_beats": 32,
           "play_soon_bridge_margin": 0.15,
@@ -292,6 +312,7 @@
           "predicted_gate_cost": 3.0,
           "tempo_weight": 0.3,
           "vocal_activity_threshold": 0.5,
+          "vocal_clash_max_bars": 0.5,
           "vocal_overlap_penalty": 1.0
         },
         "sequencing": {
@@ -1732,6 +1753,30 @@
             "pitch_shift_penalty": 0.3
           }
         },
+        "points": {
+          "description": "Where a song is left and the next one entered (TX-05).",
+          "$ref": "#/$defs/PointsConfig",
+          "default": {
+            "after_hook": 1.0,
+            "before_breakdown": 0.6,
+            "drop_phrase_end": 0.8,
+            "enabled": true,
+            "entry_without_drums": 0.15,
+            "event_share": 0.4,
+            "exit_without_drums": 0.1,
+            "hooks_heard": 2,
+            "intro_with_beat": 0.8,
+            "late_entries": 3,
+            "late_entry_min_remaining_s": 90.0,
+            "line_ended": 0.8,
+            "line_ended_beats": 4.0,
+            "min_play_s": 60.0,
+            "overlap_into_ending": 0.15,
+            "pitched_entry_unsure_key": 0.1,
+            "verse_top": 0.6,
+            "vocal_first_blend": 0.2
+          }
+        },
         "requests": {
           "description": "`play_next`, `play_soon` and `skip`.",
           "$ref": "#/$defs/RequestConfig",
@@ -1780,6 +1825,7 @@
             "predicted_gate_cost": 3.0,
             "tempo_weight": 0.3,
             "vocal_activity_threshold": 0.5,
+            "vocal_clash_max_bars": 0.5,
             "vocal_overlap_penalty": 1.0
           }
         },
@@ -1942,6 +1988,122 @@
       },
       "additionalProperties": false
     },
+    "PointsConfig": {
+      "description": "Where a song is left and the next one entered (TX-05, ADR 0050), as a DJ chooses: leave\nafter the hook has come round, where a vocal line has just ended, before a breakdown or at\nthe end of a drop's phrase, never inside a line unless the family echoes the vocal out;\nenter on an intro with a beat or the top of a verse, and with a cut straight onto the hook\nor a drop, even late in the song. The rules apply to a song whose analysis knows its hook or\nits vocal lines; any other song is left and entered as before TX-05\n(`selection.exit_from_fraction`, `selection.entry_until_fraction`).\n\nEvent scores are 0..1, like a point's level and position: a point's score is `event_share`\nof its best event and the rest its level and position as before. They rank the points tried\nand set the cue part of a transition's cost (`selection.cue_weight`).",
+      "type": "object",
+      "properties": {
+        "after_hook": {
+          "description": "Exit score of the point where a hook ends (half as much up to a phrase later).",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "before_breakdown": {
+          "description": "Exit score of the point a breakdown starts on: the song leaves as its energy would fall.",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        },
+        "drop_phrase_end": {
+          "description": "Exit score of the end of a drop's phrase (a phrase after the drop, or the end of its\nsection): the drop has been heard, and its energy carries the next song in.",
+          "type": "number",
+          "format": "double",
+          "default": 0.8
+        },
+        "enabled": {
+          "description": "Use the rules. Off, every song is left and entered as before TX-05.",
+          "type": "boolean",
+          "default": true
+        },
+        "entry_without_drums": {
+          "description": "Misfit: a beat-matched blend, an echo-out or a cut into an entry with no drums in its\nfirst four bars (nothing to match or to land on).",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "event_share": {
+          "description": "Share of a point's score that its events give, 0..1.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        },
+        "exit_without_drums": {
+          "description": "Misfit: a beat-matched blend from an exit with no drums in the two bars before it.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "hooks_heard": {
+          "description": "How many times a song's hook plays after its entry before it may be left, at style 0.5\n(TX-10 moves it with the style): a song often leaves after its second hook. Fewer when\nfewer are left after the entry; a song without a hook keeps `exit_from_fraction`.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "intro_with_beat": {
+          "description": "Entry score of an intro with a beat (an intro whose next four bars have drums).",
+          "type": "number",
+          "format": "double",
+          "default": 0.8
+        },
+        "late_entries": {
+          "description": "Most late entries tried per pair.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        },
+        "late_entry_min_remaining_s": {
+          "description": "A late entry on the hook or a drop (beyond `entry_until_fraction`, for a family that\ndeclares a moment) must leave at least this much of the song to play, seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 90.0
+        },
+        "line_ended": {
+          "description": "Exit score of a point where a vocal line has just ended (within `line_ended_beats`)\nand none sings into the point.",
+          "type": "number",
+          "format": "double",
+          "default": 0.8
+        },
+        "line_ended_beats": {
+          "description": "A line has just ended when it ended within this many beats before the point.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
+        },
+        "min_play_s": {
+          "description": "The least a song plays alone before it may be left, seconds, at style 0.5 (TX-10 moves\nit with the style). Counted from where the song's own entry transition ended.",
+          "type": "number",
+          "format": "double",
+          "default": 60.0
+        },
+        "overlap_into_ending": {
+          "description": "Misfit: an overlap that runs into the outgoing song's recorded fade-out or quiet outro\n(its ending kind), where it sags under the incoming one.",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "pitched_entry_unsure_key": {
+          "description": "Misfit: a blend into an entry with something pitched in its first four bars, times how\nunsure the lesser of the two keys is (1 minus its confidence) and the family's tonal\noverlap.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "verse_top": {
+          "description": "Entry score of the top of a verse.",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        },
+        "vocal_first_blend": {
+          "description": "Misfit: a blend into the very start of a song that opens with a voice (intro kind\n`vocal_first`), whose singing would meet the outgoing song's.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        }
+      },
+      "additionalProperties": false
+    },
     "RequestConfig": {
       "description": "Operator requests.",
       "type": "object",
@@ -2100,13 +2262,13 @@
           "default": 0.4
         },
         "entry_until_fraction": {
-          "description": "Entries are looked for up to this share of the incoming song's audible span.",
+          "description": "Entries are looked for up to this share of the incoming song's audible span; a cut may\nenter later on the hook or a drop (TX-05, `planner.points`).",
           "type": "number",
           "format": "double",
           "default": 0.4
         },
         "exit_from_fraction": {
-          "description": "Exits are looked for from this share of the outgoing song's audible span on (a DJ\nplays most of a song; the style value will move this, TR-13).",
+          "description": "Exits are looked for from this share of the outgoing song's audible span on (a DJ\nplays most of a song), unless the song has a hook (TX-05: then a minimum play time and\nthe hooks heard decide, `planner.points`).",
           "type": "number",
           "format": "double",
           "default": 0.5
@@ -2223,6 +2385,12 @@
           "description": "Vocal activity (0..1) from which a section counts as singing.",
           "type": "number",
           "format": "float",
+          "default": 0.5
+        },
+        "vocal_clash_max_bars": {
+          "description": "Longest time both songs may sing at once, each within 15 dB of its body, bars: the\nscorecard's vocal-clash gate (S6), predicted from the songs' vocal lines where they are\nknown (TX-05). Longer pays `predicted_gate_cost`, and so does a predicted vocal cut\n(S11: the outgoing song leaves while a line is singing, unless it echoes out).",
+          "type": "number",
+          "format": "double",
           "default": 0.5
         },
         "vocal_overlap_penalty": {

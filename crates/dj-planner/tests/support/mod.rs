@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use dj_core::analysis::{
-    AnalysisProvenance, AudioBounds, Beat, BeatGrid, Cue, CueKind, GridSegment, Loudness, Section,
-    SectionRole, Tempo, TrackAnalysis, TrackTags,
+    AnalysisProvenance, AudioBounds, Beat, BeatGrid, Cue, CueKind, Ending, GridSegment, IntroKind,
+    Loudness, MixMap, MixPoint, Section, SectionRole, Tempo, TrackAnalysis, TrackTags,
 };
 use dj_core::config::Config;
 use dj_core::ids::{Digest, TrackId};
@@ -240,10 +240,102 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
     }
 }
 
+/// Gives a synthetic analysis a mix map (AN-01) as the analysis would make it: each beat at its
+/// section's level, a point every 4 bars of each section (half phrases 4 bars into each
+/// 8-bar phrase), drums where the section has a beat, something pitched outside the intro.
+pub(crate) fn with_mix_map(a: &mut TrackAnalysis) {
+    let grid = a.grid.as_ref().unwrap();
+    let level_at = |t: f64| {
+        a.sections
+            .iter()
+            .find(|s| s.start_s <= t && t < s.end_s)
+            .map_or(-70.0, |s| -18.0 + 10.0 * s.energy)
+    };
+    let mut levels: Vec<f32> = a.loudness.short_term_lufs.clone();
+    levels.retain(|l| *l > -69.5);
+    levels.sort_by(f32::total_cmp);
+    let body = levels[((levels.len() - 1) as f64 * 0.7).round() as usize];
+    let beat_lufs: Vec<f32> = grid.beats.iter().map(|b| level_at(b.time_s)).collect();
+    let section_of = |t: f64| {
+        a.sections
+            .iter()
+            .position(|s| s.start_s <= t && t < s.end_s)
+    };
+    let bar_s = 4.0 * 60.0 / grid.tempo.bpm;
+    let mean = |t0: f64, t1: f64| {
+        let v: Vec<f32> = grid
+            .beats
+            .iter()
+            .zip(&beat_lufs)
+            .filter(|(b, _)| b.time_s >= t0 && b.time_s < t1)
+            .map(|(_, l)| *l)
+            .collect();
+        if v.is_empty() {
+            -70.0
+        } else {
+            v.iter().sum::<f32>() / v.len() as f32
+        }
+    };
+    let beat_bass_db: Vec<f32> = grid
+        .beats
+        .iter()
+        .map(|b| match section_of(b.time_s) {
+            Some(i) if a.sections[i].has_bass => 0.0,
+            _ => -20.0,
+        })
+        .collect();
+    let mut points = Vec::new();
+    for (i, s) in a.sections.iter().enumerate() {
+        let mut off = 0;
+        while off < s.bars {
+            let bar = s.start_bar + off as i32;
+            let t = s.start_s + f64::from(off) * bar_s;
+            let after = section_of(t + 0.01).map(|k| &a.sections[k]);
+            let before = section_of(t - 0.01).map(|k| &a.sections[k]);
+            points.push(MixPoint {
+                bar,
+                time_s: t,
+                section: i as u32,
+                section_start: off == 0,
+                before_lu: mean(t - 2.0 * bar_s, t) - body,
+                after_lu: mean(t, t + 4.0 * bar_s) - body,
+                drums_before: before.is_some_and(|x| x.has_beat),
+                drums_after: after.is_some_and(|x| x.has_beat),
+                pitched_after: after.is_some_and(|x| x.role != SectionRole::Intro),
+                low_after_db: if after.is_some_and(|x| x.has_bass) {
+                    0.0
+                } else {
+                    -20.0
+                },
+                in_fade_out: false,
+                half_phrase: off % 8 == 4,
+                vocal: None,
+            });
+            off += 4;
+        }
+    }
+    let beatless = a.sections.first().is_some_and(|s| !s.has_beat);
+    a.mix_map = Some(MixMap {
+        body_lufs: body,
+        beat_lufs,
+        beat_bass_db,
+        beat_band_lufs: Vec::new(),
+        intro: if beatless {
+            IntroKind::Beatless
+        } else {
+            IntroKind::DrumsOnly
+        },
+        drums_start_s: None,
+        ending: Ending::Cold,
+        points,
+    });
+}
+
 pub(crate) fn plan_track(s: &Synth) -> PlanTrack {
     let a = analysis(s);
     PlanTrack {
         has_stems: false,
+        vocal_lines: None,
         id: a.track_id,
         duration_s: a.duration_s,
         analysis: Some(Arc::new(a)),

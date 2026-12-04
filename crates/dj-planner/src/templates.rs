@@ -6,7 +6,9 @@
 //! level (`level_cost`). The cheapest
 //! feasible option wins; `PlainCrossfade` is always feasible, so a pair always has a plan.
 
-use dj_core::analysis::{CueKind, MixCapability};
+use dj_core::analysis::{
+    CueKind, Ending, EventKind, IntroKind, MixCapability, MixPoint, SectionKind,
+};
 use dj_core::config::PlannerConfig;
 use dj_core::transition::{
     EchoParams, FilterParams, SwapPoint, TechniqueParams, TemplateKind, TempoPlan, TransitionSpec,
@@ -130,6 +132,57 @@ struct Point {
     bar: Option<i32>,
     time: f64,
     score: f64,
+    /// Four bars into an eight-bar phrase (AN-01): only short families use it (TX-05).
+    half: bool,
+    /// An entry where the hook or a drop starts: a family that declares a moment scores it in
+    /// full (TX-05).
+    strong: bool,
+    /// An entry beyond `entry_until_fraction`: only a family that declares a moment uses it.
+    late: bool,
+    /// What the mix map says around the point, when TX-05's rules apply to its song.
+    facts: Option<Facts>,
+}
+
+impl Point {
+    /// A phrase start or a cue, as before TX-05.
+    const fn plain(bar: Option<i32>, time: f64, score: f64) -> Self {
+        Self {
+            bar,
+            time,
+            score,
+            half: false,
+            strong: false,
+            late: false,
+            facts: None,
+        }
+    }
+
+    /// Whether `template` may use the point (TX-05): half phrases for short families, late
+    /// entries for families that declare a moment.
+    fn fits(&self, template: TemplateKind) -> bool {
+        (!self.half || template.is_short()) && (!self.late || template.declarations().moment)
+    }
+}
+
+/// What the mix map says around a point (AN-01), read in the misfit term (TX-05).
+#[derive(Clone, Copy, Debug)]
+struct Facts {
+    drums_before: bool,
+    drums_after: bool,
+    pitched_after: bool,
+    /// The song's very start, and it opens with a voice.
+    opens_with_voice: bool,
+}
+
+impl Facts {
+    fn of(m: &MixPoint, opens_with_voice: bool) -> Self {
+        Self {
+            drums_before: m.drums_before,
+            drums_after: m.drums_after,
+            pitched_after: m.pitched_after,
+            opens_with_voice,
+        }
+    }
 }
 
 /// The cheapest feasible transition from A to B.
@@ -373,22 +426,14 @@ fn exits(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Point> {
             .filter_map(|&bar| a.bar_time(bar).map(|t| (bar, t)))
             .filter(|&(_, t)| t >= lo - EPS_S && t <= hi + EPS_S)
             .take(n)
-            .map(|(bar, time)| Point {
-                bar: Some(bar),
-                time,
-                score: PLAIN_PHRASE_SCORE,
-            })
+            .map(|(bar, time)| Point::plain(Some(bar), time, PLAIN_PHRASE_SCORE))
             .collect();
         if pts.is_empty() {
             pts.extend(
                 downbeats_in(a, lo, hi)
                     .into_iter()
                     .take(n)
-                    .map(|(bar, time)| Point {
-                        bar: Some(bar),
-                        time,
-                        score: 0.0,
-                    }),
+                    .map(|(bar, time)| Point::plain(Some(bar), time, 0.0)),
             );
         }
         return pts;
@@ -400,11 +445,7 @@ fn exits(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Point> {
         .cues
         .iter()
         .filter(|c| c.kind == CueKind::MixOut && c.time_s >= lo - EPS_S && c.time_s <= hi)
-        .map(|c| Point {
-            bar: Some(c.bar),
-            time: c.time_s,
-            score: f64::from(c.score),
-        })
+        .map(|c| Point::plain(Some(c.bar), c.time_s, f64::from(c.score)))
         .collect();
     cues.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
     cues.truncate(n);
@@ -416,11 +457,7 @@ fn exits(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Point> {
             .iter()
             .filter_map(|&bar| a.bar_time(bar).map(|t| (bar, t)))
             .filter(|&(_, t)| t >= lo - EPS_S && t + bar_s <= hi)
-            .map(|(bar, time)| Point {
-                bar: Some(bar),
-                time,
-                score: PLAIN_PHRASE_SCORE,
-            })
+            .map(|(bar, time)| Point::plain(Some(bar), time, PLAIN_PHRASE_SCORE))
             .collect();
         late.reverse();
         late.truncate(n);
@@ -443,11 +480,7 @@ fn downbeats_in(a: &Prepared, lo: f64, hi: f64) -> Vec<(i32, f64)> {
 fn entries(b: &Prepared, cfg: &PlannerConfig) -> Vec<Point> {
     let n = cfg.transitions.cue_candidates as usize;
     let (start, _) = b.audible();
-    let fallback = Point {
-        bar: None,
-        time: start,
-        score: PLAIN_PHRASE_SCORE,
-    };
+    let fallback = Point::plain(None, start, PLAIN_PHRASE_SCORE);
     let (Some(analysis), Some(_)) = (b.analysis(), b.grid()) else {
         return vec![fallback];
     };
@@ -458,11 +491,7 @@ fn entries(b: &Prepared, cfg: &PlannerConfig) -> Vec<Point> {
         .cues
         .iter()
         .filter(|c| c.kind == CueKind::MixIn)
-        .map(|c| Point {
-            bar: Some(c.bar),
-            time: c.time_s,
-            score: f64::from(c.score),
-        })
+        .map(|c| Point::plain(Some(c.bar), c.time_s, f64::from(c.score)))
         .collect();
     cues.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
     cues.truncate(n);
@@ -473,11 +502,7 @@ fn entries(b: &Prepared, cfg: &PlannerConfig) -> Vec<Point> {
             .filter_map(|&bar| b.bar_time(bar).map(|t| (bar, t)))
             .filter(|&(_, t)| t >= start - EPS_S)
             .take(n)
-            .map(|(bar, time)| Point {
-                bar: Some(bar),
-                time,
-                score: PLAIN_PHRASE_SCORE,
-            })
+            .map(|(bar, time)| Point::plain(Some(bar), time, PLAIN_PHRASE_SCORE))
             .collect();
     }
     if cues.is_empty() {
@@ -535,6 +560,7 @@ fn predicted_cost(
     } else {
         sel.jump_gate_db
     };
+    let vocals = cfg.points.enabled;
     // Gates the prediction fails with `margin` LU or dB to spare on the loudness gates and
     // `share` of the limit on the time gates.
     let fails = |margin: f64, share: f64| {
@@ -546,6 +572,14 @@ fn predicted_cost(
             )
             + usize::from(pr.hole_lu > sel.hole_gate_lu - margin)
             + usize::from(pr.jump_db > jump_gate - margin)
+            // S6 and S11 where the vocal lines are known (TX-05).
+            + usize::from(
+                vocals
+                    && pr
+                        .vocal_clash_bars
+                        .is_some_and(|v| v > sel.vocal_clash_max_bars * share),
+            )
+            + usize::from(vocals && pr.vocal_cut == Some(true))
     };
     let gate = sel.predicted_gate_cost * fails(sel.gate_margin, 1.0) as f64;
     let risky = fails(cfg.variety.safety_margin, 0.5) > 0;
@@ -609,38 +643,159 @@ fn offer(out: &mut Best, cfg: &PlannerConfig, p: &PairInput<'_>, mut choice: Cho
     out.offer(choice);
 }
 
-/// Exit candidates from A's mix map: phrase starts in the later part of A (from
-/// `exit_from_fraction` of its span, and after `lo`), never inside a fade-out, best first by
-/// level before them and lateness.
+/// Exit candidates from A's mix map: phrase starts in the later part of A (after `lo`), never
+/// inside a fade-out, best first by level before them and lateness. Where TX-05's rules apply
+/// to A, the later part starts once A has played `points.min_play_s` alone and its hook
+/// `points.hooks_heard` times (`exit_from_fraction` without a hook); half phrases are tried
+/// too (for short families), and a point's score takes in its events ([`exit_event`]).
+/// Otherwise the later part starts at `exit_from_fraction` of A's span, as before TX-05.
 fn map_exits(p: &PairInput<'_>, cfg: &PlannerConfig, lo: f64, hi: f64) -> Option<Vec<Point>> {
     let a = p.a;
     let map = a.mix_map()?;
     let (start, end) = a.audible();
-    let from = (start + cfg.selection.exit_from_fraction * (end - start)).max(lo);
+    let fraction_from = (start + cfg.selection.exit_from_fraction * (end - start)).max(lo);
+    if !a.dj_points(&cfg.points) {
+        let pts = exit_points(p, cfg, map, fraction_from, hi, false);
+        return (!pts.is_empty()).then_some(pts);
+    }
+    let from = exit_from(p, cfg).max(lo);
+    let mut pts = exit_points(p, cfg, map, from, hi, true);
+    if pts.is_empty() && from > fraction_from + EPS_S {
+        // The hooks end too late to leave after them: as a song without a hook.
+        pts = exit_points(p, cfg, map, fraction_from, hi, true);
+    }
+    (!pts.is_empty()).then_some(pts)
+}
+
+/// Where A may first be left, by TX-05's rules: once it has played `min_play_s` alone and,
+/// with a hook, once the hook has played `hooks_heard` times after its entry (counting one it
+/// entered inside); without a hook, from `exit_from_fraction` of its span.
+fn exit_from(p: &PairInput<'_>, cfg: &PlannerConfig) -> f64 {
+    let a = p.a;
+    let pt = &cfg.points;
+    let (start, end) = a.audible();
+    let alone = p.a_free_from_s.max(start);
+    let mut from = alone + pt.min_play_s;
+    let hooks = a.hook_occurrences();
+    if hooks.is_empty() {
+        return from.max(start + cfg.selection.exit_from_fraction * (end - start));
+    }
+    let heard: Vec<f64> = hooks
+        .iter()
+        .filter(|h| h.end_s > alone + EPS_S)
+        .map(|h| h.end_s)
+        .collect();
+    let n = (pt.hooks_heard as usize).min(heard.len());
+    if n > 0 {
+        from = from.max(heard[n - 1]);
+    }
+    from
+}
+
+/// A's exit points from `from` to `hi` (leaving a bar of A after each): the best
+/// `mix_point_candidates` phrase starts, and with `rules` the best half as many half phrases.
+fn exit_points(
+    p: &PairInput<'_>,
+    cfg: &PlannerConfig,
+    map: &dj_core::analysis::MixMap,
+    from: f64,
+    hi: f64,
+    rules: bool,
+) -> Vec<Point> {
+    let a = p.a;
+    let (_, end) = a.audible();
     let bar_s = a.beat_period().unwrap_or(0.5) * 4.0;
-    let mut pts: Vec<Point> = map
+    let share = if rules { cfg.points.event_share } else { 0.0 };
+    let point = |m: &MixPoint, half: bool| {
+        let lateness = ((m.time_s - from) / (end - from).max(1e-6)).clamp(0.0, 1.0);
+        let level = 1.0
+            - (f64::from(-m.before_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0) / 10.0;
+        let base = 0.5 * lateness + 0.5 * level;
+        let event = if rules {
+            exit_event(a, cfg, m.time_s)
+        } else {
+            0.0
+        };
+        Point {
+            half,
+            facts: rules.then(|| Facts::of(m, false)),
+            ..Point::plain(Some(m.bar), m.time_s, (1.0 - share) * base + share * event)
+        }
+    };
+    let usable =
+        |m: &&MixPoint| !m.in_fade_out && m.time_s >= from - EPS_S && m.time_s + bar_s <= hi;
+    let n = cfg.transitions.mix_point_candidates as usize;
+    let mut full: Vec<Point> = map
         .points
         .iter()
-        .filter(|m| !m.in_fade_out && a.is_phrase_start(m.bar))
-        .filter(|m| m.time_s >= from - EPS_S && m.time_s + bar_s <= hi)
-        .map(|m| {
-            let lateness = ((m.time_s - from) / (end - from).max(1e-6)).clamp(0.0, 1.0);
-            let level = 1.0
-                - (f64::from(-m.before_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0)
-                    / 10.0;
-            Point {
-                bar: Some(m.bar),
-                time: m.time_s,
-                score: 0.5 * lateness + 0.5 * level,
-            }
-        })
+        .filter(usable)
+        .filter(|m| a.is_phrase_start(m.bar))
+        .map(|m| point(m, false))
         .collect();
-    if pts.is_empty() {
-        return None;
+    best_first(&mut full, n);
+    if rules {
+        let mut half: Vec<Point> = map
+            .points
+            .iter()
+            .filter(usable)
+            .filter(|m| m.half_phrase && !a.is_phrase_start(m.bar))
+            .map(|m| point(m, true))
+            .collect();
+        best_first(&mut half, n.div_ceil(2));
+        full.extend(half);
     }
+    full
+}
+
+/// Sorts points best first (ties: earlier first) and keeps `n`.
+fn best_first(pts: &mut Vec<Point>, n: usize) {
     pts.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
-    pts.truncate(cfg.transitions.mix_point_candidates as usize);
-    Some(pts)
+    pts.truncate(n);
+}
+
+/// How good A's time `t` is to leave from, 0..1 (TX-05): the best of the events there. A point
+/// a vocal line sings into scores nothing: only an echo-out may leave there.
+fn exit_event(a: &Prepared, cfg: &PlannerConfig, t: f64) -> f64 {
+    let pt = &cfg.points;
+    let period = a.beat_period().unwrap_or(0.5);
+    let bar = period * f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
+    let phrase = bar * f64::from(cfg.transitions.phrase_bars);
+    if a.singing(t - period / 2.0) == Some(true) {
+        return 0.0;
+    }
+    let mut best = 0.0f64;
+    for h in a.hook_occurrences() {
+        let d = t - h.end_s;
+        if d.abs() <= bar / 2.0 {
+            best = best.max(pt.after_hook);
+        } else if d > 0.0 && d <= phrase + bar / 2.0 {
+            best = best.max(pt.after_hook / 2.0);
+        }
+    }
+    if let Some(lines) = a.vocal_lines()
+        && lines
+            .iter()
+            .any(|&(_, e)| e <= t + EPS_S && t - e <= pt.line_ended_beats * period + EPS_S)
+    {
+        best = best.max(pt.line_ended);
+    }
+    for e in a.events() {
+        match e.kind {
+            EventKind::Breakdown if (e.start_s - t).abs() <= bar / 2.0 => {
+                best = best.max(pt.before_breakdown);
+            }
+            EventKind::Drop => {
+                let section_end = a.section_at(e.start_s).map(|s| s.end_s);
+                if (t - e.start_s - phrase).abs() <= bar / 2.0
+                    || section_end.is_some_and(|s| (s - t).abs() <= bar / 2.0)
+                {
+                    best = best.max(pt.drop_phrase_end);
+                }
+            }
+            _ => {}
+        }
+    }
+    best
 }
 
 /// Exit candidates for a skip (TR-14): the mix map's phrase starts in the window, never inside
@@ -663,11 +818,11 @@ fn map_window_exits(
             let level = 1.0
                 - (f64::from(-m.before_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0)
                     / 10.0;
-            Point {
-                bar: Some(m.bar),
-                time: m.time_s,
-                score: SKIP_SOONER_SHARE * earliness + (1.0 - SKIP_SOONER_SHARE) * level,
-            }
+            Point::plain(
+                Some(m.bar),
+                m.time_s,
+                SKIP_SOONER_SHARE * earliness + (1.0 - SKIP_SOONER_SHARE) * level,
+            )
         })
         .collect();
     if pts.is_empty() {
@@ -680,45 +835,188 @@ fn map_window_exits(
 
 /// Entry candidates from B's mix map: phrase starts in the early part of B (up to
 /// `entry_until_fraction` of its span), best first by the level after them and earliness.
+/// Where TX-05's rules apply to B, half phrases are tried too (for short families), a point's
+/// score takes in its events ([`entry_event`]), and the hook's starts and drops beyond
+/// `entry_until_fraction` are tried as late entries (for families that declare a moment) where
+/// at least `points.late_entry_min_remaining_s` of B is left.
 fn map_entries(b: &Prepared, cfg: &PlannerConfig) -> Option<Vec<Point>> {
     let map = b.mix_map()?;
     let (start, end) = b.audible();
     let until = start + cfg.selection.entry_until_fraction * (end - start);
+    let rules = b.dj_points(&cfg.points);
+    let share = if rules { cfg.points.event_share } else { 0.0 };
+    let first = map
+        .points
+        .iter()
+        .find(|m| m.time_s >= start - EPS_S)
+        .map(|m| m.bar);
+    let point = |m: &MixPoint, half: bool, late: bool| {
+        let earliness = 1.0 - ((m.time_s - start) / (until - start).max(1e-6)).clamp(0.0, 1.0);
+        let level = 1.0
+            - (f64::from(-m.after_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0) / 10.0;
+        let base = 0.5 * earliness + 0.5 * level;
+        let event = if rules {
+            entry_event(b, cfg, m, map.intro)
+        } else {
+            0.0
+        };
+        let opens_with_voice = map.intro == IntroKind::VocalFirst && Some(m.bar) == first;
+        Point {
+            half,
+            late,
+            strong: rules && strong_at(b, m.time_s),
+            facts: rules.then(|| Facts::of(m, opens_with_voice)),
+            ..Point::plain(Some(m.bar), m.time_s, (1.0 - share) * base + share * event)
+        }
+    };
+    let n = cfg.transitions.mix_point_candidates as usize;
+    let early = |m: &&MixPoint| !m.in_fade_out && m.time_s >= start - EPS_S && m.time_s <= until;
     let mut pts: Vec<Point> = map
         .points
         .iter()
-        .filter(|m| !m.in_fade_out && b.is_phrase_start(m.bar))
-        .filter(|m| m.time_s >= start - EPS_S && m.time_s <= until)
-        .map(|m| {
-            let earliness = 1.0 - ((m.time_s - start) / (until - start).max(1e-6)).clamp(0.0, 1.0);
-            let level = 1.0
-                - (f64::from(-m.after_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0)
-                    / 10.0;
-            Point {
-                bar: Some(m.bar),
-                time: m.time_s,
-                score: 0.5 * earliness + 0.5 * level,
-            }
-        })
+        .filter(early)
+        .filter(|m| b.is_phrase_start(m.bar))
+        .map(|m| point(m, false, false))
         .collect();
-    if pts.is_empty() {
-        return None;
+    best_first(&mut pts, n);
+    if rules {
+        let mut half: Vec<Point> = map
+            .points
+            .iter()
+            .filter(early)
+            .filter(|m| m.half_phrase && !b.is_phrase_start(m.bar))
+            .map(|m| point(m, true, false))
+            .collect();
+        best_first(&mut half, n.div_ceil(2));
+        pts.extend(half);
+        let mut late: Vec<Point> = map
+            .points
+            .iter()
+            .filter(|m| {
+                !m.in_fade_out
+                    && m.time_s > until
+                    && end - m.time_s >= cfg.points.late_entry_min_remaining_s
+                    && (b.is_phrase_start(m.bar) || m.half_phrase)
+                    && strong_at(b, m.time_s)
+            })
+            .map(|m| point(m, !b.is_phrase_start(m.bar), true))
+            .collect();
+        // Best first by the level after them.
+        late.sort_by(|x, y| {
+            let after = |p: &Point| b.level_lu(p.time, p.time + 8.0).unwrap_or(-99.0);
+            after(y)
+                .total_cmp(&after(x))
+                .then(x.time.total_cmp(&y.time))
+        });
+        late.truncate(cfg.points.late_entries as usize);
+        pts.extend(late);
     }
-    pts.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.time.total_cmp(&y.time)));
-    pts.truncate(cfg.transitions.mix_point_candidates as usize);
-    Some(pts)
+    (!pts.is_empty()).then_some(pts)
 }
 
-fn cue_cost(cfg: &PlannerConfig, exit: &Point, entry: &Point) -> f64 {
-    cfg.selection.cue_weight * (1.0 - (exit.score + entry.score) / 2.0).clamp(0.0, 1.0)
+/// Whether the hook or a drop starts at B's time `t` (within half a beat).
+fn strong_at(b: &Prepared, t: f64) -> bool {
+    let tol = b.beat_period().unwrap_or(0.5) / 2.0;
+    b.hook_occurrences()
+        .iter()
+        .any(|h| (h.start_s - t).abs() <= tol)
+        || b.events()
+            .iter()
+            .any(|e| e.kind == EventKind::Drop && (e.start_s - t).abs() <= tol)
+}
+
+/// How good B's point `m` is to enter on, 0..1 (TX-05): an intro with a beat, or the top of a
+/// verse. (The hook and a drop are scored by the family: see [`cue_cost`].)
+fn entry_event(b: &Prepared, cfg: &PlannerConfig, m: &MixPoint, intro: IntroKind) -> f64 {
+    let pt = &cfg.points;
+    let label = b.section_at(m.time_s).and_then(|s| s.label).map(|l| l.kind);
+    let in_intro = match label {
+        Some(k) => k == SectionKind::Intro,
+        None => b.section_at(m.time_s).is_some_and(|s| {
+            s.role == dj_core::analysis::SectionRole::Intro
+                && matches!(intro, IntroKind::DrumsOnly | IntroKind::FullBand)
+        }),
+    };
+    let mut best = 0.0f64;
+    if in_intro && m.drums_after {
+        best = best.max(pt.intro_with_beat);
+    }
+    if m.section_start && label == Some(SectionKind::Verse) {
+        best = best.max(pt.verse_top);
+    }
+    best
+}
+
+/// The cue part of a transition's cost: how good its exit and entry are. A family that
+/// declares a moment scores an entry on the hook or a drop in full (TX-05).
+fn cue_cost(cfg: &PlannerConfig, template: TemplateKind, exit: &Point, entry: &Point) -> f64 {
+    let entry_score = if entry.strong && template.declarations().moment {
+        1.0
+    } else {
+        entry.score
+    };
+    cfg.selection.cue_weight * (1.0 - (exit.score + entry_score) / 2.0).clamp(0.0, 1.0)
+}
+
+/// The misfit part of a transition's cost (TX-05): what the mix map says around its exit and
+/// entry against what the family wants (`planner.points`). Zero where TX-05's rules do not
+/// apply to a song. `a_until` is A's time when the overlap ends, for families that hold A
+/// under B.
+fn misfit(
+    cfg: &PlannerConfig,
+    p: &PairInput<'_>,
+    template: TemplateKind,
+    exit: &Point,
+    entry: &Point,
+    a_until: Option<f64>,
+) -> f64 {
+    let pt = &cfg.points;
+    let blend = template.is_synced();
+    let lands = blend || matches!(template, TemplateKind::EchoOut | TemplateKind::CutOnOne);
+    let mut cost = 0.0;
+    if let Some(f) = entry.facts {
+        if lands && !f.drums_after {
+            cost += pt.entry_without_drums;
+        }
+        if blend && f.pitched_after {
+            let sure = match (p.a.key(), p.b.key()) {
+                (Some((_, x)), Some((_, y))) => f64::from(x.min(y)).clamp(0.0, 1.0),
+                _ => 0.0,
+            };
+            cost += pt.pitched_entry_unsure_key
+                * (1.0 - sure)
+                * cfg.templates.get(template).tonal_overlap;
+        }
+        if blend && f.opens_with_voice {
+            cost += pt.vocal_first_blend;
+        }
+    }
+    if let Some(f) = exit.facts
+        && blend
+        && !f.drums_before
+    {
+        cost += pt.exit_without_drums;
+    }
+    if let Some(until) = a_until
+        && exit.facts.is_some()
+        && let Some(map) = p.a.mix_map()
+        && let Ending::FadeOut { start_s } | Ending::QuietOutro { start_s } = map.ending
+        && until > start_s + EPS_S
+    {
+        cost += pt.overlap_into_ending;
+    }
+    cost
 }
 
 /// The vocal-clash cost of an overlap: none when both tracks have stems (blends hand vocals
-/// over), the vocal-overlap penalty when both sing by their vocal activity, else the
-/// body-overlap proxy.
+/// over) or when both songs' vocal lines are known (the predicted S6 judges it, TX-05), the
+/// vocal-overlap penalty when both sing by their vocal activity, else the body-overlap proxy.
 fn body_cost(cfg: &PlannerConfig, p: &PairInput<'_>, exit: &Point, entry: &Point) -> f64 {
     let sel = &cfg.selection;
     if p.a.has_stems() && p.b.has_stems() {
+        return 0.0;
+    }
+    if cfg.points.enabled && p.a.vocal_lines().is_some() && p.b.vocal_lines().is_some() {
         return 0.0;
     }
     if let (Some(va), Some(vb)) = (p.a.vocal_at(exit.time), p.b.vocal_at(entry.time)) {
@@ -852,20 +1150,24 @@ fn synced(
     }
     let max_pitch = i8::try_from(cfg.key.max_pitch_shift_semitones).unwrap_or(0);
     for exit in exits {
-        let Some(exit_bar) = exit.bar.filter(|&b| p.a.is_phrase_start(b)) else {
+        let Some(exit_bar) = exit.bar.filter(|&b| exit.half || p.a.is_phrase_start(b)) else {
             continue;
         };
         let Some(a0) = p.a.downbeat_index(exit_bar) else {
             continue;
         };
         for entry in entries {
-            let Some(entry_bar) = entry.bar.filter(|&b| p.b.is_phrase_start(b)) else {
+            let Some(entry_bar) = entry.bar.filter(|&b| entry.half || p.b.is_phrase_start(b))
+            else {
                 continue;
             };
             let Some(b0) = p.b.downbeat_index(entry_bar) else {
                 continue;
             };
             for &(template, length, params) in &options {
+                if !exit.fits(template) || !entry.fits(template) {
+                    continue;
+                }
                 let Some(clock) = SyncClock::new(
                     p.a,
                     a0,
@@ -902,7 +1204,8 @@ fn synced(
                     continue;
                 }
                 let t_base = cfg.templates.get(template).base;
-                let moment = cue_cost(cfg, exit, entry);
+                let moment = cue_cost(cfg, template, exit, entry)
+                    + misfit(cfg, p, template, exit, entry, Some(a_end));
                 let overlap = body_cost(cfg, p, exit, entry);
                 let level = level_cost(cfg, p, a_start.min(exit.time), b_free);
                 let length_pref = if template == TemplateKind::QuickBlend {
@@ -1022,9 +1325,13 @@ fn unsynced(
             } else {
                 tr.echo_build_beats
             };
-            if exit.time - f64::from(build) * period >= free - EPS_S {
+            if exit.time - f64::from(build) * period >= free - EPS_S
+                && exit.fits(TemplateKind::EchoOut)
+                && entry.fits(TemplateKind::EchoOut)
+            {
                 let t = TemplateKind::EchoOut;
-                let (base, moment) = (cfg.templates.get(t).base, cue_cost(cfg, exit, entry));
+                let moment = cue_cost(cfg, t, exit, entry) + misfit(cfg, p, t, exit, entry, None);
+                let base = cfg.templates.get(t).base;
                 let level = level_cost(cfg, p, exit.time - f64::from(build) * period, entry.time);
                 for echo in echo_options(cfg, p.a, p.express) {
                     let mut spec = common(t, build, f64::from(build) * period);
@@ -1056,6 +1363,8 @@ fn unsynced(
                 let gap_s = f64::from(gap) * period;
                 if p.express
                     || entry.bar.is_none()
+                    || !exit.fits(TemplateKind::CutOnOne)
+                    || !entry.fits(TemplateKind::CutOnOne)
                     || !meter_trusted(p.a, cfg)
                     || !meter_trusted(p.b, cfg)
                     || exit.time - gap_s - xf < free - EPS_S
@@ -1063,7 +1372,8 @@ fn unsynced(
                     continue;
                 }
                 let t = TemplateKind::CutOnOne;
-                let (base, moment) = (cfg.templates.get(t).base, cue_cost(cfg, exit, entry));
+                let moment = cue_cost(cfg, t, exit, entry) + misfit(cfg, p, t, exit, entry, None);
+                let base = cfg.templates.get(t).base;
                 let level = level_cost(cfg, p, exit.time - gap_s, entry.time);
                 let mut spec = common(t, 0, xf);
                 spec.params.cut_gap_beats = gap;
@@ -1089,7 +1399,10 @@ fn unsynced(
                 tr.filter_fade_max_beats
             };
             let cap = (f64::from(max) * period).min(a_end - exit.time);
-            let fade = if let Some(b_end) = p.b.beatless_until(entry.time) {
+            let fits = exit.fits(TemplateKind::FilterFade) && entry.fits(TemplateKind::FilterFade);
+            let fade = if !fits {
+                None
+            } else if let Some(b_end) = p.b.beatless_until(entry.time) {
                 // B starts in its beatless stretch on one of its phrase starts (S10): the
                 // latest one that leaves room for the shortest fade. The fade lasts at most
                 // `cap`; where A has filtered away, B's intro carries the mix alone until its
@@ -1114,7 +1427,8 @@ fn unsynced(
                 if length >= tr.filter_fade_min_beats && b_in + length_s <= p.b.audible().1 {
                     let t = TemplateKind::FilterFade;
                     let base = cfg.templates.get(t).base;
-                    let moment = cue_cost(cfg, exit, entry);
+                    let moment = cue_cost(cfg, t, exit, entry)
+                        + misfit(cfg, p, t, exit, entry, Some(exit.time + length_s));
                     let overlap = body_cost(cfg, p, exit, entry);
                     let level = level_cost(cfg, p, exit.time, b_in + length_s);
                     for filter in filter_options(cfg, p.express) {
@@ -1162,12 +1476,13 @@ fn plain(
     let a_end = p.a.audible().1;
     let t = TemplateKind::PlainCrossfade;
     for exit in exits {
-        if exit.time + len > a_end {
+        if exit.time + len > a_end || !exit.fits(t) {
             continue;
         }
-        for entry in entries {
+        for entry in entries.iter().filter(|e| e.fits(t)) {
             let base = cfg.templates.get(t).base;
-            let moment = cue_cost(cfg, exit, entry);
+            let moment = cue_cost(cfg, t, exit, entry)
+                + misfit(cfg, p, t, exit, entry, Some(exit.time + len));
             let overlap = body_cost(cfg, p, exit, entry);
             let level = level_cost(cfg, p, exit.time, entry.time + len);
             offer(
@@ -1290,12 +1605,12 @@ fn fallback(p: &PairInput<'_>, cfg: &PlannerConfig, entries: &[Point]) -> Choice
     if at + len > end {
         len = (end - at).max(cfg.transitions.express_crossfade_s.min(len));
     }
-    let entry = entries.first().copied().unwrap_or(Point {
-        bar: None,
-        time: p.b.audible().0,
-        score: 0.0,
-    });
     let t = TemplateKind::PlainCrossfade;
+    let entry = entries
+        .iter()
+        .find(|e| e.fits(t))
+        .copied()
+        .unwrap_or(Point::plain(None, p.b.audible().0, 0.0));
     let base = cfg.templates.get(t).base;
     Choice {
         risky: false,

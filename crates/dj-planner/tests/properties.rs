@@ -327,6 +327,7 @@ fn a_track_without_analysis_gets_a_plain_crossfade() {
     let a = Synth::club("a", 124.0, 9, true, 0.5);
     let failed = dj_planner::PlanTrack {
         has_stems: false,
+        vocal_lines: None,
         id: id("failed"),
         analysis: None,
         duration_s: 180.0,
@@ -394,6 +395,7 @@ fn known_vocal_activity_prices_singing_over_singing() {
             duration_s: a.duration_s,
             analysis: Some(std::sync::Arc::new(a)),
             has_stems: false,
+            vocal_lines: None,
         }
     };
     let a = Synth::club("a", 124.0, 9, true, 0.5);

@@ -36,6 +36,96 @@ pub struct PlannerConfig {
     pub variety: VarietyConfig,
     /// Audition: candidates rendered and measured before they play (TX-04).
     pub audition: AuditionConfig,
+    /// Where a song is left and the next one entered (TX-05).
+    pub points: PointsConfig,
+}
+
+/// Where a song is left and the next one entered (TX-05, ADR 0050), as a DJ chooses: leave
+/// after the hook has come round, where a vocal line has just ended, before a breakdown or at
+/// the end of a drop's phrase, never inside a line unless the family echoes the vocal out;
+/// enter on an intro with a beat or the top of a verse, and with a cut straight onto the hook
+/// or a drop, even late in the song. The rules apply to a song whose analysis knows its hook or
+/// its vocal lines; any other song is left and entered as before TX-05
+/// (`selection.exit_from_fraction`, `selection.entry_until_fraction`).
+///
+/// Event scores are 0..1, like a point's level and position: a point's score is `event_share`
+/// of its best event and the rest its level and position as before. They rank the points tried
+/// and set the cue part of a transition's cost (`selection.cue_weight`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PointsConfig {
+    /// Use the rules. Off, every song is left and entered as before TX-05.
+    pub enabled: bool,
+    /// The least a song plays alone before it may be left, seconds, at style 0.5 (TX-10 moves
+    /// it with the style). Counted from where the song's own entry transition ended.
+    pub min_play_s: f64,
+    /// How many times a song's hook plays after its entry before it may be left, at style 0.5
+    /// (TX-10 moves it with the style): a song often leaves after its second hook. Fewer when
+    /// fewer are left after the entry; a song without a hook keeps `exit_from_fraction`.
+    pub hooks_heard: u32,
+    /// Share of a point's score that its events give, 0..1.
+    pub event_share: f64,
+    /// Exit score of the point where a hook ends (half as much up to a phrase later).
+    pub after_hook: f64,
+    /// Exit score of a point where a vocal line has just ended (within `line_ended_beats`)
+    /// and none sings into the point.
+    pub line_ended: f64,
+    /// A line has just ended when it ended within this many beats before the point.
+    pub line_ended_beats: f64,
+    /// Exit score of the point a breakdown starts on: the song leaves as its energy would fall.
+    pub before_breakdown: f64,
+    /// Exit score of the end of a drop's phrase (a phrase after the drop, or the end of its
+    /// section): the drop has been heard, and its energy carries the next song in.
+    pub drop_phrase_end: f64,
+    /// Entry score of an intro with a beat (an intro whose next four bars have drums).
+    pub intro_with_beat: f64,
+    /// Entry score of the top of a verse.
+    pub verse_top: f64,
+    /// A late entry on the hook or a drop (beyond `entry_until_fraction`, for a family that
+    /// declares a moment) must leave at least this much of the song to play, seconds.
+    pub late_entry_min_remaining_s: f64,
+    /// Most late entries tried per pair.
+    pub late_entries: u32,
+    /// Misfit: a beat-matched blend, an echo-out or a cut into an entry with no drums in its
+    /// first four bars (nothing to match or to land on).
+    pub entry_without_drums: f64,
+    /// Misfit: a beat-matched blend from an exit with no drums in the two bars before it.
+    pub exit_without_drums: f64,
+    /// Misfit: a blend into an entry with something pitched in its first four bars, times how
+    /// unsure the lesser of the two keys is (1 minus its confidence) and the family's tonal
+    /// overlap.
+    pub pitched_entry_unsure_key: f64,
+    /// Misfit: a blend into the very start of a song that opens with a voice (intro kind
+    /// `vocal_first`), whose singing would meet the outgoing song's.
+    pub vocal_first_blend: f64,
+    /// Misfit: an overlap that runs into the outgoing song's recorded fade-out or quiet outro
+    /// (its ending kind), where it sags under the incoming one.
+    pub overlap_into_ending: f64,
+}
+
+impl Default for PointsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            min_play_s: 60.0,
+            hooks_heard: 2,
+            event_share: 0.4,
+            after_hook: 1.0,
+            line_ended: 0.8,
+            line_ended_beats: 4.0,
+            before_breakdown: 0.6,
+            drop_phrase_end: 0.8,
+            intro_with_beat: 0.8,
+            verse_top: 0.6,
+            late_entry_min_remaining_s: 90.0,
+            late_entries: 3,
+            entry_without_drums: 0.15,
+            exit_without_drums: 0.1,
+            pitched_entry_unsure_key: 0.1,
+            vocal_first_blend: 0.2,
+            overlap_into_ending: 0.15,
+        }
+    }
 }
 
 /// Audition (TX-04, ADR 0034): before a transition plays, its best candidates are rendered
@@ -414,6 +504,10 @@ impl PlannerConfig {
                 "planner.selection.predicted_gate_cost",
             ),
             (sel.key_clash_max_s, "planner.selection.key_clash_max_s"),
+            (
+                sel.vocal_clash_max_bars,
+                "planner.selection.vocal_clash_max_bars",
+            ),
             (sel.level_step_weight, "planner.selection.level_step_weight"),
             (
                 sel.level_step_tolerance_lu,
@@ -498,6 +592,50 @@ impl PlannerConfig {
             v.window >= 1 && v.moment_window >= 1,
             "planner.variety.window",
             "window and moment_window must be at least 1",
+        )?;
+        let pt = &self.points;
+        for (value, field) in [
+            (pt.event_share, "planner.points.event_share"),
+            (pt.after_hook, "planner.points.after_hook"),
+            (pt.line_ended, "planner.points.line_ended"),
+            (pt.before_breakdown, "planner.points.before_breakdown"),
+            (pt.drop_phrase_end, "planner.points.drop_phrase_end"),
+            (pt.intro_with_beat, "planner.points.intro_with_beat"),
+            (pt.verse_top, "planner.points.verse_top"),
+        ] {
+            in_range(value, 0.0, 1.0, field)?;
+        }
+        for (value, field) in [
+            (pt.entry_without_drums, "planner.points.entry_without_drums"),
+            (pt.exit_without_drums, "planner.points.exit_without_drums"),
+            (
+                pt.pitched_entry_unsure_key,
+                "planner.points.pitched_entry_unsure_key",
+            ),
+            (pt.vocal_first_blend, "planner.points.vocal_first_blend"),
+            (pt.overlap_into_ending, "planner.points.overlap_into_ending"),
+            (pt.line_ended_beats, "planner.points.line_ended_beats"),
+        ] {
+            in_range(value, 0.0, 10.0, field)?;
+        }
+        in_range(pt.min_play_s, 0.0, 600.0, "planner.points.min_play_s")?;
+        in_range(
+            pt.late_entry_min_remaining_s,
+            0.0,
+            600.0,
+            "planner.points.late_entry_min_remaining_s",
+        )?;
+        in_range(
+            f64::from(pt.hooks_heard),
+            0.0,
+            8.0,
+            "planner.points.hooks_heard",
+        )?;
+        in_range(
+            f64::from(pt.late_entries),
+            0.0,
+            16.0,
+            "planner.points.late_entries",
         )?;
         let r = &self.requests;
         ensure(
@@ -891,9 +1029,11 @@ pub struct SelectionConfig {
     /// scorecard's 4 LU gate).
     pub level_tolerance_lu: f64,
     /// Exits are looked for from this share of the outgoing song's audible span on (a DJ
-    /// plays most of a song; the style value will move this, TR-13).
+    /// plays most of a song), unless the song has a hook (TX-05: then a minimum play time and
+    /// the hooks heard decide, `planner.points`).
     pub exit_from_fraction: f64,
-    /// Entries are looked for up to this share of the incoming song's audible span.
+    /// Entries are looked for up to this share of the incoming song's audible span; a cut may
+    /// enter later on the hook or a drop (TX-05, `planner.points`).
     pub entry_until_fraction: f64,
     /// Cost per LU by which the predicted hole (the scorecard's S1) exceeds
     /// `hole_tolerance_lu`.
@@ -919,6 +1059,11 @@ pub struct SelectionConfig {
     /// keys clash, seconds: the scorecard's key-clash gate. Longer pays
     /// `predicted_gate_cost` (TX-01).
     pub key_clash_max_s: f64,
+    /// Longest time both songs may sing at once, each within 15 dB of its body, bars: the
+    /// scorecard's vocal-clash gate (S6), predicted from the songs' vocal lines where they are
+    /// known (TX-05). Longer pays `predicted_gate_cost`, and so does a predicted vocal cut
+    /// (S11: the outgoing song leaves while a line is singing, unless it echoes out).
+    pub vocal_clash_max_bars: f64,
     /// What an option pays for a predicted gate failure, on top of its other costs: more than
     /// any other part of a transition's cost, so it is chosen only when nothing else is left.
     pub predicted_gate_cost: f64,
@@ -973,6 +1118,7 @@ impl Default for SelectionConfig {
             bass_clash_tolerance_beats: 0.25,
             bass_clash_max_beats: 1.0,
             key_clash_max_s: 2.0,
+            vocal_clash_max_bars: 0.5,
             predicted_gate_cost: 3.0,
             level_step_weight: 0.15,
             level_step_tolerance_lu: 2.0,

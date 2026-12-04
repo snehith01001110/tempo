@@ -20,6 +20,11 @@ pub struct PlanTrack {
     /// Separated stems are available for playback: blends hand vocals over through stem
     /// lanes (ADR 0017).
     pub has_stems: bool,
+    /// Its vocal lines (start, end, seconds of the track), in time order, where an activity
+    /// source knows the vocals (AN-03, ST-06): the lines the scorecard's S6 and S11 judge.
+    /// `None` is unknown; empty is a song known not to sing. The planner leaves and enters
+    /// around them (TX-05).
+    pub vocal_lines: Option<Arc<[(f64, f64)]>>,
 }
 
 impl PlanTrack {
@@ -321,6 +326,40 @@ impl Prepared {
     /// Whether stems are available for playback.
     pub(crate) fn has_stems(&self) -> bool {
         self.track.has_stems
+    }
+
+    /// Its vocal lines (track seconds), when known.
+    pub(crate) fn vocal_lines(&self) -> Option<&[(f64, f64)]> {
+        self.track.vocal_lines.as_deref()
+    }
+
+    /// Whether a vocal line sings at track time `t`; `None` when the vocals are unknown.
+    pub(crate) fn singing(&self, t: f64) -> Option<bool> {
+        let lines = self.vocal_lines()?;
+        Some(lines.iter().any(|&(s, e)| s <= t && t < e))
+    }
+
+    /// Whether the planner's TX-05 rules for leaving and entering apply to this song: they are
+    /// on and its analysis knows something they read (its vocal lines, its hook, or a musical
+    /// event); else it is left and entered as before (ADR 0050).
+    pub(crate) fn dj_points(&self, cfg: &dj_core::config::PointsConfig) -> bool {
+        cfg.enabled
+            && (self.vocal_lines().is_some()
+                || self
+                    .analysis()
+                    .is_some_and(|a| a.hook.is_some() || !a.events.is_empty()))
+    }
+
+    /// The hook's occurrences, in time order (empty without a hook).
+    pub(crate) fn hook_occurrences(&self) -> &[dj_core::analysis::BarSpan] {
+        self.analysis()
+            .and_then(|a| a.hook.as_ref())
+            .map_or(&[], |h| h.occurrences.as_slice())
+    }
+
+    /// The musical events of the analysis (AN-02).
+    pub(crate) fn events(&self) -> &[dj_core::analysis::MusicalEvent] {
+        self.analysis().map_or(&[], |a| a.events.as_slice())
     }
 
     /// Whether the section at `t` is part of the track's body (not intro or outro).

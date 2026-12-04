@@ -210,6 +210,7 @@ pub(crate) fn playable(
         plan.push(PlanTrack {
             // Set from the stem store by `Tracks::mark_stems`.
             has_stems: false,
+            vocal_lines: None,
             id: track_id,
             analysis,
             duration_s,

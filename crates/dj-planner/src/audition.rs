@@ -206,7 +206,7 @@ fn table(fault: Fault) -> &'static [Repair] {
         Fault::Jump => &[Longer, OtherFamily],
         Fault::BassClash => &[EarlierBassSwap, Unsynced],
         Fault::VocalClash => &[LaterEntry, EchoOut],
-        Fault::VocalCut => &[EchoOut, LaterExit],
+        Fault::VocalCut => &[LaterExit, EchoOut],
         Fault::BeatOffset | Fault::Downbeats => &[Unsynced],
         Fault::KeyClash => &[PitchShift, Shorter, EchoOut],
         Fault::ExitBelowBody | Fault::OffPhrase | Fault::Seam | Fault::Stretch => &[OtherFamily],

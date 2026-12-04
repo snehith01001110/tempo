@@ -92,3 +92,9 @@ prediction against audition, and the audition against the audit.
 - `planner.audition.enabled = false` plays every transition as predicted, as before.
 - What the meters do not judge (vocal lines unknown, keys unknown) audition cannot reject
   either; it is exactly as good as the scorecard.
+
+## Amendment (M10, TX-05)
+
+A vocal cut is repaired first by a later exit, then by an echo-out (ADR 0050): the planner
+now knows the lines and its later exits follow them, so a later exit usually keeps the
+family where the echo-out changed it.

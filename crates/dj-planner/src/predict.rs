@@ -97,6 +97,13 @@ pub struct Prediction {
     /// Seconds inside the transition during which both songs sound within 15 dB of their
     /// bodies: what the scorecard's key-clash gate counts when the keys clash.
     pub both_audible_s: f64,
+    /// S6: bars inside the transition during which both songs sing (a vocal line of each, its
+    /// song within 15 dB of its body), when both songs' vocal lines are known (TX-05).
+    pub vocal_clash_bars: Option<f64>,
+    /// S11: the outgoing song is gone while one of its lines sings (in the beat before it falls
+    /// 20 dB under its body for good), when its vocal lines are known; never for an echo-out,
+    /// which carries the line out on purpose (TX-05).
+    pub vocal_cut: Option<bool>,
     /// Time of the curves' first value, seconds from the pivot.
     pub from_s: f64,
     /// Seconds between values.
@@ -280,6 +287,73 @@ fn rise(x: f64) -> f64 {
 fn fall(x: f64) -> f64 {
     (std::f64::consts::FRAC_PI_2 * x.clamp(0.0, 1.0)).cos()
 }
+
+/// S6 for a song, as the audit judges a voice: it is heard when its line sings, its clip
+/// plays there (a song's lines stop where its clip stops: here, its fader is up) and its song
+/// is within `audible_db` of its body.
+fn sings(part: &Part<'_>, u: f64, level: f64, body: f64, audible_db: f64) -> bool {
+    (part.gain)(u) > 0.0
+        && level >= body - audible_db
+        && (part.src)(u).is_some_and(|t| part.track.singing(t) == Some(true))
+}
+
+/// S6 and S11 from the predicted curves (TX-05), as the audit counts them (`dj-audit`'s
+/// `vocals`): the bars both songs sing within 15 dB of their bodies; and whether the outgoing
+/// song sings in the beat before it falls 20 dB under its body for good (or the transition's
+/// end, if it never does), unless it echoes out. Each `None` when the lines it needs are
+/// unknown.
+fn vocals(
+    part_a: &Part<'_>,
+    part_b: &Part<'_>,
+    (curve_a, curve_b): (&[f64], &[f64]),
+    (body_a, body_b): (f64, f64),
+    (from, window): (f64, (f64, f64)),
+    period: f64,
+    echoes_out: bool,
+) -> (Option<f64>, Option<bool>) {
+    let a_known = part_a.track.vocal_lines().is_some();
+    let b_known = part_b.track.vocal_lines().is_some();
+    if !a_known {
+        return (None, None);
+    }
+    let u_of = |k: usize| from + k as f64 * STEP_S;
+    let inside: Vec<usize> = (0..curve_a.len())
+        .filter(|&k| {
+            let u = u_of(k);
+            u >= window.0 - STEP_S / 2.0 && u <= window.1 + STEP_S / 2.0
+        })
+        .collect();
+    let clash = b_known.then(|| {
+        let steps = inside
+            .iter()
+            .filter(|&&k| {
+                let u = u_of(k);
+                sings(part_a, u, curve_a[k], body_a, AUDIBLE_DB)
+                    && sings(part_b, u, curve_b[k], body_b, AUDIBLE_DB)
+            })
+            .count();
+        steps as f64 * STEP_S / (4.0 * period).max(1e-3)
+    });
+    if echoes_out {
+        return (clash, Some(false));
+    }
+    // The first step from which A stays gone to the transition's end.
+    let mut gone = inside.last().copied().unwrap_or(0);
+    for &k in inside.iter().rev() {
+        if curve_a[k] >= body_a - GONE_DB {
+            break;
+        }
+        gone = k;
+    }
+    let first = inside.first().copied().unwrap_or(0);
+    let beat = (period / STEP_S).round().max(1.0) as usize;
+    let cut = (gone.saturating_sub(beat).max(first)..gone)
+        .any(|k| sings(part_a, u_of(k), curve_a[k], body_a, GONE_DB));
+    (clash, Some(cut))
+}
+
+/// S11 counts a song gone this far under its body, dB (as the audit).
+const GONE_DB: f64 = 20.0;
 
 /// Predicts S1 and S2 for `spec` between `a` and `b`. `None` when either song lacks the
 /// loudness or grid the prediction needs.
@@ -677,11 +751,22 @@ pub(crate) fn predict(
         .filter(|((u, _), _)| *u >= window.0 - STEP_S / 2.0 && *u <= window.1 + STEP_S / 2.0)
         .filter(|(_, (la, lb))| **la >= body_a - AUDIBLE_DB && **lb >= body_b - AUDIBLE_DB)
         .count();
+    let (vocal_clash_bars, vocal_cut) = vocals(
+        &part_a,
+        &part_b,
+        (&curve_a, &curve_b),
+        (body_a, body_b),
+        (from, window),
+        period,
+        spec.template == TemplateKind::EchoOut,
+    );
     Some(Prediction {
         hole_lu: body_a.min(body_b) - lowest,
         jump_db,
         bass_clash_beats: clash_steps as f64 * STEP_S / period.max(1e-3),
         both_audible_s: audible_steps as f64 * STEP_S,
+        vocal_clash_bars,
+        vocal_cut,
         from_s: from,
         step_s: STEP_S,
         mix: levels,

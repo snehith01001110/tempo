@@ -257,6 +257,7 @@ bass_clash_weight = 0.2
 bass_clash_tolerance_beats = 0.25
 bass_clash_max_beats = 1.0
 key_clash_max_s = 2.0
+vocal_clash_max_bars = 0.5
 predicted_gate_cost = 3.0
 level_step_weight = 0.15
 level_step_tolerance_lu = 2.0
@@ -321,6 +322,26 @@ max_renders = 8
 budget_s = 6.0
 skip_candidates = 2
 skip_deadline_s = 2.0
+
+[planner.points]
+enabled = true
+min_play_s = 60.0
+hooks_heard = 2
+event_share = 0.4
+after_hook = 1.0
+line_ended = 0.8
+line_ended_beats = 4.0
+before_breakdown = 0.6
+drop_phrase_end = 0.8
+intro_with_beat = 0.8
+verse_top = 0.6
+late_entry_min_remaining_s = 90.0
+late_entries = 3
+entry_without_drums = 0.15
+exit_without_drums = 0.1
+pitched_entry_unsure_key = 0.1
+vocal_first_blend = 0.2
+overlap_into_ending = 0.15
 
 [engine]
 sample_rate_hz = 48000

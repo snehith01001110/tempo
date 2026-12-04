@@ -146,8 +146,20 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         anyhow::bail!("--style must be within 0..=1");
     }
     let config = load_config(args.common.config.as_deref())?;
-    let library =
+    let mut library =
         crate::library::tracks(&args.dir, &args.common, args.workers, &config, false, None)?;
+    // Vocal lines for S6 and S11: the fixtures' truth when asked, else what the stems or
+    // Apple's analysis tell (AN-03, ST-06); songs without any stay unknown. The planner leaves
+    // and enters around the same lines (TX-05).
+    let vocals = if args.vocals_from_truth {
+        let truth = truth_vocals(&library.paths)?;
+        for t in &mut library.plan {
+            t.vocal_lines = truth.get(&t.id).map(|l| l.as_slice().into());
+        }
+        truth
+    } else {
+        library.vocal_lines.clone()
+    };
     let planner = Planner::new(library.plan.clone(), &config);
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
@@ -174,13 +186,6 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         (vec![args.seed], false)
     } else {
         (args.seeds.clone(), true)
-    };
-    // Vocal lines for S6 and S11: the fixtures' truth when asked, else what the stems or
-    // Apple's analysis tell (AN-03, ST-06); songs without any stay unknown.
-    let vocals = if args.vocals_from_truth {
-        truth_vocals(&library.paths)?
-    } else {
-        library.vocal_lines.clone()
     };
     let started = Instant::now();
     let mut all = Vec::new();

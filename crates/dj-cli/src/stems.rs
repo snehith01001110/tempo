@@ -721,7 +721,9 @@ impl Separation {
                 } else {
                     dj_server::VocalSource::System
                 };
-                let spans = found.iter().map(|l| (l.start_s, l.end_s)).collect();
+                let spans: Vec<(f64, f64)> = found.iter().map(|l| (l.start_s, l.end_s)).collect();
+                // The planner leaves and enters around the same lines the audit judges (TX-05).
+                t.vocal_lines = Some(spans.as_slice().into());
                 lines.insert(t.id, (spans, source));
             }
             let vocals_known = activity.vocal_lines.is_some();

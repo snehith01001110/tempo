@@ -42,6 +42,7 @@ fn song(name: &str, config: &Config) -> Song {
             analysis: Some(Arc::new(analysis)),
             duration_s,
             has_stems: false,
+            vocal_lines: None,
         },
     }
 }
