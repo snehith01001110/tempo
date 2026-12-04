@@ -1,0 +1,120 @@
+// What the show draws from the engine's M10 work (SH-10), as frozen frames of the kit's
+// `#/mock/show` on recorded fixture songs: the song recorded with its stems alone (its sung
+// lines on the spine, the build and the drop named ahead, the four zones), a blend into it, and
+// a loop (its repeat marks on the road, and the mix panel saying which pass plays). Frames go to
+// `test-results/screens/show/sh10-*.png` to be looked at; each is checked for text over text or
+// out of the window, and the sung frames for the vocals' colour on the spine.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { startEngine, workspace } from "./engine.ts";
+import { type Image, readPng } from "./png.ts";
+import { faults, textBoxes } from "./text.ts";
+
+const KIT_DIST = process.env.DJ_UI_KIT_DIST ?? join(import.meta.dirname, "..", "dist-kit");
+const OUT = join(import.meta.dirname, "..", "test-results");
+const SHOTS = join(OUT, "screens", "show");
+const SIZES = [
+  { width: 1280, height: 720, ratio: 1 },
+  { width: 1440, height: 900, ratio: 1 },
+  { width: 1728, height: 1117, ratio: 2 },
+] as const;
+
+type Book = { engine: { name: string; story: string; at: number }[] };
+
+async function open(page: Page, url: string, query: string) {
+  await page.goto("about:blank");
+  await page.goto(`${url}/${query}#/mock/show`);
+  await page.waitForFunction(() => (window.__djShow?.frames ?? 0) >= 1, null, { timeout: 15_000 });
+  await page.waitForTimeout(250);
+}
+
+/** Share of pixels in the vocals' lane colour (#ffd166, warm yellow), against all. */
+function vocalShare(img: Image): number {
+  let n = 0;
+  for (let i = 0; i < img.width * img.height; i++) {
+    const r = img.data[i * 4] ?? 0;
+    const g = img.data[i * 4 + 1] ?? 0;
+    const b = img.data[i * 4 + 2] ?? 0;
+    if (r > 150 && g > 0.65 * r && g < 0.95 * r && b < 0.6 * g) n++;
+  }
+  return n / (img.width * img.height);
+}
+
+test("SH-10 frames: the song with stems, its sung lines, events ahead, a loop; no overlaps", async ({
+  browser,
+}) => {
+  test.setTimeout(400_000);
+  mkdirSync(SHOTS, { recursive: true });
+  const engine = await startEngine({ home: workspace().home, port: 8347, ui: KIT_DIST });
+  const errors: string[] = [];
+  const report: Record<string, string[]> = {};
+  const vocals: Record<string, number> = {};
+  try {
+    for (const size of SIZES) {
+      const ctx = await browser.newContext({
+        viewport: { width: size.width, height: size.height },
+        deviceScaleFactor: size.ratio,
+        colorScheme: "dark",
+      });
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => errors.push(e.message));
+      await open(page, engine.url, "?at=1&hold=1");
+      const book = await page.evaluate(
+        () => (window as unknown as { __djLookbook: Book }).__djLookbook,
+      );
+      const tag = `${size.width}x${size.height}`;
+      const renderers = size.width === 1440 ? (["webgl", "canvas"] as const) : (["webgl"] as const);
+      for (const renderer of renderers) {
+        for (const f of book.engine) {
+          await open(page, engine.url, `?story=${f.story}&at=${f.at}&hold=1&renderer=${renderer}`);
+          await expect(page.locator("[data-renderer]")).toHaveAttribute("data-renderer", renderer);
+          const name = `sh10-${f.name}-${renderer}-${tag}`;
+          const png = await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+          report[name] = [...faults(await textBoxes(page), size.width, size.height)];
+          vocals[name] = vocalShare(readPng(png));
+        }
+      }
+      // The console's words over the show: the title block with "stems", the mix panel's loop.
+      const story = (n: string) => book.engine.find((f) => f.name === n);
+      for (const [n, s] of [
+        ["edm-sung", "edm"],
+        ["loop-pass-2", "loop"],
+        ["loop-ahead", "loop"],
+        ["stems-50", "stems"],
+      ] as const) {
+        const f = story(n);
+        if (!f) throw new Error(`no frame ${n}`);
+        await open(page, engine.url, `?story=${s}&at=${f.at}&hold=1&hud=1&console=1`);
+        const name = `sh10-now-${n}-${tag}`;
+        if (s === "edm")
+          await expect(page.getByRole("region", { name: "Now playing" })).toContainText("stems");
+        if (n === "loop-pass-2")
+          await expect(page.getByRole("region", { name: "The mix" })).toContainText(
+            "A repeats 4 beats · 2 of 4",
+          );
+        if (n === "loop-ahead")
+          await expect(page.getByRole("region", { name: "The mix" })).toContainText(
+            "A repeats 4 beats ×4",
+          );
+        await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+        report[name] = [...faults(await textBoxes(page), size.width, size.height)];
+      }
+      await ctx.close();
+    }
+  } finally {
+    await engine.stop();
+  }
+  writeFileSync(
+    join(OUT, "sh10-frames.json"),
+    `${JSON.stringify({ overlaps: report, vocals }, null, 2)}\n`,
+  );
+  for (const [k, v] of Object.entries(report)) expect(v, k).toEqual([]);
+  // Sung: the spine is lit in the vocals' colour (0.07 to 0.12 % of the window when recorded);
+  // the loop, on songs with no stems and no known vocals, has none of it.
+  for (const [k, share] of Object.entries(vocals)) {
+    if (k.includes("edm-sung")) expect(share, k).toBeGreaterThan(0.0004);
+    if (k.includes("-loop-")) expect(share, k).toBeLessThan(0.0001);
+  }
+  expect(errors).toEqual([]);
+});
