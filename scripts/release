@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# A release: the app, signed and notarized when the owner's credentials are there (RL-07,
+# ADR 0040).
+#
+#   scripts/release [--out DIR]
+#
+# Always: builds the sellable app with scripts/app (default features only; the research-models
+# feature is refused) and a disk image holding it, in DIR (default target/release-app).
+#
+# With DJ_SIGN_IDENTITY (a "Developer ID Application: …" identity in the keychain) and
+# DJ_NOTARY_PROFILE (a profile stored with `xcrun notarytool store-credentials`), it also:
+# signs every executable with the hardened runtime and a secure timestamp, signs the disk
+# image, submits it to Apple's notary service and waits, staples the ticket, and checks the
+# result with the system's own assessment (`spctl`). Without them it stops after the ad-hoc
+# build and disk image and says what is missing and what comes next.
+#
+# Updates stay off unless DJ_UPDATE_FEED_URL and DJ_UPDATE_PUBLIC_KEY are set (scripts/app).
+# Nothing here creates an account, a key or a certificate, or publishes anything.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/target/release-app"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out)
+      out="${2:?--out needs a directory}"
+      shift
+      ;;
+    --features | --features=* | --research | --all-features)
+      echo "release: a release is the sellable build only; research-models never goes into it (ADR 0024)." >&2
+      exit 2
+      ;;
+    -h | --help)
+      sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "release: unknown argument $1 (see --help)" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+say() { printf '\033[1mrelease:\033[0m %s\n' "$*"; }
+die() {
+  printf '\033[1;31mrelease:\033[0m %s\n' "$*" >&2
+  exit 1
+}
+
+identity="${DJ_SIGN_IDENTITY:-}"
+profile="${DJ_NOTARY_PROFILE:-}"
+if [ -n "$identity" ] && [ -z "$profile" ]; then
+  die "DJ_SIGN_IDENTITY is set but DJ_NOTARY_PROFILE is not: a signed build is notarized too (docs/release/first-launch.md)"
+fi
+if [ -z "$identity" ] && [ -n "$profile" ]; then
+  die "DJ_NOTARY_PROFILE is set but DJ_SIGN_IDENTITY is not"
+fi
+signed=0
+if [ -n "$identity" ]; then
+  case "$identity" in
+    "Developer ID Application:"*) ;;
+    *) die "DJ_SIGN_IDENTITY must name a \"Developer ID Application: …\" identity (got \"$identity\")" ;;
+  esac
+  security find-identity -v -p codesigning | grep -qF "\"$identity\"" ||
+    die "no valid signing identity \"$identity\" in the keychain (security find-identity -v -p codesigning)"
+  xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1 ||
+    die "the notary profile \"$profile\" does not work (xcrun notarytool store-credentials \"$profile\" …)"
+  signed=1
+fi
+
+name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
+mkdir -p "$out"
+if [ "$signed" = 1 ]; then
+  "$root/scripts/app" --out "$out" --sign "$identity"
+else
+  "$root/scripts/app" --out "$out"
+fi
+app="$out/$name.app"
+plist="$app/Contents/Info.plist"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+
+# --- The disk image -----------------------------------------------------------------------
+dmg="$out/$name-$version-$build.dmg"
+stage="$out/dmg-stage"
+rm -rf "$stage" "$dmg"
+mkdir -p "$stage"
+ditto "$app" "$stage/$name.app"
+ln -s /Applications "$stage/Applications"
+say "making the disk image"
+hdiutil create -quiet -volname "$name" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" ||
+  die "hdiutil could not make the disk image"
+rm -rf "$stage"
+
+if [ "$signed" = 0 ]; then
+  say "built, ad hoc (runs on this Mac only):"
+  say "  $app"
+  say "  $dmg ($(du -h "$dmg" | cut -f1))"
+  cat <<EOF
+
+Not signed for distribution. Missing:
+  DJ_SIGN_IDENTITY   a "Developer ID Application: <name> (<team id>)" identity in the keychain
+  DJ_NOTARY_PROFILE  a notary profile stored in the keychain
+
+What remains (the owner's, docs/m10/plan.md section 8):
+  1. Join the Apple Developer Program; in Xcode > Settings > Accounts (or the developer
+     website) make a "Developer ID Application" certificate. Check it with
+       security find-identity -v -p codesigning
+  2. Store a notary profile (an app-specific password or an App Store Connect API key):
+       xcrun notarytool store-credentials "<profile>" --apple-id <id> --team-id <team id>
+  3. Run again:
+       DJ_SIGN_IDENTITY="Developer ID Application: …" DJ_NOTARY_PROFILE="<profile>" scripts/release
+     It signs, notarizes, staples and checks the disk image.
+  4. Run the first-launch matrix on another Mac: docs/release/first-launch.md.
+  5. Updates (off until then): make the feed's key with Sparkle's tools, host the feed, and
+     build with DJ_UPDATE_FEED_URL and DJ_UPDATE_PUBLIC_KEY: docs/release/updates.md.
+EOF
+  exit 0
+fi
+
+# --- Signed: sign the image, notarize, staple, assess -------------------------------------
+say "signing the disk image"
+codesign --force --sign "$identity" --timestamp "$dmg" || die "could not sign the disk image"
+say "submitting to Apple's notary service and waiting (this takes minutes)"
+xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait --timeout 2h | tee "$out/notary.log"
+grep -q "status: Accepted" "$out/notary.log" ||
+  die "notarization was not accepted; see $out/notary.log and: xcrun notarytool log <id> --keychain-profile \"$profile\""
+say "stapling the ticket"
+xcrun stapler staple "$dmg" || die "stapling failed"
+xcrun stapler validate "$dmg" || die "the stapled ticket does not validate"
+say "checking with the system's assessment"
+spctl --assess --type open --context context:primary-signature -vv "$dmg" || die "the disk image is not accepted by spctl"
+mnt="$(mktemp -d "$out/mnt.XXXXXX")"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg" || die "could not mount the disk image"
+assessed=0
+spctl --assess --type execute -vv "$mnt/$name.app" && assessed=1
+hdiutil detach -quiet "$mnt" || true
+rmdir "$mnt" 2>/dev/null || true
+[ "$assessed" = 1 ] || die "the app inside the disk image is not accepted by spctl"
+say "released: $dmg (signed, notarized, stapled, accepted by spctl)"
+say "next: the first-launch matrix on another Mac (docs/release/first-launch.md)"
