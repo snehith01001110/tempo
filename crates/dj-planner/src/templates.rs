@@ -9,8 +9,7 @@
 use dj_core::analysis::{CueKind, MixCapability};
 use dj_core::config::PlannerConfig;
 use dj_core::transition::{
-    EchoParams, FilterParams, SwapPoint, TechniqueParams, TemplateKind, TempoPlan,
-    TransitionSpec,
+    EchoParams, FilterParams, SwapPoint, TechniqueParams, TemplateKind, TempoPlan, TransitionSpec,
 };
 
 use crate::clock::SyncClock;
@@ -62,6 +61,9 @@ pub(crate) struct Choice {
     pub(crate) b_free_from_s: f64,
     /// Relative tempo gap after half/double matching (`None` without both grids).
     pub(crate) tempo_gap: Option<f64>,
+    /// Its prediction comes within `variety.safety_margin` of a gate (TX-03): variety does not
+    /// prefer it over a cheaper option.
+    pub(crate) risky: bool,
 }
 
 /// A step's cost by part, so a screen or a report can say why the DJ chose it (HU-04). The
@@ -100,6 +102,10 @@ pub struct CostParts {
     /// prediction fails: S5 (bass clash) and the key clash (TX-01).
     #[serde(default)]
     pub predicted_gates: f64,
+    /// Variety and pacing (TX-03): repeating a family or a variant just used, a moment over
+    /// the budget, less the family's wow (negative when the wow outweighs the rest).
+    #[serde(default)]
+    pub variety: f64,
 }
 
 impl CostParts {
@@ -115,6 +121,7 @@ impl CostParts {
             + self.predicted_gates
             + self.tempo
             + self.energy
+            + self.variety
     }
 }
 
@@ -142,13 +149,35 @@ pub(crate) fn per_technique(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Choic
     all
 }
 
+/// The options the sequencer weighs with what was just played (TX-03): for each family its
+/// cheapest option and its cheapest option of another variant, cheapest first. Never empty.
+pub(crate) fn options(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Choice> {
+    let out = Best {
+        per_technique: Some(Vec::new()),
+        alternates: Some(Vec::new()),
+        ..Best::default()
+    };
+    let (fallback, per, alts) = run(p, cfg, out);
+    let mut all = per.unwrap_or_default();
+    all.extend(alts.unwrap_or_default());
+    if all.is_empty() {
+        all.push(fallback);
+    }
+    all.sort_by(|x, y| {
+        x.cost
+            .total_cmp(&y.cost)
+            .then_with(|| x.spec.variant().cmp(&y.spec.variant()))
+    });
+    all
+}
+
 fn search(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Choice {
-    let (choice, _) = run(p, cfg, out);
+    let (choice, _, _) = run(p, cfg, out);
     choice
 }
 
 fn search_all(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Vec<Choice> {
-    let (fallback, per) = run(p, cfg, out);
+    let (fallback, per, _) = run(p, cfg, out);
     let mut per = per.unwrap_or_default();
     if per.is_empty() {
         per.push(fallback);
@@ -156,7 +185,10 @@ fn search_all(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Vec<Choice> 
     per
 }
 
-fn run(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, Option<Vec<Choice>>) {
+/// The cheapest option, and the per-technique and alternate-variant lists when asked for.
+type Found = (Choice, Option<Vec<Choice>>, Option<Vec<Choice>>);
+
+fn run(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> Found {
     let exits = exits(p, cfg);
     let entries = entries(p.b, cfg);
     let plain_only = p.a.capability == MixCapability::PlainCrossfadeOnly
@@ -178,13 +210,19 @@ fn run(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, Option
     let gap = tempo.map(|t| t.gap);
     let mut choice = out.choice.unwrap_or_else(|| fallback(p, cfg, &entries));
     choice.tempo_gap = gap;
-    let per = out.per_technique.map(|mut v| {
-        for c in &mut v {
-            c.tempo_gap = gap;
-        }
-        v
-    });
-    (choice, per)
+    let with_gap = |v: Option<Vec<Choice>>| {
+        v.map(|mut v| {
+            for c in &mut v {
+                c.tempo_gap = gap;
+            }
+            v
+        })
+    };
+    (
+        choice,
+        with_gap(out.per_technique),
+        with_gap(out.alternates),
+    )
 }
 
 #[derive(Default)]
@@ -192,17 +230,38 @@ struct Best {
     choice: Option<Choice>,
     /// When set, also the cheapest option of each technique.
     per_technique: Option<Vec<Choice>>,
+    /// When set (with `per_technique`), also each technique's cheapest option whose variant
+    /// differs from that technique's cheapest (TX-03).
+    alternates: Option<Vec<Choice>>,
 }
 
 impl Best {
     fn offer(&mut self, choice: Choice) {
+        let template = choice.spec.template;
         if let Some(per) = self.per_technique.as_mut() {
-            match per
-                .iter_mut()
-                .find(|c| c.spec.template == choice.spec.template)
-            {
-                Some(c) if choice.cost < c.cost - 1e-12 => *c = choice.clone(),
-                Some(_) => {}
+            let variant = || choice.spec.variant();
+            match per.iter_mut().find(|c| c.spec.template == template) {
+                Some(c) if choice.cost < c.cost - 1e-12 => {
+                    // The old best becomes the alternate if its variant differs.
+                    if let Some(alts) = self.alternates.as_mut()
+                        && c.spec.variant() != variant()
+                    {
+                        alts.retain(|a| a.spec.template != template);
+                        alts.push(c.clone());
+                    }
+                    *c = choice.clone();
+                }
+                Some(c) => {
+                    if let Some(alts) = self.alternates.as_mut()
+                        && c.spec.variant() != variant()
+                    {
+                        match alts.iter_mut().find(|a| a.spec.template == template) {
+                            Some(a) if choice.cost < a.cost - 1e-12 => *a = choice.clone(),
+                            Some(_) => {}
+                            None => alts.push(choice.clone()),
+                        }
+                    }
+                }
                 None => per.push(choice.clone()),
             }
         }
@@ -216,12 +275,19 @@ impl Best {
     }
 
     /// What an option must beat to matter.
-    fn bound(&self, template: TemplateKind) -> Option<f64> {
+    fn bound(&self, spec: &TransitionSpec) -> Option<f64> {
+        let template = spec.template;
         match &self.per_technique {
-            Some(per) => per
-                .iter()
-                .find(|c| c.spec.template == template)
-                .map(|c| c.cost),
+            Some(per) => {
+                let best = per.iter().find(|c| c.spec.template == template)?;
+                match &self.alternates {
+                    Some(alts) if best.spec.variant() != spec.variant() => alts
+                        .iter()
+                        .find(|a| a.spec.template == template)
+                        .map(|a| a.cost),
+                    _ => Some(best.cost),
+                }
+            }
             None => self.choice.as_ref().map(|c| c.cost),
         }
     }
@@ -391,9 +457,9 @@ fn predicted_cost(
     cfg: &PlannerConfig,
     p: &PairInput<'_>,
     spec: &TransitionSpec,
-) -> (f64, f64, f64) {
+) -> (f64, f64, f64, bool) {
     let Some(pr) = predict(p.a, p.b, spec, cfg) else {
-        return (0.0, 0.0, 0.0);
+        return (0.0, 0.0, 0.0, false);
     };
     let sel = &cfg.selection;
     let jump_tolerance = if spec.declarations().moment {
@@ -410,27 +476,56 @@ fn predicted_cost(
         (Some((ka, _)), Some((kb, _))) => ka.relation(kb) == dj_core::music::KeyRelation::Clash,
         _ => false,
     };
-    let fails = usize::from(pr.bass_clash_beats > sel.bass_clash_max_beats)
-        + usize::from(keys_clash && pr.both_audible_s > sel.key_clash_max_s)
-        + usize::from(spec.declarations().moment && !lands(p.b, spec.incoming_s, cfg));
-    let gate = sel.predicted_gate_cost * fails as f64;
+    let jump_gate = if spec.declarations().moment {
+        sel.drop_jump_gate_db
+    } else {
+        sel.jump_gate_db
+    };
+    // Gates the prediction fails with `margin` LU or dB to spare on the loudness gates and
+    // `share` of the limit on the time gates.
+    let fails = |margin: f64, share: f64| {
+        usize::from(pr.bass_clash_beats > sel.bass_clash_max_beats * share)
+            + usize::from(keys_clash && pr.both_audible_s > sel.key_clash_max_s * share)
+            + usize::from(spec.declarations().moment && !lands(p.b, spec.incoming_s, cfg, margin))
+            + usize::from(pr.hole_lu > sel.hole_gate_lu - margin)
+            + usize::from(pr.jump_db > jump_gate - margin)
+    };
+    let gate = sel.predicted_gate_cost * fails(sel.gate_margin, 1.0) as f64;
+    let risky = fails(cfg.variety.safety_margin, 0.5) > 0;
     (
         sel.hole_weight * (pr.hole_lu - sel.hole_tolerance_lu).max(0.0),
         sel.jump_weight * (pr.jump_db - jump_tolerance).max(0.0),
         sel.bass_clash_weight * (pr.bass_clash_beats - sel.bass_clash_tolerance_beats).max(0.0)
             + gate,
+        risky,
     )
 }
 
 /// Whether a moment landing on B at `t` meets the scorecard's S16 by B's analysis: its first
 /// bar near its body level and its bass back within a beat. True when B lacks the levels.
-fn lands(b: &Prepared, t: f64, cfg: &PlannerConfig) -> bool {
+fn lands(b: &Prepared, t: f64, cfg: &PlannerConfig, margin: f64) -> bool {
     let sel = &cfg.selection;
     let period = b.beat_period().unwrap_or(0.5);
     let bar = f64::from(b.grid().map_or(4, |g| g.beats_per_bar.max(1))) * period;
-    let level = b
-        .level_lu(t, t + bar)
-        .is_none_or(|l| l >= -sel.impact_first_bar_lu);
+    // As the audit measures it: the momentary loudness over the first bar, power-averaged,
+    // against the body; within `margin` of the limit counts as missing it.
+    let (mut sum, mut n) = (0.0f64, 0usize);
+    let mut u = t;
+    while u <= t + bar {
+        if let Some(m) = b.momentary_db(u) {
+            sum += 10f64.powf(m / 10.0);
+            n += 1;
+        }
+        u += 0.1;
+    }
+    let level = match (n, b.scorecard_body_db()) {
+        (0, _) | (_, None) => b
+            .level_lu(t, t + bar)
+            .is_none_or(|l| l >= -(sel.impact_first_bar_lu - margin)),
+        (_, Some(body)) => {
+            body - 10.0 * (sum / n as f64).max(1e-12).log10() <= sel.impact_first_bar_lu - margin
+        }
+    };
     let bass = [0.1, 0.5, 0.9]
         .iter()
         .filter_map(|x| b.bass_db_at(t + x * period))
@@ -442,12 +537,13 @@ fn lands(b: &Prepared, t: f64, cfg: &PlannerConfig) -> bool {
 /// cost, so an option already dearer than the best so far is not predicted at all.
 fn offer(out: &mut Best, cfg: &PlannerConfig, p: &PairInput<'_>, mut choice: Choice) {
     if out
-        .bound(choice.spec.template)
+        .bound(&choice.spec)
         .is_some_and(|best| choice.cost >= best - 1e-12)
     {
         return;
     }
-    let (hole, jump, gates) = predicted_cost(cfg, p, &choice.spec);
+    let (hole, jump, gates, risky) = predicted_cost(cfg, p, &choice.spec);
+    choice.risky = risky;
     choice.cost += hole + jump + gates;
     choice.parts.predicted_hole = hole;
     choice.parts.predicted_jump = jump;
@@ -773,6 +869,7 @@ fn synced(
                         cfg,
                         p,
                         Choice {
+                            risky: false,
                             spec: TransitionSpec {
                                 template,
                                 express: p.express,
@@ -879,6 +976,7 @@ fn unsynced(
                         cfg,
                         p,
                         Choice {
+                            risky: false,
                             spec,
                             cost: base + moment + level + harmony(cfg, p, t, 0),
                             parts: parts(base, moment, 0.0, level, harmony_parts(cfg, p, t, 0)),
@@ -916,6 +1014,7 @@ fn unsynced(
                     cfg,
                     p,
                     Choice {
+                        risky: false,
                         spec,
                         cost: base + moment + level + harmony(cfg, p, t, 0),
                         parts: parts(base, moment, 0.0, level, harmony_parts(cfg, p, t, 0)),
@@ -972,6 +1071,7 @@ fn unsynced(
                             cfg,
                             p,
                             Choice {
+                                risky: false,
                                 spec,
                                 cost: base + moment + overlap + level + harmony(cfg, p, t, 0),
                                 parts: parts(
@@ -1017,6 +1117,7 @@ fn plain(
                 cfg,
                 p,
                 Choice {
+                    risky: false,
                     spec: plain_spec(p, exit.bar, exit.time, entry, len),
                     cost: base + moment + overlap + level + harmony(cfg, p, t, 0),
                     parts: parts(base, moment, overlap, level, harmony_parts(cfg, p, t, 0)),
@@ -1091,7 +1192,12 @@ pub(crate) fn echo_options(
 
 /// Feedback that brings an echo's repeats down by `decay_db` over `tail_bars` bars of
 /// `beats_per_bar` beats with a delay of `delay_beats`, at most 0.9.
-pub(crate) fn echo_feedback(decay_db: f64, delay_beats: f64, tail_bars: u32, beats_per_bar: f64) -> f32 {
+pub(crate) fn echo_feedback(
+    decay_db: f64,
+    delay_beats: f64,
+    tail_bars: u32,
+    beats_per_bar: f64,
+) -> f32 {
     let repeats = (f64::from(tail_bars) * beats_per_bar / delay_beats.max(1e-3)).max(1.0);
     (10f64.powf(-decay_db / 20.0 / repeats)).min(0.9) as f32
 }
@@ -1134,6 +1240,7 @@ fn fallback(p: &PairInput<'_>, cfg: &PlannerConfig, entries: &[Point]) -> Choice
     let t = TemplateKind::PlainCrossfade;
     let base = cfg.templates.get(t).base;
     Choice {
+        risky: false,
         spec: plain_spec(p, None, at, &entry, len),
         cost: base + cfg.selection.cue_weight + harmony(cfg, p, t, 0),
         parts: parts(

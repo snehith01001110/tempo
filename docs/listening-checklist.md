@@ -145,3 +145,13 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   at 6 dB a second. Listen for the dip itself (pumping, a hole before a double drop), and
   whether the passage still sounds squashed. The limiter measure: `limiter_hold_s` in the
   audit.
+- [ ] TX-02: echo-outs at each delay (½, ¾ and 1 beat) and tail (1 and 2 bars): the repeats
+  sit in time with the outgoing song, and the tail closes without a click or a cut-off repeat.
+- [ ] TX-02: filter fades at resonance 1.4: the peak on the moving cutoff is not harsh, and a
+  fade that sweeps only one song sounds intended.
+- [ ] TX-02: a cut on the one with a beat of silence before it: the gap reads as a drop, not
+  as a dropout.
+- [ ] TX-02: blends whose bass swaps early (a quarter in) or late (three quarters in): no
+  thin stretch or doubled bass around the swap.
+- [ ] TX-03: a whole real set with variety: does it still feel samey, and do the cuts (about
+  one in four) feel like too many?

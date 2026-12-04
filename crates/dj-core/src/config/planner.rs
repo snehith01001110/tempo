@@ -32,6 +32,8 @@ pub struct PlannerConfig {
     pub requests: RequestConfig,
     /// Master gain where more than two decks sound at once (M10 EN-04).
     pub staging: GainStagingConfig,
+    /// Variety and pacing: what was just played, and the budget for moments (TX-03).
+    pub variety: VarietyConfig,
 }
 
 /// Compile-time gain staging (M10 EN-04): where more than two decks sound at once (a tease, a
@@ -251,12 +253,16 @@ impl PlannerConfig {
         )?;
         ensure(
             !tr.echo_delays_beats.is_empty()
-                && tr.echo_delays_beats.iter().all(|d| (0.125..=4.0).contains(d)),
+                && tr
+                    .echo_delays_beats
+                    .iter()
+                    .all(|d| (0.125..=4.0).contains(d)),
             "planner.transitions.echo_delays_beats",
             "must list at least one delay within 0.125..=4 beats",
         )?;
         ensure(
-            !tr.echo_tail_bars.is_empty() && tr.echo_tail_bars.iter().all(|&b| (1..=4).contains(&b)),
+            !tr.echo_tail_bars.is_empty()
+                && tr.echo_tail_bars.iter().all(|&b| (1..=4).contains(&b)),
             "planner.transitions.echo_tail_bars",
             "must list at least one tail within 1..=4 bars",
         )?;
@@ -343,6 +349,10 @@ impl PlannerConfig {
                 "planner.selection.impact_first_bar_lu",
             ),
             (sel.impact_bass_db, "planner.selection.impact_bass_db"),
+            (sel.hole_gate_lu, "planner.selection.hole_gate_lu"),
+            (sel.jump_gate_db, "planner.selection.jump_gate_db"),
+            (sel.drop_jump_gate_db, "planner.selection.drop_jump_gate_db"),
+            (sel.gate_margin, "planner.selection.gate_margin"),
         ] {
             in_range(value, 0.0, 10.0, field)?;
         }
@@ -385,6 +395,33 @@ impl PlannerConfig {
                 && s.min_track_max_s >= 0.0,
             "planner.sequencing.beam_width",
             "beam_width, lookahead_tracks and candidate_pool at least 1, min_track_fraction within 0..=1",
+        )?;
+        let v = &self.variety;
+        for (value, field) in [
+            (v.style, "planner.variety.style"),
+            (v.recency_decay, "planner.variety.recency_decay"),
+            (v.moment_max_share, "planner.variety.moment_max_share"),
+        ] {
+            in_range(value, 0.0, 1.0, field)?;
+        }
+        for (value, field) in [
+            (v.family_penalty, "planner.variety.family_penalty"),
+            (v.run_penalty, "planner.variety.run_penalty"),
+            (v.variant_margin, "planner.variety.variant_margin"),
+            (
+                v.moment_over_budget_cost,
+                "planner.variety.moment_over_budget_cost",
+            ),
+            (v.wow_weight, "planner.variety.wow_weight"),
+            (v.choice_margin, "planner.variety.choice_margin"),
+            (v.safety_margin, "planner.variety.safety_margin"),
+        ] {
+            in_range(value, 0.0, 10.0, field)?;
+        }
+        ensure(
+            v.window >= 1 && v.moment_window >= 1,
+            "planner.variety.window",
+            "window and moment_window must be at least 1",
         )?;
         let r = &self.requests;
         ensure(
@@ -678,8 +715,9 @@ pub struct TemplateCost {
     pub wow: f64,
 }
 
-/// Base cost and tonal overlap of each template. Lower base cost means preferred when
-/// feasible: long synced blends first, the plain crossfade last.
+/// Base cost, tonal overlap and wow of each family. Lower base cost means preferred when
+/// feasible: long synced blends first, the plain crossfade last. The wow values are small
+/// against the differences in base cost: they lean a choice, they do not decide a pair alone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TemplateCosts {
@@ -707,12 +745,12 @@ impl Default for TemplateCosts {
             wow,
         };
         Self {
-            blend_bass_swap: c(0.0, 1.0, 0.2),
-            quick_blend: c(0.15, 0.6, 0.1),
-            tempo_ramp_blend: c(0.1, 1.0, 0.2),
-            echo_out: c(0.3, 0.15, 0.1),
-            filter_fade: c(0.25, 0.5, 0.2),
-            cut_on_one: c(0.35, 0.05, 0.3),
+            blend_bass_swap: c(0.0, 1.0, 0.1),
+            quick_blend: c(0.15, 0.6, 0.05),
+            tempo_ramp_blend: c(0.1, 1.0, 0.1),
+            echo_out: c(0.3, 0.15, 0.05),
+            filter_fade: c(0.25, 0.5, 0.1),
+            cut_on_one: c(0.35, 0.05, 0.07),
             plain_crossfade: c(0.8, 0.7, 0.0),
         }
     }
@@ -820,6 +858,17 @@ pub struct SelectionConfig {
     pub impact_first_bar_lu: f64,
     /// ... and with its bass back within this of its body bass inside the first beat, dB (S16).
     pub impact_bass_db: f64,
+    /// The scorecard's hole gate (S1), LU: a predicted hole within `gate_margin` of it pays
+    /// `predicted_gate_cost` (TX-03: variety makes riskier options worth a look, so a near miss
+    /// counts as a miss).
+    pub hole_gate_lu: f64,
+    /// The scorecard's jump gate (S2), dB, likewise.
+    pub jump_gate_db: f64,
+    /// The scorecard's jump gate for a technique that declares a moment, dB, likewise.
+    pub drop_jump_gate_db: f64,
+    /// How near its gate a predicted hole or jump counts as failing it, LU or dB (about the
+    /// prediction's typical error).
+    pub gate_margin: f64,
 }
 
 impl Default for SelectionConfig {
@@ -850,6 +899,10 @@ impl Default for SelectionConfig {
             level_step_tolerance_lu: 2.0,
             impact_first_bar_lu: 2.0,
             impact_bass_db: 6.0,
+            hole_gate_lu: 3.0,
+            jump_gate_db: 4.0,
+            drop_jump_gate_db: 8.0,
+            gate_margin: 0.3,
         }
     }
 }
@@ -955,6 +1008,75 @@ impl Default for RequestConfig {
             skip_compress_min_beats: 4,
             skip_compress_max_beats: 8,
             veto_songs: 8,
+        }
+    }
+}
+
+/// Variety and pacing (TX-03, ADR 0033): a transition's cost gains a repetition term from what
+/// the last few transitions used, minus its family's wow, plus a charge when the moment budget
+/// is spent; near-equal options are then chosen by the set's seed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct VarietyConfig {
+    /// How funky the set is, 0 (regular) to 1: scales each family's wow and sets the moment
+    /// budget. Fixed at 0.5 until the style value is built (TX-10).
+    pub style: f64,
+    /// How many of the last transitions the repetition term remembers.
+    pub window: u32,
+    /// What using the family of the last transition again costs; earlier ones cost this times
+    /// `recency_decay` per step back. Listeners notice a repeated technique.
+    pub family_penalty: f64,
+    /// Each step back multiplies the family penalty by this.
+    pub recency_decay: f64,
+    /// Extra cost of a family that both of the last two transitions used: a third in a row (the
+    /// set scorecard's V2). Below `predicted_gate_cost`, so a run still beats a predicted
+    /// gate failure.
+    pub run_penalty: f64,
+    /// The same variant (family, length, parameters) as the last transition costs this: it is
+    /// refused whenever another option is within this margin (V2).
+    pub variant_margin: f64,
+    /// The moment budget's window, transitions.
+    pub moment_window: u32,
+    /// The most moments in any `moment_window` transitions, as a share, at style 0.5 (the set
+    /// scorecard's V4 band for style 0.5 is 1 in 6 to 1 in 3).
+    pub moment_max_share: f64,
+    /// What a moment costs when the budget is spent.
+    pub moment_over_budget_cost: f64,
+    /// Weight of a family's wow (`planner.templates.<family>.wow`) times twice the style: at
+    /// style 0.5 the wow is subtracted as it stands.
+    pub wow_weight: f64,
+    /// Options within this of the cheapest are near-equal: the set's seed and the
+    /// transition's index choose among them, so sets vary and still repeat exactly.
+    pub choice_margin: f64,
+    /// An option variety prefers over the cheapest must clear every predicted loudness gate
+    /// (hole, jump, a moment's first bar) by this, LU or dB, and keep under half of every
+    /// time gate (bass clash, key clash): variety never trades a predicted near miss for a
+    /// change of technique (about twice the prediction's p90 error).
+    pub safety_margin: f64,
+}
+
+impl VarietyConfig {
+    /// How many of the last transitions variety reads: the longest of its windows.
+    pub fn history(&self) -> usize {
+        self.window.max(self.moment_window) as usize
+    }
+}
+
+impl Default for VarietyConfig {
+    fn default() -> Self {
+        Self {
+            style: 0.5,
+            window: 4,
+            family_penalty: 0.4,
+            recency_decay: 0.6,
+            run_penalty: 1.0,
+            variant_margin: 0.5,
+            moment_window: 6,
+            moment_max_share: 1.0 / 3.0,
+            moment_over_budget_cost: 1.0,
+            wow_weight: 1.0,
+            choice_margin: 0.02,
+            safety_margin: 1.0,
         }
     }
 }

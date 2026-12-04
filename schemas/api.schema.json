@@ -342,6 +342,12 @@
           "description": "The tempo gap between the songs.",
           "format": "double",
           "type": "number"
+        },
+        "variety": {
+          "default": 0.0,
+          "description": "Variety and pacing (TX-03): repeating a family or a variant just used, a moment over\nthe budget, less the family's wow (negative when the wow outweighs the rest).",
+          "format": "double",
+          "type": "number"
         }
       },
       "required": [
@@ -354,7 +360,8 @@
         "predicted_jump",
         "tempo",
         "energy",
-        "predicted_gates"
+        "predicted_gates",
+        "variety"
       ],
       "type": "object"
     },

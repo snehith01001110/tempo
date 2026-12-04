@@ -204,32 +204,32 @@ express_crossfade_s = 3.0
 [planner.templates.blend_bass_swap]
 base = 0.0
 tonal_overlap = 1.0
-wow = 0.2
+wow = 0.1
 
 [planner.templates.quick_blend]
 base = 0.15
 tonal_overlap = 0.6
-wow = 0.1
+wow = 0.05
 
 [planner.templates.tempo_ramp_blend]
 base = 0.1
 tonal_overlap = 1.0
-wow = 0.2
+wow = 0.1
 
 [planner.templates.echo_out]
 base = 0.3
 tonal_overlap = 0.15
-wow = 0.1
+wow = 0.05
 
 [planner.templates.filter_fade]
 base = 0.25
 tonal_overlap = 0.5
-wow = 0.2
+wow = 0.1
 
 [planner.templates.cut_on_one]
 base = 0.35
 tonal_overlap = 0.05
-wow = 0.3
+wow = 0.07
 
 [planner.templates.plain_crossfade]
 base = 0.8
@@ -262,6 +262,10 @@ level_step_weight = 0.15
 level_step_tolerance_lu = 2.0
 impact_first_bar_lu = 2.0
 impact_bass_db = 6.0
+hole_gate_lu = 3.0
+jump_gate_db = 4.0
+drop_jump_gate_db = 8.0
+gate_margin = 0.3
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7
@@ -293,6 +297,20 @@ attack_s = 0.5
 release_db_per_s = 6.0
 step_s = 0.1
 unknown_lufs = -14.0
+
+[planner.variety]
+style = 0.5
+window = 4
+family_penalty = 0.4
+recency_decay = 0.6
+run_penalty = 1.0
+variant_margin = 0.5
+moment_window = 6
+moment_max_share = 0.3333333333333333
+moment_over_budget_cost = 1.0
+wow_weight = 1.0
+choice_margin = 0.02
+safety_margin = 1.0
 
 [engine]
 sample_rate_hz = 48000

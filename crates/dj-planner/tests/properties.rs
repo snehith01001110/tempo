@@ -6,7 +6,7 @@ mod support;
 use std::collections::{BTreeSet, HashMap};
 
 use dj_core::transition::{TemplateKind, TempoPlan};
-use dj_planner::{Planner, Request, compile};
+use dj_planner::{Planner, RecentTechnique, Request, SetState, compile, seed_of};
 use proptest::prelude::*;
 use support::*;
 
@@ -78,6 +78,24 @@ proptest! {
         reversed.reverse();
         let again = Planner::new(reversed, &cfg).plan_set(None, &[]).unwrap();
         prop_assert_eq!(&plan, &again);
+        // The same history, recent techniques and seed give the same next step (TX-03): the
+        // set rebuilt one step at a time is the same set.
+        let mut state = SetState {
+            history: vec![plan.first],
+            current_pitch: 0,
+            current_free_from_s: plan.first_start_s,
+            set_length: lib.len(),
+            recent: Vec::new(),
+            seed: seed_of(plan.first),
+        };
+        for step in &plan.steps {
+            let next = planner.next(&state);
+            prop_assert_eq!(next.as_ref(), Some(step));
+            state.history.push(step.track);
+            state.current_pitch = step.transition.pitch_shift_semitones;
+            state.current_free_from_s = step.free_from_s;
+            state.recent.push(RecentTechnique::of(&step.transition));
+        }
 
         // Every track exactly once.
         let order = plan.order();

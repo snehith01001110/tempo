@@ -180,6 +180,11 @@ export type CostParts = {
   technique: number;
   /** The tempo gap between the songs. */
   tempo: number;
+  /**
+   * Variety and pacing (TX-03): repeating a family or a variant just used, a moment over
+   * the budget, less the family's wow (negative when the wow outweighs the rest).
+   */
+  variety: number;
 };
 
 /** Mix-in or mix-out. */

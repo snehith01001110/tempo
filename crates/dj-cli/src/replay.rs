@@ -232,6 +232,8 @@ fn situation(r: &TransitionRecord, planner: &Planner) -> SetState {
         current_pitch: r.situation.outgoing_pitch,
         current_free_from_s: r.situation.outgoing_free_from_s,
         set_length: planner.len(),
+        recent: r.situation.recent.clone(),
+        seed: r.situation.seed.unwrap_or(0),
     }
 }
 

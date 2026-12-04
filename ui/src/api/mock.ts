@@ -17,6 +17,7 @@ const NO_PARTS: SetLogEntry["parts"] = {
   predicted_gates: 0,
   tempo: 0,
   energy: 0,
+  variety: 0,
 };
 
 /**

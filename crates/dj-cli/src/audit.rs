@@ -118,6 +118,11 @@ fn alternatives(
             current_pitch: pitch,
             current_free_from_s: free_from,
             set_length: planner.len(),
+            recent: plan.steps[i.saturating_sub(config.planner.variety.history())..i]
+                .iter()
+                .map(|s| dj_planner::RecentTechnique::of(&s.transition))
+                .collect(),
+            seed: dj_planner::seed_of(plan.first),
         };
         let (a, b) = (order[i], step.track);
         let options = planner.techniques(&state, b)?;

@@ -23,6 +23,7 @@ const entry: SetLogEntry = {
     predicted_gates: 0,
     tempo: 0.01,
     energy: 0.01,
+    variety: 0,
   },
   predicted: [1.2, 0.3],
   rating: { verdict: "down", reasons: ["too_abrupt"] },

@@ -247,14 +247,18 @@
           "bass_clash_weight": 0.2,
           "body_overlap_penalty": 0.4,
           "cue_weight": 0.2,
+          "drop_jump_gate_db": 8.0,
           "drop_jump_tolerance_db": 7.0,
           "energy_weight": 0.4,
           "entry_until_fraction": 0.4,
           "exit_from_fraction": 0.5,
+          "gate_margin": 0.3,
+          "hole_gate_lu": 3.0,
           "hole_tolerance_lu": 2.5,
           "hole_weight": 0.2,
           "impact_bass_db": 6.0,
           "impact_first_bar_lu": 2.0,
+          "jump_gate_db": 4.0,
           "jump_tolerance_db": 3.5,
           "jump_weight": 0.15,
           "key_clash_max_s": 2.0,
@@ -288,22 +292,22 @@
           "blend_bass_swap": {
             "base": 0.0,
             "tonal_overlap": 1.0,
-            "wow": 0.2
+            "wow": 0.1
           },
           "cut_on_one": {
             "base": 0.35,
             "tonal_overlap": 0.05,
-            "wow": 0.3
+            "wow": 0.07
           },
           "echo_out": {
             "base": 0.3,
             "tonal_overlap": 0.15,
-            "wow": 0.1
+            "wow": 0.05
           },
           "filter_fade": {
             "base": 0.25,
             "tonal_overlap": 0.5,
-            "wow": 0.2
+            "wow": 0.1
           },
           "plain_crossfade": {
             "base": 0.8,
@@ -313,12 +317,12 @@
           "quick_blend": {
             "base": 0.15,
             "tonal_overlap": 0.6,
-            "wow": 0.1
+            "wow": 0.05
           },
           "tempo_ramp_blend": {
             "base": 0.1,
             "tonal_overlap": 1.0,
-            "wow": 0.2
+            "wow": 0.1
           }
         },
         "tempo": {
@@ -385,6 +389,20 @@
           "quick_blend_hpf_hz": 1000.0,
           "quick_blend_max_beats": 16,
           "quick_blend_min_beats": 8
+        },
+        "variety": {
+          "choice_margin": 0.02,
+          "family_penalty": 0.4,
+          "moment_max_share": 0.3333333333333333,
+          "moment_over_budget_cost": 1.0,
+          "moment_window": 6,
+          "recency_decay": 0.6,
+          "run_penalty": 1.0,
+          "safety_margin": 1.0,
+          "style": 0.5,
+          "variant_margin": 0.5,
+          "window": 4,
+          "wow_weight": 1.0
         }
       }
     },
@@ -1621,14 +1639,18 @@
             "bass_clash_weight": 0.2,
             "body_overlap_penalty": 0.4,
             "cue_weight": 0.2,
+            "drop_jump_gate_db": 8.0,
             "drop_jump_tolerance_db": 7.0,
             "energy_weight": 0.4,
             "entry_until_fraction": 0.4,
             "exit_from_fraction": 0.5,
+            "gate_margin": 0.3,
+            "hole_gate_lu": 3.0,
             "hole_tolerance_lu": 2.5,
             "hole_weight": 0.2,
             "impact_bass_db": 6.0,
             "impact_first_bar_lu": 2.0,
+            "jump_gate_db": 4.0,
             "jump_tolerance_db": 3.5,
             "jump_weight": 0.15,
             "key_clash_max_s": 2.0,
@@ -1674,22 +1696,22 @@
             "blend_bass_swap": {
               "base": 0.0,
               "tonal_overlap": 1.0,
-              "wow": 0.2
+              "wow": 0.1
             },
             "cut_on_one": {
               "base": 0.35,
               "tonal_overlap": 0.05,
-              "wow": 0.3
+              "wow": 0.07
             },
             "echo_out": {
               "base": 0.3,
               "tonal_overlap": 0.15,
-              "wow": 0.1
+              "wow": 0.05
             },
             "filter_fade": {
               "base": 0.25,
               "tonal_overlap": 0.5,
-              "wow": 0.2
+              "wow": 0.1
             },
             "plain_crossfade": {
               "base": 0.8,
@@ -1699,12 +1721,12 @@
             "quick_blend": {
               "base": 0.15,
               "tonal_overlap": 0.6,
-              "wow": 0.1
+              "wow": 0.05
             },
             "tempo_ramp_blend": {
               "base": 0.1,
               "tonal_overlap": 1.0,
-              "wow": 0.2
+              "wow": 0.1
             }
           }
         },
@@ -1779,6 +1801,24 @@
             "quick_blend_hpf_hz": 1000.0,
             "quick_blend_max_beats": 16,
             "quick_blend_min_beats": 8
+          }
+        },
+        "variety": {
+          "description": "Variety and pacing: what was just played, and the budget for moments (TX-03).",
+          "$ref": "#/$defs/VarietyConfig",
+          "default": {
+            "choice_margin": 0.02,
+            "family_penalty": 0.4,
+            "moment_max_share": 0.3333333333333333,
+            "moment_over_budget_cost": 1.0,
+            "moment_window": 6,
+            "recency_decay": 0.6,
+            "run_penalty": 1.0,
+            "safety_margin": 1.0,
+            "style": 0.5,
+            "variant_margin": 0.5,
+            "window": 4,
+            "wow_weight": 1.0
           }
         }
       },
@@ -1885,6 +1925,12 @@
           "format": "double",
           "default": 0.2
         },
+        "drop_jump_gate_db": {
+          "description": "The scorecard's jump gate for a technique that declares a moment, dB, likewise.",
+          "type": "number",
+          "format": "double",
+          "default": 8.0
+        },
         "drop_jump_tolerance_db": {
           "description": "Predicted jump allowed at no cost for a cut on the one, dB (inside its 8 dB gate).",
           "type": "number",
@@ -1909,6 +1955,18 @@
           "format": "double",
           "default": 0.5
         },
+        "gate_margin": {
+          "description": "How near its gate a predicted hole or jump counts as failing it, LU or dB (about the\nprediction's typical error).",
+          "type": "number",
+          "format": "double",
+          "default": 0.3
+        },
+        "hole_gate_lu": {
+          "description": "The scorecard's hole gate (S1), LU: a predicted hole within `gate_margin` of it pays\n`predicted_gate_cost` (TX-03: variety makes riskier options worth a look, so a near miss\ncounts as a miss).",
+          "type": "number",
+          "format": "double",
+          "default": 3.0
+        },
         "hole_tolerance_lu": {
           "description": "Predicted hole allowed at no cost, LU (inside the scorecard's 3 LU gate).",
           "type": "number",
@@ -1932,6 +1990,12 @@
           "type": "number",
           "format": "double",
           "default": 2.0
+        },
+        "jump_gate_db": {
+          "description": "The scorecard's jump gate (S2), dB, likewise.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
         },
         "jump_tolerance_db": {
           "description": "Predicted jump allowed at no cost, dB (inside the scorecard's 4 dB gate).",
@@ -2282,7 +2346,7 @@
       ]
     },
     "TemplateCosts": {
-      "description": "Base cost and tonal overlap of each template. Lower base cost means preferred when\nfeasible: long synced blends first, the plain crossfade last.",
+      "description": "Base cost, tonal overlap and wow of each family. Lower base cost means preferred when\nfeasible: long synced blends first, the plain crossfade last. The wow values are small\nagainst the differences in base cost: they lean a choice, they do not decide a pair alone.",
       "type": "object",
       "properties": {
         "blend_bass_swap": {
@@ -2291,7 +2355,7 @@
           "default": {
             "base": 0.0,
             "tonal_overlap": 1.0,
-            "wow": 0.2
+            "wow": 0.1
           }
         },
         "cut_on_one": {
@@ -2300,7 +2364,7 @@
           "default": {
             "base": 0.35,
             "tonal_overlap": 0.05,
-            "wow": 0.3
+            "wow": 0.07
           }
         },
         "echo_out": {
@@ -2309,7 +2373,7 @@
           "default": {
             "base": 0.3,
             "tonal_overlap": 0.15,
-            "wow": 0.1
+            "wow": 0.05
           }
         },
         "filter_fade": {
@@ -2318,7 +2382,7 @@
           "default": {
             "base": 0.25,
             "tonal_overlap": 0.5,
-            "wow": 0.2
+            "wow": 0.1
           }
         },
         "plain_crossfade": {
@@ -2336,7 +2400,7 @@
           "default": {
             "base": 0.15,
             "tonal_overlap": 0.6,
-            "wow": 0.1
+            "wow": 0.05
           }
         },
         "tempo_ramp_blend": {
@@ -2345,7 +2409,7 @@
           "default": {
             "base": 0.1,
             "tonal_overlap": 1.0,
-            "wow": 0.2
+            "wow": 0.1
           }
         }
       },
@@ -2670,6 +2734,87 @@
           "format": "uint32",
           "default": 8,
           "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VarietyConfig": {
+      "description": "Variety and pacing (TX-03, ADR 0033): a transition's cost gains a repetition term from what\nthe last few transitions used, minus its family's wow, plus a charge when the moment budget\nis spent; near-equal options are then chosen by the set's seed.",
+      "type": "object",
+      "properties": {
+        "choice_margin": {
+          "description": "Options within this of the cheapest are near-equal: the set's seed and the\ntransition's index choose among them, so sets vary and still repeat exactly.",
+          "type": "number",
+          "format": "double",
+          "default": 0.02
+        },
+        "family_penalty": {
+          "description": "What using the family of the last transition again costs; earlier ones cost this times\n`recency_decay` per step back. Listeners notice a repeated technique.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        },
+        "moment_max_share": {
+          "description": "The most moments in any `moment_window` transitions, as a share, at style 0.5 (the set\nscorecard's V4 band for style 0.5 is 1 in 6 to 1 in 3).",
+          "type": "number",
+          "format": "double",
+          "default": 0.3333333333333333
+        },
+        "moment_over_budget_cost": {
+          "description": "What a moment costs when the budget is spent.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "moment_window": {
+          "description": "The moment budget's window, transitions.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 6,
+          "minimum": 0
+        },
+        "recency_decay": {
+          "description": "Each step back multiplies the family penalty by this.",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        },
+        "run_penalty": {
+          "description": "Extra cost of a family that both of the last two transitions used: a third in a row (the\nset scorecard's V2). Below `predicted_gate_cost`, so a run still beats a predicted\ngate failure.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "safety_margin": {
+          "description": "An option variety prefers over the cheapest must clear every predicted loudness gate\n(hole, jump, a moment's first bar) by this, LU or dB, and keep under half of every\ntime gate (bass clash, key clash): variety never trades a predicted near miss for a\nchange of technique (about twice the prediction's p90 error).",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "style": {
+          "description": "How funky the set is, 0 (regular) to 1: scales each family's wow and sets the moment\nbudget. Fixed at 0.5 until the style value is built (TX-10).",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "variant_margin": {
+          "description": "The same variant (family, length, parameters) as the last transition costs this: it is\nrefused whenever another option is within this margin (V2).",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "window": {
+          "description": "How many of the last transitions the repetition term remembers.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "wow_weight": {
+          "description": "Weight of a family's wow (`planner.templates.<family>.wow`) times twice the style: at\nstyle 0.5 the wow is subtracted as it stands.",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
         }
       },
       "additionalProperties": false

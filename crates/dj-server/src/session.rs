@@ -519,6 +519,8 @@ impl Session {
             current_pitch: pitch,
             current_free_from_s: free,
             set_length: len,
+            recent: recent_before(plan, plan.steps.len(), self.planner.config()),
+            seed: self.seed(plan),
         }
     }
 
@@ -534,6 +536,11 @@ impl Session {
                     .or_insert_with(|| e.ack.clone());
             }
         }
+    }
+
+    /// The set's seed (TX-03): from the first track the session played.
+    fn seed(&self, plan: &SetPlan) -> u64 {
+        dj_planner::seed_of(self.prior.first().copied().unwrap_or(plan.first))
     }
 
     /// Handles a command arriving when the engine has rendered up to `now`.
@@ -1512,6 +1519,8 @@ impl Session {
                 outgoing_pitch,
                 outgoing_free_from_s,
                 skip_window: self.windows.get(i).copied().flatten(),
+                recent: recent_before(&self.plan, i, self.planner.config()),
+                seed: Some(self.seed(&self.plan)),
             },
             build: BuildInfo {
                 commit: ctx.commit.to_owned(),
@@ -1829,6 +1838,21 @@ fn describe(step: &Step, now_src_s: f64) -> String {
         Some(bar) => format!("{template} in {wait:.0} s, at bar {bar}"),
         None => format!("{template} in {wait:.0} s"),
     }
+}
+
+/// What variety remembers before step `i` of `plan` (TX-03): the techniques of the last
+/// `planner.variety.window` steps before it, oldest first.
+fn recent_before(
+    plan: &SetPlan,
+    i: usize,
+    cfg: &dj_core::config::PlannerConfig,
+) -> Vec<dj_planner::RecentTechnique> {
+    let window = cfg.variety.history();
+    let end = i.min(plan.steps.len());
+    plan.steps[end.saturating_sub(window)..end]
+        .iter()
+        .map(|s| dj_planner::RecentTechnique::of(&s.transition))
+        .collect()
 }
 
 #[cfg(test)]

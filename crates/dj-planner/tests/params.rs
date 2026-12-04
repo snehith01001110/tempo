@@ -35,6 +35,8 @@ fn option(planner: &Planner, family: TemplateKind) -> Step {
         current_pitch: 0,
         current_free_from_s: 0.0,
         set_length: 2,
+        recent: Vec::new(),
+        seed: 0,
     };
     planner
         .techniques(&state, id("b"))
@@ -50,7 +52,14 @@ fn timeline(planner: &Planner, step: &Step, spec: TransitionSpec) -> Timeline {
     step.transition = spec;
     let plan = SetPlan {
         first: id("a"),
-        first_start_s: planner.track(id("a")).unwrap().analysis.as_ref().unwrap().bounds.start_s,
+        first_start_s: planner
+            .track(id("a"))
+            .unwrap()
+            .analysis
+            .as_ref()
+            .unwrap()
+            .bounds
+            .start_s,
         fade_in_s: 0.0,
         steps: vec![step],
     };
@@ -63,7 +72,10 @@ fn clip(t: &Timeline, k: usize) -> &Clip {
 
 /// First output sample from which `lane` stays at `value`.
 fn settles_at(lane: &AutomationLane, value: f32) -> u64 {
-    let last = lane.points.iter().rposition(|p| (p.value - value).abs() > 1e-6);
+    let last = lane
+        .points
+        .iter()
+        .rposition(|p| (p.value - value).abs() > 1e-6);
     lane.points[last.map_or(0, |i| i + 1)].at
 }
 
@@ -89,7 +101,10 @@ fn a_blend_hands_the_bass_over_at_its_swap_point() {
     let beat = 48_000.0 * 60.0 / 124.0;
     for (swap, from) in swaps.iter().zip([8.0, 16.0, 24.0]) {
         let beats = *swap as f64 / beat;
-        assert!(beats >= from - 0.01 && beats <= 32.01, "{beats} beats, from {from}");
+        assert!(
+            beats >= from - 0.01 && beats <= 32.01,
+            "{beats} beats, from {from}"
+        );
     }
 }
 
@@ -109,7 +124,10 @@ fn an_echo_out_plays_its_delay_feedback_and_tail() {
         let t = timeline(&p, &step, spec);
         let lanes = &clip(&t, 0).lanes;
         let delay = lanes.echo_delay_samples.as_ref().unwrap().points[0].value;
-        assert!((f64::from(delay) - delay_beats * beat).abs() < 1.0, "{delay}");
+        assert!(
+            (f64::from(delay) - delay_beats * beat).abs() < 1.0,
+            "{delay}"
+        );
         let fb = lanes.echo_feedback.as_ref().unwrap();
         assert_eq!(fb.points[0].value, feedback);
         // The feedback closes at the end of the tail: `tail_bars` bars after the pivot, where

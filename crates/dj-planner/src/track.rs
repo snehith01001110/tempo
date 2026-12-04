@@ -50,6 +50,9 @@ pub(crate) struct Prepared {
     pub(crate) trim_db: f32,
     /// Loudness every track is normalized to, in LUFS.
     target_lufs: f64,
+    /// The 70th percentile of its short-term loudness before normalization, LUFS: the body
+    /// level as the scorecard measures it (S3, S4, S16).
+    short_term_body: Option<f64>,
 }
 
 impl Prepared {
@@ -78,6 +81,19 @@ impl Prepared {
             None => (Vec::new(), Vec::new()),
         };
         let trim_db = trim_db(track.analysis.as_deref(), &engine.gain);
+        let short_term_body = track.analysis.as_deref().and_then(|a| {
+            // As the audit: values above its −70 LUFS floor.
+            let mut v: Vec<f32> = a
+                .loudness
+                .short_term_lufs
+                .iter()
+                .copied()
+                .filter(|x| *x > -69.5)
+                .collect();
+            v.sort_by(f32::total_cmp);
+            let i = ((v.len().checked_sub(1)?) as f64 * 0.7).round() as usize;
+            v.get(i).map(|x| f64::from(*x))
+        });
         Self {
             track,
             capability,
@@ -85,6 +101,7 @@ impl Prepared {
             phrase_starts,
             trim_db,
             target_lufs: engine.gain.target_loudness_lufs,
+            short_term_body,
         }
     }
 
@@ -204,6 +221,12 @@ impl Prepared {
     pub(crate) fn has_blocks(&self) -> bool {
         self.analysis()
             .is_some_and(|a| !a.loudness.block_lufs.is_empty())
+    }
+
+    /// Body level after loudness normalization as the scorecard measures it (70th percentile
+    /// of short-term loudness), LUFS.
+    pub(crate) fn scorecard_body_db(&self) -> Option<f64> {
+        self.short_term_body.map(|b| b + f64::from(self.trim_db))
     }
 
     /// Body level after loudness normalization, LUFS (from the mix map).

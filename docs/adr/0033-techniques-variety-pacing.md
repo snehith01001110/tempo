@@ -63,3 +63,53 @@ the fixed filter rule, so skip behaves as before.
 - More options per pair (about three times as many to predict); measured in TX-02's record.
 - A cut now has to land: cuts into quiet first bars are priced like any other predicted gate
   failure.
+
+## Variety and pacing (TX-03)
+
+**What was just played is part of the cost.** The sequencer weighs, for every pair, each
+family's cheapest option and its cheapest option of another variant (`templates::options`),
+each with a variety part (`CostParts::variety`, `planner.variety`):
+
+- the family again: `family_penalty` (0.4) if the last transition used it, times
+  `recency_decay` (0.6) per step back, over the last `window` (4) transitions;
+- a third of one family in a row: `run_penalty` (1.0), below the predicted gate cost (3.0), so a
+  run still beats a predicted gate failure and a gap the families of today cannot cross is not
+  forced into a blend (V2);
+- the same variant as the last: `variant_margin` (0.5), so it is refused whenever another
+  option is within that margin (V2);
+- a moment when the last `moment_window − 1` (5) transitions already hold
+  `moment_max_share × moment_window` (2) of them: `moment_over_budget_cost` (1.0) (V4's upper
+  bound at style 0.5);
+- less the family's wow (`planner.templates.<family>.wow`) times `wow_weight` and twice the
+  style. The style is fixed at 0.5 until TX-10. The wow values are small against the base
+  costs: they lean a choice, they do not decide an isolated pair.
+
+The look-ahead carries the techniques along each path, so the beam search prefers songs that
+can be reached by a move not just used.
+
+**The plain crossfade stays the last resort.** Variety never chooses it over a family that is
+cheaper without variety: an unsynced six-second overlap is worse than a third echo-out.
+
+**Variety never trades safety.** Variety chooses among the cheapest option before variety and
+options the prediction puts safely inside every gate: at least `variety.safety_margin` (1 LU
+or dB, about twice the prediction's p90 error) under the hole and jump gates and a moment's
+first-bar limit, and under half of the bass-clash and key-clash limits. Every option also pays
+the predicted gate cost when its predicted hole or jump comes within
+`selection.gate_margin` (0.3) of the gate: a near miss counts as a miss. The prediction's
+errors that remain (a song's own boundary at the instant the other stops, predicted 0.3 s off)
+are the predictor's to fix, not variety's to widen.
+
+**A moment's landing is predicted as the scorecard measures it**: the momentary loudness over
+B's first bar, power-averaged, against the 70th percentile of B's short-term loudness (the
+mix map's body level is the louder of that and the integrated level, and was up to 2 LU off).
+
+**Seeded choice.** Among options within `choice_margin` (0.02) of the cheapest, a number from
+the set's seed (`seed_of` the opening track) and the transition's position picks one: sets vary
+and the same inputs still give the same set.
+
+**History in the state and the record.** `SetState` carries the recent techniques (as many as
+the longest window, `VarietyConfig::history`) and the seed;
+each transition record's situation stores both (absent in older records, which replay with
+none), so replaying a record makes the same decision.
+
+`PLANNER_VERSION` is 4 with variety.

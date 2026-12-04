@@ -604,8 +604,8 @@ fn unsynced(
         TemplateKind::CutOnOne => {
             // A stops `cut_gap_beats` before B lands (ADR 0033); B lands on the pivot.
             let xf = len_s.max(1.0 / sr);
-            let stop = pivot_s
-                - f64::from(spec.params.cut_gap_beats) * a.beat_period().unwrap_or(0.5);
+            let stop =
+                pivot_s - f64::from(spec.params.cut_gap_beats) * a.beat_period().unwrap_or(0.5);
             a_clip
                 .lanes
                 .gain

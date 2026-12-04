@@ -17,6 +17,7 @@ const HURT: Record<keyof CostParts, string> = {
   predicted_gates: "a gate would fail",
   tempo: "tempos far apart",
   energy: "the energy jumps",
+  variety: "it repeats what just played",
 };
 
 /** A part counts as what hurt when it is at least this share of the score, and this big. */

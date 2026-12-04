@@ -54,8 +54,10 @@ fn expected_dsp(set: &str) -> Record {
         "club" => record(14, 14, &[]),
         // Filter fades on phrase starts, 100 ms prediction and no interludes improved the real
         // set (86 of 94 pass), and cost one more echo-out hole here (predicted 4.5 LU; the
-        // planner had nothing better at its weights).
-        "songs" => record(7, 5, &[("hole", 2)]),
+        // planner had nothing better at its weights). TX-03: the opening pair (a song that
+        // fades out into one 40 BPM faster) has every option predicted to fail a gate; the
+        // cut taken now lands 2.4 LU under the incoming body (S16, gate 2).
+        "songs" => record(7, 4, &[("hole", 2), ("moment does not land", 1)]),
         _ => unreachable!(),
     }
 }
@@ -65,7 +67,8 @@ fn expected_small_model(set: &str) -> Record {
     match set {
         // TX-01: as with the fallback.
         "club" => record(14, 14, &[]),
-        "songs" => record(7, 6, &[("hole", 1)]),
+        // TX-03: variety changes the songs' order and techniques; one more hole.
+        "songs" => record(7, 5, &[("hole", 2)]),
         _ => unreachable!(),
     }
 }

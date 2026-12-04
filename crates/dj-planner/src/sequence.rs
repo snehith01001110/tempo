@@ -4,9 +4,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use dj_core::analysis::MixCapability;
-use dj_core::config::{Config, PlannerConfig};
+use dj_core::config::{Config, PlannerConfig, VarietyConfig};
 use dj_core::ids::TrackId;
-use dj_core::transition::TransitionSpec;
+use dj_core::transition::{TemplateKind, TransitionSpec};
 
 use crate::PlanError;
 use crate::harmony::{key_cost, shifted};
@@ -99,6 +99,42 @@ pub enum Request {
     },
 }
 
+/// Adds `spec` to `recent`, keeping only as many as variety reads.
+fn remember(recent: &mut Vec<RecentTechnique>, spec: &TransitionSpec, v: &VarietyConfig) {
+    recent.push(RecentTechnique::of(spec));
+    let extra = recent.len().saturating_sub(v.history());
+    recent.drain(..extra);
+}
+
+/// A technique a recent transition used, as variety sees it (TX-03).
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct RecentTechnique {
+    /// Its family.
+    pub family: TemplateKind,
+    /// Its variant (`TransitionSpec::variant`).
+    pub variant: String,
+    /// It declared a moment.
+    pub moment: bool,
+}
+
+impl RecentTechnique {
+    /// What variety remembers of `spec`.
+    pub fn of(spec: &TransitionSpec) -> Self {
+        Self {
+            family: spec.template,
+            variant: spec.variant(),
+            moment: spec.declarations().moment,
+        }
+    }
+}
+
+/// A set's seed from its opening track: near-equal choices are made by it (TX-03).
+pub fn seed_of(first: TrackId) -> u64 {
+    u64::from_str_radix(&first.0.to_hex()[..16], 16).unwrap_or(0)
+}
+
 /// Where a set stands.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetState {
@@ -110,6 +146,11 @@ pub struct SetState {
     pub current_free_from_s: f64,
     /// Expected number of tracks in the whole set (for the energy arc).
     pub set_length: usize,
+    /// The techniques of the last transitions, oldest first (variety, TX-03); only the last
+    /// `planner.variety.window` matter.
+    pub recent: Vec<RecentTechnique>,
+    /// The set's seed: near-equal options are chosen by it and the transition's position.
+    pub seed: u64,
 }
 
 /// Memo key of a transition: A, B, A's pitch, A's free-from time (bits).
@@ -121,7 +162,7 @@ pub struct Planner {
     cfg: PlannerConfig,
     tracks: Vec<Prepared>,
     index: HashMap<TrackId, usize>,
-    cache: RefCell<HashMap<PairKey, Choice>>,
+    cache: RefCell<HashMap<PairKey, Vec<Choice>>>,
     /// Tracks that can no longer be played (their file went away): never chosen again.
     excluded: BTreeSet<usize>,
     /// Tracks the host vetoed (HU-06): not the planner's own choice while vetoed.
@@ -137,6 +178,8 @@ struct Node {
     free_from: f64,
     cost: f64,
     path: Vec<(usize, Choice, f64)>,
+    /// Techniques of the transitions before the next one, oldest first.
+    recent: Vec<RecentTechnique>,
 }
 
 impl Planner {
@@ -351,6 +394,8 @@ impl Planner {
             current_pitch: 0,
             current_free_from_s: first_start_s,
             set_length: self.tracks.len(),
+            recent: Vec::new(),
+            seed: seed_of(self.tracks[first].id()),
         };
         let mut queue: Vec<TrackId> = Vec::new();
         let mut steps = Vec::new();
@@ -372,6 +417,7 @@ impl Planner {
             state.history.push(step.track);
             state.current_pitch = step.transition.pitch_shift_semitones;
             state.current_free_from_s = step.free_from_s;
+            remember(&mut state.recent, &step.transition, &self.cfg.variety);
             steps.push(step);
         }
         Ok(SetPlan {
@@ -438,6 +484,7 @@ impl Planner {
             free_from: state.current_free_from_s,
             cost: 0.0,
             path: Vec::new(),
+            recent: state.recent.clone(),
         };
         let mut beams = vec![root];
         let mut best_complete: Option<Node> = None;
@@ -449,13 +496,15 @@ impl Planner {
                 let position = state.history.len() + depth;
                 let path_ids: Vec<usize> = node.path.iter().map(|(i, _, _)| *i).collect();
                 for cand in self.candidates(state, &used, &path_ids, node) {
-                    let (choice, cost) = self.pair(
+                    let (choice, cost) = self.pair_after(
                         node.last,
                         node.pitch,
                         node.free_from,
                         cand,
                         position,
                         state.set_length,
+                        &node.recent,
+                        state.seed,
                     );
                     if depth == 0 {
                         first.push((
@@ -468,6 +517,7 @@ impl Planner {
                     child.pitch = choice.spec.pitch_shift_semitones;
                     child.free_from = choice.b_free_from_s;
                     child.cost += cost;
+                    remember(&mut child.recent, &choice.spec, &self.cfg.variety);
                     child.path.push((cand, choice, cost));
                     next.push(child);
                 }
@@ -572,6 +622,12 @@ impl Planner {
         Ok(choices
             .iter()
             .map(|c| {
+                // Each with its variety part after what was just played (TX-03).
+                let mut c = c.clone();
+                let v = self.variety_cost(&state.recent, &c.spec);
+                c.cost += v;
+                c.parts.variety = v;
+                let c = &c;
                 let cost = c.cost + self.context_cost(current, b, c, position, state.set_length);
                 self.step(b, c, cost, current, position, state.set_length)
             })
@@ -601,18 +657,25 @@ impl Planner {
     ) -> Result<Step, PlanError> {
         let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
         let b = self.idx(to)?;
-        let choice = templates::best(
-            &PairInput {
-                a: &self.tracks[current],
-                a_pitch: state.current_pitch,
-                a_free_from_s: state.current_free_from_s,
-                b: &self.tracks[b],
-                express,
-                window: None,
-            },
-            &self.cfg,
-        );
+        let input = PairInput {
+            a: &self.tracks[current],
+            a_pitch: state.current_pitch,
+            a_free_from_s: state.current_free_from_s,
+            b: &self.tracks[b],
+            express,
+            window: None,
+        };
         let position = state.history.len();
+        let choice = if express {
+            templates::best(&input, &self.cfg)
+        } else {
+            self.choose(
+                templates::options(&input, &self.cfg),
+                &state.recent,
+                state.seed,
+                position,
+            )
+        };
         let cost = choice.cost + self.context_cost(current, b, &choice, position, state.set_length);
         let (tempo, energy) = self.context_parts(current, b, &choice, position, state.set_length);
         Ok(Step {
@@ -654,6 +717,7 @@ impl Planner {
                 free_from: state.current_free_from_s,
                 cost: 0.0,
                 path: Vec::new(),
+                recent: Vec::new(),
             };
             self.candidates(state, &used, &[], &root)
         } else {
@@ -757,6 +821,7 @@ impl Planner {
                 free_from: free,
                 cost: 0.0,
                 path: Vec::new(),
+                recent: Vec::new(),
             };
             let mut hist_state = state.clone();
             for &p in &path {
@@ -932,7 +997,8 @@ impl Planner {
         )
     }
 
-    /// Transition and total cost of `a → b` at set `position`.
+    /// Transition and total cost of `a → b` at set `position`, with nothing played before
+    /// (requests' routes).
     fn pair(
         &self,
         a: usize,
@@ -942,12 +1008,29 @@ impl Planner {
         position: usize,
         set_length: usize,
     ) -> (Choice, f64) {
+        self.pair_after(a, a_pitch, a_free_from, b, position, set_length, &[], 0)
+    }
+
+    /// Transition and total cost of `a → b` at set `position`, after the transitions `recent`
+    /// (variety, TX-03), near-equal options chosen by `seed`.
+    #[allow(clippy::too_many_arguments)]
+    fn pair_after(
+        &self,
+        a: usize,
+        a_pitch: i8,
+        a_free_from: f64,
+        b: usize,
+        position: usize,
+        set_length: usize,
+        recent: &[RecentTechnique],
+        seed: u64,
+    ) -> (Choice, f64) {
         let key = (a, b, a_pitch, a_free_from.to_bits());
         let cached = self.cache.borrow().get(&key).cloned();
-        let choice = match cached {
+        let options = match cached {
             Some(c) => c,
             None => {
-                let c = templates::best(
+                let c = templates::options(
                     &PairInput {
                         a: &self.tracks[a],
                         a_pitch,
@@ -962,8 +1045,95 @@ impl Planner {
                 c
             }
         };
+        let choice = self.choose(options, recent, seed, position);
         let cost = choice.cost + self.context_cost(a, b, &choice, position, set_length);
         (choice, cost)
+    }
+
+    /// The option to play after `recent` (TX-03): each option's cost with its variety part
+    /// (the plain crossfade only when it is the cheapest without it), then, among those within `choice_margin` of the cheapest, the one the seed and the
+    /// position pick.
+    fn choose(
+        &self,
+        options: Vec<Choice>,
+        recent: &[RecentTechnique],
+        seed: u64,
+        position: usize,
+    ) -> Choice {
+        // Variety only chooses among the cheapest option before variety and options the
+        // prediction puts safely inside every gate; the plain crossfade is the last resort,
+        // never chosen over another family that is cheaper without variety.
+        let plain = |c: &Choice| c.spec.template == TemplateKind::PlainCrossfade;
+        let cheapest = options
+            .iter()
+            .enumerate()
+            .min_by(|(_, x), (_, y)| x.cost.total_cmp(&y.cost))
+            .map(|(i, _)| i);
+        let cheapest_plain = cheapest.is_none_or(|i| plain(&options[i]));
+        let mut scored: Vec<Choice> = options
+            .into_iter()
+            .enumerate()
+            .filter(|(i, c)| Some(*i) == cheapest || ((cheapest_plain || !plain(c)) && !c.risky))
+            .map(|(_, c)| c)
+            .map(|mut c| {
+                let v = self.variety_cost(recent, &c.spec);
+                c.cost += v;
+                c.parts.variety = v;
+                c
+            })
+            .collect();
+        scored.sort_by(|x, y| {
+            x.cost
+                .total_cmp(&y.cost)
+                .then_with(|| x.spec.variant().cmp(&y.spec.variant()))
+        });
+        let best = scored.first().map_or(0.0, |c| c.cost);
+        let near = scored
+            .iter()
+            .take_while(|c| c.cost <= best + self.cfg.variety.choice_margin)
+            .count()
+            .max(1);
+        let pick = (mix(seed ^ (position as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) % near as u64)
+            as usize;
+        scored.swap_remove(pick.min(scored.len().saturating_sub(1)))
+    }
+
+    /// The variety part of a transition's cost after `recent` (TX-03): its family again, more
+    /// the more recent; a third of a family in a row; the same variant as the last; a moment
+    /// over the budget; less its family's wow at the style.
+    fn variety_cost(&self, recent: &[RecentTechnique], spec: &TransitionSpec) -> f64 {
+        let v = &self.cfg.variety;
+        let family = spec.template;
+        let window = v.window as usize;
+        let mut cost = 0.0;
+        let mut weight = v.family_penalty;
+        for r in recent.iter().rev().take(window) {
+            if r.family == family {
+                cost += weight;
+            }
+            weight *= v.recency_decay;
+        }
+        let last_two: Vec<&RecentTechnique> = recent.iter().rev().take(2).collect();
+        if last_two.len() == 2 && last_two.iter().all(|r| r.family == family) {
+            cost += v.run_penalty;
+        }
+        if recent.last().is_some_and(|r| r.variant == spec.variant()) {
+            cost += v.variant_margin;
+        }
+        if spec.declarations().moment {
+            let window = v.moment_window as usize;
+            let budget = (v.moment_max_share * window as f64).floor() as usize;
+            let used = recent
+                .iter()
+                .rev()
+                .take(window.saturating_sub(1))
+                .filter(|r| r.moment)
+                .count();
+            if used + 1 > budget {
+                cost += v.moment_over_budget_cost;
+            }
+        }
+        cost - v.wow_weight * 2.0 * v.style * self.cfg.templates.get(family).wow
     }
 
     /// The opening track: closest to the arc's starting energy, preferring fully mixable
@@ -983,6 +1153,14 @@ impl Planner {
         }
         best.1
     }
+}
+
+/// A 64-bit mix (splitmix64's finalizer): spreads a seed and an index over the choices.
+fn mix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 fn route_order(x: &(f64, f64, Vec<usize>), y: &(f64, f64, Vec<usize>)) -> std::cmp::Ordering {

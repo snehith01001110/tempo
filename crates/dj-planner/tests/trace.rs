@@ -42,6 +42,8 @@ fn state(history: Vec<dj_core::ids::TrackId>) -> SetState {
         current_pitch: 0,
         current_free_from_s: 0.0,
         set_length: 7,
+        recent: Vec::new(),
+        seed: 0,
     }
 }
 
@@ -81,6 +83,12 @@ fn the_shortlist_holds_the_choice_and_is_deterministic() {
             current_pitch: last.map_or(0, |s| s.transition.pitch_shift_semitones),
             current_free_from_s: last.map_or(0.0, |s| s.free_from_s),
             set_length: 7,
+            recent: plan
+                .steps
+                .iter()
+                .map(|s| dj_planner::RecentTechnique::of(&s.transition))
+                .collect(),
+            seed: dj_planner::seed_of(plan.first),
         };
         let Some((step, list)) = p.next_traced(&st) else {
             break;

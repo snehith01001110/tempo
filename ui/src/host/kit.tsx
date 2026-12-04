@@ -95,6 +95,7 @@ export const PART_LABELS: Record<keyof CostParts, string> = {
   predicted_gates: "gate",
   tempo: "tempo",
   energy: "energy",
+  variety: "variety",
 };
 
 /** The parts, in a fixed order, that make up a score. */

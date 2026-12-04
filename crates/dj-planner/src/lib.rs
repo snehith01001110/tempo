@@ -22,7 +22,8 @@ pub use compile::{Compiled, PlacedTrack, PlacedTransition, compile};
 pub use dj_core::transition::TransitionSpec;
 pub use predict::Prediction;
 pub use sequence::{
-    CutShort, Planner, Request, SetPlan, SetState, Shortlist, ShortlistEntry, Step,
+    CutShort, Planner, RecentTechnique, Request, SetPlan, SetState, Shortlist, ShortlistEntry,
+    Step, seed_of,
 };
 pub use templates::CostParts;
 pub use track::PlanTrack;
@@ -33,7 +34,7 @@ use dj_core::timeline::TimelineError;
 /// Version of what the planner plays. Bump it whenever planning, templates, prediction or
 /// compilation change what is played for the same inputs, so feedback records (ADR 0027) say
 /// which planner made each transition.
-pub const PLANNER_VERSION: u32 = 3;
+pub const PLANNER_VERSION: u32 = 4;
 
 /// Planning errors.
 #[derive(Debug, thiserror::Error)]

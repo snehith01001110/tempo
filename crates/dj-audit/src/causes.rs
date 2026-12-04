@@ -53,6 +53,8 @@ pub enum Cause {
     Energy,
     /// It cost less as a step; what follows it decided.
     LookAhead,
+    /// It repeats a family or a variant just played, or a moment over the budget (TX-03).
+    Variety,
 }
 
 impl Cause {
@@ -73,6 +75,7 @@ impl Cause {
             Cause::Level => "level",
             Cause::Energy => "energy",
             Cause::LookAhead => "look-ahead",
+            Cause::Variety => "repeats what just played",
         }
     }
 }
@@ -138,6 +141,7 @@ fn worst_part(alt: &CostParts, chosen: &CostParts) -> Cause {
         ),
         (alt.tempo - chosen.tempo, Cause::TempoGap),
         (alt.energy - chosen.energy, Cause::Energy),
+        (alt.variety - chosen.variety, Cause::Variety),
     ];
     parts
         .iter()

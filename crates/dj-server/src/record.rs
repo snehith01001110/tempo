@@ -111,6 +111,14 @@ pub struct Situation {
     /// For a skip: the window of the outgoing track's time it had to leave in, seconds.
     #[serde(default)]
     pub skip_window: Option<(f64, f64)>,
+    /// The techniques of the transitions just before, oldest first (variety, TX-03). Empty in
+    /// records written before.
+    #[serde(default)]
+    pub recent: Vec<dj_planner::RecentTechnique>,
+    /// The set's seed near-equal options were chosen by (TX-03). Absent in records written
+    /// before.
+    #[serde(default)]
+    pub seed: Option<u64>,
 }
 
 /// A song the DJ compared for a slot.
