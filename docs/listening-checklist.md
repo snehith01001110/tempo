@@ -223,3 +223,10 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] TX-07: the map's ranking: listen to a song's best-scored partner and to a partner
   scored just above `min_score` (0.4). Is the best one the better mashup, and is the barely
   admitted one still acceptable?
+- [ ] TX-08: tease and recall. In an audit on real music, the transitions named
+  `tease_recall/...`: is the teased hook recognisable under A at its level (0.5), and does it
+  read as a promise when the song arrives 16 or 32 bars later, or as a mistake? With
+  `/no-vocal`, does the hook still read as the hook without its voice?
+- [ ] TX-08: the loop-in (`loop_in/...`): does the looped bar sound like a DJ's loop (no
+  click at each wrap, the groove intact), and does the release into the song feel like an
+  arrival? Compare 4 and 8 passes.
