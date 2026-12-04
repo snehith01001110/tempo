@@ -54,6 +54,8 @@ export interface RecordedVisuals {
   transitions: {
     planned: Record<string, TransitionDetailView>;
     running: Record<string, TransitionDetailView>;
+    /** The next transition once an audition settled it (TX-04, SH-10). */
+    auditioned: Record<string, TransitionDetailView>;
   };
 }
 

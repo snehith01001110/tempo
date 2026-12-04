@@ -350,7 +350,9 @@ control loop when the plan changes, never per tick:
   was not the DJ's own choice;
 - `techniques`: the best option of each technique for the pair, cheapest first, for the
   next transition only;
-- `decks`, the outgoing then the incoming song: `warp` (output seconds against the song's
+- `decks`, the outgoing then the incoming song, then any clip the transition added (EN-02):
+  its `role` (`outgoing`, `incoming`, `tease`, `acapella`, `loop`), the stems it plays
+  (`sources`, `null` for the whole track), `warp` (output seconds against the song's
   seconds, where its speed changes), `lanes` (each automation lane it has, as output
   seconds and value), `trim_db`, `native_bpm`, `played_bpm` and `pitch_semitones` at the
   pivot;
@@ -358,7 +360,12 @@ control loop when the plan changes, never per tick:
 - `prediction`: the mix's predicted momentary loudness and each song's part every `step_s`
   from `start_s`, the predicted hole and jump and the limits the planner tolerates;
 - `measured` once it has been played and measured: whether every gate was met, the hole,
-  jump and beat offset, the failures, and the measured loudness curve.
+  jump and beat offset, the failures, and the measured loudness curve;
+- `audition` once an audition has settled it (TX-04, ADR 0034): `auditioned` or
+  `predicted` (with the `reason`), the renders made, the `repairs` that made what plays,
+  every candidate tried (its variant, the repair that made it, the gates it failed, its
+  measured hole and jump) and which one plays (`chosen`). A played transition that was
+  auditioned is measured by its audition.
 
 ## Schema
 

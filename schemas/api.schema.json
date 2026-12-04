@@ -189,6 +189,62 @@
       ],
       "type": "object"
     },
+    "AuditionNote": {
+      "description": "What a record or an audit keeps of an audition (TX-04).",
+      "properties": {
+        "candidates": {
+          "default": [],
+          "description": "Every candidate tried, in order.",
+          "items": {
+            "$ref": "#/$defs/CandidateNote"
+          },
+          "type": "array"
+        },
+        "chosen": {
+          "default": null,
+          "description": "Index in `candidates` of what plays.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode",
+          "description": "Auditioned or predicted."
+        },
+        "reason": {
+          "description": "Why it was predicted, when it was.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "renders": {
+          "description": "Renders made.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repairs": {
+          "default": [],
+          "description": "The repairs that made what plays, oldest first; empty when it played as planned.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "renders",
+        "repairs",
+        "candidates",
+        "chosen"
+      ],
+      "type": "object"
+    },
     "BarSpan": {
       "description": "A run of bars.",
       "properties": {
@@ -240,6 +296,60 @@
       "required": [
         "bar",
         "time_s"
+      ],
+      "type": "object"
+    },
+    "CandidateNote": {
+      "description": "One candidate of an audition, as kept.",
+      "properties": {
+        "failures": {
+          "default": [],
+          "description": "Gates it failed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hole_lu": {
+          "default": null,
+          "description": "Its measured hole, LU.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "jump_db": {
+          "default": null,
+          "description": "Its measured jump, dB.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rendered": {
+          "description": "It was rendered.",
+          "type": "boolean"
+        },
+        "repair": {
+          "description": "The repair that made it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variant": {
+          "description": "Its variant.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant",
+        "failures",
+        "rendered",
+        "hole_lu",
+        "jump_db"
       ],
       "type": "object"
     },
@@ -318,6 +428,36 @@
         {
           "const": "dead_air",
           "description": "The output was silent too long and the dead-air guard skipped.",
+          "type": "string"
+        }
+      ]
+    },
+    "ClipRole": {
+      "description": "What a clip is to the transition that holds it (ADR 0025, EN-02). A transition has its\noutgoing and incoming clips, and may add clips of either song: a tease of the incoming song\nbefore its real entry, one song's stems on a deck of their own, a loop.",
+      "oneOf": [
+        {
+          "const": "outgoing",
+          "description": "The song that leaves (the clip it plays on until it is out).",
+          "type": "string"
+        },
+        {
+          "const": "incoming",
+          "description": "The song that arrives (its real entry).",
+          "type": "string"
+        },
+        {
+          "const": "tease",
+          "description": "Bars of the incoming song played under the outgoing one, ending before its real entry.",
+          "type": "string"
+        },
+        {
+          "const": "acapella",
+          "description": "One song's vocal (or another part) on a deck of its own while the rest plays elsewhere.",
+          "type": "string"
+        },
+        {
+          "const": "loop",
+          "description": "A loop of either song on a deck of its own.",
           "type": "string"
         }
       ]
@@ -441,7 +581,7 @@
     },
     "DeckView": {
       "additionalProperties": false,
-      "description": "One song in a transition.",
+      "description": "One clip of a transition: its outgoing or incoming song, or a clip it added (EN-02).",
       "properties": {
         "lanes": {
           "description": "Its automation, only the lanes it has.",
@@ -471,6 +611,20 @@
             "null"
           ]
         },
+        "role": {
+          "$ref": "#/$defs/ClipRole",
+          "description": "What the clip is to the transition: `outgoing`, `incoming`, or one it added (`tease`,\n`acapella`, `loop`; ADR 0025)."
+        },
+        "sources": {
+          "description": "The stems the clip plays; absent: the whole track (ADR 0025, EN-02).",
+          "items": {
+            "$ref": "#/$defs/Stem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "track": {
           "description": "Track id.",
           "type": "string"
@@ -496,6 +650,8 @@
       },
       "required": [
         "track",
+        "role",
+        "sources",
         "warp",
         "lanes",
         "trim_db",
@@ -1761,6 +1917,21 @@
       ],
       "type": "object"
     },
+    "Mode": {
+      "description": "How a transition's plan was settled.",
+      "oneOf": [
+        {
+          "const": "auditioned",
+          "description": "Rendered and measured before it played.",
+          "type": "string"
+        },
+        {
+          "const": "predicted",
+          "description": "Planned from the prediction alone: audition was off, out of time or memory, or a song\ncould not be decoded in time.",
+          "type": "string"
+        }
+      ]
+    },
     "MusicalEvent": {
       "description": "A musical event found in the signal (AN-02, ADR 0032).",
       "properties": {
@@ -2714,6 +2885,31 @@
       ],
       "type": "object"
     },
+    "Stem": {
+      "description": "A separated source.",
+      "oneOf": [
+        {
+          "const": "drums",
+          "description": "Drums and percussion.",
+          "type": "string"
+        },
+        {
+          "const": "bass",
+          "description": "Bass.",
+          "type": "string"
+        },
+        {
+          "const": "vocals",
+          "description": "Lead and backing vocals.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Everything else (harmony, leads, effects).",
+          "type": "string"
+        }
+      ]
+    },
     "StemsView": {
       "additionalProperties": false,
       "description": "Where the folder's stems stand (ST-04).",
@@ -3273,6 +3469,17 @@
       "additionalProperties": false,
       "description": "`GET /v1/transitions/{id}`.",
       "properties": {
+        "audition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AuditionNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it was settled before it played (TX-04, ADR 0034): the candidates the audition\nrendered, each one's measured hole and jump and the gates it failed, the repairs that\nmade what plays; absent when no audition has settled it (yet)."
+        },
         "cause": {
           "$ref": "#/$defs/Cause",
           "description": "Why it happens."
@@ -3426,7 +3633,8 @@
         "exit_point",
         "entry_point",
         "prediction",
-        "measured"
+        "measured",
+        "audition"
       ],
       "type": "object"
     },

@@ -163,8 +163,9 @@ async function main() {
     onStatus(ev);
   };
 
-  // Transition details as planned (with the shortlist and every technique) and as running.
-  const transitions = { planned: {}, running: {} };
+  // Transition details as planned (with the shortlist and every technique), as running, and
+  // as settled by an audition (TX-04, SH-10).
+  const transitions = { planned: {}, running: {}, auditioned: {} };
   async function keepTransition(id, when) {
     const res = await authFetch(`${base}/v1/transitions/${encodeURIComponent(id)}`);
     if (res.ok) transitions[when][id] = await res.json();
@@ -191,6 +192,18 @@ async function main() {
   await sleep(1500);
   await rate({ transition: second, verdict: "up", reasons: ["smooth"] });
   await sleep(20_000); // through it, and the rated card after it ends
+  // The next transition once its audition has settled it (a few seconds on these songs).
+  for (let k = 0; k < 100 && Object.keys(transitions.auditioned).length === 0; k++) {
+    const id = latest?.upcoming?.[0]?.id;
+    if (id) {
+      const res = await authFetch(`${base}/v1/transitions/${encodeURIComponent(id)}`);
+      const d = res.ok ? await res.json() : null;
+      if (d?.audition) transitions.auditioned[id] = d;
+    }
+    if (Object.keys(transitions.auditioned).length === 0) await sleep(200);
+  }
+  if (Object.keys(transitions.auditioned).length === 0)
+    throw new Error("no transition was auditioned within 20 s");
 
   const library = await (await authFetch(`${base}/v1/library`)).json();
   const tracks = {};

@@ -1,4 +1,5 @@
-// The inspector (SH-07): frozen frames with it open at 1440 × 900 (next and played) with no
+// The inspector (SH-07): frozen frames with it open at 1440 × 900 (next and played; auditioned
+// and repaired, SH-10) with no
 // text over text; on the live console it opens with I, from the gate, the caption and the
 // set log, by keyboard alone, and opening and closing it never restarts the show (the frames
 // drawn and the scene time only go forward).
@@ -30,12 +31,27 @@ test("frozen frames with the inspector open: no text overlaps", async ({ browser
       for (const [name, query] of [
         ["next", "story=blend&at=60&hold=1&moments=1&inspect=next"],
         ["played", "story=echo&at=150&hold=1&moments=1&inspect=played"],
+        // SH-10 (TX-04): the recorded audition's column, and the repair line.
+        ["auditioned", "story=echo&at=150&hold=1&moments=1&inspect=auditioned"],
+        ["repaired", "story=blend&at=60&hold=1&moments=1&inspect=repaired"],
       ] as const) {
         await page.goto("about:blank");
         await page.goto(`${engine.url}/?${query}#/mock/show`);
         const panel = page.getByRole("complementary", { name: /→/ });
         await expect(panel).toBeVisible({ timeout: 15_000 });
         await expect(panel.getByRole("region")).toHaveCount(5);
+        const expected = panel.getByRole("region", {
+          name: "What was expected, and what happened",
+        });
+        await expect(expected.getByRole("columnheader", { name: "Auditioned" })).toBeVisible();
+        if (name === "auditioned")
+          await expect(expected).toContainText(
+            "passed as planned (1 render). Measured by its audition",
+          );
+        if (name === "repaired")
+          await expect(expected).toContainText(
+            "Repaired: the first pick failed (vocal cut mid-line)",
+          );
         // Once it has slid in.
         await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
         const file = `inspector-${name}-${size.width}x${size.height}`;

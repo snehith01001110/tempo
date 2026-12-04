@@ -21,6 +21,8 @@ test("stem lanes are labelled, vocals in its own colour", () => {
 test("in a mix, a stem lane follows the fader times its stem gain", () => {
   const deck: DeckView = {
     track: "x",
+    role: "outgoing",
+    sources: null,
     warp: [],
     trim_db: 0,
     native_bpm: 124,

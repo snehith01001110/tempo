@@ -94,6 +94,15 @@ fn settle(
         .position(|s| s.transition == plays.transition)
         .expect("what the audition chose is planned");
     assert!(session.audition_note(i).is_some());
+    // The inspector reads the note from the transition's detail (SH-10), with its clips'
+    // roles: outgoing, then incoming.
+    let detail = session.transition_detail(i, "set", false).unwrap();
+    assert_eq!(detail.audition.as_ref(), session.audition_note(i));
+    assert_eq!(
+        detail.decks.iter().map(|d| d.role).collect::<Vec<_>>(),
+        dj_core::transition::ClipRole::TWO_CLIPS
+    );
+    assert!(detail.decks.iter().all(|d| d.sources.is_none()));
     usize::from(plays.transition != chosen.transition)
 }
 

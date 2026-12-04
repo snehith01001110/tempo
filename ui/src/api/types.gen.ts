@@ -122,6 +122,22 @@ export type ApiCommand =
     template: TemplateKind;
   };
 
+/** What a record or an audit keeps of an audition (TX-04). */
+export type AuditionNote = {
+  /** Every candidate tried, in order. */
+  candidates: CandidateNote[];
+  /** Index in `candidates` of what plays. */
+  chosen: number | null;
+  /** Auditioned or predicted. */
+  mode: Mode;
+  /** Why it was predicted, when it was. */
+  reason?: string | null;
+  /** Renders made. */
+  renders: number;
+  /** The repairs that made what plays, oldest first; empty when it played as planned. */
+  repairs: string[];
+};
+
 /** A run of bars. */
 export type BarSpan = {
   /** Length in bars. */
@@ -142,6 +158,22 @@ export type BarView = {
   time_s: number;
 };
 
+/** One candidate of an audition, as kept. */
+export type CandidateNote = {
+  /** Gates it failed. */
+  failures: string[];
+  /** Its measured hole, LU. */
+  hole_lu: number | null;
+  /** Its measured jump, dB. */
+  jump_db: number | null;
+  /** It was rendered. */
+  rendered: boolean;
+  /** The repair that made it. */
+  repair?: string | null;
+  /** Its variant. */
+  variant: string;
+};
+
 /** A song the DJ compared for the slot. */
 export type CandidateView = {
   /** It is the one chosen. */
@@ -160,6 +192,13 @@ export type CandidateView = {
 
 /** Why a transition happened. */
 export type Cause = "planned" | "skip" | "sooner" | "request" | "nudge" | "dead_air";
+
+/**
+ * What a clip is to the transition that holds it (ADR 0025, EN-02). A transition has its
+ * outgoing and incoming clips, and may add clips of either song: a tease of the incoming song
+ * before its real entry, one song's stems on a deck of their own, a loop.
+ */
+export type ClipRole = "outgoing" | "incoming" | "tease" | "acapella" | "loop";
 
 /**
  * A step's cost by part, so a screen or a report can say why the DJ chose it (HU-04). The
@@ -212,7 +251,7 @@ export type CueView = {
   time_s: number;
 };
 
-/** One song in a transition. */
+/** One clip of a transition: its outgoing or incoming song, or a clip it added (EN-02). */
 export type DeckView = {
   /** Its automation, only the lanes it has. */
   lanes: LaneView[];
@@ -222,6 +261,13 @@ export type DeckView = {
   pitch_semitones: number;
   /** Its tempo as played at the pivot. */
   played_bpm: number | null;
+  /**
+   * What the clip is to the transition: `outgoing`, `incoming`, or one it added (`tease`,
+   * `acapella`, `loop`; ADR 0025).
+   */
+  role: ClipRole;
+  /** The stems the clip plays; absent: the whole track (ADR 0025, EN-02). */
+  sources: Stem[] | null;
   /** Track id. */
   track: string;
   /** Its constant loudness trim, dB. */
@@ -655,6 +701,9 @@ export type MixPoint = {
   vocal: PointVocal | null;
 };
 
+/** How a transition's plan was settled. */
+export type Mode = "auditioned" | "predicted";
+
 /** A musical event found in the signal (AN-02, ADR 0032). */
 export type MusicalEvent = {
   /** Its length in bars (0 for a drop, which is a downbeat). */
@@ -945,6 +994,9 @@ export type StatusView = {
   upcoming: TransitionView[];
 };
 
+/** A separated source. */
+export type Stem = "drums" | "bass" | "vocals" | "other";
+
 /** Where the folder's stems stand (ST-04). */
 export type StemsView = {
   /** Bytes the stored stems take on disk (every folder's). */
@@ -1128,6 +1180,12 @@ export type TrackView = {
 
 /** `GET /v1/transitions/{id}`. */
 export type TransitionDetailView = {
+  /**
+   * How it was settled before it played (TX-04, ADR 0034): the candidates the audition
+   * rendered, each one's measured hole and jump and the gates it failed, the repairs that
+   * made what plays; absent when no audition has settled it (yet).
+   */
+  audition: AuditionNote | null;
   /** Why it happens. */
   cause: Cause;
   /** Rank (from 0) of the chosen song by step cost among all compared. */

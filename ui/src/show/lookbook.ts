@@ -261,6 +261,8 @@ export function makeTransition(
   t.decks = [
     {
       track: out,
+      role: "outgoing",
+      sources: null,
       lanes: outLanes,
       native_bpm: bpm(od),
       played_bpm: bpm(od),
@@ -270,6 +272,8 @@ export function makeTransition(
     },
     {
       track: into,
+      role: "incoming",
+      sources: null,
       lanes: inLanes,
       native_bpm: bpm(id),
       played_bpm: opts.matched ? bpm(od) : bpm(id),
@@ -461,6 +465,51 @@ export const MEASURED_OK = {
   mix_start_s: 0,
   passed: true,
 };
+
+/** The recorded transition an audition settled (TX-04, SH-10): the engine rendered it before
+ * it played and it passed as planned. */
+export function auditionedTransition(): TransitionDetailView {
+  const t = Object.values(recordedVisuals.transitions.auditioned)[0];
+  if (!t?.audition) throw new Error("no recorded auditioned transition");
+  return structuredClone(t);
+}
+
+/** The recorded auditioned transition as a repair would have left it (SH-10; the fixture
+ * songs passed at the first render, so the repair is made here): its first pick failed on a
+ * vocal cut, the repair that leaves later passed with the recorded numbers. */
+export function repairedTransition(): TransitionDetailView {
+  const t = auditionedTransition();
+  const a = t.audition;
+  const c = a?.candidates[0];
+  if (!a || !c) throw new Error("no recorded candidate");
+  t.audition = {
+    ...a,
+    renders: 2,
+    repairs: ["later_exit"],
+    candidates: [
+      { ...c, failures: ["vocal cut mid-line"] },
+      { ...c, repair: "later_exit" },
+    ],
+    chosen: 1,
+  };
+  return t;
+}
+
+/** What a played transition that was auditioned measures: its audition's numbers (TX-04: the
+ * live process does not measure it again). */
+export function measuredByAudition(d: TransitionDetailView): TransitionDetailView["measured"] {
+  const a = d.audition;
+  const c = a && a.chosen !== null ? a.candidates[a.chosen] : undefined;
+  if (!c || c.hole_lu === null || c.jump_db === null) return null;
+  return {
+    ...MEASURED_OK,
+    beat_median_ms: null,
+    hole_lu: c.hole_lu,
+    jump_db: c.jump_db,
+    passed: c.failures.length === 0,
+    failures: c.failures,
+  };
+}
 
 /** The moments of a fixture story at output time `t` (SH-05). */
 export function storyMoments(

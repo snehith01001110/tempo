@@ -6,9 +6,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use dj_core::analysis::MixPoint;
+use dj_core::stems::Stem;
 use dj_core::timeline::{AutomationLane, Clip, DeckLanes};
-use dj_core::transition::{TemplateKind, TransitionSpec};
-use dj_planner::CostParts;
+use dj_core::transition::{ClipRole, TemplateKind, TransitionSpec};
+use dj_planner::{AuditionNote, CostParts};
 
 use crate::record::Cause;
 
@@ -27,12 +28,17 @@ pub struct LaneView {
     pub points: Vec<CurvePoint>,
 }
 
-/// One song in a transition.
+/// One clip of a transition: its outgoing or incoming song, or a clip it added (EN-02).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckView {
     /// Track id.
     pub track: String,
+    /// What the clip is to the transition: `outgoing`, `incoming`, or one it added (`tease`,
+    /// `acapella`, `loop`; ADR 0025).
+    pub role: ClipRole,
+    /// The stems the clip plays; absent: the whole track (ADR 0025, EN-02).
+    pub sources: Option<Vec<Stem>>,
     /// Output seconds against the song's own seconds, where the playing speed changes (a
     /// passage at constant speed is two points).
     pub warp: Vec<CurvePoint>,
@@ -175,6 +181,10 @@ pub struct TransitionDetailView {
     pub prediction: Option<PredictionView>,
     /// What it measured, once played and measured.
     pub measured: Option<MeasuredView>,
+    /// How it was settled before it played (TX-04, ADR 0034): the candidates the audition
+    /// rendered, each one's measured hole and jump and the gates it failed, the repairs that
+    /// made what plays; absent when no audition has settled it (yet).
+    pub audition: Option<AuditionNote>,
 }
 
 /// Breakpoints of a lane in output seconds.

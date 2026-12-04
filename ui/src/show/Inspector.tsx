@@ -4,12 +4,18 @@
 // part, Take beside each for the next one); how they line up (both songs on one grid through
 // their warps, the tempos, the pitch shift, where it leaves and enters); what the hands do (the
 // curves the technique moves, with now); what was expected and what happened (the numbers
-// against their limits, predicted and measured; "auditioned" joins them with TX-04); and the
-// technique's intent in a sentence. M9's pieces (`Reveal.tsx`: MoveCurves, LevelCurves; the
+// against their limits, as predicted, as auditioned (TX-04) and as measured, and a repair in a
+// line, SH-10); and the technique's intent in a sentence. M9's pieces (`Reveal.tsx`: MoveCurves, LevelCurves; the
 // waveform's DeckCanvas) restyled, not rewritten.
 
 import { memo, useEffect, useId, useMemo, useRef } from "react";
-import type { Cause, TemplateKind, TrackView, TransitionDetailView } from "../api/types.gen.ts";
+import type {
+  CandidateNote,
+  Cause,
+  TemplateKind,
+  TrackView,
+  TransitionDetailView,
+} from "../api/types.gen.ts";
 import { trackLabel } from "../design/format.ts";
 import { Button } from "../design/primitives.tsx";
 import { transitionDecks, type Visuals } from "../display/model.ts";
@@ -178,41 +184,101 @@ function LineUp({ p, d }: { p: InspectorProps; d: TransitionDetailView }) {
   );
 }
 
-/** One row of the scorecard: predicted and measured against the limit. */
+/** One row of the scorecard: predicted, auditioned and measured against the limit. */
 interface Row {
   label: string;
   predicted: string;
+  auditioned: string;
   measured: string;
   limit: string;
 }
 
+/** The candidate that plays, when an audition rendered it (TX-04). */
+export function auditioned(d: TransitionDetailView): CandidateNote | null {
+  const a = d.audition;
+  if (a?.mode !== "auditioned" || a.chosen === null) return null;
+  const c = a.candidates[a.chosen];
+  return c?.rendered ? c : null;
+}
+
+const num = (x: number | null | undefined, unit: string, digits = 1) =>
+  x === null || x === undefined || !Number.isFinite(x) ? "—" : `${x.toFixed(digits)} ${unit}`;
+
 export function scoreRows(d: TransitionDetailView): Row[] {
   const pr = d.prediction;
   const m = d.measured;
+  const a = auditioned(d);
   return [
     {
       label: "Level dip",
-      predicted: pr ? `${pr.hole_lu.toFixed(1)} LU` : "—",
-      measured: m ? `${m.hole_lu.toFixed(1)} LU` : "—",
-      limit: pr ? `${pr.hole_limit_lu.toFixed(1)} LU` : "—",
+      predicted: num(pr?.hole_lu, "LU"),
+      // The audition measures a hole and a jump only (its note keeps no beat offset).
+      auditioned: num(a?.hole_lu, "LU"),
+      measured: num(m?.hole_lu, "LU"),
+      limit: num(pr?.hole_limit_lu, "LU"),
     },
     {
       label: "Level jump",
-      predicted: pr ? `${pr.jump_db.toFixed(1)} dB` : "—",
-      measured: m ? `${m.jump_db.toFixed(1)} dB` : "—",
-      limit: pr ? `${pr.jump_limit_db.toFixed(1)} dB` : "—",
+      predicted: num(pr?.jump_db, "dB"),
+      auditioned: num(a?.jump_db, "dB"),
+      measured: num(m?.jump_db, "dB"),
+      limit: num(pr?.jump_limit_db, "dB"),
     },
     {
       label: "Beats apart",
       predicted: "—",
-      measured: m?.beat_median_ms == null ? "—" : `${m.beat_median_ms.toFixed(0)} ms`,
+      auditioned: "—",
+      measured: num(m?.beat_median_ms, "ms", 0),
       limit: "—",
     },
   ];
 }
 
+/** A repair of the table (ADR 0034) in words: what was changed. */
+export const REPAIR_WORDS: Record<string, string> = {
+  later_entry: "entering later",
+  longer: "making it longer",
+  earlier_bass_swap: "swapping the bass earlier",
+  echo_out: "echoing the old song out",
+  later_exit: "leaving later",
+  unsynced: "mixing without beat-matching",
+  pitch_shift: "shifting the pitch",
+  shorter: "making it shorter",
+  other_family: "another technique",
+};
+
+const repairWords = (r: string) => REPAIR_WORDS[r] ?? r.replaceAll("_", " ");
+const failed = (fs: string[]) => (fs.length > 0 ? fs.join("; ") : "a gate");
+
+/**
+ * How the audition settled the transition, in one line (SH-10, TX-04): passed as planned; a
+ * repair, if one was made, and what the first pick failed; another candidate; none passed; or
+ * played from the prediction and why. Null while no audition has settled it.
+ */
+export function auditionLine(d: TransitionDetailView): string | null {
+  const a = d.audition;
+  if (!a) return null;
+  if (a.mode === "predicted")
+    return `Not auditioned: played from the prediction${a.reason ? ` (${a.reason})` : ""}.`;
+  const renders = `${a.renders} ${a.renders === 1 ? "render" : "renders"}`;
+  const plays = a.chosen === null ? undefined : a.candidates[a.chosen];
+  const first = a.candidates[0];
+  if (!plays) return `Auditioned in ${renders}.`;
+  if (plays.failures.length > 0)
+    return `Auditioned: no candidate passed in ${renders}; the best plays (${failed(plays.failures)}).`;
+  if (a.chosen === 0) return `Auditioned: passed as planned (${renders}).`;
+  const why = first ? `the first pick failed (${failed(first.failures)})` : "the first pick failed";
+  if (a.repairs.length > 0)
+    return `Repaired: ${why}; ${a.repairs.map(repairWords).join(", then ")} passed (${renders}).`;
+  return `Auditioned: ${why}; candidate ${(a.chosen ?? 0) + 1} passed (${renders}).`;
+}
+
 function Expected({ d }: { d: TransitionDetailView }) {
   const m = d.measured;
+  const repair = auditionLine(d);
+  const a = auditioned(d);
+  // A played transition that was auditioned takes the audition's numbers (TX-04).
+  const reused = !!m && !!a && m.hole_lu === a.hole_lu && m.jump_db === a.jump_db;
   return (
     <Part title="What was expected, and what happened">
       <table className={s.score}>
@@ -222,6 +288,7 @@ function Expected({ d }: { d: TransitionDetailView }) {
               <span className="visually-hidden">Number</span>
             </th>
             <th scope="col">Predicted</th>
+            <th scope="col">Auditioned</th>
             <th scope="col">Measured</th>
             <th scope="col">Limit</th>
           </tr>
@@ -231,12 +298,19 @@ function Expected({ d }: { d: TransitionDetailView }) {
             <tr key={r.label}>
               <th scope="row">{r.label}</th>
               <td>{r.predicted}</td>
+              <td>{r.auditioned}</td>
               <td>{r.measured}</td>
               <td>{r.limit}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {repair !== null && (
+        <p className={s.muted} data-audition={d.audition?.mode ?? ""}>
+          {repair}
+          {reused && " Measured by its audition's render."}
+        </p>
+      )}
       <p className={m && !m.passed ? s.miss : s.muted}>
         {m === null
           ? d.end_s > 0 && d.measured === null

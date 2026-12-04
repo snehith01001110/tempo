@@ -9,7 +9,9 @@
 // `sheet=library|log|health` draws that sheet over the show with the top bar, on the recorded
 // set's last status, library and transitions (SH-08). `inspect=next|played` opens the
 // inspector on the story's transition, as the
-// next one (Take beside the others) or as played and measured (SH-07).
+// next one (Take beside the others) or as played and measured (SH-07); `inspect=auditioned`
+// on the recorded transition an audition settled, and `inspect=repaired` on it as repaired
+// (SH-10).
 
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { StatusProvider } from "../api/hooks.tsx";
@@ -22,12 +24,15 @@ import { recordedLibrary, recordedSet, recordedVisuals } from "../test/recording
 import { Inspector } from "./Inspector.tsx";
 import { plainInput } from "./live.ts";
 import {
+  auditionedTransition,
   engineFrames,
   fixtureVisuals,
   lookbook,
   MEASURED_OK,
+  measuredByAudition,
   mixFrames,
   onTheBar,
+  repairedTransition,
   SOLO,
   STORIES,
   type Story,
@@ -207,10 +212,24 @@ export function ShowFrame({ search }: { search: string }) {
     );
   }
   const inspect = q.get("inspect");
-  if (inspect === "next" || inspect === "played") {
+  if (
+    inspect === "next" ||
+    inspect === "played" ||
+    inspect === "auditioned" ||
+    inspect === "repaired"
+  ) {
     const v = fixtureVisuals();
-    const d = storyTransition(v, story);
+    // `auditioned`: the recorded transition an audition settled, as played (measured by its
+    // audition); `repaired`: the same as a repair would have left it, as next (SH-10).
+    const d =
+      inspect === "auditioned"
+        ? auditionedTransition()
+        : inspect === "repaired"
+          ? repairedTransition()
+          : storyTransition(v, story);
     if (inspect === "played") d.measured = { ...MEASURED_OK };
+    if (inspect === "auditioned") d.measured = measuredByAudition(d);
+    const played = inspect === "played" || inspect === "auditioned";
     const names = new Map([...v.details.values()].map((x) => [x.track.id, x.track]));
     return (
       <Recorded>
@@ -230,8 +249,8 @@ export function ShowFrame({ search }: { search: string }) {
               detail={d}
               visuals={v}
               names={names}
-              now={inspect === "played" ? d.end_s + 30 : (at ?? 0)}
-              next={inspect === "next"}
+              now={played ? d.end_s + 30 : (at ?? 0)}
+              next={!played}
               onTake={() => undefined}
               onClose={() => undefined}
             />

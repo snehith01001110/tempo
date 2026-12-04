@@ -941,8 +941,12 @@ button.chip {
 .score th,
 .score td {
   text-align: right;
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-bottom: 1px solid var(--color-border);
+}
+/* A number keeps its unit on its line (four columns at 1280 × 720, SH-10). */
+.score td {
+  white-space: nowrap;
 }
 .score th[scope="row"],
 .score thead th:first-child {

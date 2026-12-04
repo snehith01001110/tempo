@@ -1707,25 +1707,26 @@ impl Session {
         let step = self.plan.steps.get(i)?;
         let placed = self.compiled.transitions.get(i)?;
         let spec = &step.transition;
-        let clips = &self.compiled.timeline.clips;
         let sr = self.sr;
         let pivot = (placed.pivot_s * sr).round().max(0.0) as u64;
-        let deck = |k: usize| -> Option<DeckView> {
-            let clip = clips.get(k)?;
-            let native = self
-                .planner
-                .beat_period(clip.media.track_id)
-                .map(|p| 60.0 / p);
-            Some(DeckView {
-                track: clip.media.track_id.to_string(),
-                warp: warp(clip, sr),
-                lanes: lanes(&clip.lanes, sr),
-                trim_db: clip.trim_db,
-                native_bpm: native,
-                played_bpm: native.zip(clip.warp.ratio_at(pivot)).map(|(b, r)| b * r),
-                pitch_semitones: lane_at(clip.lanes.pitch_semitones.as_ref(), pivot, 0.0),
-            })
-        };
+        let deck =
+            |clip: &dj_core::timeline::Clip, role: dj_core::transition::ClipRole| -> DeckView {
+                let native = self
+                    .planner
+                    .beat_period(clip.media.track_id)
+                    .map(|p| 60.0 / p);
+                DeckView {
+                    track: clip.media.track_id.to_string(),
+                    role,
+                    sources: clip.sources.clone(),
+                    warp: warp(clip, sr),
+                    lanes: lanes(&clip.lanes, sr),
+                    trim_db: clip.trim_db,
+                    native_bpm: native,
+                    played_bpm: native.zip(clip.warp.ratio_at(pivot)).map(|(b, r)| b * r),
+                    pitch_semitones: lane_at(clip.lanes.pitch_semitones.as_ref(), pivot, 0.0),
+                }
+            };
         let point = |id: TrackId, bar: Option<i32>| {
             let map = self
                 .planner
@@ -1804,11 +1805,18 @@ impl Session {
                 .unwrap_or_default(),
             chosen_rank: shortlist.map(|l| l.chosen_rank),
             techniques,
-            decks: [i, i + 1].into_iter().filter_map(deck).collect(),
+            // Outgoing, incoming, then any clip it added (EN-02).
+            decks: self
+                .compiled
+                .transition_clips(i)
+                .into_iter()
+                .map(|(c, role)| deck(c, role))
+                .collect(),
             exit_point: point(spec.outgoing, spec.outgoing_bar),
             entry_point: point(spec.incoming, spec.incoming_bar),
             prediction,
             measured: None,
+            audition: self.audition_note(i).cloned(),
         })
     }
 

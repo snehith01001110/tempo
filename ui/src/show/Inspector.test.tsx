@@ -4,8 +4,14 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { TrackView, TransitionDetailView } from "../api/types.gen.ts";
 import { recordedVisuals } from "../test/recording.ts";
-import { INTENT, Inspector, type InspectorProps, scoreRows } from "./Inspector.tsx";
-import { fixtureVisuals, MEASURED_OK } from "./lookbook.ts";
+import { auditionLine, INTENT, Inspector, type InspectorProps, scoreRows } from "./Inspector.tsx";
+import {
+  auditionedTransition,
+  fixtureVisuals,
+  MEASURED_OK,
+  measuredByAudition,
+  repairedTransition,
+} from "./lookbook.ts";
 
 const visuals = fixtureVisuals();
 const names = new Map<string, TrackView>(
@@ -78,19 +84,99 @@ test("what was expected and what happened: predicted and measured against the li
   const d = recorded();
   const { part } = open({ detail: d });
   const exp = part("What was expected, and what happened");
-  // Two columns of numbers until TX-04 adds the auditioned one.
+  // Three columns of numbers (TX-04): the recorded plan was not auditioned yet.
   expect(
     within(exp)
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
-  ).toEqual(["Number", "Predicted", "Measured", "Limit"]);
+  ).toEqual(["Number", "Predicted", "Auditioned", "Measured", "Limit"]);
   expect(exp).toHaveTextContent("Not measured yet");
+  expect(d.audition).toBeNull();
+  expect(auditionLine(d)).toBeNull();
   const rows = scoreRows(d);
   // A dip below the quieter song's body; negative when the mix never falls below it, as in
   // the recorded plan since TX-03 (planner version 4).
   expect(rows[0]?.predicted).toMatch(/^-?\d+\.\d LU$/);
   expect(rows[0]?.predicted).toBe(`${d.prediction?.hole_lu.toFixed(1)} LU`);
   expect(rows[0]?.measured).toBe("—");
+  expect(rows[0]?.auditioned).toBe("—");
+});
+
+test("auditioned (SH-10, TX-04): the third column holds the recorded audition's numbers", () => {
+  const d = auditionedTransition();
+  const a = d.audition;
+  const c = a?.candidates[a.chosen ?? 0];
+  expect(a?.mode).toBe("auditioned");
+  expect(c?.rendered).toBe(true);
+  const rows = scoreRows(d);
+  expect(rows[0]?.auditioned).toBe(`${c?.hole_lu?.toFixed(1)} LU`);
+  expect(rows[1]?.auditioned).toBe(`${c?.jump_db?.toFixed(1)} dB`);
+  expect(rows[2]?.auditioned).toBe("—");
+  // Passed at the first render: no repair to tell.
+  expect(auditionLine(d)).toBe(`Auditioned: passed as planned (${a?.renders} render).`);
+  // Played: measured by its audition, as the live process does; the panel says so.
+  d.measured = measuredByAudition(d);
+  open({ detail: d, next: false, now: d.end_s + 30 });
+  const exp = screen.getByRole("region", { name: "What was expected, and what happened" });
+  const cells = within(exp).getAllByRole("row")[1]?.querySelectorAll("td");
+  expect([...(cells ?? [])].map((x) => x.textContent)).toEqual([
+    rows[0]?.predicted,
+    rows[0]?.auditioned,
+    rows[0]?.auditioned,
+    rows[0]?.limit,
+  ]);
+  expect(exp).toHaveTextContent("passed as planned");
+  expect(exp).toHaveTextContent("Measured by its audition's render.");
+  expect(exp).toHaveTextContent("Every gate met.");
+});
+
+test("the repair line: what the first pick failed and what was changed", () => {
+  const d = repairedTransition();
+  expect(auditionLine(d)).toBe(
+    "Repaired: the first pick failed (vocal cut mid-line); leaving later passed (2 renders).",
+  );
+  open({ detail: d });
+  const exp = screen.getByRole("region", { name: "What was expected, and what happened" });
+  expect(exp).toHaveTextContent("Repaired: the first pick failed");
+  expect(exp.querySelector("[data-audition]")?.getAttribute("data-audition")).toBe("auditioned");
+  // Two repairs in a chain, another candidate, none passing, and the prediction alone.
+  const a = d.audition;
+  if (!a) throw new Error("no note");
+  const c = a.candidates[0];
+  if (!c) throw new Error("no candidate");
+  const two = { ...d, audition: { ...a, repairs: ["later_entry", "longer"], renders: 3 } };
+  expect(auditionLine(two)).toBe(
+    "Repaired: the first pick failed (vocal cut mid-line); entering later, then making it longer passed (3 renders).",
+  );
+  const other = { ...d, audition: { ...a, repairs: [] } };
+  expect(auditionLine(other)).toBe(
+    "Auditioned: the first pick failed (vocal cut mid-line); candidate 2 passed (2 renders).",
+  );
+  const none = {
+    ...d,
+    audition: {
+      ...a,
+      chosen: 0,
+      repairs: [],
+      candidates: [{ ...c, failures: ["hole 2.6 LU (gate 1.5)"] }],
+    },
+  };
+  expect(auditionLine(none)).toBe(
+    "Auditioned: no candidate passed in 2 renders; the best plays (hole 2.6 LU (gate 1.5)).",
+  );
+  expect(scoreRows(none)[0]?.auditioned).toBe(`${c.hole_lu?.toFixed(1)} LU`);
+  const predicted = {
+    ...d,
+    audition: {
+      ...a,
+      mode: "predicted" as const,
+      reason: "out of time",
+      candidates: [],
+      chosen: null,
+    },
+  };
+  expect(auditionLine(predicted)).toBe("Not auditioned: played from the prediction (out of time).");
+  expect(scoreRows(predicted)[0]?.auditioned).toBe("—");
 });
 
 test("a measured miss is said in words", () => {
