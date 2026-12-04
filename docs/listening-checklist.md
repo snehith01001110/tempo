@@ -194,3 +194,11 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   clips.
 - [ ] TX-04: a transition auditioned in the short form after a skip: no audible difference
   from an unauditioned skip (the audition only chooses; it never delays the cut).
+- [ ] TX-05: exits after the hook. In an audit on real music (`report.html`, the transitions
+  whose outgoing song has a hook), listen to where the song is left: does it feel finished
+  (the hook heard, a line just ended), or cut short? Compare with the same pair in an audit
+  with `planner.points.enabled = false`.
+- [ ] TX-05: a cut on the one straight onto a drop or hook past the incoming song's first 40 %:
+  does entering that late sound like a DJ's moment, or like a song started in the middle?
+- [ ] TX-05: a quick blend, echo-out or cut on a half phrase (4 bars into an 8-bar phrase):
+  does it land where the music turns, or does it sound early?
