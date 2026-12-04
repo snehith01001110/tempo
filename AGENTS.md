@@ -59,6 +59,10 @@ and M9).
 | The room display | Click "Open display" in the console header, drag the window to the TV, press F (or open `http://127.0.0.1:7878/?token=<token>#/display`) |
 | Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open the `UI on` address it prints (it carries the API token) |
+| Build the app (sellable configuration, ad-hoc signed; `target/app/dj.app`) | `scripts/app` |
+| The app's end-to-end check (native panel, a transition, clean quit; opens windows) | `scripts/app-check` |
+| A release: app and disk image; signed and notarized with `DJ_SIGN_IDENTITY` and `DJ_NOTARY_PROFILE` | `scripts/release` |
+| The update check (build 1 updates itself to build 2 with a throwaway key) | `scripts/update-check` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
 | Performance against the M10 budgets (all parts, one table, under 15 min) | `scripts/perf --label <name>` (results in `target/perf/<date>-<name>/`) |
 | One part of the bench | `scripts/perf-set target/perf/set`, then `DJ_HOME=$PWD/target/perf/home cargo run --release -p dj-cli -- bench <playback\|analysis\|startup\|scale\|engine> --set target/perf/set --out target/perf/<label> --check` |
@@ -169,6 +173,8 @@ models/             MANIFEST.toml, MANIFEST.research.toml (personal build only, 
                     model files are fetched, not committed
 fixtures/mp3/       small committed MP3 fixtures
 scripts/            fetch-models, make-mp3-fixtures, check-unsafe, console, record-ui-fixtures, eval-real
+app/                the macOS app's Swift shell (ADR 0040): Sources/, Info.plist, entitlements,
+                    probes/ (the first proofs), test/ (the update check's throwaway key tool)
 ui/                 the operator console and room display: React + TypeScript on Vite (ADR 0018,
                     0030), not a crate: src/control (control screen), src/display (display
                     scenes, director), src/waveform (renderer), src/host (kit, clock, fetching)

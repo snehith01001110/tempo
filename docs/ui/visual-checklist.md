@@ -334,3 +334,34 @@ Frame: the `analysing` mock-up in `#/mock` (pending 107, the set starts after 6 
 - [ ] "107 songs to analyse in all; the rest join the set while it plays." reads as a quiet
       second line, not a warning.
 - [ ] Health's line that tracks are still being analysed and join the set when done is quiet.
+
+## M10: the app (RL-06)
+
+Build it with `scripts/app`, then open `target/app/dj.app` (or run
+`DJ_HOME=$PWD/target/app-home target/app/dj.app/Contents/MacOS/dj`). WebKit's screenshots are
+in `ui/test-results/screens/webkit/` and `ui/test-results/screens/show/webkit/`.
+
+- [ ] The show moves smoothly in the app's window: run
+      `swiftc -O app/probes/webgl2.swift -o target/app-probe-webgl2 && target/app-probe-webgl2`
+      with the screen on and the window in front; it prints the frame rate it reached
+      (`fps`, `gap_ms_p99`). It could not be measured with the screen locked.
+- [ ] The window opens with "Starting…", then the console; the title is the product's name.
+- [ ] "Choose music" opens the native folder panel over the app, starting in Music, with the
+      button "Play"; choosing a folder plays it, Cancel changes nothing.
+- [ ] File > Choose Music Folder… (⌘O) does the same; Open Display (⇧⌘D) and the console's
+      "Open display" open one display window, on the other screen when there is one.
+- [ ] Help > Licences shows the notices; About shows the version, build and commit.
+- [ ] Check for Updates is greyed out.
+- [ ] Closing the console's window quits the app ("Stopping…" for a moment), and Activity
+      Monitor shows no `dj-engine` afterwards.
+- [ ] If `dj-engine` is ended in Activity Monitor, the window says the music engine stopped,
+      with Restart and Quit; Restart continues the set.
+- [ ] WebKit's frozen frames of the show look like Chromium's (run both projects one after the
+      other: each Playwright run empties `test-results/`).
+- [ ] WebKit's `3-transition.png` (console flow, after a crash and resume): the caption names
+      the two tracks by id (`0791f99d → 34a73be3`) where the songs' names would read better,
+      "Next mix" counts down 1:17 while "Mixing · Echo out" is shown, the BPM reads "— BPM",
+      and the two Skip notices stack over the lower left of the landscape. Compare with
+      Chromium's frame of the same step before calling any of it a WebKit fault.
+- [ ] A build configured for updates (`docs/release/updates.md`): Check for Updates is
+      enabled, and Sparkle's own window offers the update and installs it on quit.
