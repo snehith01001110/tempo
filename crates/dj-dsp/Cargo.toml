@@ -9,7 +9,9 @@ publish.workspace = true
 
 [dependencies]
 libc.workspace = true
-signalsmith-stretch.workspace = true
+
+[build-dependencies]
+cc.workspace = true
 
 [dev-dependencies]
 ebur128.workspace = true

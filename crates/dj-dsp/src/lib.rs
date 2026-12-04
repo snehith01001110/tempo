@@ -8,6 +8,8 @@
 pub mod dynamics;
 pub mod effects;
 pub mod filters;
+#[allow(unsafe_code)]
+mod ffi;
 pub mod loudness;
 pub mod stretch;
 
@@ -51,8 +53,9 @@ pub trait TimeStretcher: Send {
     fn process(&mut self, input: &[f32], output: &mut [f32]);
 
     /// Output frames between the stretcher's heavy periodic steps, counted from a
-    /// [`TimeStretcher::reset`] (whose first output frame takes one); 0 when it has none. The
-    /// engine staggers its decks by it, so their steps do not land in the same block.
+    /// [`TimeStretcher::reset`] (whose first output frame takes one); 0 when it has none (or
+    /// spreads each step's work over the frames before it, as [`SignalsmithStretcher`] does).
+    /// The engine staggers its decks by it, so their steps do not land in the same block.
     fn step_interval(&self) -> usize {
         0
     }

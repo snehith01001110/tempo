@@ -50,7 +50,8 @@ library ─▶ dj-analysis ─▶ TrackAnalysis ─┐
 ```
 dj-core       domain types, Config, Timeline, Decoder trait. No I/O. Everyone depends on it.
 dj-dsp        real-time-safe DSP: isolator EQ, SVF filter, echo, limiter, smoothed gain,
-              TimeStretcher (signalsmith-stretch). No allocation after construction.
+              TimeStretcher (Signalsmith Stretch, vendored C++, computation split; ADR 0038).
+              No allocation after construction.
 dj-analysis   decode, loudness, beats, key, structure, descriptors, cues. Analyzer traits.
               Embeds models/MANIFEST.toml and verifies model files before loading them.
 dj-library    SQLite (WAL): tracks, files, analyses, analysis jobs. Content hashing.

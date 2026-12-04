@@ -59,11 +59,21 @@ struct Crate {
     registry: bool,
     /// Only in a build with the licence check.
     licence_check_only: bool,
+    /// A crate of this repository (a path dependency).
+    ours: bool,
 }
 
-/// The external crates in the `dj` binary of either sellable configuration: default features,
-/// and default features with the licence check (those marked).
+/// The third-party crates compiled into the `dj` binary (see [`binary_crates`]).
 fn shipped_crates() -> Vec<Crate> {
+    let mut crates = binary_crates();
+    crates.retain(|c| !c.ours);
+    crates
+}
+
+/// The crates in the `dj` binary of either sellable configuration: default features, and
+/// default features with the licence check (those marked). This repository's own are included
+/// (`ours`): code under its own terms can be vendored in one of them (`notices/hand-kept.toml`).
+fn binary_crates() -> Vec<Crate> {
     let default = crates_with(&[]);
     let mut all = crates_with(&["--features", LICENCE_CHECK]);
     for c in &mut all {
@@ -134,7 +144,6 @@ fn crates_with(features: &[&str]) -> Vec<Crate> {
     let mut crates: Vec<Crate> = seen
         .into_iter()
         .map(|id| packages[id])
-        .filter(|p| !p["source"].is_null())
         .map(|p| {
             let manifest = PathBuf::from(p["manifest_path"].as_str().expect("manifest_path"));
             Crate {
@@ -155,6 +164,7 @@ fn crates_with(features: &[&str]) -> Vec<Crate> {
                     .as_str()
                     .is_some_and(|s| s == "registry+https://github.com/rust-lang/crates.io-index"),
                 licence_check_only: false,
+                ours: p["source"].is_null(),
             }
         })
         .collect();
@@ -504,7 +514,8 @@ fn generate() -> String {
         &std::fs::read_to_string(root().join("notices/hand-kept.toml")).expect("hand-kept.toml"),
     )
     .expect("hand-kept.toml parses");
-    let by_name: BTreeMap<&str, &Crate> = crates.iter().map(|c| (c.name.as_str(), c)).collect();
+    let every = binary_crates();
+    let by_name: BTreeMap<&str, &Crate> = every.iter().map(|c| (c.name.as_str(), c)).collect();
     for comp in hand["component"].as_array().expect("[[component]]") {
         let s = |k: &str| comp.get(k).and_then(|v| v.as_str()).unwrap_or_default();
         let Some(host) = by_name.get(s("inside_crate")) else {
@@ -516,11 +527,14 @@ fn generate() -> String {
             continue;
         };
         let _ = writeln!(out, "{}", s("name"));
+        let inside = if host.ours {
+            format!("{} (part of this software)", host.name)
+        } else {
+            format!("{} {}", host.name, host.version)
+        };
         let _ = writeln!(
             out,
-            "  Inside: {} {}\n  Licence: {}\n  {}",
-            host.name,
-            host.version,
+            "  Inside: {inside}\n  Licence: {}\n  {}",
             s("license"),
             s("note")
         );

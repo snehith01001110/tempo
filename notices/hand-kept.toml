@@ -10,17 +10,17 @@
 
 [[component]]
 name = "Signalsmith Stretch (C++)"
-inside_crate = "signalsmith-stretch"
+inside_crate = "dj-dsp"
 license = "MIT"
-note = "C++ time-stretch library vendored in the signalsmith-stretch crate and compiled into the binary."
-files = ["signalsmith-stretch/LICENSE.txt"]
+note = "C++ time-stretch library vendored in dj-dsp (vendor/, unmodified) and compiled into the binary."
+files = ["vendor/LICENSE-signalsmith-stretch.txt"]
 
 [[component]]
 name = "Signalsmith Linear (C++)"
-inside_crate = "signalsmith-stretch"
+inside_crate = "dj-dsp"
 license = "MIT"
-note = "C++ library vendored in the signalsmith-stretch crate, used by Signalsmith Stretch."
-files = ["signalsmith-linear/LICENSE.txt"]
+note = "C++ library vendored in dj-dsp (vendor/signalsmith-linear/, the FFT and STFT headers, unmodified), used by Signalsmith Stretch."
+files = ["vendor/signalsmith-linear/LICENSE.txt"]
 
 [[component]]
 name = "SQLite"
