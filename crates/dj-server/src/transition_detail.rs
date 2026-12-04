@@ -312,6 +312,7 @@ mod tests {
                 ],
             },
             lanes: DeckLanes::default(),
+            sources: None,
         };
         assert_eq!(
             warp(&clip, 100.0),

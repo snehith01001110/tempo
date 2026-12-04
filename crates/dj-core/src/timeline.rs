@@ -27,6 +27,14 @@ use crate::stems::Stem;
 /// Version of the timeline JSON format.
 pub const TIMELINE_SCHEMA_VERSION: u32 = 1;
 
+/// A warp segment within this of ratio 1 plays at the track's own tempo: the engine reads it
+/// directly, without its stretcher (the engine's own bound).
+pub const NATIVE_RATIO_TOLERANCE: f64 = 1e-7;
+
+/// A pitch lane within this of 0 semitones does not engage the stretcher (the engine's own
+/// bound).
+pub const NATIVE_PITCH_TOLERANCE: f32 = 1e-4;
+
 /// A complete instruction for the engine from `start_sample` on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +74,60 @@ pub struct Clip {
     /// Per-deck automation.
     #[serde(default)]
     pub lanes: DeckLanes,
+    /// The stems this clip plays (ADR 0025, EN-02); absent: the whole track, as before. A
+    /// clip of only the vocals on one deck and one of the rest on another lets each have its
+    /// own effects and timing: an acapella echoed out while its instrumental plays dry, a hook
+    /// teased without its vocal. Its stem lanes still apply to the stems it names. The deck
+    /// reads the track's stems over the whole clip; where they are not loaded (given up, or
+    /// never stored) it plays the mix if the clip names the drums and nothing otherwise, so a
+    /// split song never doubles and its beat stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<Stem>>,
+}
+
+impl Clip {
+    /// Whether the clip plays `stem` (every stem when it names none).
+    pub fn plays(&self, stem: Stem) -> bool {
+        self.sources.as_ref().is_none_or(|s| s.contains(&stem))
+    }
+
+    /// Whether the clip names its stems and leaves some out: it needs the track's stems
+    /// wherever it plays.
+    pub fn is_split(&self) -> bool {
+        self.sources
+            .as_ref()
+            .is_some_and(|s| Stem::ALL.iter().any(|x| !s.contains(x)))
+    }
+
+    /// Whether the clip plays its track at its own tempo and pitch: every warp segment at
+    /// ratio 1 (within [`NATIVE_RATIO_TOLERANCE`]) and no pitch lane away from 0, so the deck
+    /// never engages its stretcher (ADR 0013).
+    pub fn is_native(&self) -> bool {
+        let segments_native = self.warp.anchors.windows(2).all(|w| {
+            let out = w[1].output_sample.saturating_sub(w[0].output_sample) as f64;
+            out > 0.0
+                && ((w[1].source_frame - w[0].leaves_from()) / out - 1.0).abs()
+                    <= NATIVE_RATIO_TOLERANCE
+        });
+        let pitch_flat = self.lanes.pitch_semitones.as_ref().is_none_or(|l| {
+            l.points
+                .iter()
+                .all(|p| p.value.abs() <= NATIVE_PITCH_TOLERANCE)
+        });
+        segments_native && pitch_flat
+    }
+
+    /// The lowest and highest source frame its warp map plays (anchors, and where jumps land),
+    /// or `None` without anchors.
+    pub fn source_range(&self) -> Option<(f64, f64)> {
+        let mut range: Option<(f64, f64)> = None;
+        for a in &self.warp.anchors {
+            for x in [a.source_frame, a.leaves_from()] {
+                range = Some(range.map_or((x, x), |(lo, hi)| (lo.min(x), hi.max(x))));
+            }
+        }
+        range
+    }
 }
 
 /// Reference to the audio a clip plays.
@@ -707,6 +769,37 @@ pub enum TimelineError {
         /// What is wrong.
         reason: String,
     },
+    /// A clip's `sources` is empty or names a stem twice.
+    #[error("clip {clip}: sources: {reason}")]
+    BadSources {
+        /// Clip index.
+        clip: usize,
+        /// What is wrong.
+        reason: String,
+    },
+    /// The same track sounds on two decks at once over the same stems and the same part of
+    /// the track (EN-02: allowed only when the clips name disjoint stems or play disjoint
+    /// spans of the track).
+    #[error(
+        "clips {first} and {second} play the same track at once on two decks, over the same \
+         stems and the same part of it"
+    )]
+    SameTrackTwice {
+        /// Earlier clip index.
+        first: usize,
+        /// Later clip index.
+        second: usize,
+    },
+    /// A song split over two decks (clips of one track naming disjoint stems over the same
+    /// part of it) is stretched or pitched (EN-02: a split song plays at its own tempo).
+    #[error(
+        "clip {clip}: one passage of a track split over two decks must play at its own tempo \
+         and pitch"
+    )]
+    SplitStretched {
+        /// The clip that is stretched or pitched.
+        clip: usize,
+    },
     /// Trim gain is not finite or out of range.
     #[error("clip {clip}: trim_db {value} outside [-60, 24]")]
     BadTrim {
@@ -755,7 +848,27 @@ impl Timeline {
                 });
             }
             validate_warp(i, &clip.warp, limits, self.sample_rate_hz)?;
+            if let Some(sources) = &clip.sources {
+                let reason = if sources.is_empty() {
+                    Some("names no stem")
+                } else if sources
+                    .iter()
+                    .enumerate()
+                    .any(|(k, s)| sources[..k].contains(s))
+                {
+                    Some("names a stem twice")
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    return Err(TimelineError::BadSources {
+                        clip: i,
+                        reason: reason.to_owned(),
+                    });
+                }
+            }
         }
+        self.check_same_track()?;
         let owned = self.ownership_intervals()?;
         for (i, clip) in self.clips.iter().enumerate() {
             let owner = format!("clip {i}");
@@ -795,6 +908,45 @@ impl Timeline {
                 lane: "riser_level",
                 requires: "riser_hz",
             });
+        }
+        Ok(())
+    }
+
+    /// Two clips of one track that sound at once (their warp spans overlap in output time)
+    /// must name disjoint stems or play disjoint spans of the track (EN-02).
+    fn check_same_track(&self) -> Result<(), TimelineError> {
+        for (j, b) in self.clips.iter().enumerate() {
+            for (i, a) in self.clips[..j].iter().enumerate() {
+                if a.media.track_id != b.media.track_id || a.deck == b.deck {
+                    continue;
+                }
+                let (Some((a0, a1)), Some((b0, b1))) = (a.warp.span(), b.warp.span()) else {
+                    continue;
+                };
+                if a1 < b0 || b1 < a0 {
+                    continue;
+                }
+                let disjoint_stems = Stem::ALL.iter().all(|&s| !(a.plays(s) && b.plays(s)));
+                let disjoint_source = match (a.source_range(), b.source_range()) {
+                    (Some((alo, ahi)), Some((blo, bhi))) => ahi < blo || bhi < alo,
+                    _ => true,
+                };
+                if disjoint_source {
+                    continue;
+                }
+                if !disjoint_stems {
+                    return Err(TimelineError::SameTrackTwice {
+                        first: i,
+                        second: j,
+                    });
+                }
+                // One passage split over two decks: each part through its own stretcher does
+                // not add up to the song (EN-02 measured +2 to +3 dB of residual), so a split
+                // song plays at its own tempo and pitch; the other song does the stretching.
+                if let Some(k) = [(i, a), (j, b)].into_iter().find(|(_, c)| !c.is_native()) {
+                    return Err(TimelineError::SplitStretched { clip: k.0 });
+                }
+            }
         }
         Ok(())
     }

@@ -54,6 +54,7 @@ fn clip(deck: u8, name: &str, from_s: f64, to_s: f64, lanes: DeckLanes) -> Clip 
             ],
         },
         lanes,
+        sources: None,
     }
 }
 

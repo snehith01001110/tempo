@@ -1461,9 +1461,20 @@ impl Session {
         };
         let mut played = self.prior.clone();
         played.extend(order[..i].iter().copied());
-        let clips = &self.compiled.timeline.clips;
+        // Its clips: outgoing, incoming, then any it added (EN-02).
+        let (clips, roles): (Vec<_>, Vec<_>) = self
+            .compiled
+            .transition_clips(i)
+            .into_iter()
+            .map(|(c, role)| (c.clone(), role))
+            .unzip();
+        let roles = if roles == dj_core::transition::ClipRole::TWO_CLIPS {
+            Vec::new()
+        } else {
+            roles
+        };
         let timeline = Timeline {
-            clips: clips.iter().skip(i).take(2).cloned().collect(),
+            clips,
             ..self.compiled.timeline.clone()
         };
         let planner_config = serde_json::to_vec(self.planner.config())
@@ -1534,6 +1545,7 @@ impl Session {
                 planner_config,
             },
             timeline,
+            roles,
         })
     }
 
@@ -1806,6 +1818,9 @@ impl Session {
                 None => {}
             }
         }
+        // One clip per track in play order, then the clips transitions added, each declared
+        // (a tease ends before its song's real entry): nothing else repeats (EN-02).
+        self.compiled.check_clips(&order)?;
         let limits = dj_core::timeline::TimelineLimits {
             decks: self.config.engine.decks,
             ..Default::default()

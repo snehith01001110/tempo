@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use dj_core::config::EngineConfig;
 use dj_core::ids::TrackId;
+use dj_core::stems::Stem;
 use dj_core::timeline::{AutomationLane, Clip, LaneParam, WarpMap};
 use dj_dsp::{Echo, EchoParams, Isolator, SignalsmithStretcher, Smoother, Svf, TimeStretcher};
 
@@ -17,9 +18,9 @@ const EDGE_FADE_MS: f64 = 2.0;
 const PREENGAGE_MS: f64 = 200.0;
 const PREENGAGE_STEP: u64 = 256;
 /// A playback ratio this close to 1 needs no stretcher.
-const RATIO_EPSILON: f64 = 1e-7;
+const RATIO_EPSILON: f64 = dj_core::timeline::NATIVE_RATIO_TOLERANCE;
 /// A pitch shift this small (semitones) needs no stretcher.
-const PITCH_EPSILON: f32 = 1e-4;
+const PITCH_EPSILON: f32 = dj_core::timeline::NATIVE_PITCH_TOLERANCE;
 /// Fader gain below which a deck is treated as silent (-80 dB): only then may it leave the
 /// stretcher.
 const SILENT_GAIN: f32 = 1e-4;
@@ -283,12 +284,25 @@ impl Deck {
             self.start_clip(clip, cfg, t0);
         }
         self.active = Some(identity);
-        // Stem mode: the clip has stem lanes and the track's stems are loaded (ADR 0017).
+        // Stem mode: the clip has stem lanes or names its stems, and the track's stems are
+        // loaded (ADR 0017, 0025).
         let stems = resolved
             .stems
             .as_deref()
-            .filter(|_| clip.lanes.stems.is_some());
+            .filter(|_| clip.lanes.stems.is_some() || clip.sources.is_some());
         let mix = &*resolved.track;
+        // A clip that names its stems plays only those (EN-02); where the stems are not
+        // loaded it plays the mix if it names the drums, else nothing (never the song twice).
+        let mask: [f32; 4] = std::array::from_fn(|k| {
+            Stem::ALL
+                .get(k)
+                .map_or(1.0, |&s| if clip.plays(s) { 1.0 } else { 0.0 })
+        });
+        let without_stems = if !clip.is_split() || clip.plays(Stem::Drums) {
+            1.0
+        } else {
+            0.0
+        };
 
         // Automation targets, then smoothing.
         let lanes = &clip.lanes;
@@ -352,7 +366,8 @@ impl Deck {
                 source: Source {
                     mix,
                     stems,
-                    gains: std::array::from_fn(|k| self.params[P_STEMS + k][i]),
+                    gains: std::array::from_fn(|k| self.params[P_STEMS + k][i] * mask[k]),
+                    without_stems,
                 },
                 jumps,
             };
@@ -376,7 +391,8 @@ impl Deck {
             source: Source {
                 mix,
                 stems,
-                gains: std::array::from_fn(|k| self.params[P_STEMS + k][0]),
+                gains: std::array::from_fn(|k| self.params[P_STEMS + k][0] * mask[k]),
+                without_stems,
             },
             jumps,
         };
@@ -819,15 +835,21 @@ impl Reader<'_> {
 struct Source<'a> {
     mix: &'a TrackBuffer,
     stems: Option<&'a StemBuffers>,
+    /// Each stem's gain (in `Stem::ALL` order): its lane times whether the clip plays it.
     gains: [f32; 4],
+    /// The mix's gain outside the stems' windows: 1, or 0 for a clip that names its stems
+    /// and leaves the drums out (EN-02).
+    without_stems: f32,
 }
 
 impl Source<'_> {
     #[inline]
     fn sample(&self, pos: f64) -> (f32, f32) {
-        // Outside the stems' windows every stem gain is 1, and the stems sum to the mix.
+        // Outside the stems' windows every stem gain is 1, and the stems sum to the mix (a
+        // clip that names its stems has windows over all it plays, ADR 0025).
         let Some(window) = self.stems.and_then(|s| s.window_at(pos)) else {
-            return self.mix.sample(pos);
+            let (l, r) = self.mix.sample(pos);
+            return (l * self.without_stems, r * self.without_stems);
         };
         let local = pos - window.start as f64;
         let (mut l, mut r) = (0.0, 0.0);

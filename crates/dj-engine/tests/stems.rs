@@ -395,6 +395,16 @@ fn stem_windows_follow_lanes_and_warp() {
     let mut plain = native.clone();
     plain.lanes = lanes;
     assert!(dj_engine::stem_windows(&plain, sr, frames(200.0)).is_empty());
+    // A clip that names its stems (EN-02) needs them over all it plays; naming all four is
+    // the whole track and needs nothing.
+    let mut vocal = plain.clone();
+    vocal.sources = Some(vec![dj_core::stems::Stem::Vocals]);
+    let spans = dj_engine::stem_windows(&vocal, sr, frames(200.0));
+    let ranges: Vec<(u64, u64)> = spans.iter().map(|s| (s.start, s.end)).collect();
+    assert_eq!(ranges, vec![(frames(28.0), frames(92.0))]);
+    assert_eq!((spans[0].needed_from, spans[0].needed_until), (0, at(60.0)));
+    vocal.sources = Some(dj_core::stems::Stem::ALL.to_vec());
+    assert!(dj_engine::stem_windows(&vocal, sr, frames(200.0)).is_empty());
 }
 
 fn dj_engine_jump(output_sample: u64, from: f64, to: f64) -> dj_core::timeline::WarpAnchor {
@@ -409,7 +419,8 @@ fn dj_engine_jump(output_sample: u64, from: f64, to: f64) -> dj_core::timeline::
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
-/// Two decks reading stem windows, stretched, crossing window edges: no allocation.
+/// Two decks reading stem windows, stretched, crossing window edges, and a song split over two
+/// more decks: no allocation.
 #[cfg(debug_assertions)]
 #[test]
 fn rendering_stem_windows_does_not_allocate() {
@@ -431,7 +442,7 @@ fn rendering_stem_windows_does_not_allocate() {
 }
 
 /// Two overlapping clips, one native and one stretched, each with a vocal dip and its stems
-/// as the windows the engine asks for.
+/// as the windows the engine asks for; and a third song split over two more decks (EN-02).
 fn windowed_set() -> (
     dj_core::config::EngineConfig,
     MediaLibrary,
@@ -475,7 +486,39 @@ fn windowed_set() -> (
         media.insert(id(name), track.mix.clone());
         media.insert_stems(id(name), StemBuffers::from_windows(windows));
     }
-    (cfg, media, timeline(sr, vec![a, b]))
+    // A third song split over decks 2 and 3 (EN-02): its vocal with an echo, the rest dry.
+    let vocal = dj_core::timeline::Clip {
+        deck: 2,
+        sources: Some(vec![dj_core::stems::Stem::Vocals]),
+        lanes: DeckLanes {
+            echo_send: Some(AutomationLane::constant(0.5)),
+            echo_feedback: Some(AutomationLane::constant(0.5)),
+            echo_delay_samples: Some(AutomationLane::constant(0.25 * s as f32)),
+            ..DeckLanes::default()
+        },
+        ..single_clip(
+            sr,
+            "c",
+            vec![anchor(0, 0.0), anchor(at(30.0), 30.0 * s)],
+            DeckLanes::default(),
+        )
+        .clips
+        .remove(0)
+    };
+    let rest = dj_core::timeline::Clip {
+        deck: 3,
+        sources: Some(vec![
+            dj_core::stems::Stem::Drums,
+            dj_core::stems::Stem::Bass,
+            dj_core::stems::Stem::Other,
+        ]),
+        lanes: DeckLanes::default(),
+        ..vocal.clone()
+    };
+    let track = split(sr, 34.0);
+    media.insert(id("c"), track.mix.clone());
+    media.insert_stems(id("c"), track.whole());
+    (cfg, media, timeline(sr, vec![a, b, vocal, rest]))
 }
 
 #[test]

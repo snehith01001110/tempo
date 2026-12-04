@@ -78,6 +78,7 @@ fn timeline(id: TrackId, sr: u32, anchors: Vec<WarpAnchor>) -> Timeline {
             trim_db: 0.0,
             warp: WarpMap { anchors },
             lanes: DeckLanes::default(),
+            sources: None,
         }],
         master: MasterLanes::default(),
     }
@@ -314,6 +315,7 @@ fn the_audit_measures_s17_at_the_seams_of_a_transition() {
         trim_db: 0.0,
         warp: WarpMap { anchors },
         lanes: DeckLanes::default(),
+        sources: None,
     };
     // The same song again on the other deck, from a later bar, entering at the roll's end.
     let enter = after;
@@ -341,6 +343,10 @@ fn the_audit_measures_s17_at_the_seams_of_a_transition() {
         predicted: None,
         predicted_bass_clash_beats: None,
         declares: TemplateKind::CutOnOne.declarations(),
+        clips: vec![
+            (0, dj_core::transition::ClipRole::Outgoing),
+            (1, dj_core::transition::ClipRole::Incoming),
+        ],
     };
     let media = &f.media;
     let mut load = |id: TrackId| -> Result<std::sync::Arc<TrackBuffer>, dj_engine::EngineError> {

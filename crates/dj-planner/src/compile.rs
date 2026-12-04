@@ -11,7 +11,7 @@ use dj_core::timeline::{
     TIMELINE_SCHEMA_VERSION, Timeline, TimelineLimits, WarpAnchor, WarpMap,
 };
 use dj_core::transition::{
-    Declarations, FilterParams, FilterSweep, TemplateKind, TempoPlan, TransitionSpec,
+    ClipRole, Declarations, FilterParams, FilterSweep, TemplateKind, TempoPlan, TransitionSpec,
 };
 
 use crate::PlanError;
@@ -74,6 +74,10 @@ pub struct PlacedTransition {
     pub predicted_bass_clash_beats: Option<f64>,
     /// What the technique declares to the scorecard (ADR 0033): a build, a moment at the pivot.
     pub declares: Declarations,
+    /// The clips of the timeline the transition holds, by index, with what each is to it
+    /// (EN-02): its outgoing and incoming clips, and any it adds (a tease, an acapella, a
+    /// loop; [`Compiled::add_clip`]).
+    pub clips: Vec<(usize, ClipRole)>,
 }
 
 /// A compiled set.
@@ -284,6 +288,7 @@ impl ClipB {
                     }),
                 ..DeckLanes::default()
             },
+            sources: None,
         }
     }
 }
@@ -330,6 +335,11 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
             placed.predicted = prediction.as_ref().map(|p| (p.hole_lu, p.jump_db));
             placed.predicted_bass_clash_beats = prediction.map(|p| p.bass_clash_beats);
         }
+        // The outgoing clip is the last one pushed; the incoming one is pushed next.
+        placed.clips = vec![
+            (clips.len() - 1, ClipRole::Outgoing),
+            (clips.len(), ClipRole::Incoming),
+        ];
         placed_transitions.push(placed);
         clips.push(b_clip);
     }
@@ -540,6 +550,7 @@ fn synced(
         predicted: None,
         predicted_bass_clash_beats: None,
         declares: spec.declarations(),
+        clips: Vec::new(),
     };
     Ok((b_clip, placed))
 }
@@ -712,6 +723,7 @@ fn unsynced(
         predicted: None,
         predicted_bass_clash_beats: None,
         declares: spec.declarations(),
+        clips: Vec::new(),
     };
     (b_clip, placed)
 }

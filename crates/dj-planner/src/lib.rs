@@ -8,6 +8,7 @@
 //! - Templates (`TemplateKind`) turn a pair into a [`TransitionSpec`] in beats and bars.
 //! - [`compile`] turns a [`SetPlan`] into warp maps and automation lanes in output samples.
 
+mod clips;
 mod clock;
 mod compile;
 mod harmony;
@@ -51,4 +52,7 @@ pub enum PlanError {
     /// The compiled timeline failed validation (a planner bug).
     #[error("compiled timeline is invalid: {0}")]
     Timeline(TimelineError),
+    /// A clip added to a transition breaks the rules of its role (EN-02).
+    #[error("clip refused: {0}")]
+    BadClip(String),
 }

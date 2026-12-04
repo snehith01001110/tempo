@@ -35,6 +35,7 @@ pub(crate) fn clip(deck: u8, name: &str, anchors: Vec<WarpAnchor>, lanes: DeckLa
         trim_db: 0.0,
         warp: WarpMap { anchors },
         lanes,
+        sources: None,
     }
 }
 

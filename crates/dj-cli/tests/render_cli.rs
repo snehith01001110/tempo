@@ -133,6 +133,7 @@ fn render_mixes_two_synced_tracks_from_a_timeline() {
                     anchors: vec![anchor(0.0, 0.0), anchor(a_clicks[20], a_clicks[20])],
                 },
                 lanes: DeckLanes::default(),
+                sources: None,
             },
             Clip {
                 deck: 1,
@@ -146,6 +147,7 @@ fn render_mixes_two_synced_tracks_from_a_timeline() {
                     gain: Some(fade_in),
                     ..DeckLanes::default()
                 },
+                sources: None,
             },
         ],
         master: MasterLanes::default(),
@@ -258,6 +260,7 @@ fn render_refuses_a_path_whose_content_does_not_match() {
                 anchors: vec![anchor(0.0, 0.0), anchor(1.0, 1.0)],
             },
             lanes: DeckLanes::default(),
+            sources: None,
         }],
         master: MasterLanes::default(),
     };

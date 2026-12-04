@@ -559,16 +559,22 @@ pub struct StemSpan {
 /// The spans of its track, in engine-rate frames, that `clip` needs as stems: where any of
 /// its stem lanes is away from 1, mapped through its warp map (loops and jumps included) to
 /// the track, with [`STEM_WINDOW_MARGIN_S`] each side, merged, within `[0, track_frames)`, in
-/// order. Empty for a clip without stem lanes or whose lanes stay at 1.
+/// order. Empty for a clip without stem lanes or whose lanes stay at 1. A clip that names its
+/// stems and leaves some out (EN-02) needs them over all it plays.
 pub fn stem_windows(clip: &Clip, sample_rate_hz: u32, track_frames: u64) -> Vec<StemSpan> {
-    let (Some(lanes), Some((first, last))) = (clip.lanes.stems.as_ref(), clip.warp.span()) else {
+    let Some((first, last)) = clip.warp.span() else {
         return Vec::new();
     };
     let away = |v: f32| (v - 1.0).abs() > UNITY;
     // Output spans where a lane is away from unity (a segment counts if either end is).
     let mut spans: Vec<(u64, u64)> = Vec::new();
-    for lane in [&lanes.drums, &lanes.bass, &lanes.vocals, &lanes.other]
+    if clip.is_split() {
+        spans.push((first, last));
+    }
+    let lanes = clip.lanes.stems.as_ref();
+    for lane in lanes
         .into_iter()
+        .flat_map(|l| [&l.drums, &l.bass, &l.vocals, &l.other])
         .flatten()
     {
         let (Some(p0), Some(pn)) = (lane.points.first(), lane.points.last()) else {

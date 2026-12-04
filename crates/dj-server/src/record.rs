@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use dj_core::analysis::MixPoint;
 use dj_core::ids::TrackId;
 use dj_core::timeline::Timeline;
-use dj_core::transition::{TemplateKind, TransitionSpec};
+use dj_core::transition::{ClipRole, TemplateKind, TransitionSpec};
 use dj_planner::CostParts;
 
 /// File in the state directory that holds the records, one JSON object a line.
@@ -206,9 +206,30 @@ pub struct TransitionRecord {
     pub situation: Situation,
     /// Which build made it.
     pub build: BuildInfo,
-    /// The two clips of the compiled timeline and the master lanes: enough to render the
-    /// transition again exactly as it was played.
+    /// The transition's clips of the compiled timeline (outgoing, incoming, then any it
+    /// added, EN-02) and the master lanes: enough to render the transition again exactly as
+    /// it was played.
     pub timeline: Timeline,
+    /// What each clip of `timeline` is to the transition, in the same order. Empty in records
+    /// written before EN-02, which hold two clips, outgoing then incoming
+    /// ([`TransitionRecord::roles`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<ClipRole>,
+}
+
+impl TransitionRecord {
+    /// What each clip of [`TransitionRecord::timeline`] is to the transition; a record written
+    /// before EN-02 has its two clips, outgoing then incoming.
+    pub fn roles(&self) -> Vec<ClipRole> {
+        if self.roles.is_empty() {
+            ClipRole::TWO_CLIPS
+                .into_iter()
+                .take(self.timeline.clips.len())
+                .collect()
+        } else {
+            self.roles.clone()
+        }
+    }
 }
 
 /// What a record needs that the session does not know.
@@ -237,6 +258,29 @@ mod tests {
     #[test]
     fn ids_name_the_set_and_the_count() {
         assert_eq!(transition_id("abc-1", 3), "abc-1:3");
+    }
+
+    /// Records written before EN-02 load with their two clips' roles; a record with added
+    /// clips writes its roles, and one with only its two does not (ADR 0025).
+    #[test]
+    fn records_hold_their_clips_roles_and_old_ones_still_load() {
+        let line = include_str!("../../dj-cli/tests/data/feedback-sample/transitions.jsonl")
+            .lines()
+            .next()
+            .unwrap();
+        let old: TransitionRecord = serde_json::from_str(line).unwrap();
+        assert!(old.roles.is_empty());
+        assert_eq!(old.roles(), ClipRole::TWO_CLIPS);
+        assert!(!serde_json::to_string(&old).unwrap().contains("\"roles\""));
+        let mut teased = old.clone();
+        let tease = teased.timeline.clips[1].clone();
+        teased.timeline.clips.push(tease);
+        teased.roles = vec![ClipRole::Outgoing, ClipRole::Incoming, ClipRole::Tease];
+        let text = serde_json::to_string(&teased).unwrap();
+        assert!(text.contains(r#""roles":["outgoing","incoming","tease"]"#));
+        let back: TransitionRecord = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, teased);
+        assert_eq!(back.roles().len(), 3);
     }
 
     #[test]

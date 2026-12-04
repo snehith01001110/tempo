@@ -1119,6 +1119,7 @@ fn engine_timeline(sr: u32, ids: &[TrackId], rounds: u64) -> Timeline {
                         other: stem(0.5),
                     }),
                 },
+                sources: None,
             });
         }
     }

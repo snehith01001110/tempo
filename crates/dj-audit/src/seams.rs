@@ -133,6 +133,7 @@ mod tests {
                     ],
                 },
                 lanes: DeckLanes::default(),
+                sources: None,
             }],
             master: MasterLanes::default(),
         };

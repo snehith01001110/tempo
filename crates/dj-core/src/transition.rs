@@ -206,6 +206,29 @@ pub struct Declarations {
     pub moment: bool,
 }
 
+/// What a clip is to the transition that holds it (ADR 0025, EN-02). A transition has its
+/// outgoing and incoming clips, and may add clips of either song: a tease of the incoming song
+/// before its real entry, one song's stems on a deck of their own, a loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipRole {
+    /// The song that leaves (the clip it plays on until it is out).
+    Outgoing,
+    /// The song that arrives (its real entry).
+    Incoming,
+    /// Bars of the incoming song played under the outgoing one, ending before its real entry.
+    Tease,
+    /// One song's vocal (or another part) on a deck of its own while the rest plays elsewhere.
+    Acapella,
+    /// A loop of either song on a deck of its own.
+    Loop,
+}
+
+impl ClipRole {
+    /// The roles of a transition recorded before roles were (its two clips, in order).
+    pub const TWO_CLIPS: [ClipRole; 2] = [ClipRole::Outgoing, ClipRole::Incoming];
+}
+
 /// Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of
 /// the overlap where B's own material carries the mix, else the overlap's last beat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

@@ -2312,6 +2312,7 @@ mod tests {
             predicted: None,
             predicted_bass_clash_beats: None,
             declares: Default::default(),
+            clips: Vec::new(),
         }
     }
 

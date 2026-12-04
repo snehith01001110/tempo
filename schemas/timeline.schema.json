@@ -87,6 +87,16 @@
           "description": "Which audio to play.",
           "$ref": "#/$defs/MediaRef"
         },
+        "sources": {
+          "description": "The stems this clip plays (ADR 0025, EN-02); absent: the whole track, as before. A\nclip of only the vocals on one deck and one of the rest on another lets each have its\nown effects and timing: an acapella echoed out while its instrumental plays dry, a hook\nteased without its vocal. Its stem lanes still apply to the stems it names. The deck\nreads the track's stems over the whole clip; where they are not loaded (given up, or\nnever stored) it plays the mix if the clip names the drums and nothing otherwise, so a\nsplit song never doubles and its beat stays.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Stem"
+          }
+        },
         "trim_db": {
           "description": "Constant gain applied before the fader (loudness normalization), in dB.",
           "type": "number",
@@ -404,6 +414,31 @@
       "additionalProperties": false,
       "required": [
         "track_id"
+      ]
+    },
+    "Stem": {
+      "description": "A separated source.",
+      "oneOf": [
+        {
+          "description": "Drums and percussion.",
+          "type": "string",
+          "const": "drums"
+        },
+        {
+          "description": "Bass.",
+          "type": "string",
+          "const": "bass"
+        },
+        {
+          "description": "Lead and backing vocals.",
+          "type": "string",
+          "const": "vocals"
+        },
+        {
+          "description": "Everything else (harmony, leads, effects).",
+          "type": "string",
+          "const": "other"
+        }
       ]
     },
     "StemLanes": {

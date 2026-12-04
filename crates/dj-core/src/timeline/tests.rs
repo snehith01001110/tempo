@@ -63,6 +63,7 @@ fn example_blend() -> Timeline {
                     eq_low: lane(vec![pt(48 * BEAT, 1.0, Linear), pt(49 * BEAT, 0.0, Hold)]),
                     ..DeckLanes::default()
                 },
+                sources: None,
             },
             Clip {
                 deck: 1,
@@ -81,6 +82,7 @@ fn example_blend() -> Timeline {
                     ]),
                     ..DeckLanes::default()
                 },
+                sources: None,
             },
         ],
         master: MasterLanes::default(),
@@ -133,6 +135,7 @@ fn example_loop() -> Timeline {
             trim_db: -2.5,
             warp: WarpMap { anchors },
             lanes: DeckLanes::default(),
+            sources: None,
         }],
         master: MasterLanes::default(),
     }
@@ -147,6 +150,98 @@ fn loop_example_validates_and_matches_committed_file() {
     crate::golden::check("schemas/examples/timeline-loop.json", &json);
     let parsed = Timeline::from_json(&json, &TimelineLimits::default()).unwrap();
     assert_eq!(parsed, timeline);
+}
+
+/// Song A's vocal alone on deck 2, echoed out over its own instrumental on deck 3 (both at
+/// A's own tempo), while B plays on deck 1 (EN-02, ADR 0025).
+fn example_acapella() -> Timeline {
+    let mut t = example_blend();
+    let a = t.clips[0].clone();
+    t.clips[0].deck = 2;
+    t.clips[0].sources = Some(vec![Stem::Vocals]);
+    t.clips[0].lanes = DeckLanes {
+        echo_send: lane(vec![
+            pt(48 * BEAT, 0.0, CurveShape::Linear),
+            pt(56 * BEAT, 0.8, CurveShape::Hold),
+        ]),
+        echo_feedback: lane(vec![pt(0, 0.6, CurveShape::Hold)]),
+        echo_delay_samples: lane(vec![pt(0, (3 * BEAT) as f32, CurveShape::Hold)]),
+        gain: lane(vec![
+            pt(56 * BEAT, 1.0, CurveShape::Linear),
+            pt(64 * BEAT, 0.0, CurveShape::Hold),
+        ]),
+        ..DeckLanes::default()
+    };
+    t.clips.push(Clip {
+        deck: 3,
+        sources: Some(vec![Stem::Drums, Stem::Bass, Stem::Other]),
+        ..a
+    });
+    t
+}
+
+#[test]
+fn acapella_example_validates_and_matches_committed_file() {
+    let timeline = example_acapella();
+    timeline.validate(&TimelineLimits::default()).unwrap();
+    let mut json = timeline.to_json().unwrap();
+    json.push('\n');
+    crate::golden::check("schemas/examples/timeline-acapella.json", &json);
+    let parsed = Timeline::from_json(&json, &TimelineLimits::default()).unwrap();
+    assert_eq!(parsed, timeline);
+    assert!(timeline.clips[0].is_split() && !timeline.clips[0].plays(Stem::Drums));
+    assert!(!timeline.clips[1].is_split() && timeline.clips[1].plays(Stem::Vocals));
+}
+
+#[test]
+fn the_same_track_on_two_decks() {
+    let ok = |t: &Timeline| t.validate(&TimelineLimits::default());
+    let mut t = example_acapella();
+    // Overlapping stems over the same part of the track: refused.
+    t.clips[2].sources = Some(vec![Stem::Drums, Stem::Vocals]);
+    assert!(matches!(
+        ok(&t),
+        Err(TimelineError::SameTrackTwice {
+            first: 0,
+            second: 2
+        })
+    ));
+    // The whole track twice at once: refused.
+    t.clips[0].sources = None;
+    t.clips[2].sources = None;
+    assert!(matches!(ok(&t), Err(TimelineError::SameTrackTwice { .. })));
+    // ... unless the two play different parts of it (a tease of a later hook).
+    let len = 64 * BEAT;
+    for a in &mut t.clips[2].warp.anchors {
+        a.source_frame += (len + BEAT) as f64;
+    }
+    ok(&t).unwrap();
+    // Or one after the other on two decks.
+    let mut t = example_acapella();
+    t.clips[2].lanes = DeckLanes::default();
+    for a in &mut t.clips[2].warp.anchors {
+        a.output_sample += len + 1;
+    }
+    ok(&t).unwrap();
+    // A split song stretched or pitched: refused.
+    let mut t = example_acapella();
+    t.clips[2].warp.anchors[1].source_frame *= 1.02;
+    assert!(matches!(
+        ok(&t),
+        Err(TimelineError::SplitStretched { clip: 2 })
+    ));
+    let mut t = example_acapella();
+    t.clips[0].lanes.pitch_semitones = lane(vec![pt(0, 1.0, CurveShape::Hold)]);
+    assert!(matches!(
+        ok(&t),
+        Err(TimelineError::SplitStretched { clip: 0 })
+    ));
+    // Sources must name something, and each stem once.
+    expect_err(|t| t.clips[0].sources = Some(Vec::new()), "names no stem");
+    expect_err(
+        |t| t.clips[0].sources = Some(vec![Stem::Bass, Stem::Bass]),
+        "names a stem twice",
+    );
 }
 
 #[test]
@@ -642,6 +737,7 @@ fn arb_clip(deck: u8, sr: u32) -> impl Strategy<Value = Clip> {
                                 ..StemLanes::default()
                             }),
                         },
+                        sources: None,
                     }
                 })
         },
