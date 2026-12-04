@@ -43,6 +43,7 @@ Superseded records stay, with their status updated.
 | [0039](0039-decoders-in-the-sellable-build.md) | Decoders in the sellable build: one routing table, AAC and ALAC through AudioToolbox, no AAC decoder compiled in, protected files refused (amends 0009) | Accepted |
 | [0040](0040-app-bundle-updates-and-licence.md) | The app bundle (a Swift shell, the engine as a child, the token kept in two processes), signing and updates (Sparkle, off by default), and the licence file (built, off by default, Ed25519, offline, a trial) | Accepted |
 | [0041](0041-key-notation-and-product-vocabulary.md) | Key notation (Open Key and names; letter codes off in the sellable build), and one place for the product's name (amends 0016, 0022) | Accepted |
+| [0042](0042-sung-words.md) | Sung words: measured with Whisper on rten, not built; if ever built, they stay local | Accepted |
 | [0043](0043-stems-in-the-background.md) | Stems in the background: one job under the scheduler, arrival as a logged input, the stems layer, stem waveforms (extends 0024, 0037; amends 0017, 0028) | Accepted |
 | [0044](0044-output-device-format.md) | The output device's own rate and channels, a converter in the callback, paced reopens (amends 0015, 0038) | Accepted |
 | [0045](0045-system-activity-analysis.md) | Apple's activity analysis as the sellable build's ears; the seat for a licensed splitter (extends 0024) | Accepted |
