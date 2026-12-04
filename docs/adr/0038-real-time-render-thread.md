@@ -52,3 +52,49 @@ over the run.
   Spreading it is engine work, recorded under PF-05's "Not met".
 - Locking the engine's memory and pre-touching the next 30 s of clips is done only if the page
   faults rise during `dj bench playback` (PF-05's rule); see the PF-05 record.
+
+## Amendment (M10, 2026-12-03): the stretcher's work spread; what the block budget measures
+
+Also amends ADR 0046 (the stagger) and ADR 0001 (the stretcher's crate).
+
+**What the slow blocks contained.** `dj bench engine` now records, for every block over a
+quarter, each deck's time, its stretcher's `process` and its engagement (reset, seek, run-in).
+On the build before this amendment (2 minutes, load 35 → 24): 1,936 of 45,000 blocks over a
+quarter, p99 1,105 µs, worst 2,501 µs. Every block over a quarter was the stretchers' periodic
+step (about 250 µs a deck at that load, 87 % of the block's time). In the bench's first round
+all four decks stepped in the same block: ADR 0046's stagger starts a stretcher up to one
+interval before it is needed, which it cannot do before sample 0. The two worst were clip
+starts: four decks resetting, seeking and stepping in one block (1,789 µs), and the very first
+block (2,501 µs: the render code run for the first time).
+
+**The stretcher's computation is split.** Signalsmith Stretch can spread each step's analysis,
+phase prediction and synthesis over the interval before the step is due (`splitComputation`,
+documented upstream: "introduces one extra interval of output latency, and uses this to spread
+the computation out more evenly"). The Rust wrapper we used (`signalsmith-stretch` 0.1.3) does
+not expose it, so the same library headers it shipped (Signalsmith Stretch and the FFT and
+STFT headers of Signalsmith Linear, MIT, unmodified) are vendored in `crates/dj-dsp/vendor/`
+with a C interface of our own (`cpp/stretch.cpp`, `src/ffi.rs`), compiled by `cc` at `-O3` in
+every profile. The crate, and with it `bindgen` and libclang at build time, is gone; the
+notices name the vendored code inside `dj-dsp`. The split stretcher's output is the unsplit
+one's one interval (1,440 frames, 30 ms) later, within 4e-6 of a 0.6 peak (a dj-dsp test);
+the deck compensates the latency as before and fades the stretcher in 30 ms later after an
+engagement (the bypass path carries the deck until then, as before). Its steps no longer land
+in one block, so `step_interval` is 0 and ADR 0046's stagger is idle for it (kept for a
+stretcher that steps).
+
+**One deck engages its stretcher per block.** Decks whose clips start in the same block
+engage one after another, a block apart; a deck waiting plays its bypass path, as every deck
+does until its stretcher is warm (three blocks, 8 ms, at most with four decks). The deck no
+longer resets the stretcher at a clip's start as well as at its engagement.
+
+**What the budget measures.** The live renderer fills a ring of `engine.lookahead_ms` (200 ms,
+9,600 frames) ahead of the device (ADR 0015): one slow block costs the ring its time, and
+audio stops only if the ring drains. `dj bench engine` now also plays its four decks through
+the live renderer and ring, drained by the silent device in 512-frame callbacks in real time,
+and reports the fewest frames the ring held at a callback: 9,600 of 9,600 over 3 minutes with
+the split stretcher (load 28 → 25), 9,088 with it unsplit (load 37 → 14), 0 underruns either
+way; a new verdict requires 0 underruns. The worst-block budget (≤ 25 %) is kept as it was:
+it is the margin for a Mac half as fast and for this policy's computation (half a block),
+which a thread that overruns for long loses. One change to its protocol: the bench renders the
+first ring untimed, as the live process does before the device starts (`Renderer::pump` before
+`start`), because those blocks have no deadline; every block after them counts.

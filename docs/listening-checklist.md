@@ -182,3 +182,9 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   decks plays at its own tempo, because two stretched halves differ from the song stretched
   whole by +2 to +3 dB of residual. If a split, stretched passage is ever wanted, listen to
   one against the whole song stretched before relaxing the rule.
+- [ ] Split stretcher (ADR 0038, amended in M10): the stretched sound itself is the same
+  computation one interval later (a test bounds the difference at 4e-6 of a 0.6 peak), but a
+  stretched clip now plays its bypass path 30 ms longer before the stretcher fades in, and
+  decks whose clips start together engage up to 8 ms apart. On a set with stretched entries
+  (`render --auto` on real music), listen to the first quarter second of each stretched clip:
+  any pitch wobble or flam where the stretcher takes over.

@@ -58,3 +58,5 @@ gain. Templates do not use them yet (TX-02 and later decide when).
   the same block, is still near a quarter of the block on a loaded machine: the worst block still misses 25 %
   (`docs/acceptance/m10.md`, EN-04). Splitting a step across blocks needs the stretcher's
   split-computation mode, which the Rust wrapper we use does not expose.
+- Later in M10 the stretcher's computation was split instead (ADR 0038, amendment): its
+  steps no longer land in one block, it reports no step interval, and the stagger is idle.
