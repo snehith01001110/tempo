@@ -114,6 +114,39 @@ releases it if the process dies. A second `dj analyze`, `render --auto` or `audi
 library stops with a message naming the holder instead of queueing the first one's jobs
 again; the live process waits for it (and stops waiting when its folder is changed).
 
+**Playback holds each song once** (PF-04).
+- **A track loads in pieces.** The decoder hands pieces to the converter to the engine rate,
+  which writes them straight into the track's final buffers, sized from the container's
+  recorded length plus 1 % (that length is a hint; the decoded stream decides). The pieces
+  joined are sample for sample the whole decode converted as before (a test). Peak while
+  loading is 1.01 to 1.21 times the loaded track (it was about 3.8).
+- **Buffers are copied when they grow, never `realloc`ed.** macOS moves a large allocation
+  grown in place by remapping it copy-on-write; its pages are then faulted in on first read,
+  which is the render thread. The first build of this loader ran 115 underruns in the
+  playback bench and its resident size read 86 MB with 300 MB held for that reason.
+- **A dropped song's memory goes back at once.** macOS keeps freed large blocks resident for
+  reuse and does not reuse one for a smaller song, so after each transition the process held
+  a song more than it used (409 MB steady against 318 MB). `dj play` and `dj serve` restart
+  themselves at launch (same pid, arguments and environment) with `MallocLargeCache=0`, which
+  unmaps a large block when it is freed; given explicitly, the setting is left as it is. Like
+  `MallocSpaceEfficient`, it is Apple's and not in the manual page: `dj bench playback
+  --check` shows it if a release drops it (steady memory grows by a song). Large blocks are
+  only allocated and freed off the render thread, so the cost of mapping is not audio's.
+- **Buffers are shared, not copied.** The engine's media, the offline renderer and the
+  measurer of played transitions hold `Arc<TrackBuffer>`; the measurer borrows the player's.
+  Its renders of each song alone stay whole clips: the audit's body level is a percentile of
+  the whole clip, so a window would change measured scorecards.
+- **A byte budget, and the look-ahead pays for it.** `engine.memory.mixes_mb` (600) and
+  `stems_mb` (500, used by ST-05). When the playing song and the songs planned ahead would
+  not fit, the set plans one song past the one coming in instead of two, and
+  `metrics.plan_ahead` says 1. Audio is never dropped to stay inside the budget: the songs
+  that play are always loaded.
+- **A window decodes without the rest of the file.** `TrackBuffer::load_window` returns
+  `[start, end)` at the engine rate: the decoder seeks to 16 384 frames before `start` and
+  discards up to it (MP3 and AAC frames carry state), and the converter restarts one chunk
+  early (its only state is the last chunk's overlap). A test per format (WAV, AIFF, FLAC, MP3
+  with and without the gapless tag, AAC, ALAC) shows windows equal the whole load bit for bit.
+
 ## Consequences
 
 - A cold start no longer pays background priority's slowdown when nothing plays, and no longer
