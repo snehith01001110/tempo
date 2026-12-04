@@ -239,3 +239,21 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   sound deliberate, and does the wait after the press feel like the skip was heard?
 - [ ] TX-12: a skip pressed in a song's last phrase keeps the planned move when it leaves
   within the wait: does the set sound skipped, or merely continued?
+- [ ] TX-09: echo hold into a drop (`echo_hold/...`): does the held bar sound frozen and
+  deliberate (no click where the dry signal stops or where the hold is cut), and does B land
+  as a drop? Compare `moment-4` and `moment-8`; is 8 beats of a held bar too long?
+- [ ] TX-09: reverb wash (`reverb_wash/...`): does A dissolve, or does the tail sound like a
+  mistake under B's first bars? Is the 2 s tail too long or too short against B's entry?
+- [ ] TX-09: roll into a drop (`roll_drop/...`): do the halving loops build tension with no
+  click at each jump, and does the high-pass rise sound musical? With `/silence-1`, does the
+  silent beat land as a breath before the one, or as a gap?
+- [ ] TX-09: drop swap (`drop_swap/...`): does B's drop land where the room expects A's (the
+  build pays off), or does the swap sound like a wrong song?
+- [ ] TX-09: double drop (`double_drop/...`): do both drops sound together without mud (B's
+  bass only, A at half level), and is 16 bars too long? Does A's fade over the last bar
+  sound like an exit?
+- [ ] TX-09: reset (`reset/...`): does the brake sound like a turntable stopping, and the
+  spin-back like a real one (pitch falling, then pulled back), with no click at the end? Does
+  the room hear a deliberate break before a very different song?
+- [ ] TX-09: the riser (`.../riser`): at 15 dB under A, is it heard at all, and does it add
+  tension without sounding cheap? Should it be quieter or gone at style 0.5?
