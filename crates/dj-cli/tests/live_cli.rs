@@ -589,8 +589,16 @@ fn a_track_whose_file_disappears_is_left_out_and_the_set_goes_on() {
     let tmp = tempfile::tempdir().unwrap();
     let music = tmp.path().join("music");
     library(&music);
+    // The folder is never scanned again during the test: a rescan would see the file gone
+    // and drop the track from the pool (PF-03) before the set tries to read it, and this test
+    // is about the read failing. On a loaded machine the analysis outlasts the default
+    // interval, so the first rescan would be due the moment the set starts.
+    let config = tmp.path().join("dj.toml");
+    std::fs::write(&config, "[library]\nrescan_interval_s = 86400.0\n").unwrap();
     let args: Vec<std::ffi::OsString> = vec![
         music.clone().into(),
+        "--config".into(),
+        config.into(),
         "--db".into(),
         tmp.path().join("lib.sqlite").into(),
         "--models".into(),
@@ -634,8 +642,21 @@ fn a_track_whose_file_disappears_is_left_out_and_the_set_goes_on() {
     let (code, ack) = http(&addr, "POST", "/v1/commands", &body);
     assert_eq!(code, 200, "{ack}");
 
-    // The engine keeps playing, without that track, and counts the fault.
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    // The engine counts the fault. The planner works in the background, so a loaded machine
+    // takes a while to try the track: the test waits on the count, not the clock.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let st = status(&addr);
+        if st["metrics"]["plan_errors"].as_u64().unwrap() >= 1 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the missing file never counted as a plan error: {st}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    // And keeps playing, without that track.
     let before = status(&addr)["now_s"].as_f64().unwrap();
     std::thread::sleep(std::time::Duration::from_secs(2));
     let after = status(&addr);
