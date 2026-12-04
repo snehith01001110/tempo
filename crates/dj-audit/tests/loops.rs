@@ -342,8 +342,8 @@ fn the_audit_measures_s17_at_the_seams_of_a_transition() {
         predicted_bass_clash_beats: None,
     };
     let media = &f.media;
-    let mut load = |id: TrackId| -> Result<TrackBuffer, dj_engine::EngineError> {
-        Ok((*media.get(&id).unwrap()).clone())
+    let mut load = |id: TrackId| -> Result<std::sync::Arc<TrackBuffer>, dj_engine::EngineError> {
+        Ok(media.get(&id).unwrap().clone())
     };
     let config = dj_core::config::Config {
         engine: f.cfg.clone(),

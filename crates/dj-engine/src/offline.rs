@@ -1,8 +1,8 @@
 //! Offline rendering: the live code path, driven as fast as possible into memory or a WAV.
 
-use std::path::Path;
-
 use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
 
 use dj_core::config::EngineConfig;
 use dj_core::ids::TrackId;
@@ -72,8 +72,9 @@ pub fn render(
     })
 }
 
-/// Loads a track for [`render_windowed`].
-pub type TrackLoader<'a> = dyn FnMut(TrackId) -> Result<TrackBuffer, EngineError> + 'a;
+/// Loads a track for [`render_windowed`]. Shared: a loader that already holds the track (a
+/// live process measuring what it played) hands it over without a copy.
+pub type TrackLoader<'a> = dyn FnMut(TrackId) -> Result<Arc<TrackBuffer>, EngineError> + 'a;
 /// Receives rendered stereo frames from [`render_windowed`].
 pub type FrameSink<'a> = dyn FnMut(&[f32], &[f32]) -> Result<(), EngineError> + 'a;
 
@@ -179,7 +180,7 @@ pub fn render_range(
             media.retain(|id| needed.contains(id));
             for id in &needed {
                 if !media.contains(id) {
-                    media.insert(*id, load(*id)?);
+                    media.insert_shared(*id, load(*id)?);
                 }
             }
             revision += 1;

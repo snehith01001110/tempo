@@ -179,10 +179,11 @@ impl Drop for Measurer {
 
 /// Measures one job.
 pub(crate) fn measure(config: &Config, job: &Job) -> Result<MeasuredLine, String> {
-    let mut load = |id: TrackId| -> Result<TrackBuffer, EngineError> {
+    // The player's buffers, shared: nothing is copied or decoded again.
+    let mut load = |id: TrackId| -> Result<Arc<TrackBuffer>, EngineError> {
         job.media
             .get(&id)
-            .map(|a| (**a).clone())
+            .cloned()
             .ok_or_else(|| EngineError::Load(format!("track {id} is not loaded")))
     };
     let measured =

@@ -197,7 +197,7 @@ fn measure(args: MeasureArgs) -> anyhow::Result<ExitCode> {
         .collect();
     let sr = config.engine.sample_rate_hz;
     let decoder = file_decoder().clone();
-    let mut cache: HashMap<TrackId, TrackBuffer> = HashMap::new();
+    let mut cache: HashMap<TrackId, Arc<TrackBuffer>> = HashMap::new();
     let mut out = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -210,16 +210,16 @@ fn measure(args: MeasureArgs) -> anyhow::Result<ExitCode> {
             continue;
         }
         cache.retain(|id, _| ids.contains(id));
-        let mut load = |id: TrackId| -> Result<TrackBuffer, EngineError> {
+        let mut load = |id: TrackId| -> Result<Arc<TrackBuffer>, EngineError> {
             if let Some(b) = cache.get(&id) {
-                return Ok(b.clone());
+                return Ok(Arc::clone(b));
             }
             let path = library
                 .paths
                 .get(&id)
                 .ok_or_else(|| EngineError::Load(format!("no file for track {id}")))?;
-            let b = TrackBuffer::load(&decoder, path, sr)?;
-            cache.insert(id, b.clone());
+            let b = Arc::new(TrackBuffer::load(&decoder, path, sr)?);
+            cache.insert(id, Arc::clone(&b));
             Ok(b)
         };
         let measured =

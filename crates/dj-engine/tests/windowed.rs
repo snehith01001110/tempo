@@ -49,7 +49,7 @@ fn windowed_render_is_identical_and_loads_each_track_once() {
     let mut load = |track| {
         let name = names.iter().find(|n| id(n) == track).unwrap().clone();
         *loads.entry(name).or_default() += 1;
-        Ok(media.get(&track).map(|a| (*a).clone()).unwrap())
+        Ok(media.get(&track).unwrap())
     };
     let mut sink = |l: &[f32], _r: &[f32]| {
         out_l.extend_from_slice(l);
@@ -95,7 +95,7 @@ fn a_clip_rendered_alone_from_mid_set_matches_its_part_of_a_whole_render() {
         ));
     }
     let t = timeline(sr, clips);
-    let mut load = |track| Ok(media.get(&track).map(|a| (*a).clone()).unwrap());
+    let mut load = |track| Ok(media.get(&track).unwrap());
 
     // Clip 1 alone, from 0 (so the engine renders the silence before it too).
     let total = (70 * u) as usize;

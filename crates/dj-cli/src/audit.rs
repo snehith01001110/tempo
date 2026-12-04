@@ -156,12 +156,12 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         .collect();
     let sr = config.engine.sample_rate_hz;
     let decoder = file_decoder().clone();
-    let mut load = |id: TrackId| -> Result<TrackBuffer, EngineError> {
+    let mut load = |id: TrackId| -> Result<Arc<TrackBuffer>, EngineError> {
         let path = library
             .paths
             .get(&id)
             .ok_or_else(|| EngineError::Load(format!("no file for track {id}")))?;
-        TrackBuffer::load(&decoder, path, sr)
+        TrackBuffer::load(&decoder, path, sr).map(Arc::new)
     };
     let mut ids: Vec<TrackId> = library.plan.iter().map(|t| t.id).collect();
     ids.sort();

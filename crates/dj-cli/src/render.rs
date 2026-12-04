@@ -78,11 +78,11 @@ pub(crate) fn run(args: RenderArgs) -> anyhow::Result<ExitCode> {
     let started = Instant::now();
     let mut sink = WavSink::create(&args.output, sr)?;
     let decoder = file_decoder().clone();
-    let mut load = |id: TrackId| -> Result<TrackBuffer, EngineError> {
+    let mut load = |id: TrackId| -> Result<std::sync::Arc<TrackBuffer>, EngineError> {
         let path = paths
             .get(&id)
             .ok_or_else(|| EngineError::Load(format!("no file for track {id}")))?;
-        TrackBuffer::load(&decoder, path, sr)
+        TrackBuffer::load(&decoder, path, sr).map(std::sync::Arc::new)
     };
     let mut write = |l: &[f32], r: &[f32]| sink.write(l, r);
     render_windowed(&config.engine, &timeline, frames, &mut load, &mut write)?;
