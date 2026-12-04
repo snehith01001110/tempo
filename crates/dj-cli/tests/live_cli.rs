@@ -852,15 +852,19 @@ fn a_transition_is_recorded_and_can_be_rated() {
     } else {
         &s["last_transition"]
     };
+    assert_eq!(shown["id"], id.as_str(), "{s}");
     assert_eq!(shown["rating"]["verdict"], "up", "{s}");
     assert!(shown["rateable_until_s"].as_f64().is_some(), "{s}");
     // Once over (and its tails), the transition is measured in the background (FB-05).
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
     let measured = loop {
         let records = std::fs::read_to_string(state.join("transitions.jsonl")).unwrap();
+        // The set plays on meanwhile (a loaded machine measures slowly): the next transition
+        // may be recorded, and measured, too. This one is found by its id.
+        let this = format!("\"id\":\"{id}\"");
         if let Some(line) = records
             .lines()
-            .find(|l| l.contains("\"kind\":\"measured\""))
+            .find(|l| l.contains("\"kind\":\"measured\"") && l.contains(&this))
         {
             break serde_json::from_str::<serde_json::Value>(line).unwrap();
         }
@@ -877,18 +881,46 @@ fn a_transition_is_recorded_and_can_be_rated() {
     );
     assert!(!measured["mix_momentary"].as_array().unwrap().is_empty());
     assert!(status(&addr)["metrics"]["xruns"] == 0);
-    let (code, body) = http(&addr, "GET", "/v1/feedback/summary", "");
-    assert_eq!(code, 200, "{body}");
-    let counts: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(counts["set_played"], 1, "{counts}");
+    // The counts agree with the set log: every transition played so far (the rated one, and
+    // any the set has moved on to since), one rated, up. The set plays on, so the two are
+    // read until a log read before the counts and one after agree with them.
+    let set_log = || {
+        let (code, body) = http(&addr, "GET", "/v1/transitions", "");
+        assert_eq!(code, 200, "{body}");
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let (counts, log) = loop {
+        let before = set_log();
+        let (code, body) = http(&addr, "GET", "/v1/feedback/summary", "");
+        assert_eq!(code, 200, "{body}");
+        let counts: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let after = set_log();
+        let played = |log: &serde_json::Value| log["transitions"].as_array().unwrap().len();
+        let oldest_measured = after["transitions"]
+            .as_array()
+            .and_then(|t| t.last())
+            .is_some_and(|t| t["measured"]["hole_lu"].is_f64());
+        if played(&before) == played(&after)
+            && counts["set_played"].as_u64() == Some(played(&after) as u64)
+            && oldest_measured
+        {
+            break (counts, after);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the counts never agree with the set log: {counts} {after}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    assert!(counts["set_played"].as_u64().unwrap() >= 1, "{counts}");
+    assert_eq!(counts["all_played"], counts["set_played"], "{counts}");
     assert_eq!(counts["set_rated"], 1, "{counts}");
     assert_eq!(counts["set_up"], 1, "{counts}");
     assert_eq!(counts["all_rated"], 1, "{counts}");
-    // The set log lists it, newest first, with its rating and measurement.
-    let (code, body) = http(&addr, "GET", "/v1/transitions", "");
-    assert_eq!(code, 200, "{body}");
-    let log: serde_json::Value = serde_json::from_str(&body).unwrap();
-    let first = &log["transitions"][0];
+    // The set log lists it, newest first (it is the oldest), with its rating and measurement.
+    let entries = log["transitions"].as_array().unwrap();
+    let first = entries.last().unwrap();
     assert_eq!(first["id"], id.as_str(), "{log}");
     assert_eq!(first["rating"]["verdict"], "up", "{log}");
     assert!(first["measured"]["hole_lu"].as_f64().is_some(), "{log}");
