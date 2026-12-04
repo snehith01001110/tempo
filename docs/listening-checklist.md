@@ -230,3 +230,12 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] TX-08: the loop-in (`loop_in/...`): does the looped bar sound like a DJ's loop (no
   click at each wrap, the groove intact), and does the release into the song feel like an
   arrival? Compare 4 and 8 passes.
+- [ ] TX-12: a skip pressed in an echo-out's tail. The repeats ring out and the song that has
+  just arrived stays: does the press sound like it did nothing (the intended answer: the
+  song being skipped is already gone), or does the operator expect more?
+- [ ] TX-12: a skip pressed while a tease plays (`skip_tease` in `crates/dj-cli/tests`, or
+  a live set with a `tease_recall/...` coming): the tease leaves over a quarter of a second
+  and A holds until B's real entry, up to half a minute later. Does the fade of the tease
+  sound deliberate, and does the wait after the press feel like the skip was heard?
+- [ ] TX-12: a skip pressed in a song's last phrase keeps the planned move when it leaves
+  within the wait: does the set sound skipped, or merely continued?
