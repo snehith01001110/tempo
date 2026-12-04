@@ -327,7 +327,8 @@ export type LaneKind = "low" | "mid" | "high" | "drums" | "bass" | "vocals" | "o
 export type LaneView = {
   /**
    * The parameter: `gain`, `eq_low`, `eq_mid`, `eq_high`, `hpf_hz`, `lpf_hz`, `filter_q`,
-   * `echo_send`, `echo_feedback`, `pitch_semitones`, or `stem_drums` and the other stems.
+   * `echo_send`, `echo_feedback`, `pitch_semitones`, `echo_hold`, `echo_return`,
+   * `reverb_send`, `varispeed` (rate), or `stem_drums` and the other stems.
    */
   param: string;
   /** Its breakpoints: output seconds and value (linear gain, hertz, semitones). */

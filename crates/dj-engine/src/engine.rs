@@ -2,10 +2,10 @@
 
 use dj_core::config::EngineConfig;
 use dj_core::timeline::{Timeline, TimelineLimits};
-use dj_dsp::{Limiter, Smoother};
+use dj_dsp::{Limiter, Reverb, Riser, Smoother};
 
 use crate::EngineError;
-use crate::deck::{Deck, ResolvedClip, jump_table};
+use crate::deck::{Deck, ResolvedClip, jump_table, varispeed_plan};
 use crate::lanes::fill;
 use crate::media::MediaLibrary;
 
@@ -67,6 +67,8 @@ pub fn prepare(
             .get(&clip.media.track_id)
             .ok_or(EngineError::MissingMedia(clip.media.track_id))?;
         let (from, _) = clip.warp.span().unwrap_or((0, 0));
+        let jumps = jump_table(&clip.warp, xfade);
+        let varispeed = varispeed_plan(clip, &jumps);
         schedule[usize::from(clip.deck)].push(ResolvedClip {
             index,
             track_id: clip.media.track_id,
@@ -74,7 +76,8 @@ pub fn prepare(
             track,
             owned_from: from,
             owned_to: u64::MAX,
-            jumps: jump_table(&clip.warp, xfade),
+            jumps,
+            varispeed,
         });
     }
     for deck in &mut schedule {
@@ -98,6 +101,15 @@ pub struct Engine {
     master_buf: Vec<f32>,
     bus_l: Vec<f32>,
     bus_r: Vec<f32>,
+    /// What the decks send to the reverb.
+    send_l: Vec<f32>,
+    send_r: Vec<f32>,
+    reverb: Reverb,
+    riser: Riser,
+    /// Riser level and centre (log Hz), smoothed.
+    riser_level: Smoother,
+    riser_hz: Smoother,
+    riser_buf: [Vec<f32>; 2],
     position: u64,
     /// The master limiter runs (always, live; an audit renders single tracks without it).
     limiter_on: bool,
@@ -130,6 +142,18 @@ impl Engine {
             master_buf: vec![1.0; block],
             bus_l: vec![0.0; block],
             bus_r: vec![0.0; block],
+            send_l: vec![0.0; block],
+            send_r: vec![0.0; block],
+            reverb: Reverb::new(
+                cfg.reverb.decay_s,
+                cfg.reverb.damping_hz,
+                cfg.reverb.highpass_hz,
+                sr,
+            ),
+            riser: Riser::new(cfg.riser.q, sr),
+            riser_level: Smoother::new(0.0, cfg.gain.param_slew_ms, sr),
+            riser_hz: Smoother::new(1_000f32.ln(), cfg.gain.param_slew_ms, sr),
+            riser_buf: [vec![0.0; block], vec![0.0; block]],
             position: 0,
             limiter_on: true,
         }
@@ -198,6 +222,8 @@ impl Engine {
         let t0 = self.position;
         self.bus_l[..n].fill(0.0);
         self.bus_r[..n].fill(0.0);
+        self.send_l[..n].fill(0.0);
+        self.send_r[..n].fill(0.0);
         if let Some(current) = &self.current {
             let timeline = &current.timeline;
             for (deck, clips) in self.decks.iter_mut().zip(&current.schedule) {
@@ -219,11 +245,44 @@ impl Engine {
                         &self.cfg,
                         t,
                         len,
-                        &mut self.bus_l[start..start + len],
-                        &mut self.bus_r[start..start + len],
+                        (
+                            &mut self.bus_l[start..start + len],
+                            &mut self.bus_r[start..start + len],
+                        ),
+                        (
+                            &mut self.send_l[start..start + len],
+                            &mut self.send_r[start..start + len],
+                        ),
                     );
                     start = next_change;
                 }
+            }
+            // The riser (ADR 0025): band-passed noise, before the master gain.
+            if let (Some(level), Some(hz)) =
+                (&timeline.master.riser_level, &timeline.master.riser_hz)
+            {
+                let [lb, hb] = &mut self.riser_buf;
+                fill(Some(level), 0.0, t0, &mut lb[..n]);
+                self.riser_level.run(&mut lb[..n]);
+                fill(Some(hz), 1_000.0, t0, &mut hb[..n]);
+                for v in hb[..n].iter_mut() {
+                    *v = v.max(1.0).ln();
+                }
+                self.riser_hz.run(&mut hb[..n]);
+                for v in hb[..n].iter_mut() {
+                    *v = v.exp();
+                }
+                if lb[..n].iter().any(|&v| v != 0.0) {
+                    self.riser.process(
+                        t0,
+                        &lb[..n],
+                        &hb[..n],
+                        &mut self.bus_l[..n],
+                        &mut self.bus_r[..n],
+                    );
+                }
+            } else {
+                self.riser_level.set(0.0);
             }
             fill(
                 timeline.master.gain.as_ref(),
@@ -234,6 +293,13 @@ impl Engine {
         } else {
             self.master_buf[..n].fill(1.0);
         }
+        // The reverb bus (ADR 0025): asleep, it costs a scan of the sends.
+        self.reverb.process(
+            &self.send_l[..n],
+            &self.send_r[..n],
+            &mut self.bus_l[..n],
+            &mut self.bus_r[..n],
+        );
         self.master.run(&mut self.master_buf[..n]);
         for i in 0..n {
             self.bus_l[i] *= self.master_buf[i];

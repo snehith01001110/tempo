@@ -20,7 +20,8 @@ pub type CurvePoint = [f64; 2];
 #[serde(deny_unknown_fields)]
 pub struct LaneView {
     /// The parameter: `gain`, `eq_low`, `eq_mid`, `eq_high`, `hpf_hz`, `lpf_hz`, `filter_q`,
-    /// `echo_send`, `echo_feedback`, `pitch_semitones`, or `stem_drums` and the other stems.
+    /// `echo_send`, `echo_feedback`, `pitch_semitones`, `echo_hold`, `echo_return`,
+    /// `reverb_send`, `varispeed` (rate), or `stem_drums` and the other stems.
     pub param: String,
     /// Its breakpoints: output seconds and value (linear gain, hertz, semitones).
     pub points: Vec<CurvePoint>,
@@ -205,6 +206,10 @@ pub fn lanes(l: &DeckLanes, sr: f64) -> Vec<LaneView> {
     add("echo_send", &l.echo_send);
     add("echo_feedback", &l.echo_feedback);
     add("pitch_semitones", &l.pitch_semitones);
+    add("echo_hold", &l.echo_hold);
+    add("echo_return", &l.echo_return);
+    add("reverb_send", &l.reverb_send);
+    add("varispeed", &l.varispeed);
     if let Some(s) = &l.stems {
         add("stem_drums", &s.drums);
         add("stem_bass", &s.bass);

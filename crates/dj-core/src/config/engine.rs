@@ -28,6 +28,12 @@ pub struct EngineConfig {
     pub stretch: StretchConfig,
     /// Echo (delay) effect.
     pub echo: EchoConfig,
+    /// The reverb every deck can send to (ADR 0025).
+    pub reverb: ReverbConfig,
+    /// Varispeed: a clip's tail read at a rate of its own, for brakes and spin-backs (ADR 0025).
+    pub varispeed: VarispeedConfig,
+    /// The riser: band-passed noise on the master bus (ADR 0025).
+    pub riser: RiserConfig,
     /// Output device and fail-safes.
     pub output: OutputConfig,
     /// How much decoded audio the live process keeps in memory (PF-04).
@@ -46,6 +52,9 @@ impl Default for EngineConfig {
             gain: GainConfig::default(),
             stretch: StretchConfig::default(),
             echo: EchoConfig::default(),
+            reverb: ReverbConfig::default(),
+            varispeed: VarispeedConfig::default(),
+            riser: RiserConfig::default(),
             output: OutputConfig::default(),
             memory: MemoryConfig::default(),
         }
@@ -149,6 +158,27 @@ impl EngineConfig {
             "engine.echo.tail_highpass_hz",
             "need 0 < tail_highpass_hz < tail_lowpass_hz < Nyquist",
         )?;
+        in_range(
+            self.echo.hold_ceiling_dbfs,
+            -24.0,
+            6.0,
+            "engine.echo.hold_ceiling_dbfs",
+        )?;
+        in_range(self.reverb.decay_s, 0.2, 10.0, "engine.reverb.decay_s")?;
+        ensure(
+            self.reverb.highpass_hz > 0.0
+                && self.reverb.highpass_hz < self.reverb.damping_hz
+                && self.reverb.damping_hz < nyquist,
+            "engine.reverb.highpass_hz",
+            "need 0 < highpass_hz < damping_hz < Nyquist",
+        )?;
+        in_range(
+            self.varispeed.fade_below_rate,
+            0.01,
+            1.0,
+            "engine.varispeed.fade_below_rate",
+        )?;
+        in_range(self.riser.q, 0.5, 10.0, "engine.riser.q")?;
         in_range(
             self.output.underrun_fade_ms,
             0.5,
@@ -297,6 +327,9 @@ pub struct EchoConfig {
     pub tail_highpass_hz: f64,
     /// Low-pass in the feedback path, in Hz.
     pub tail_lowpass_hz: f64,
+    /// A held echo (ADR 0025) repeats at unity; a limiter inside its loop keeps the loop's
+    /// peak at or under this, so it can never grow, in dBFS.
+    pub hold_ceiling_dbfs: f64,
 }
 
 impl Default for EchoConfig {
@@ -305,7 +338,67 @@ impl Default for EchoConfig {
             max_delay_s: 8.0,
             tail_highpass_hz: 300.0,
             tail_lowpass_hz: 6_000.0,
+            hold_ceiling_dbfs: 0.0,
         }
+    }
+}
+
+/// The reverb bus: one feedback delay network that every deck can send to (a DJ washes the
+/// outgoing song into it and lets the tail ring under the next song's first beat). Its decay is
+/// a setting, not a lane: the planner shapes the wash with the send.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReverbConfig {
+    /// Time for the tail to fall by 60 dB at low and middle frequencies, in seconds.
+    /// Two seconds rings for about four beats at 128 BPM before it is well under the music.
+    pub decay_s: f64,
+    /// Above this the tail dies faster, as in a room, in Hz.
+    pub damping_hz: f64,
+    /// What is sent is high-passed here, so the reverb never blurs the bass, in Hz.
+    pub highpass_hz: f64,
+}
+
+impl Default for ReverbConfig {
+    fn default() -> Self {
+        Self {
+            decay_s: 2.0,
+            damping_hz: 6_000.0,
+            highpass_hz: 200.0,
+        }
+    }
+}
+
+/// Varispeed (ADR 0025): a clip's tail read straight from the source at a rate a lane gives,
+/// like a turntable whose platter is slowed (a brake) or pulled back (a spin-back).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct VarispeedConfig {
+    /// Below this rate (in either direction) the level falls in proportion to the rate, as a
+    /// record's does when the platter stops, so a brake ends in silence and never in a held
+    /// sample.
+    pub fade_below_rate: f64,
+}
+
+impl Default for VarispeedConfig {
+    fn default() -> Self {
+        Self {
+            fade_below_rate: 0.25,
+        }
+    }
+}
+
+/// The riser (ADR 0025): white noise through a band-pass whose centre the timeline sweeps up
+/// into a drop. The only sound the engine makes that is not in a song; used sparingly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RiserConfig {
+    /// Quality of the band-pass: higher is narrower and more whistling.
+    pub q: f64,
+}
+
+impl Default for RiserConfig {
+    fn default() -> Self {
+        Self { q: 2.0 }
     }
 }
 

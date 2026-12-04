@@ -156,8 +156,30 @@
             }
           ]
         },
+        "echo_hold": {
+          "description": "Echo hold, 0 (off) to 1 (held; ADR 0025). Held, the echo's input closes and what is in\nits line repeats at unity, unfiltered, pass after pass; a limiter inside the loop keeps\nit from growing. A DJ freezes the last beat or bar of the outgoing song this way and\nlets it spin while the next song drops. Requires `echo_delay_samples`; keep the delay\nconstant while held.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "echo_return": {
+          "description": "Echo return level, 0..1 (1 when absent). The echo's output is added after the fader, so\nthis is what silences it: the end of a held loop on the downbeat of a drop, or an\necho tail cut short. Requires `echo_delay_samples`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "echo_send": {
-          "description": "Echo send level, 0..1.",
+          "description": "Echo send level, 0..1. Post-fader.",
           "anyOf": [
             {
               "$ref": "#/$defs/AutomationLane"
@@ -255,11 +277,33 @@
             }
           ]
         },
+        "reverb_send": {
+          "description": "Reverb send level, 0..1 (ADR 0025): the deck's output after the fader and its echo goes\nto the one reverb on the master bus at this level. A DJ washes the outgoing song into\nthe reverb (send up, fader down on the one) so it dissolves into a tail of the set\ndecay under the next song's entry.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "stems": {
           "description": "Per-stem gains. Ignored by the engine until stems exist (M6).",
           "anyOf": [
             {
               "$ref": "#/$defs/StemLanes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "varispeed": {
+          "description": "Varispeed (ADR 0025): from this lane's first point to the end of the clip, the deck\nstops following the warp map and reads the source at this rate (source frames per\noutput sample; 1 is native speed, 0 stopped, negative backwards), with pitch following\nthe rate as on a turntable. A brake falls to 0 over a beat or two; a spin-back pulls\nto about −3 and fades. Outside the stretcher's range by design. The tail starts at the\nposition the warp map reached; the first point should hold the pitch being heard (the\nplayback ratio on a deck reading its source directly, 1 on a stretching deck, which\nkeeps pitch), so the hand-over is seamless. The clip's warp map still sets where the\ntail ends. No jump may come at or after the first point.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
             },
             {
               "type": "null"
@@ -307,6 +351,28 @@
       "properties": {
         "gain": {
           "description": "Master gain before the limiter, linear amplitude.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "riser_hz": {
+          "description": "Centre of the riser's band-pass, in Hz: swept up (exponentially) over the build.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "riser_level": {
+          "description": "Riser level (ADR 0025): band-passed noise added to the master bus before the master\ngain, as linear RMS (0.1 is −20 dBFS). The build before a drop: the noise swells while\nits band climbs, and stops on the one. The only sound the engine makes that is not in a\nsong: use it sparingly and well under the music. Requires `riser_hz`.",
           "anyOf": [
             {
               "$ref": "#/$defs/AutomationLane"

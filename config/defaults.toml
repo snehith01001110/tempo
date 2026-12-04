@@ -344,6 +344,18 @@ jump_crossfade_ms = 8.0
 max_delay_s = 8.0
 tail_highpass_hz = 300.0
 tail_lowpass_hz = 6000.0
+hold_ceiling_dbfs = 0.0
+
+[engine.reverb]
+decay_s = 2.0
+damping_hz = 6000.0
+highpass_hz = 200.0
+
+[engine.varispeed]
+fade_below_rate = 0.25
+
+[engine.riser]
+q = 2.0
 
 [engine.output]
 underrun_fade_ms = 3.0

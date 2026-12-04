@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use dj_core::config::EngineConfig;
 use dj_core::ids::TrackId;
-use dj_core::timeline::{Clip, LaneParam, WarpMap};
-use dj_dsp::{Echo, Isolator, SignalsmithStretcher, Smoother, Svf, TimeStretcher};
+use dj_core::timeline::{AutomationLane, Clip, LaneParam, WarpMap};
+use dj_dsp::{Echo, EchoParams, Isolator, SignalsmithStretcher, Smoother, Svf, TimeStretcher};
 
 use crate::lanes::fill;
 use crate::media::{StemBuffers, TrackBuffer};
@@ -38,7 +38,18 @@ const P_DELAY: usize = 9;
 const P_PITCH: usize = 10;
 /// Stem gains, in `Stem::ALL` order.
 const P_STEMS: usize = 11;
-const PARAMS: usize = 15;
+/// The effects of ADR 0025 (EN-03): smoothed only while their lane is present.
+const P_HOLD: usize = 15;
+const P_RETURN: usize = 16;
+const P_REVERB: usize = 17;
+const PARAMS: usize = 18;
+/// A varispeed tail's position is checkpointed this often, in output samples, so a deck that
+/// starts inside a tail (a seek, a restarted clip) finds its position in a bounded number of
+/// steps and gets exactly the value a deck playing through would have.
+const VARISPEED_STEP: u64 = 1_024;
+/// Above this rate (either way) a varispeed read averages the source frames it passes over, a
+/// box filter against the worst of the aliasing.
+const VARISPEED_MAX_TAPS: usize = 4;
 
 /// A clip resolved against loaded media, with the interval it owns its deck.
 #[derive(Clone, Debug)]
@@ -51,6 +62,38 @@ pub(crate) struct ResolvedClip {
     pub(crate) owned_to: u64,
     /// The clip's jumps, worked out off the real-time thread (ADR 0025).
     pub(crate) jumps: Vec<Jump>,
+    /// The clip's varispeed tail, if it has one, worked out off the real-time thread.
+    pub(crate) varispeed: Option<VarispeedPlan>,
+}
+
+/// Where a varispeed tail starts and its played position every [`VARISPEED_STEP`] samples:
+/// the position at `start + k · STEP` is `checkpoints[k]`; from one sample to the next it
+/// moves by the lane's rate at the first. Worked out by `prepare`, off the real-time thread.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct VarispeedPlan {
+    start: u64,
+    checkpoints: Vec<f64>,
+}
+
+/// The varispeed plan of `clip` (validated: the lane starts inside the span, after every jump,
+/// and its tail is bounded).
+pub(crate) fn varispeed_plan(clip: &Clip, jumps: &[Jump]) -> Option<VarispeedPlan> {
+    let lane = clip.lanes.varispeed.as_ref()?;
+    let start = lane.points.first()?.at;
+    let (_, end) = clip.warp.span()?;
+    let mut pos = played_at(&clip.warp, jumps, start)?;
+    let mut checkpoints = Vec::with_capacity(((end - start) / VARISPEED_STEP + 2) as usize);
+    let mut rate = vec![0.0f32; VARISPEED_STEP as usize];
+    let mut t = start;
+    while t <= end {
+        checkpoints.push(pos);
+        fill(Some(lane), 1.0, t, &mut rate);
+        for r in &rate {
+            pos += f64::from(*r);
+        }
+        t += VARISPEED_STEP;
+    }
+    Some(VarispeedPlan { start, checkpoints })
 }
 
 /// A jump of a clip's warp map in the deck's continuous ("played") source coordinate: frames
@@ -115,6 +158,10 @@ pub(crate) struct Deck {
     engaged: bool,
     xfade: f32,
     cursor: i64,
+    /// Varispeed: the played position for output sample `vs_next`.
+    vs_pos: f64,
+    vs_next: u64,
+    vs_fade_below: f32,
     isolator: Isolator,
     hpf: Svf,
     lpf: Svf,
@@ -122,6 +169,7 @@ pub(crate) struct Deck {
     smoothers: [Smoother; PARAMS],
     // Block scratch.
     params: [Vec<f32>; PARAMS],
+    rate: Vec<f32>,
     dry_l: Vec<f32>,
     dry_r: Vec<f32>,
     st_l: Vec<f32>,
@@ -136,7 +184,8 @@ pub(crate) struct Deck {
 /// Neutral value of each smoothed parameter.
 fn neutral(p: usize, cfg: &EngineConfig) -> f32 {
     match p {
-        P_GAIN | P_LOW | P_MID | P_HIGH => 1.0,
+        P_GAIN | P_LOW | P_MID | P_HIGH | P_RETURN => 1.0,
+        P_HOLD | P_REVERB => 0.0,
         p if p >= P_STEMS => 1.0,
         P_HPF => cfg.filter.min_cutoff_hz.ln() as f32,
         P_LPF => cfg.filter.max_cutoff_hz.ln() as f32,
@@ -175,6 +224,9 @@ impl Deck {
             engaged: false,
             xfade: 0.0,
             cursor: 0,
+            vs_pos: 0.0,
+            vs_next: u64::MAX,
+            vs_fade_below: cfg.varispeed.fade_below_rate as f32,
             isolator: Isolator::new(cfg.eq.low_mid_hz, cfg.eq.mid_high_hz, sr),
             hpf: Svf::new(true, sr),
             lpf: Svf::new(false, sr),
@@ -182,10 +234,12 @@ impl Deck {
                 (cfg.echo.max_delay_s * sr) as usize,
                 cfg.echo.tail_highpass_hz,
                 cfg.echo.tail_lowpass_hz,
+                10f64.powf(cfg.echo.hold_ceiling_dbfs / 20.0) as f32,
                 sr,
             ),
             smoothers,
             params: std::array::from_fn(|_| vec![0.0; block]),
+            rate: vec![0.0; block],
             dry_l: vec![0.0; block],
             dry_r: vec![0.0; block],
             st_l: vec![0.0; block],
@@ -205,16 +259,19 @@ impl Deck {
         self.stagger = (interval * index / decks.max(1)) as u64;
     }
 
-    /// Renders `n` frames starting at output sample `t0` for `clip` and adds them to the bus.
+    /// Renders `n` frames starting at output sample `t0` for `clip`, adds them to the bus and
+    /// what it sends to the reverb to `send`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render(
         &mut self,
         clip: Option<(&ResolvedClip, &Clip)>,
         cfg: &EngineConfig,
         t0: u64,
         n: usize,
-        bus_l: &mut [f32],
-        bus_r: &mut [f32],
+        bus: (&mut [f32], &mut [f32]),
+        send: (&mut [f32], &mut [f32]),
     ) {
+        let (bus_l, bus_r) = bus;
         let Some((resolved, clip)) = clip else {
             self.active = None;
             return;
@@ -247,10 +304,21 @@ impl Deck {
             P_FEEDBACK => lanes.echo_feedback.as_ref(),
             P_DELAY => lanes.echo_delay_samples.as_ref(),
             P_PITCH => lanes.pitch_semitones.as_ref(),
+            P_HOLD => lanes.echo_hold.as_ref(),
+            P_RETURN => lanes.echo_return.as_ref(),
+            P_REVERB => lanes.reverb_send.as_ref(),
             _ => lanes.stems.as_ref().and_then(|s| stem_lane(s, p - P_STEMS)),
         };
         for p in 0..PARAMS {
             let buf = &mut self.params[p][..n];
+            if p >= P_HOLD && lane_for(p).is_none() {
+                // An effect lane that is absent costs nothing; it starts from neutral if a
+                // later revision adds it.
+                let v = neutral(p, cfg);
+                buf.fill(v);
+                self.smoothers[p].set(v);
+                continue;
+            }
             fill(lane_for(p), neutral(p, cfg), t0, buf);
             if p == P_HPF || p == P_LPF {
                 for v in buf.iter_mut() {
@@ -270,6 +338,14 @@ impl Deck {
         let warp = &clip.warp;
         let jumps = resolved.jumps.as_slice();
         let (span_start, span_end) = warp.span().unwrap_or((0, 0));
+        // Varispeed (ADR 0025): from its start the tail is read at the lane's rate.
+        let varispeed = resolved.varispeed.as_ref().zip(lanes.varispeed.as_ref());
+        let vs_start = varispeed.map_or(u64::MAX, |(plan, _)| plan.start);
+        if let Some((_, lane)) = varispeed
+            && t0 + n as u64 > vs_start
+        {
+            fill(Some(lane), 1.0, t0, &mut self.rate[..n]);
+        }
         for i in 0..n {
             let t = t0 + i as u64;
             let source = Reader {
@@ -280,7 +356,18 @@ impl Deck {
                 },
                 jumps,
             };
-            let (l, r) = played_at(warp, jumps, t).map_or((0.0, 0.0), |pos| source.sample(pos));
+            let (l, r) = match varispeed {
+                Some((plan, lane)) if t >= vs_start && t <= span_end => {
+                    let pos = self.varispeed_position(plan, lane, t);
+                    let rate = self.rate[i];
+                    self.vs_pos = pos + f64::from(rate);
+                    self.vs_next = t + 1;
+                    let g = (rate.abs() / self.vs_fade_below).min(1.0);
+                    let (l, r) = read_varispeed(&source, pos, f64::from(rate));
+                    (l * g, r * g)
+                }
+                _ => played_at(warp, jumps, t).map_or((0.0, 0.0), |pos| source.sample(pos)),
+            };
             self.dry_l[i] = l;
             self.dry_r[i] = r;
         }
@@ -305,13 +392,14 @@ impl Deck {
         let ratio = block_ratio(warp, jumps, t0, n);
         let pitch = self.params[P_PITCH][0];
         let need_now = in_span
+            && t0 < vs_start
             && ((ratio - 1.0).abs() > RATIO_EPSILON
                 || self.params[P_PITCH][..n]
                     .iter()
                     .any(|p| p.abs() > PITCH_EPSILON));
         let need_soon = (1..=self.preengage_steps).any(|k| {
             let t = t0 + (n as u64) + k as u64 * PREENGAGE_STEP;
-            let covered = t <= span_end && t + PREENGAGE_STEP > span_start;
+            let covered = t <= span_end && t + PREENGAGE_STEP > span_start && t < vs_start;
             covered
                 && ((block_ratio(warp, jumps, t, PREENGAGE_STEP as usize) - 1.0).abs()
                     > RATIO_EPSILON
@@ -339,7 +427,7 @@ impl Deck {
             // timeline's source position jumped (a planner bug). Re-seek and count it.
             let expected =
                 played_extrapolated(warp, jumps, t0 as f64 + self.latency_out) + self.latency_in;
-            if (expected - self.cursor as f64).abs() > self.max_drift {
+            if t0 < vs_start && (expected - self.cursor as f64).abs() > self.max_drift {
                 self.resyncs += 1;
                 self.engage(warp, &track, t0, ratio);
                 self.warm_at = t0 + self.settle;
@@ -349,7 +437,10 @@ impl Deck {
             // Until the stretcher is warm, the bypass path carries the deck.
             let target = if t0 >= self.warm_at { 1.0 } else { 0.0 };
             for i in 0..n {
-                if self.xfade < target {
+                if t0 + i as u64 >= vs_start {
+                    // A varispeed tail: the stretcher fades out under the direct read.
+                    self.xfade = (self.xfade - self.xfade_step).max(0.0);
+                } else if self.xfade < target {
                     self.xfade = (self.xfade + self.xfade_step).min(1.0);
                 }
                 let x = self.xfade;
@@ -357,6 +448,9 @@ impl Deck {
                 let (gb, gs) = (1.0 - x, x);
                 self.dry_l[i] = self.dry_l[i] * gb + self.st_l[i] * gs;
                 self.dry_r[i] = self.dry_r[i] * gb + self.st_r[i] * gs;
+            }
+            if t0 + n as u64 > vs_start && self.xfade == 0.0 {
+                self.engaged = false;
             }
         }
 
@@ -423,19 +517,50 @@ impl Deck {
                 dry_r,
                 wet_l,
                 wet_r,
-                &self.params[P_SEND][..n],
-                &self.params[P_FEEDBACK][..n],
-                &self.params[P_DELAY][..n],
+                &EchoParams {
+                    send: &self.params[P_SEND][..n],
+                    feedback: &self.params[P_FEEDBACK][..n],
+                    delay_samples: &self.params[P_DELAY][..n],
+                    hold: lanes.echo_hold.as_ref().map(|_| &self.params[P_HOLD][..n]),
+                    ret: lanes
+                        .echo_return
+                        .as_ref()
+                        .map(|_| &self.params[P_RETURN][..n]),
+                },
             );
             for i in 0..n {
                 dry_l[i] += wet_l[i];
                 dry_r[i] += wet_r[i];
             }
         }
+        // Reverb send: post-fader and post-echo, so an echo can wash into the reverb too.
+        if lanes.reverb_send.is_some() {
+            let (send_l, send_r) = send;
+            let level = &self.params[P_REVERB][..n];
+            for i in 0..n {
+                send_l[i] += dry_l[i] * level[i];
+                send_r[i] += dry_r[i] * level[i];
+            }
+        }
         for i in 0..n {
             bus_l[i] += dry_l[i];
             bus_r[i] += dry_r[i];
         }
+    }
+
+    /// The varispeed tail's played position at output sample `t`: carried on from the last
+    /// sample, or (a deck starting inside the tail) from the nearest checkpoint before `t`,
+    /// stepping through at most [`VARISPEED_STEP`] lane values.
+    fn varispeed_position(&self, plan: &VarispeedPlan, lane: &AutomationLane, t: u64) -> f64 {
+        if self.vs_next == t {
+            return self.vs_pos;
+        }
+        let k = (((t - plan.start) / VARISPEED_STEP) as usize).min(plan.checkpoints.len() - 1);
+        let mut pos = plan.checkpoints[k];
+        for u in plan.start + k as u64 * VARISPEED_STEP..t {
+            pos += f64::from(lane.value_at(u).unwrap_or(1.0));
+        }
+        pos
     }
 
     /// Times the stretcher had to re-seek after a source jump.
@@ -445,6 +570,7 @@ impl Deck {
 
     fn start_clip(&mut self, clip: &Clip, cfg: &EngineConfig, t0: u64) {
         self.engaged = false;
+        self.vs_next = u64::MAX;
         self.xfade = 0.0;
         self.stretcher.reset();
         self.hpf.reset();
@@ -480,6 +606,13 @@ impl Deck {
                 .and_then(|l| l.value_at(t0)),
             at(lanes.pitch_semitones.as_ref(), LaneParam::PitchSemitones),
         ];
+        for (p, lane, param) in [
+            (P_HOLD, lanes.echo_hold.as_ref(), LaneParam::EchoHold),
+            (P_RETURN, lanes.echo_return.as_ref(), LaneParam::EchoReturn),
+            (P_REVERB, lanes.reverb_send.as_ref(), LaneParam::ReverbSend),
+        ] {
+            self.smoothers[p].set(at(lane, param).unwrap_or_else(|| neutral(p, cfg)));
+        }
         for (p, value) in start.into_iter().enumerate() {
             self.smoothers[p].set(value.unwrap_or_else(|| neutral(p, cfg)));
         }
@@ -614,6 +747,26 @@ fn warp_extrapolated(warp: &WarpMap, t: f64) -> f64 {
     let from = a.leaves_from();
     let slope = (b.source_frame - from) / span;
     from + slope * (t - a.output_sample as f64)
+}
+
+/// A varispeed read at played position `pos` moving at `rate`: one read up to native speed;
+/// faster, the average of reads spread over the frames passed (a box filter: a spin-back
+/// would otherwise alias badly).
+#[inline]
+fn read_varispeed(reader: &Reader<'_>, pos: f64, rate: f64) -> (f32, f32) {
+    let span = rate.abs();
+    if span <= 1.0 {
+        return reader.sample(pos);
+    }
+    let taps = (span.ceil() as usize).min(VARISPEED_MAX_TAPS);
+    let (mut l, mut r) = (0.0, 0.0);
+    for j in 0..taps {
+        let (x, y) = reader.sample(pos + rate * j as f64 / taps as f64);
+        l += x;
+        r += y;
+    }
+    let w = 1.0 / taps as f32;
+    (l * w, r * w)
 }
 
 /// The lane of stem `k` (in `Stem::ALL` order).

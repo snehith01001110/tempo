@@ -41,22 +41,50 @@ impl Smoother {
     }
 }
 
+/// Release of the limiter inside a held echo loop, in milliseconds.
+const HOLD_RELEASE_MS: f64 = 50.0;
+
 /// Tempo-synced echo: a stereo delay line whose feedback path is band-limited, so repeats
 /// darken and thin out like a DJ mixer's echo.
+///
+/// It can also **hold** (ADR 0025, EN-03): the input closes, the tail filters drop out of the
+/// loop, the delay is read at a whole number of samples and the feedback rises to unity, so
+/// what is in the line repeats unchanged, pass after pass (a DJ's "echo freeze" before a
+/// drop). A gentle limiter inside the loop keeps it from ever growing past its ceiling.
 #[derive(Clone, Debug)]
 pub struct Echo {
     buffer: [Vec<f32>; 2],
     write: usize,
     tail_hp: [Biquad; 2],
     tail_lp: [Biquad; 2],
+    hold_ceiling: f32,
+    hold_release: f32,
+    hold_env: f32,
+}
+
+/// What drives an [`Echo`] for one block, per sample.
+#[derive(Clone, Copy, Debug)]
+pub struct EchoParams<'a> {
+    /// Send level into the line, 0..1.
+    pub send: &'a [f32],
+    /// Feedback, 0..1 (the timeline allows up to 0.99).
+    pub feedback: &'a [f32],
+    /// Delay in samples.
+    pub delay_samples: &'a [f32],
+    /// Hold, 0 (off) to 1 (input closed, loop at unity). `None`: never held.
+    pub hold: Option<&'a [f32]>,
+    /// Return level of the echo, 0..1. `None`: unity.
+    pub ret: Option<&'a [f32]>,
 }
 
 impl Echo {
-    /// An echo with up to `max_delay_samples` of delay.
+    /// An echo with up to `max_delay_samples` of delay. A held loop is kept at or under
+    /// `hold_ceiling` (linear peak).
     pub fn new(
         max_delay_samples: usize,
         tail_hp_hz: f64,
         tail_lp_hz: f64,
+        hold_ceiling: f32,
         sample_rate: f64,
     ) -> Self {
         let hp = Biquad::new(Coefficients::highpass(
@@ -77,6 +105,9 @@ impl Echo {
             write: 0,
             tail_hp: [hp; 2],
             tail_lp: [lp; 2],
+            hold_ceiling: hold_ceiling.max(1e-6),
+            hold_release: (-1.0 / (HOLD_RELEASE_MS / 1e3 * sample_rate)).exp() as f32,
+            hold_env: 0.0,
         }
     }
 
@@ -88,38 +119,67 @@ impl Echo {
         for f in self.tail_hp.iter_mut().chain(self.tail_lp.iter_mut()) {
             f.reset();
         }
+        self.hold_env = 0.0;
     }
 
     /// Feeds `input * send` into the line and adds the delayed signal into `out` (wet only).
-    #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
         in_l: &[f32],
         in_r: &[f32],
         out_l: &mut [f32],
         out_r: &mut [f32],
-        send: &[f32],
-        feedback: &[f32],
-        delay_samples: &[f32],
+        p: &EchoParams<'_>,
     ) {
         let len = self.buffer[0].len();
         for i in 0..in_l.len() {
-            let delay = f64::from(delay_samples[i]).clamp(1.0, (len - 2) as f64);
+            let h = p.hold.map_or(0.0, |h| h[i].clamp(0.0, 1.0));
+            let mut delay = f64::from(p.delay_samples[i]).clamp(1.0, (len - 2) as f64);
+            if h > 0.0 {
+                // Held, the loop is read at a whole number of samples: interpolating would
+                // dull it a little more on every pass.
+                delay += (delay.round() - delay) * f64::from(h);
+            }
             let read = self.write as f64 + len as f64 - delay;
             let i0 = read.floor() as usize % len;
             let i1 = (i0 + 1) % len;
             let frac = (read - read.floor()) as f32;
+            let mut delayed = [0.0f32; 2];
+            let mut tail = [0.0f32; 2];
             for ch in 0..2 {
                 let b = &self.buffer[ch];
-                let delayed = b[i0] + (b[i1] - b[i0]) * frac;
-                let tail = self.tail_lp[ch].tick(self.tail_hp[ch].tick(f64::from(delayed))) as f32;
-                let input = if ch == 0 { in_l[i] } else { in_r[i] };
-                self.buffer[ch][self.write] = input * send[i] + tail * feedback[i];
-                if ch == 0 {
-                    out_l[i] += delayed;
+                delayed[ch] = b[i0] + (b[i1] - b[i0]) * frac;
+                tail[ch] =
+                    self.tail_lp[ch].tick(self.tail_hp[ch].tick(f64::from(delayed[ch]))) as f32;
+            }
+            let input = [in_l[i], in_r[i]];
+            if h > 0.0 {
+                let fb = p.feedback[i] + (1.0 - p.feedback[i]) * h;
+                let looped = [0, 1].map(|ch| (tail[ch] * (1.0 - h) + delayed[ch] * h) * fb);
+                let peak = looped[0].abs().max(looped[1].abs());
+                self.hold_env = peak.max(self.hold_env * self.hold_release);
+                let limit = if self.hold_env > self.hold_ceiling {
+                    self.hold_ceiling / self.hold_env
                 } else {
-                    out_r[i] += delayed;
+                    1.0
+                };
+                for ch in 0..2 {
+                    self.buffer[ch][self.write] =
+                        input[ch] * p.send[i] * (1.0 - h) + looped[ch] * limit;
                 }
+            } else {
+                self.hold_env = 0.0;
+                for ch in 0..2 {
+                    self.buffer[ch][self.write] = input[ch] * p.send[i] + tail[ch] * p.feedback[i];
+                }
+            }
+            let ret = p.ret.map_or(1.0, |r| r[i]);
+            if p.ret.is_some() {
+                out_l[i] += delayed[0] * ret;
+                out_r[i] += delayed[1] * ret;
+            } else {
+                out_l[i] += delayed[0];
+                out_r[i] += delayed[1];
             }
             self.write = (self.write + 1) % len;
         }
@@ -288,7 +348,7 @@ mod tests {
     #[test]
     fn echo_repeats_at_the_delay() {
         let sr = 48_000.0;
-        let mut e = Echo::new(48_000, 20.0, 20_000.0, sr);
+        let mut e = Echo::new(48_000, 20.0, 20_000.0, 1.0, sr);
         let n = 4_800;
         let mut input = vec![0.0f32; n];
         input[100] = 1.0;
@@ -296,7 +356,19 @@ mod tests {
         let ones = vec![1.0f32; n];
         let zeros = vec![0.0f32; n];
         let delay = vec![1_000.0f32; n];
-        e.process(&input, &input, &mut ol, &mut or, &ones, &zeros, &delay);
+        e.process(
+            &input,
+            &input,
+            &mut ol,
+            &mut or,
+            &EchoParams {
+                send: &ones,
+                feedback: &zeros,
+                delay_samples: &delay,
+                hold: None,
+                ret: None,
+            },
+        );
         let peak = ol
             .iter()
             .enumerate()
@@ -304,5 +376,91 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(peak, 1_100);
+    }
+
+    /// A bar (here half a second) sent into the echo, then held: `passes` passes of it.
+    fn held_passes(amp: f32, ceiling: f32, passes: usize) -> (Vec<f32>, usize) {
+        let sr = 48_000.0;
+        let delay = 24_000.4f32;
+        let bar = 24_000usize;
+        let n = bar * (passes + 2);
+        let mut e = Echo::new(48_000, 300.0, 6_000.0, ceiling, sr);
+        // A decaying chord with a little noise: something the tail filters would change.
+        let input: Vec<f32> = (0..n)
+            .map(|i| {
+                if i >= bar {
+                    return 0.0;
+                }
+                let t = i as f64 / sr;
+                let v = (2.0 * std::f64::consts::PI * 110.0 * t).sin()
+                    + 0.5 * (2.0 * std::f64::consts::PI * 2_750.0 * t).sin()
+                    + 0.3 * (((i as u64).wrapping_mul(2_654_435_761) % 1_000) as f64 / 500.0 - 1.0);
+                (f64::from(amp) * 0.5 * v * (-2.0 * t).exp()) as f32
+            })
+            .collect();
+        let send: Vec<f32> = (0..n).map(|i| if i < bar { 1.0 } else { 0.0 }).collect();
+        let feedback = vec![0.6f32; n];
+        let delays = vec![delay; n];
+        // The hold rises over 5 ms at the bar's end.
+        let ramp = 240.0;
+        let hold: Vec<f32> = (0..n)
+            .map(|i| ((i as f64 - bar as f64) / ramp).clamp(0.0, 1.0) as f32)
+            .collect();
+        let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
+        for k in (0..n).step_by(128) {
+            let end = (k + 128).min(n);
+            e.process(
+                &input[k..end],
+                &input[k..end],
+                &mut l[k..end],
+                &mut r[k..end],
+                &EchoParams {
+                    send: &send[k..end],
+                    feedback: &feedback[k..end],
+                    delay_samples: &delays[k..end],
+                    hold: Some(&hold[k..end]),
+                    ret: None,
+                },
+            );
+        }
+        (l, bar)
+    }
+
+    fn rms(x: &[f32]) -> f64 {
+        (x.iter().map(|&v| f64::from(v) * f64::from(v)).sum::<f64>() / x.len() as f64).sqrt()
+    }
+
+    fn peak(x: &[f32]) -> f32 {
+        x.iter().fold(0.0, |m, v| m.max(v.abs()))
+    }
+
+    #[test]
+    fn a_held_bar_repeats_unchanged_and_never_grows() {
+        let (out, bar) = held_passes(1.0, 1.0, 8);
+        // Pass k plays from bar * (k + 1) (the delay is 24,000.4 samples, held at 24,000).
+        let pass = |k: usize| &out[bar * (k + 1) + 300..bar * (k + 2)];
+        let (first_rms, first_peak) = (rms(pass(0)), peak(pass(0)));
+        for k in 1..8 {
+            let db = 20.0 * (rms(pass(k)) / first_rms).log10();
+            println!(
+                "held pass {}: {db:+.3} dB, peak {:.4} (first {first_peak:.4})",
+                k + 1,
+                peak(pass(k))
+            );
+            assert!(db.abs() < 1.0, "pass {}: {db}", k + 1);
+            assert!(peak(pass(k)) <= first_peak + 1e-6, "pass {}", k + 1);
+        }
+    }
+
+    #[test]
+    fn a_held_loop_above_its_ceiling_is_brought_under_it() {
+        let (out, bar) = held_passes(4.0, 1.0, 6);
+        let first = peak(&out[bar..2 * bar]);
+        assert!(first > 1.5, "{first}");
+        for k in 1..6 {
+            let p = peak(&out[bar * (k + 1)..bar * (k + 2)]);
+            println!("loud held pass {}: peak {p:.4}", k + 1);
+            assert!(p <= 1.0 + 1e-4, "pass {}: {p}", k + 1);
+        }
     }
 }

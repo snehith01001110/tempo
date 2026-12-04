@@ -5,8 +5,11 @@
 //!
 //! Signal flow per deck: source (bypass read, or the time-stretcher when the playback ratio is
 //! not 1 or pitch is shifted, crossfaded over 20 ms) -> edge fade -> trim -> isolator EQ ->
-//! HPF -> LPF -> fader -> echo send/return. Decks sum into the master bus -> master gain ->
-//! true-peak limiter. Every parameter is slew-limited.
+//! HPF -> LPF -> fader -> echo send/return (the echo can hold) -> reverb send. From a
+//! `varispeed` lane's first point the source is read directly at the lane's rate instead
+//! (brake, spin-back). Decks sum into the master bus with the reverb's return and the riser
+//! -> master gain -> true-peak limiter. Every parameter is slew-limited except the varispeed
+//! rate, whose integral is the read position (ADR 0025).
 
 pub mod adapt;
 mod deck;

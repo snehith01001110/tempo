@@ -844,7 +844,7 @@
       "description": "One automation lane of a deck.",
       "properties": {
         "param": {
-          "description": "The parameter: `gain`, `eq_low`, `eq_mid`, `eq_high`, `hpf_hz`, `lpf_hz`, `filter_q`,\n`echo_send`, `echo_feedback`, `pitch_semitones`, or `stem_drums` and the other stems.",
+          "description": "The parameter: `gain`, `eq_low`, `eq_mid`, `eq_high`, `hpf_hz`, `lpf_hz`, `filter_q`,\n`echo_send`, `echo_feedback`, `pitch_semitones`, `echo_hold`, `echo_return`,\n`reverb_send`, `varispeed` (rate), or `stem_drums` and the other stems.",
           "type": "string"
         },
         "points": {

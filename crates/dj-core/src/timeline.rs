@@ -334,7 +334,7 @@ pub struct DeckLanes {
     /// Filter resonance as Q (0.707 = no peak).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_q: Option<AutomationLane>,
-    /// Echo send level, 0..1.
+    /// Echo send level, 0..1. Post-fader.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub echo_send: Option<AutomationLane>,
     /// Echo feedback, 0..0.99.
@@ -347,6 +347,35 @@ pub struct DeckLanes {
     /// Pitch shift in semitones, independent of playback ratio.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pitch_semitones: Option<AutomationLane>,
+    /// Echo hold, 0 (off) to 1 (held; ADR 0025). Held, the echo's input closes and what is in
+    /// its line repeats at unity, unfiltered, pass after pass; a limiter inside the loop keeps
+    /// it from growing. A DJ freezes the last beat or bar of the outgoing song this way and
+    /// lets it spin while the next song drops. Requires `echo_delay_samples`; keep the delay
+    /// constant while held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo_hold: Option<AutomationLane>,
+    /// Echo return level, 0..1 (1 when absent). The echo's output is added after the fader, so
+    /// this is what silences it: the end of a held loop on the downbeat of a drop, or an
+    /// echo tail cut short. Requires `echo_delay_samples`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo_return: Option<AutomationLane>,
+    /// Reverb send level, 0..1 (ADR 0025): the deck's output after the fader and its echo goes
+    /// to the one reverb on the master bus at this level. A DJ washes the outgoing song into
+    /// the reverb (send up, fader down on the one) so it dissolves into a tail of the set
+    /// decay under the next song's entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb_send: Option<AutomationLane>,
+    /// Varispeed (ADR 0025): from this lane's first point to the end of the clip, the deck
+    /// stops following the warp map and reads the source at this rate (source frames per
+    /// output sample; 1 is native speed, 0 stopped, negative backwards), with pitch following
+    /// the rate as on a turntable. A brake falls to 0 over a beat or two; a spin-back pulls
+    /// to about −3 and fades. Outside the stretcher's range by design. The tail starts at the
+    /// position the warp map reached; the first point should hold the pitch being heard (the
+    /// playback ratio on a deck reading its source directly, 1 on a stretching deck, which
+    /// keeps pitch), so the hand-over is seamless. The clip's warp map still sets where the
+    /// tail ends. No jump may come at or after the first point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub varispeed: Option<AutomationLane>,
     /// Per-stem gains. Ignored by the engine until stems exist (M6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stems: Option<StemLanes>,
@@ -377,6 +406,15 @@ pub struct MasterLanes {
     /// Master gain before the limiter, linear amplitude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gain: Option<AutomationLane>,
+    /// Riser level (ADR 0025): band-passed noise added to the master bus before the master
+    /// gain, as linear RMS (0.1 is −20 dBFS). The build before a drop: the noise swells while
+    /// its band climbs, and stops on the one. The only sound the engine makes that is not in a
+    /// song: use it sparingly and well under the music. Requires `riser_hz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub riser_level: Option<AutomationLane>,
+    /// Centre of the riser's band-pass, in Hz: swept up (exponentially) over the build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub riser_hz: Option<AutomationLane>,
 }
 
 /// Every automatable parameter, for validation and defaults.
@@ -406,8 +444,20 @@ pub enum LaneParam {
     PitchSemitones,
     /// A [`StemLanes`] gain.
     StemGain(Stem),
+    /// [`DeckLanes::echo_hold`].
+    EchoHold,
+    /// [`DeckLanes::echo_return`].
+    EchoReturn,
+    /// [`DeckLanes::reverb_send`].
+    ReverbSend,
+    /// [`DeckLanes::varispeed`].
+    Varispeed,
     /// [`MasterLanes::gain`].
     MasterGain,
+    /// [`MasterLanes::riser_level`].
+    RiserLevel,
+    /// [`MasterLanes::riser_hz`].
+    RiserHz,
 }
 
 impl LaneParam {
@@ -429,7 +479,13 @@ impl LaneParam {
             LaneParam::StemGain(Stem::Bass) => "stems.bass",
             LaneParam::StemGain(Stem::Vocals) => "stems.vocals",
             LaneParam::StemGain(Stem::Other) => "stems.other",
+            LaneParam::EchoHold => "echo_hold",
+            LaneParam::EchoReturn => "echo_return",
+            LaneParam::ReverbSend => "reverb_send",
+            LaneParam::Varispeed => "varispeed",
             LaneParam::MasterGain => "master.gain",
+            LaneParam::RiserLevel => "master.riser_level",
+            LaneParam::RiserHz => "master.riser_hz",
         }
     }
 
@@ -441,10 +497,20 @@ impl LaneParam {
             | LaneParam::EqMid
             | LaneParam::EqHigh
             | LaneParam::StemGain(_)
+            | LaneParam::EchoReturn
             | LaneParam::MasterGain => Some(1.0),
             LaneParam::FilterQ => Some(std::f32::consts::FRAC_1_SQRT_2),
-            LaneParam::EchoSend | LaneParam::EchoFeedback | LaneParam::PitchSemitones => Some(0.0),
-            LaneParam::HpfHz | LaneParam::LpfHz | LaneParam::EchoDelaySamples => None,
+            LaneParam::EchoSend
+            | LaneParam::EchoFeedback
+            | LaneParam::PitchSemitones
+            | LaneParam::EchoHold
+            | LaneParam::ReverbSend
+            | LaneParam::RiserLevel => Some(0.0),
+            LaneParam::HpfHz
+            | LaneParam::LpfHz
+            | LaneParam::EchoDelaySamples
+            | LaneParam::Varispeed
+            | LaneParam::RiserHz => None,
         }
     }
 
@@ -460,6 +526,12 @@ impl LaneParam {
             | LaneParam::StemGain(_)
             | LaneParam::MasterGain => (0.0, 4.0),
             LaneParam::HpfHz | LaneParam::LpfHz => (1.0, nyquist),
+            LaneParam::EchoHold | LaneParam::EchoReturn | LaneParam::ReverbSend => (0.0, 1.0),
+            // Four times native speed either way: a spin-back's pull.
+            LaneParam::Varispeed => (-4.0, 4.0),
+            // At most −10 dBFS RMS: never a wall of noise.
+            LaneParam::RiserLevel => (0.0, 0.32),
+            LaneParam::RiserHz => (20.0, nyquist),
             LaneParam::FilterQ => (0.1, 20.0),
             LaneParam::EchoSend => (0.0, 1.0),
             LaneParam::EchoFeedback => (0.0, 0.99),
@@ -489,6 +561,10 @@ impl DeckLanes {
                 self.echo_delay_samples.as_ref(),
             ),
             (LaneParam::PitchSemitones, self.pitch_semitones.as_ref()),
+            (LaneParam::EchoHold, self.echo_hold.as_ref()),
+            (LaneParam::EchoReturn, self.echo_return.as_ref()),
+            (LaneParam::ReverbSend, self.reverb_send.as_ref()),
+            (LaneParam::Varispeed, self.varispeed.as_ref()),
             (
                 LaneParam::StemGain(Stem::Drums),
                 stems.and_then(|s| s.drums.as_ref()),
@@ -526,6 +602,10 @@ pub struct TimelineLimits {
     /// in milliseconds. At the slowest ratio it leaves room for the engine's jump crossfade
     /// (at most 10 ms of source), so two crossfades never overlap.
     pub min_jump_spacing_ms: f64,
+    /// Longest varispeed tail (from a clip's `varispeed` lane's first point to the clip's
+    /// end), in milliseconds (ADR 0025). The engine keeps a checkpoint of the tail's position
+    /// every few milliseconds, worked out when the timeline is prepared.
+    pub max_varispeed_ms: f64,
 }
 
 impl Default for TimelineLimits {
@@ -537,6 +617,7 @@ impl Default for TimelineLimits {
             max_ratio: 2.0,
             max_jumps: 128,
             min_jump_spacing_ms: 20.0,
+            max_varispeed_ms: 30_000.0,
         }
     }
 }
@@ -610,6 +691,22 @@ pub enum TimelineError {
         /// The lane it needs.
         requires: &'static str,
     },
+    /// A master lane requires another master lane that is missing.
+    #[error("master: lane `{lane}` requires lane `{requires}`")]
+    MissingMasterLane {
+        /// The lane present.
+        lane: &'static str,
+        /// The lane it needs.
+        requires: &'static str,
+    },
+    /// A varispeed lane is placed where the deck cannot follow it.
+    #[error("clip {clip}: lane `varispeed`: {reason}")]
+    BadVarispeed {
+        /// Clip index.
+        clip: usize,
+        /// What is wrong.
+        reason: String,
+    },
     /// Trim gain is not finite or out of range.
     #[error("clip {clip}: trim_db {value} outside [-60, 24]")]
     BadTrim {
@@ -666,23 +763,38 @@ impl Timeline {
             for (param, lane) in clip.lanes.iter() {
                 validate_lane(&owner, param, lane, self.sample_rate_hz, start, end)?;
             }
-            if clip.lanes.echo_send.is_some() && clip.lanes.echo_delay_samples.is_none() {
-                return Err(TimelineError::MissingLane {
-                    clip: i,
-                    lane: "echo_send",
-                    requires: "echo_delay_samples",
-                });
+            let echo = [
+                ("echo_send", clip.lanes.echo_send.is_some()),
+                ("echo_hold", clip.lanes.echo_hold.is_some()),
+                ("echo_return", clip.lanes.echo_return.is_some()),
+            ];
+            for (lane, present) in echo {
+                if present && clip.lanes.echo_delay_samples.is_none() {
+                    return Err(TimelineError::MissingLane {
+                        clip: i,
+                        lane,
+                        requires: "echo_delay_samples",
+                    });
+                }
+            }
+            if let Some(lane) = &clip.lanes.varispeed {
+                validate_varispeed(i, clip, lane, limits, self.sample_rate_hz)?;
             }
         }
-        if let Some(lane) = &self.master.gain {
-            validate_lane(
-                "master",
-                LaneParam::MasterGain,
-                lane,
-                self.sample_rate_hz,
-                0,
-                u64::MAX,
-            )?;
+        for (param, lane) in [
+            (LaneParam::MasterGain, &self.master.gain),
+            (LaneParam::RiserLevel, &self.master.riser_level),
+            (LaneParam::RiserHz, &self.master.riser_hz),
+        ] {
+            if let Some(lane) = lane {
+                validate_lane("master", param, lane, self.sample_rate_hz, 0, u64::MAX)?;
+            }
+        }
+        if self.master.riser_level.is_some() && self.master.riser_hz.is_none() {
+            return Err(TimelineError::MissingMasterLane {
+                lane: "riser_level",
+                requires: "riser_hz",
+            });
         }
         Ok(())
     }
@@ -797,6 +909,43 @@ fn validate_warp(
                 ),
             ));
         }
+    }
+    Ok(())
+}
+
+/// A varispeed tail starts inside the clip's span, after its last jump, and is not too long.
+fn validate_varispeed(
+    clip_index: usize,
+    clip: &Clip,
+    lane: &AutomationLane,
+    limits: &TimelineLimits,
+    sample_rate_hz: u32,
+) -> Result<(), TimelineError> {
+    let bad = |reason: String| TimelineError::BadVarispeed {
+        clip: clip_index,
+        reason,
+    };
+    let (Some(first), Some((start, end))) = (lane.points.first(), clip.warp.span()) else {
+        return Ok(());
+    };
+    if first.at < start || first.at >= end {
+        return Err(bad(format!(
+            "its first point at {} is outside the clip's span [{start}, {end})",
+            first.at
+        )));
+    }
+    if clip.warp.jumps().any(|a| a.output_sample >= first.at) {
+        return Err(bad(format!(
+            "a jump at or after its first point at {}",
+            first.at
+        )));
+    }
+    let longest = limits.max_varispeed_ms / 1e3 * f64::from(sample_rate_hz);
+    if (end - first.at) as f64 > longest {
+        return Err(bad(format!(
+            "its tail is longer than {} ms",
+            limits.max_varispeed_ms
+        )));
     }
     Ok(())
 }

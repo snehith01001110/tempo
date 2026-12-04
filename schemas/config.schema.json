@@ -128,6 +128,7 @@
         "block_frames": 128,
         "decks": 4,
         "echo": {
+          "hold_ceiling_dbfs": 0.0,
           "max_delay_s": 8.0,
           "tail_highpass_hz": 300.0,
           "tail_lowpass_hz": 6000.0
@@ -162,11 +163,22 @@
           "reopen_retry_ms": 500,
           "underrun_fade_ms": 3.0
         },
+        "reverb": {
+          "damping_hz": 6000.0,
+          "decay_s": 2.0,
+          "highpass_hz": 200.0
+        },
+        "riser": {
+          "q": 2.0
+        },
         "sample_rate_hz": 48000,
         "stretch": {
           "bypass_crossfade_ms": 20.0,
           "jump_crossfade_ms": 8.0,
           "max_drift_ms": 1.0
+        },
+        "varispeed": {
+          "fade_below_rate": 0.25
         }
       }
     },
@@ -774,6 +786,12 @@
       "description": "Tempo-synced echo. Delay times come from the timeline; the feedback path is band-limited\nso repeats get darker and thinner, the way a DJ echo-out tails away instead of building\nup mud or harshness.",
       "type": "object",
       "properties": {
+        "hold_ceiling_dbfs": {
+          "description": "A held echo (ADR 0025) repeats at unity; a limiter inside its loop keeps the loop's\npeak at or under this, so it can never grow, in dBFS.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
         "max_delay_s": {
           "description": "Longest delay the buffer holds; longer lane values are clamped, in seconds.",
           "type": "number",
@@ -856,6 +874,7 @@
           "description": "Echo (delay) effect.",
           "$ref": "#/$defs/EchoConfig",
           "default": {
+            "hold_ceiling_dbfs": 0.0,
             "max_delay_s": 8.0,
             "tail_highpass_hz": 300.0,
             "tail_lowpass_hz": 6000.0
@@ -916,6 +935,22 @@
             "underrun_fade_ms": 3.0
           }
         },
+        "reverb": {
+          "description": "The reverb every deck can send to (ADR 0025).",
+          "$ref": "#/$defs/ReverbConfig",
+          "default": {
+            "damping_hz": 6000.0,
+            "decay_s": 2.0,
+            "highpass_hz": 200.0
+          }
+        },
+        "riser": {
+          "description": "The riser: band-passed noise on the master bus (ADR 0025).",
+          "$ref": "#/$defs/RiserConfig",
+          "default": {
+            "q": 2.0
+          }
+        },
         "sample_rate_hz": {
           "description": "Output sample rate. Tracks are resampled to it when loaded.",
           "type": "integer",
@@ -930,6 +965,13 @@
             "bypass_crossfade_ms": 20.0,
             "jump_crossfade_ms": 8.0,
             "max_drift_ms": 1.0
+          }
+        },
+        "varispeed": {
+          "description": "Varispeed: a clip's tail read at a rate of its own, for brakes and spin-backs (ADR 0025).",
+          "$ref": "#/$defs/VarispeedConfig",
+          "default": {
+            "fade_below_rate": 0.25
           }
         }
       },
@@ -1893,6 +1935,44 @@
       },
       "additionalProperties": false
     },
+    "ReverbConfig": {
+      "description": "The reverb bus: one feedback delay network that every deck can send to (a DJ washes the\noutgoing song into it and lets the tail ring under the next song's first beat). Its decay is\na setting, not a lane: the planner shapes the wash with the send.",
+      "type": "object",
+      "properties": {
+        "damping_hz": {
+          "description": "Above this the tail dies faster, as in a room, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 6000.0
+        },
+        "decay_s": {
+          "description": "Time for the tail to fall by 60 dB at low and middle frequencies, in seconds.\nTwo seconds rings for about four beats at 128 BPM before it is well under the music.",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        },
+        "highpass_hz": {
+          "description": "What is sent is high-passed here, so the reverb never blurs the bass, in Hz.",
+          "type": "number",
+          "format": "double",
+          "default": 200.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RiserConfig": {
+      "description": "The riser (ADR 0025): white noise through a band-pass whose centre the timeline sweeps up\ninto a drop. The only sound the engine makes that is not in a song; used sparingly.",
+      "type": "object",
+      "properties": {
+        "q": {
+          "description": "Quality of the band-pass: higher is narrower and more whistling.",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        }
+      },
+      "additionalProperties": false
+    },
     "SelectionConfig": {
       "description": "Weights of the pair cost A→B: tempo distance, key clash (scaled by key confidence and the\ntemplate's tonal overlap), fit to the energy arc, cue quality, and overlapping two tracks'\nmain bodies (the vocal-clash risk while vocals are not detected).",
       "type": "object",
@@ -2823,6 +2903,19 @@
           "type": "number",
           "format": "double",
           "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VarispeedConfig": {
+      "description": "Varispeed (ADR 0025): a clip's tail read straight from the source at a rate a lane gives,\nlike a turntable whose platter is slowed (a brake) or pulled back (a spin-back).",
+      "type": "object",
+      "properties": {
+        "fade_below_rate": {
+          "description": "Below this rate (in either direction) the level falls in proportion to the rate, as a\nrecord's does when the platter stops, so a brake ends in silence and never in a held\nsample.",
+          "type": "number",
+          "format": "double",
+          "default": 0.25
         }
       },
       "additionalProperties": false

@@ -424,6 +424,71 @@ fn rejects_malformed_timelines() {
 }
 
 #[test]
+fn effect_lanes_are_checked() {
+    for lane in ["echo_hold", "echo_return"] {
+        expect_err(
+            |t| {
+                let l = Some(AutomationLane::constant(0.5));
+                if lane == "echo_hold" {
+                    t.clips[0].lanes.echo_hold = l;
+                } else {
+                    t.clips[0].lanes.echo_return = l;
+                }
+            },
+            &format!("lane `{lane}` requires lane `echo_delay_samples`"),
+        );
+    }
+    expect_err(
+        |t| t.clips[0].lanes.reverb_send = Some(AutomationLane::constant(1.5)),
+        "outside [0, 1]",
+    );
+    expect_err(
+        |t| t.master.riser_level = Some(AutomationLane::constant(0.1)),
+        "lane `riser_level` requires lane `riser_hz`",
+    );
+    expect_err(
+        |t| {
+            t.master.riser_level = Some(AutomationLane::constant(0.5));
+            t.master.riser_hz = Some(AutomationLane::constant(1_000.0));
+        },
+        "outside [0, 0.32]",
+    );
+    let end = |t: &Timeline| t.clips[0].warp.span().unwrap().1;
+    let brake = |at: u64| {
+        lane(vec![
+            pt(at, 1.0, CurveShape::Linear),
+            pt(at + BEAT, 0.0, CurveShape::Hold),
+        ])
+    };
+    // A brake over the clip's last beat is fine.
+    let mut t = example_blend();
+    t.clips[0].lanes.varispeed = brake(end(&t) - BEAT);
+    t.validate(&TimelineLimits::default()).unwrap();
+    expect_err(
+        |t| t.clips[0].lanes.varispeed = brake(end(t)),
+        "outside the clip's span",
+    );
+    expect_err(
+        |t| {
+            t.clips[0].lanes.varispeed = lane(vec![pt(end(t) - BEAT, -5.0, CurveShape::Hold)]);
+        },
+        "outside [-4, 4]",
+    );
+    expect_err(
+        |t| {
+            let start = t.clips[0].warp.span().unwrap().0;
+            t.clips[0].lanes.varispeed = brake(start);
+        },
+        "longer than 30000 ms",
+    );
+    let mut t = example_loop();
+    let jump = t.clips[0].warp.jumps().last().unwrap().output_sample;
+    t.clips[0].lanes.varispeed = brake(jump);
+    let err = t.validate(&TimelineLimits::default()).unwrap_err();
+    assert!(err.to_string().contains("a jump at or after"), "{err}");
+}
+
+#[test]
 fn rejects_unknown_json_fields() {
     let mut json: serde_json::Value = serde_json::to_value(example_blend()).unwrap();
     json["clips"][0]["lanes"]["eq_lo"] = serde_json::json!({ "points": [] });
@@ -531,14 +596,23 @@ fn arb_clip(deck: u8, sr: u32) -> impl Strategy<Value = Clip> {
                     opt(LaneParam::PitchSemitones),
                     opt(LaneParam::StemGain(Stem::Vocals)),
                 ),
+                (
+                    opt(LaneParam::ReverbSend),
+                    opt(LaneParam::EchoHold),
+                    opt(LaneParam::EchoReturn),
+                ),
             )
-                .prop_map(move |(a, b)| {
+                .prop_map(move |(a, b, c)| {
                     let (gain, eq_low, eq_mid, eq_high, hpf_hz, lpf_hz) = a;
                     let (filter_q, echo, echo_feedback, pitch_semitones, vocals) = b;
                     let (echo_send, echo_delay_samples) = match echo {
                         Some((s, d)) => (Some(s), Some(d)),
                         None => (None, None),
                     };
+                    let (reverb_send, hold, ret) = c;
+                    // Hold and return need the delay lane, as the send does.
+                    let echo_on = echo_delay_samples.is_some();
+                    let (echo_hold, echo_return) = if echo_on { (hold, ret) } else { (None, None) };
                     Clip {
                         deck,
                         media: MediaRef {
@@ -559,6 +633,10 @@ fn arb_clip(deck: u8, sr: u32) -> impl Strategy<Value = Clip> {
                             echo_feedback,
                             echo_delay_samples,
                             pitch_semitones,
+                            echo_hold,
+                            echo_return,
+                            reverb_send,
+                            varispeed: None,
                             stems: vocals.map(|v| StemLanes {
                                 vocals: Some(v),
                                 ..StemLanes::default()
@@ -581,15 +659,25 @@ fn arb_timeline() -> impl Strategy<Value = Timeline> {
                     .collect::<Vec<_>>()
             }),
             prop::option::of(arb_lane(LaneParam::MasterGain, sr, 0, 1_000_000)),
+            prop::option::of((
+                arb_lane(LaneParam::RiserLevel, sr, 0, 1_000_000),
+                arb_lane(LaneParam::RiserHz, sr, 0, 1_000_000),
+            )),
         )
-            .prop_map(move |(revision, start_sample, clips, master)| Timeline {
-                schema_version: TIMELINE_SCHEMA_VERSION,
-                sample_rate_hz: sr,
-                revision,
-                start_sample,
-                clips,
-                master: MasterLanes { gain: master },
-            })
+            .prop_map(
+                move |(revision, start_sample, clips, master, riser)| Timeline {
+                    schema_version: TIMELINE_SCHEMA_VERSION,
+                    sample_rate_hz: sr,
+                    revision,
+                    start_sample,
+                    clips,
+                    master: MasterLanes {
+                        gain: master,
+                        riser_level: riser.as_ref().map(|r| r.0.clone()),
+                        riser_hz: riser.map(|r| r.1),
+                    },
+                },
+            )
     })
 }
 

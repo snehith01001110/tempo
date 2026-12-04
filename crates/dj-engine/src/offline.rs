@@ -108,7 +108,8 @@ pub struct RenderRange {
     pub frames: usize,
     /// Run the master limiter (as live). Off, the output is the bare mix bus.
     pub limiter: bool,
-    /// Only these clips (indices into the timeline's clips); `None` for all.
+    /// Only these clips (indices into the timeline's clips); `None` for all. With chosen
+    /// clips the master riser is left out: it belongs to no song.
     pub clips: Option<Vec<usize>>,
 }
 
@@ -162,8 +163,15 @@ pub fn render_range_metered(
             .collect(),
         None => timeline.clips.clone(),
     };
+    let mut master = timeline.master.clone();
+    if range.clips.is_some() {
+        // The riser is no song's (ADR 0025): a render of chosen clips leaves it out.
+        master.riser_level = None;
+        master.riser_hz = None;
+    }
     let timeline = &Timeline {
         clips: selected,
+        master,
         ..timeline.clone()
     };
     let mut engine = Engine::new(cfg);
