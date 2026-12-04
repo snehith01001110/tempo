@@ -12,6 +12,7 @@ pub mod meter;
 pub mod metrics;
 pub mod report;
 pub mod run;
+pub mod seams;
 pub mod set;
 pub mod vocals;
 

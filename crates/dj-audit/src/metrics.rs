@@ -122,8 +122,9 @@ pub struct TransitionMeasure {
     pub a_vocal_lines: Option<Vec<(f64, f64)>>,
     /// The incoming song's vocal lines, in output time, when known (S6).
     pub b_vocal_lines: Option<Vec<(f64, f64)>>,
-    /// S17: the rise at each seam (a loop's wrap, a jump) inside the transition, dB, measured
-    /// on the rendered mix. Empty until clips can loop or jump (EN-01).
+    /// S17: the rise at each seam (a loop's wrap, a jump; ADR 0025) inside the transition, dB,
+    /// measured on the rendered mix at the middle of the jump's crossfade
+    /// ([`crate::seams::SeamTaps`]). Empty when neither clip jumps there.
     pub seam_rises_db: Vec<f32>,
 }
 

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::causes::Alternative;
 use crate::meter::{Curves, Meter};
 use crate::metrics::{self, Gates, Scorecard, TransitionMeasure};
+use crate::seams::SeamTaps;
 use crate::set::{self, SetEntry, SetGates, SetScorecard};
 use dj_core::transition::TransitionSpec;
 
@@ -154,13 +155,15 @@ struct ClipWriter {
     writer: Option<hound::WavWriter<std::io::BufWriter<std::fs::File>>>,
 }
 
-/// Output time of a source position (seconds), through a monotone warp map.
+/// Output time of a source position (seconds) through a warp map: the first time it plays
+/// (a loop plays a position again; ADR 0025).
 pub fn output_of(warp: &WarpMap, source_s: f64, sr: f64) -> Option<f64> {
     let frame = source_s * sr;
     warp.anchors.windows(2).find_map(|w| {
         let (a, b) = (w[0], w[1]);
-        (a.source_frame <= frame && frame <= b.source_frame).then(|| {
-            let x = (frame - a.source_frame) / (b.source_frame - a.source_frame).max(1e-9);
+        let from = a.leaves_from();
+        (from <= frame && frame <= b.source_frame).then(|| {
+            let x = (frame - from) / (b.source_frame - from).max(1e-9);
             (a.output_sample as f64 + x * (b.output_sample - a.output_sample) as f64) / sr
         })
     })
@@ -286,10 +289,12 @@ pub fn audit(
     };
     let mut position = 0u64;
     let mut peak = 0.0f32;
+    let mut seams = SeamTaps::new(timeline, config.engine.stretch.jump_crossfade_ms, None);
     let mut write_error: Option<AuditError> = None;
     {
         let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
             mix_meter.push(l, r);
+            seams.push(position, l, r);
             for (i, (lv, rv)) in l.iter().zip(r).enumerate() {
                 peak = peak.max(lv.abs()).max(rv.abs());
                 let at = position + i as u64;
@@ -394,6 +399,11 @@ pub fn audit(
             )));
         }
         let (ca, cb) = (&timeline.clips[clip_of[ai]], &timeline.clips[clip_of[bi]]);
+        let seam_rises = seams.rises(
+            &[clip_of[ai], clip_of[bi]],
+            t.start_s,
+            t.end_s.max(t.outgoing_end_s),
+        );
         let scorecard = scorecard(
             config,
             t,
@@ -405,6 +415,7 @@ pub fn audit(
             ),
             &mix,
             (&tracks[ai].curves, &tracks[bi].curves),
+            seam_rises,
             &gates,
         );
         let clip_start_s = (t.start_s - CLIP_MARGIN_S).max(0.0);
@@ -465,10 +476,18 @@ fn declares_moment_for_variety(t: TemplateKind) -> bool {
 /// Vocal `lines` of a song (its own time) in output time through `warp`: each line clipped to
 /// what the clip plays.
 fn lines_out(warp: &WarpMap, lines: &[(f64, f64)], sr: f64) -> Vec<(f64, f64)> {
-    let (Some(first), Some(last)) = (warp.anchors.first(), warp.anchors.last()) else {
+    if warp.anchors.is_empty() {
         return Vec::new();
-    };
-    let (lo, hi) = (first.source_frame / sr, last.source_frame / sr);
+    }
+    // What the clip plays: with jumps (ADR 0025) not just from the first anchor to the last.
+    let frames = warp
+        .anchors
+        .iter()
+        .flat_map(|a| [a.source_frame, a.leaves_from()]);
+    let (lo, hi) = frames.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), f| {
+        (lo.min(f), hi.max(f))
+    });
+    let (lo, hi) = (lo / sr, hi / sr);
     lines
         .iter()
         .filter_map(|&(s, e)| {
@@ -556,12 +575,21 @@ pub fn score_transition(
         limiter: true,
         clips: Some(vec![ka, kb]),
     };
+    let mut seams = SeamTaps::new(
+        timeline,
+        config.engine.stretch.jump_crossfade_ms,
+        Some(&[ka, kb]),
+    );
+    let mut position = from;
     let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
         meter.push(l, r);
+        seams.push(position, l, r);
+        position += l.len() as u64;
         Ok(())
     };
     render_range(&config.engine, timeline, &range, load, &mut sink)?;
     let mix = meter.finish();
+    let seam_rises = seams.rises(&[ka, kb], t.start_s, t.end_s.max(t.outgoing_end_s));
     let scorecard = scorecard(
         config,
         t,
@@ -570,6 +598,7 @@ pub fn score_transition(
         (None, None),
         &mix,
         (&curves_a, &curves_b),
+        seam_rises,
         &Gates::default(),
     );
     Ok(MeasuredTransition {
@@ -591,6 +620,7 @@ fn scorecard(
     (va, vb): (Option<&Lines>, Option<&Lines>),
     mix: &Curves,
     (curves_a, curves_b): (&Curves, &Curves),
+    seam_rises_db: Vec<f32>,
     gates: &Gates,
 ) -> Scorecard {
     let sr = f64::from(config.engine.sample_rate_hz);
@@ -675,7 +705,7 @@ fn scorecard(
         echoes_out: t.template == TemplateKind::EchoOut,
         a_vocal_lines: va.map(|l| lines_out(&ca.warp, l, sr)),
         b_vocal_lines: vb.map(|l| lines_out(&cb.warp, l, sr)),
-        seam_rises_db: Vec::new(),
+        seam_rises_db,
     };
     metrics::score(&measure, mix, curves_a, curves_b, gates)
 }
