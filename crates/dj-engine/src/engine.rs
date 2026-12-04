@@ -5,7 +5,7 @@ use dj_core::timeline::{Timeline, TimelineLimits};
 use dj_dsp::{Limiter, Reverb, Riser, Smoother};
 
 use crate::EngineError;
-use crate::deck::{Deck, ResolvedClip, jump_table, varispeed_plan};
+use crate::deck::{Deck, DeckTiming, ResolvedClip, jump_table, varispeed_plan};
 use crate::lanes::fill;
 use crate::media::MediaLibrary;
 
@@ -220,13 +220,19 @@ impl Engine {
     pub fn render_block(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
         let n = self.block.min(out_l.len()).min(out_r.len());
         let t0 = self.position;
+        for deck in &mut self.decks {
+            deck.begin_block();
+        }
         self.bus_l[..n].fill(0.0);
         self.bus_r[..n].fill(0.0);
         self.send_l[..n].fill(0.0);
         self.send_r[..n].fill(0.0);
         if let Some(current) = &self.current {
             let timeline = &current.timeline;
+            // One deck engages its stretcher per block (see `Deck::set_may_engage`).
+            let mut engaged = false;
             for (deck, clips) in self.decks.iter_mut().zip(&current.schedule) {
+                deck.set_may_engage(!engaged);
                 // Split the block where clip ownership changes, so clips start sample-accurately.
                 let mut start = 0usize;
                 while start < n {
@@ -256,6 +262,7 @@ impl Engine {
                     );
                     start = next_change;
                 }
+                engaged |= deck.engaged_this_block();
             }
             // The riser (ADR 0025): band-passed noise, before the master gain.
             if let (Some(level), Some(hz)) =
@@ -318,6 +325,11 @@ impl Engine {
     /// (each one is a planner bug; the deck keeps playing).
     pub fn stretcher_resyncs(&self) -> u64 {
         self.decks.iter().map(Deck::resyncs).sum()
+    }
+
+    /// Where the last block's time went, deck by deck (diagnostics for `dj bench engine`).
+    pub fn deck_timings(&self) -> impl Iterator<Item = DeckTiming> + '_ {
+        self.decks.iter().map(Deck::timing)
     }
 
     /// Smallest limiter gain since the last call (gain-reduction metering).

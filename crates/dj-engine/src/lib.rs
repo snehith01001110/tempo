@@ -27,6 +27,7 @@ pub use adapt::{
     DeviceAdapter, DeviceFormat, DeviceFormats, ReopenPacing, SupportedFormat, choose_format,
 };
 pub use device::CpalOutput;
+pub use deck::DeckTiming;
 pub use engine::{Engine, PreparedTimeline, prepare};
 pub use live::{Controller, LiveStatus, Renderer, RingSource, live};
 pub use media::{

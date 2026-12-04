@@ -1,6 +1,7 @@
 //! One deck: follows a clip's warp map and applies its automation.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use dj_core::config::EngineConfig;
 use dj_core::ids::TrackId;
@@ -180,6 +181,27 @@ pub(crate) struct Deck {
     preroll_buf: Vec<f32>,
     /// Where in the stretcher's step interval this deck's steps fall, output frames.
     stagger: u64,
+    /// Where this block's time went (diagnostics; reset by the engine every block).
+    timing: DeckTiming,
+    /// Whether this deck may engage its stretcher in this block: the engine lets one deck
+    /// engage per block, so decks whose clips start together do not all reset and seek their
+    /// stretchers in the same block.
+    may_engage: bool,
+    /// The stretcher was engaged in the current block.
+    engaged_in_block: bool,
+}
+
+/// Where one deck's share of a block went, in nanoseconds (`dj bench engine` reports it for
+/// the slowest blocks). Measured with the monotonic clock, which reads the time without a
+/// system call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeckTiming {
+    /// The deck's whole render.
+    pub total_ns: u32,
+    /// The time-stretcher's `process` (its periodic analysis and synthesis steps land here).
+    pub stretch_ns: u32,
+    /// Engaging the stretcher (reset, seek, and running it up to this deck's step phase).
+    pub engage_ns: u32,
 }
 
 /// Neutral value of each smoothed parameter.
@@ -249,6 +271,9 @@ impl Deck {
             st_out: vec![0.0; 2 * block],
             preroll_buf: vec![0.0; 2 * preroll],
             stagger: 0,
+            timing: DeckTiming::default(),
+            may_engage: true,
+            engaged_in_block: false,
         }
     }
 
@@ -260,10 +285,46 @@ impl Deck {
         self.stagger = (interval * index / decks.max(1)) as u64;
     }
 
+    /// This block's timing so far.
+    pub(crate) fn timing(&self) -> DeckTiming {
+        self.timing
+    }
+
+    /// Starts a new block: its timing, and whether it engaged.
+    pub(crate) fn begin_block(&mut self) {
+        self.timing = DeckTiming::default();
+        self.engaged_in_block = false;
+    }
+
+    /// Allows (or defers) engaging the stretcher in the segments rendered next.
+    pub(crate) fn set_may_engage(&mut self, may: bool) {
+        self.may_engage = may;
+    }
+
+    /// Whether this deck engaged its stretcher in the current block.
+    pub(crate) fn engaged_this_block(&self) -> bool {
+        self.engaged_in_block
+    }
+
     /// Renders `n` frames starting at output sample `t0` for `clip`, adds them to the bus and
     /// what it sends to the reverb to `send`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render(
+        &mut self,
+        clip: Option<(&ResolvedClip, &Clip)>,
+        cfg: &EngineConfig,
+        t0: u64,
+        n: usize,
+        bus: (&mut [f32], &mut [f32]),
+        send: (&mut [f32], &mut [f32]),
+    ) {
+        let started = Instant::now();
+        self.render_inner(clip, cfg, t0, n, bus, send);
+        self.timing.total_ns = self.timing.total_ns.saturating_add(nanos(started));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_inner(
         &mut self,
         clip: Option<(&ResolvedClip, &Clip)>,
         cfg: &EngineConfig,
@@ -434,7 +495,9 @@ impl Deck {
             self.engaged = false;
             self.xfade = 0.0;
         }
-        if (need_now || need_soon) && !self.engaged {
+        // One deck engages per block (`may_engage`): one waiting a few blocks plays its bypass
+        // path, as every deck does until its stretcher is warm.
+        if (need_now || need_soon) && !self.engaged && self.may_engage {
             self.engage(warp, &track, t0, ratio);
             self.warm_at = t0 + self.settle;
         }
@@ -588,7 +651,7 @@ impl Deck {
         self.engaged = false;
         self.vs_next = u64::MAX;
         self.xfade = 0.0;
-        self.stretcher.reset();
+        // The stretcher is not reset here: it is unused until `engage`, which resets it.
         self.hpf.reset();
         self.lpf.reset();
         self.echo.reset();
@@ -645,6 +708,8 @@ impl Deck {
 
     /// Starts the stretcher so its output is aligned with the warp target from `t0` on.
     fn engage(&mut self, warp: &WarpMap, track: &Reader<'_>, t0: u64, ratio: f64) {
+        let started = Instant::now();
+        let stretch_before = self.timing.stretch_ns;
         self.stretcher.reset();
         // The stretcher steps at its first output after a reset and every interval after.
         // Starting it `early` frames before `t0` (and discarding them) puts its steps at this
@@ -674,7 +739,11 @@ impl Deck {
             t += n;
         }
         self.engaged = true;
+        self.engaged_in_block = true;
         self.xfade = 0.0;
+        // The stretcher's own time inside the engagement counts as engaging, not as a step.
+        self.timing.stretch_ns = stretch_before;
+        self.timing.engage_ns = self.timing.engage_ns.saturating_add(nanos(started));
     }
 
     /// Produces `n` stretched frames into `st_l`/`st_r`. The input cursor is corrected every
@@ -690,14 +759,22 @@ impl Deck {
             self.st_in[2 * k] = l;
             self.st_in[2 * k + 1] = r;
         }
+        let started = Instant::now();
         self.stretcher
             .process(&self.st_in[..2 * frames_in], &mut self.st_out[..2 * n]);
+        self.timing.stretch_ns = self.timing.stretch_ns.saturating_add(nanos(started));
         self.cursor += frames_in as i64;
         for i in 0..n {
             self.st_l[i] = self.st_out[2 * i];
             self.st_r[i] = self.st_out[2 * i + 1];
         }
     }
+}
+
+/// Nanoseconds since `started`, saturating.
+#[inline]
+fn nanos(started: Instant) -> u32 {
+    u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX)
 }
 
 /// Playback ratio over a block (1.0 where the warp does not cover it).
