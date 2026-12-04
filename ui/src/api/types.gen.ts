@@ -122,6 +122,18 @@ export type ApiCommand =
     template: TemplateKind;
   };
 
+/** A run of bars. */
+export type BarSpan = {
+  /** Length in bars. */
+  bars: number;
+  /** End time, seconds. */
+  end_s: number;
+  /** First bar. */
+  start_bar: number;
+  /** Start time, seconds. */
+  start_s: number;
+};
+
 /** A bar and when it starts. */
 export type BarView = {
   /** Bar number (bar 1 is the first full bar). */
@@ -247,6 +259,9 @@ export type Ending = {
   start_s: number;
 };
 
+/** The kinds of musical event (AN-02). */
+export type EventKind = "breakdown" | "build" | "drop";
+
 /** A rating as it arrives over HTTP. */
 export type FeedbackCommand = {
   /** Who sends it (recorded). */
@@ -312,6 +327,29 @@ export type FolderAck = {
 export type FolderCommand = {
   /** Absolute path of a folder on the engine's machine. */
   folder: string;
+};
+
+/** The hook (AN-04, ADR 0032): the section material a crowd knows the song by. */
+export type Hook = {
+  /** Its repetition group ([`Repetition::group`]). */
+  group: number;
+  /**
+   * Every section of that material, in time order (the first and the last are the first
+   * and last occurrences).
+   */
+  occurrences: BarSpan[];
+  /** Its score: occurrences × how much of it is sung × its loudness percentile in the song. */
+  score: number;
+  /**
+   * The strongest four to eight bars inside it, phrase-aligned from an occurrence's start:
+   * the part a tease plays.
+   */
+  strongest: BarSpan;
+  /**
+   * Whether vocal activity was known when it was chosen (without it every section counts as
+   * half sung, so repetition and level decide).
+   */
+  vocals_known: boolean;
 };
 
 /** What a track opens with. */
@@ -578,6 +616,26 @@ export type MixPoint = {
   vocal: PointVocal | null;
 };
 
+/** A musical event found in the signal (AN-02, ADR 0032). */
+export type MusicalEvent = {
+  /** Its length in bars (0 for a drop, which is a downbeat). */
+  bars: number;
+  /** End time, seconds (a drop: its downbeat). */
+  end_s: number;
+  /** Which event. */
+  kind: EventKind;
+  /** The bar it starts on (a drop: the bar it lands on). */
+  start_bar: number;
+  /** Start time, seconds (a drop: its downbeat). */
+  start_s: number;
+  /**
+   * How strong it is: a drop's rise of the bass from the two bars before to the two after,
+   * dB; a breakdown's depth, how far its low band sits below the body's, dB; a build's
+   * rise of attack density over it, relative (0 for a build of drums without the bass).
+   */
+  strength: number;
+};
+
 /** The track's shape: loudness in 100 ms blocks as bytes over [`OVERVIEW_RANGE_LUFS`]. */
 export type OverviewView = {
   /** LUFS that byte 255 stands for. */
@@ -688,6 +746,20 @@ export type RequestView = {
   within: number | null;
 };
 
+/** The parts of a song (AN-02). */
+export type SectionKind = "intro" | "verse" | "hook" | "bridge" | "breakdown" | "build" | "drop" | "outro";
+
+/** What a section is in song terms (AN-02, ADR 0032). */
+export type SectionLabel = {
+  /**
+   * How sure the label is, 0..1: 1 where an event or the hook decides it, lower where only
+   * the section's place in the song does.
+   */
+  confidence: number;
+  /** The part. */
+  kind: SectionKind;
+};
+
 /** The musical role of a section, for transition planning. */
 export type SectionRole = "intro" | "low" | "high" | "outro";
 
@@ -697,6 +769,11 @@ export type SectionView = {
   bars: number;
   /** End, seconds. */
   end_s: number;
+  /**
+   * What it is in song terms (AN-02: intro, verse, hook, bridge, breakdown, build, drop,
+   * outro) with a confidence; `null` from an analysis made before labels existed.
+   */
+  label: SectionLabel | null;
   /** What the section is (intro, body, …). */
   role: SectionRole;
   /** First bar. */
@@ -737,6 +814,57 @@ export type SetLogView = {
   session_id: string;
   /** Played transitions, newest first. */
   transitions: SetLogEntry[];
+};
+
+/**
+ * What a song sounds like, in raw units. A value the analysis could not measure is `None`
+ * (a track without a beat grid has no tempo, swing or drum density).
+ */
+export type SoundCharacter = {
+  /** The meter: beats in a bar (4, 3, …). */
+  beats_per_bar: number | null;
+  /** Body level before normalisation, LUFS. */
+  body_lufs: number | null;
+  /**
+   * Attack density: the onset envelope's mean over the audible part (its own units, the
+   * same for every track).
+   */
+  drum_density: number | null;
+  /** Dynamic range: the 95th less the 10th percentile of the beats' loudness, LU. */
+  dynamic_range_lu: number | null;
+  /** The analysis' overall energy, 0..1. */
+  energy: number | null;
+  /** How much the song moves: the standard deviation of its sections' energy, 0..1. */
+  energy_spread: number | null;
+  /**
+   * How fast the harmony changes: the mean distance (1 − cosine) between the notes of
+   * consecutive bars, 0..1.
+   */
+  harmony_change: number | null;
+  /** Share of the body's energy above 4 kHz, 0..1. */
+  high_share: number | null;
+  /** Seconds from the first sound to the first drums (0 when the drums start at once). */
+  intro_s: number | null;
+  /** Share of the body's energy below 250 Hz (the engine EQ's low band), 0..1. */
+  low_share: number | null;
+  /** Share of the body's energy from 250 Hz to 4 kHz, 0..1. */
+  mid_share: number | null;
+  /** Share of the signal in the percussive part of the harmonic-percussive split, 0..1. */
+  percussive_share: number | null;
+  /**
+   * Swing: where the strongest attack between two beats falls, as a share of the beat (0.5
+   * straight, about 0.67 for a triplet swing); the median over the song.
+   */
+  swing: number | null;
+  /** Tempo folded into one octave, 80 to 160 BPM (a 170 BPM song reads 85). */
+  tempo_folded_bpm: number | null;
+  /** How tonal the song is (the key detector's tonalness), 0..1. */
+  tonalness: number | null;
+  /**
+   * Share of the song where a voice sings, 0..1; `None` until a source knows the vocals
+   * (AN-03: filled at a set's start, like the sections' vocal activity).
+   */
+  vocal_share: number | null;
 };
 
 /** What the control loop publishes. */
@@ -882,12 +1010,28 @@ export type TrackDetailView = {
   beats: number[];
   /** Beats in a bar. */
   beats_per_bar: number | null;
+  /** What it sounds like, in raw units (AN-06); `null` from an older analysis. */
+  character: SoundCharacter | null;
   /** Cues. */
   cues: CueView[];
+  /**
+   * Breakdowns, builds and drops in time order (AN-02); empty when none was found or the
+   * analysis is older.
+   */
+  events: MusicalEvent[];
+  /** Genre, as its tag says (AN-06). */
+  genre: string | null;
+  /**
+   * The hook (AN-04): its occurrences and its strongest bars; `null` when no material
+   * repeats.
+   */
+  hook: Hook | null;
   /** Integrated loudness, LUFS. */
   integrated_lufs: number | null;
   /** How sure the key detector was, 0 to 1; `null` without a key. */
   key_confidence: number | null;
+  /** How clearly its key wins over the next best (AN-05), 0 to 2; `null` without a key. */
+  key_margin: number | null;
   /** Why it cannot be beat-matched, in plain words; `null` when it can. */
   limited_because: string | null;
   /** The mix map, when the analysis has one. */
@@ -908,10 +1052,19 @@ export type TrackDetailView = {
    * lanes (ST-04).
    */
   stems: boolean;
+  /** The words its title links by (AN-06): from the title tag, else from the file's name. */
+  title_words: string[];
   /** What `/v1/library` says about it. */
   track: LibraryTrack;
+  /**
+   * Its vocal lines, when a source that knows the vocals was there at the set's start
+   * (AN-03); `null` is unknown.
+   */
+  vocals: VocalsView | null;
   /** The stored waveform (`null` until the track has been loaded once). */
   waveform: WaveformInfo | null;
+  /** Year of release or recording, from its tags (AN-06). */
+  year: number | null;
 };
 
 /**
@@ -1066,6 +1219,20 @@ export type TransitionView = {
 
 /** Thumbs up or down. */
 export type Verdict = "up" | "down";
+
+/** Where a song's vocal lines come from (AN-03, ST-06). */
+export type VocalSource = "stems" | "system";
+
+/** A song's vocal lines and where they come from, as known when the set started. */
+export type VocalsView = {
+  /**
+   * Each sung line's start and end, seconds of the song, in time order; empty when the
+   * source hears no voice.
+   */
+  lines: Array<[number, number]>;
+  /** Where they come from. */
+  source: VocalSource;
+};
 
 /** The track's waveform, if one is stored. */
 export type WaveformInfo = {

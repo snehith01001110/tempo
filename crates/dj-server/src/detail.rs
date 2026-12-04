@@ -5,7 +5,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use dj_core::analysis::{CueKind, Ending, IntroKind, MixPoint, SectionRole};
+use dj_core::analysis::{
+    CueKind, Ending, Hook, IntroKind, MixPoint, MusicalEvent, SectionLabel, SectionRole,
+};
+use dj_core::character::SoundCharacter;
 use dj_core::config::ConfidenceConfig;
 use dj_core::visuals::LaneKind;
 use dj_planner::{PlanTrack, Planner};
@@ -39,6 +42,32 @@ pub struct SectionView {
     pub start_bar: i32,
     /// Length in bars.
     pub bars: u32,
+    /// What it is in song terms (AN-02: intro, verse, hook, bridge, breakdown, build, drop,
+    /// outro) with a confidence; `null` from an analysis made before labels existed.
+    #[serde(default)]
+    pub label: Option<SectionLabel>,
+}
+
+/// Where a song's vocal lines come from (AN-03, ST-06).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VocalSource {
+    /// Its separated vocal stem (the personal build, or stems another program made).
+    Stems,
+    /// The system's own analysis of the music (Apple's Music Understanding, macOS 27 and
+    /// later): the sellable build's ears.
+    System,
+}
+
+/// A song's vocal lines and where they come from, as known when the set started.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VocalsView {
+    /// Where they come from.
+    pub source: VocalSource,
+    /// Each sung line's start and end, seconds of the song, in time order; empty when the
+    /// source hears no voice.
+    pub lines: Vec<[f64; 2]>,
 }
 
 /// A cue: a place the DJ may mix at.
@@ -137,6 +166,33 @@ pub struct TrackDetailView {
     /// `/v1/tracks/{id}/stems/waveform?v=<key>`, once its stems are ready.
     #[serde(default)]
     pub stem_waveform: Option<WaveformInfo>,
+    /// Breakdowns, builds and drops in time order (AN-02); empty when none was found or the
+    /// analysis is older.
+    #[serde(default)]
+    pub events: Vec<MusicalEvent>,
+    /// The hook (AN-04): its occurrences and its strongest bars; `null` when no material
+    /// repeats.
+    #[serde(default)]
+    pub hook: Option<Hook>,
+    /// Its vocal lines, when a source that knows the vocals was there at the set's start
+    /// (AN-03); `null` is unknown.
+    #[serde(default)]
+    pub vocals: Option<VocalsView>,
+    /// How clearly its key wins over the next best (AN-05), 0 to 2; `null` without a key.
+    #[serde(default)]
+    pub key_margin: Option<f32>,
+    /// Genre, as its tag says (AN-06).
+    #[serde(default)]
+    pub genre: Option<String>,
+    /// Year of release or recording, from its tags (AN-06).
+    #[serde(default)]
+    pub year: Option<i32>,
+    /// The words its title links by (AN-06): from the title tag, else from the file's name.
+    #[serde(default)]
+    pub title_words: Vec<String>,
+    /// What it sounds like, in raw units (AN-06); `null` from an older analysis.
+    #[serde(default)]
+    pub character: Option<SoundCharacter>,
 }
 
 /// Why a track cannot be beat-matched, in plain words.
@@ -182,13 +238,17 @@ fn overview(t: &PlanTrack) -> OverviewView {
 }
 
 /// The detail of `t` as the planner sees it. `waveform` is the stored waveform's key and
-/// lanes, if any; `art` whether artwork exists.
+/// lanes, if any; `art` whether artwork exists; `vocals` its vocal lines, where a source knew
+/// them at the set's start; `name_words` the words of its file's name, for a song without a
+/// title tag.
 pub fn track_detail(
     t: &PlanTrack,
     planner: &Planner,
     listed: LibraryTrack,
     waveform: Option<WaveformInfo>,
     art: bool,
+    vocals: Option<VocalsView>,
+    name_words: Vec<String>,
 ) -> TrackDetailView {
     let a = t.analysis.as_deref();
     let grid = a.and_then(|a| a.grid.as_ref());
@@ -222,6 +282,7 @@ pub fn track_detail(
                     role: s.role,
                     start_bar: s.start_bar,
                     bars: s.bars,
+                    label: s.label,
                 })
                 .collect()
         }),
@@ -247,5 +308,16 @@ pub fn track_detail(
         art,
         stems: t.has_stems,
         stem_waveform: None,
+        events: a.map_or_else(Vec::new, |a| a.events.clone()),
+        hook: a.and_then(|a| a.hook.clone()),
+        vocals,
+        key_margin: a.and_then(|a| a.key.key.map(|_| a.key.margin)),
+        genre: a.and_then(|a| a.tags.genre.clone()),
+        year: a.and_then(|a| a.tags.year),
+        title_words: match a.map(|a| &a.title_words) {
+            Some(w) if !w.is_empty() => w.clone(),
+            _ => name_words,
+        },
+        character: a.and_then(|a| a.character.clone()),
     }
 }

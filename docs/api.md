@@ -304,13 +304,19 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
   and `audible_end_s`, `key_confidence`, `limited_because` (why it cannot be beat-matched, in
   plain words, or `null`), `integrated_lufs`, `beats` (seconds), `beats_per_bar`, `bars`
   (`bar`, `time_s` of its first beat), `phrase_starts` (bars), `sections` (`start_s`,
-  `end_s`, `role`, `start_bar`, `bars`), `cues` (`kind`, `bar`, `time_s`), `mix_map` (body
+  `end_s`, `role`, `start_bar`, `bars`, and `label`: `kind` intro, verse, hook, bridge,
+  breakdown, build, drop or outro with a `confidence`, AN-02), `cues` (`kind`, `bar`, `time_s`), `mix_map` (body
   level, intro, drums start, ending, and every mix point; a point's `vocal` says whether a
   line just ended, how many beats until the next starts and whether it is inside one, and is
   `null` when no source knows the vocals), `overview` (loudness every
   `hop_s` as bytes from `floor_lufs` to `ceiling_lufs`), `waveform` (`key` and `lanes`),
-  `art`, `stems` (its stems are ready) and `stem_waveform` (`key` and `lanes`, once its stems
-  are ready, else `null`). `404` for a track not in the set.
+  `art`, `stems` (its stems are ready), `stem_waveform` (`key` and `lanes`, once its stems
+  are ready, else `null`), `events` (breakdowns, builds and drops: `kind`, `start_bar`,
+  `bars`, `start_s`, `end_s`, `strength`; AN-02), `hook` (its `occurrences` and `strongest`
+  bars, AN-04, or `null`), `vocals` (`source` `stems` or `system`, and `lines` as
+  `[start_s, end_s]`; `null` when no source knew the vocals at the set's start, AN-03, ST-06),
+  `key_margin` (AN-05), `genre`, `year`, `title_words` and `character` (AN-06). `404` for a
+  track not in the set.
 - `GET /v1/tracks/{id}/waveform`: the waveform, `application/octet-stream`, little-endian:
   magic `DJWF`, version `u32` (1), sample rate `u32`, frames per point `u32`, points `u32`,
   lanes `u8`, one lane code `u8` per lane (`0` low, `1` mid, `2` high, `3` drums, `4` bass,

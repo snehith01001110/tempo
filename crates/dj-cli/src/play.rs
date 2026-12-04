@@ -1874,6 +1874,21 @@ fn track_details(
                 key: waveforms.key(),
                 lanes: lanes.clone(),
             };
+            let vocals = match (
+                library.vocal_lines.get(&t.id),
+                library.vocal_sources.get(&t.id),
+            ) {
+                (Some(lines), Some(source)) => Some(dj_server::VocalsView {
+                    source: *source,
+                    lines: lines.iter().map(|(a, b)| [*a, *b]).collect(),
+                }),
+                _ => None,
+            };
+            let name_words = library
+                .paths
+                .get(&t.id)
+                .map(|p| dj_core::words::file_name_words(p))
+                .unwrap_or_default();
             Some((
                 t.id,
                 Arc::new(dj_server::track_detail(
@@ -1882,6 +1897,8 @@ fn track_details(
                     entry,
                     Some(info),
                     library.paths.contains_key(&t.id),
+                    vocals,
+                    name_words,
                 )),
             ))
         })

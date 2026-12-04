@@ -26,6 +26,8 @@ pub(crate) struct Tracks {
     /// Each track's vocal lines (start, end in seconds), where its stems or Apple's analysis
     /// tell (AN-03, ST-06).
     pub(crate) vocal_lines: HashMap<TrackId, Vec<(f64, f64)>>,
+    /// Where each track's vocal lines came from (for the show, SH-10).
+    pub(crate) vocal_sources: HashMap<TrackId, dj_server::VocalSource>,
 }
 
 /// What a track is shown with, besides its file name.
@@ -57,7 +59,10 @@ impl Tracks {
         }
         let lines =
             crate::stems::Separation::fill_activity(config, models, db, &mut self.plan, &ready);
-        self.vocal_lines.extend(lines);
+        for (id, (spans, source)) in lines {
+            self.vocal_lines.insert(id, spans);
+            self.vocal_sources.insert(id, source);
+        }
         ready
     }
 
@@ -76,6 +81,9 @@ impl Tracks {
             }
             if let Some(v) = more.vocal_lines.get(&t.id) {
                 self.vocal_lines.insert(t.id, v.clone());
+            }
+            if let Some(v) = more.vocal_sources.get(&t.id) {
+                self.vocal_sources.insert(t.id, *v);
             }
             if !known {
                 added.push(t.id);
@@ -225,6 +233,7 @@ pub(crate) fn playable(
         meta,
         // Filled with the stems by `Tracks::mark_stems`.
         vocal_lines: HashMap::new(),
+        vocal_sources: HashMap::new(),
     }
 }
 

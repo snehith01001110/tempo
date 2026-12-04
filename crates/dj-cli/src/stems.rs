@@ -457,14 +457,15 @@ impl Separation {
     /// else from Apple's analysis where it is stored (ST-06, `analysis.stems.system_activity`),
     /// else from our own split (which knows no vocals, so vocal fields stay unknown). With
     /// the vocals known, the hook and section labels are made again (AN-04). Returns
-    /// the vocal lines (start, end in seconds) of the tracks whose source knows the vocals.
+    /// the vocal lines (start, end in seconds) of the tracks whose source knows the vocals,
+    /// with that source.
     pub(crate) fn fill_activity(
         config: &Config,
         models: &Path,
         db: &Path,
         plan: &mut [dj_planner::PlanTrack],
         ready: &HashSet<TrackId>,
-    ) -> std::collections::HashMap<TrackId, Vec<(f64, f64)>> {
+    ) -> std::collections::HashMap<TrackId, (Vec<(f64, f64)>, dj_server::VocalSource)> {
         use dj_analysis::activity::{apply, from_frames, from_mix_map, from_stem_layer};
         use dj_core::stems::SYSTEM_ACTIVITY_SOURCE;
         let cfg = &config.analysis.stems.activity;
@@ -504,7 +505,15 @@ impl Separation {
                 },
             };
             if let Some(found) = &activity.vocal_lines {
-                lines.insert(t.id, found.iter().map(|l| (l.start_s, l.end_s)).collect());
+                // Only the stems and the system's analysis know the vocals (our own split
+                // does not).
+                let source = if layer.is_some() {
+                    dj_server::VocalSource::Stems
+                } else {
+                    dj_server::VocalSource::System
+                };
+                let spans = found.iter().map(|l| (l.start_s, l.end_s)).collect();
+                lines.insert(t.id, (spans, source));
             }
             let vocals_known = activity.vocal_lines.is_some();
             let analysis = Arc::make_mut(analysis);

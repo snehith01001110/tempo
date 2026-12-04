@@ -92,8 +92,9 @@ fn stems_separated_behind_a_playing_set_are_stored_announced_and_used() {
         &config,
         format!(
             // The set starts on all four tracks, as the counts below assume (the default
-            // starts on two, PF-03).
-            "[library]\nstart_after_tracks = 4\n\n[analysis.stems]\nseparator = \"folder\"\nfolder = {:?}\n",
+            // starts on two, PF-03). Apple's activity analysis is off (on macOS 27 it would
+            // give vocal lines at the start, which the checks below say there are not).
+            "[library]\nstart_after_tracks = 4\n\n[analysis.stems]\nseparator = \"folder\"\nfolder = {:?}\nsystem_activity = false\n",
             exact.display().to_string()
         ),
     )
@@ -152,6 +153,16 @@ fn stems_separated_behind_a_playing_set_are_stored_announced_and_used() {
         assert_eq!(code, 200);
         assert_eq!(&bytes[..4], b"DJWF");
         assert_eq!(bytes[20], 4, "four stem lanes");
+        // What the show draws besides the waveforms (SH-10): the analysis's events, labels
+        // and key margin; vocal lines only from what was known when the set started (the
+        // stems arrived after it), so none here.
+        assert!(d["sections"][0]["label"]["kind"].is_string(), "{d}");
+        assert!(d["vocals"].is_null(), "{d}");
+        if t["name"] == "edm_drop_128" {
+            let events = d["events"].as_array().unwrap();
+            assert!(events.iter().any(|e| e["kind"] == "drop"), "{d}");
+            assert!(d["key_margin"].as_f64().is_some(), "{d}");
+        }
     }
 
     // The plan uses them: a blend hands the vocals over through stem lanes. The host asks for

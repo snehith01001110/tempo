@@ -189,6 +189,39 @@
       ],
       "type": "object"
     },
+    "BarSpan": {
+      "description": "A run of bars.",
+      "properties": {
+        "bars": {
+          "description": "Length in bars.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end_s": {
+          "description": "End time, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "start_bar": {
+          "description": "First bar.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "start_s": {
+          "description": "Start time, seconds.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start_bar",
+        "bars",
+        "start_s",
+        "end_s"
+      ],
+      "type": "object"
+    },
     "BarView": {
       "additionalProperties": false,
       "description": "A bar and when it starts.",
@@ -560,6 +593,26 @@
         }
       ]
     },
+    "EventKind": {
+      "description": "The kinds of musical event (AN-02).",
+      "oneOf": [
+        {
+          "const": "breakdown",
+          "description": "Inside the body, at least four bars where the drums or the low band are absent.",
+          "type": "string"
+        },
+        {
+          "const": "build",
+          "description": "At least two bars ending where a drop lands: drums without the bass, or attacks getting\nsteadily denser or brighter while the low band is absent or falling.",
+          "type": "string"
+        },
+        {
+          "const": "drop",
+          "description": "A downbeat where the bass returns to its body level, with drums, after a build or a\nbreakdown.",
+          "type": "string"
+        }
+      ]
+    },
     "FeedbackCommand": {
       "additionalProperties": false,
       "description": "A rating as it arrives over HTTP.",
@@ -761,6 +814,45 @@
       },
       "required": [
         "folder"
+      ],
+      "type": "object"
+    },
+    "Hook": {
+      "description": "The hook (AN-04, ADR 0032): the section material a crowd knows the song by.",
+      "properties": {
+        "group": {
+          "description": "Its repetition group ([`Repetition::group`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "occurrences": {
+          "description": "Every section of that material, in time order (the first and the last are the first\nand last occurrences).",
+          "items": {
+            "$ref": "#/$defs/BarSpan"
+          },
+          "type": "array"
+        },
+        "score": {
+          "description": "Its score: occurrences × how much of it is sung × its loudness percentile in the song.",
+          "format": "float",
+          "type": "number"
+        },
+        "strongest": {
+          "$ref": "#/$defs/BarSpan",
+          "description": "The strongest four to eight bars inside it, phrase-aligned from an occurrence's start:\nthe part a tease plays."
+        },
+        "vocals_known": {
+          "description": "Whether vocal activity was known when it was chosen (without it every section counts as\nhalf sung, so repetition and level decide).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "group",
+        "occurrences",
+        "strongest",
+        "score",
+        "vocals_known"
       ],
       "type": "object"
     },
@@ -1536,6 +1628,50 @@
       ],
       "type": "object"
     },
+    "MusicalEvent": {
+      "description": "A musical event found in the signal (AN-02, ADR 0032).",
+      "properties": {
+        "bars": {
+          "description": "Its length in bars (0 for a drop, which is a downbeat).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end_s": {
+          "description": "End time, seconds (a drop: its downbeat).",
+          "format": "double",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/$defs/EventKind",
+          "description": "Which event."
+        },
+        "start_bar": {
+          "description": "The bar it starts on (a drop: the bar it lands on).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "start_s": {
+          "description": "Start time, seconds (a drop: its downbeat).",
+          "format": "double",
+          "type": "number"
+        },
+        "strength": {
+          "description": "How strong it is: a drop's rise of the bass from the two bars before to the two after,\ndB; a breakdown's depth, how far its low band sits below the body's, dB; a build's\nrise of attack density over it, relative (0 for a build of drums without the bass).",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "start_bar",
+        "bars",
+        "start_s",
+        "end_s",
+        "strength"
+      ],
+      "type": "object"
+    },
     "OverviewView": {
       "additionalProperties": false,
       "description": "The track's shape: loudness in 100 ms blocks as bytes over [`OVERVIEW_RANGE_LUFS`].",
@@ -1916,6 +2052,70 @@
       ],
       "type": "object"
     },
+    "SectionKind": {
+      "description": "The parts of a song (AN-02).",
+      "oneOf": [
+        {
+          "const": "intro",
+          "description": "Opening material before the song proper: the first section, unless it is material the\nbody repeats.",
+          "type": "string"
+        },
+        {
+          "const": "verse",
+          "description": "Body material that is not the hook.",
+          "type": "string"
+        },
+        {
+          "const": "hook",
+          "description": "The hook (chorus): the section material that scores highest for repetition, singing and\nloudness (AN-04).",
+          "type": "string"
+        },
+        {
+          "const": "bridge",
+          "description": "Material heard once, after the hook has come round twice.",
+          "type": "string"
+        },
+        {
+          "const": "breakdown",
+          "description": "Inside the body, at least four bars without drums or without the low band.",
+          "type": "string"
+        },
+        {
+          "const": "build",
+          "description": "The bars before a drop that raise the tension: drums without the bass, or attacks\ngetting denser or brighter while the low band stays out.",
+          "type": "string"
+        },
+        {
+          "const": "drop",
+          "description": "The section a drop lands on.",
+          "type": "string"
+        },
+        {
+          "const": "outro",
+          "description": "Closing material after the song proper.",
+          "type": "string"
+        }
+      ]
+    },
+    "SectionLabel": {
+      "description": "What a section is in song terms (AN-02, ADR 0032).",
+      "properties": {
+        "confidence": {
+          "description": "How sure the label is, 0..1: 1 where an event or the hook decides it, lower where only\nthe section's place in the song does.",
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/$defs/SectionKind",
+          "description": "The part."
+        }
+      },
+      "required": [
+        "kind",
+        "confidence"
+      ],
+      "type": "object"
+    },
     "SectionRole": {
       "description": "The musical role of a section, for transition planning.",
       "oneOf": [
@@ -1956,6 +2156,18 @@
           "format": "double",
           "type": "number"
         },
+        "label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionLabel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it is in song terms (AN-02: intro, verse, hook, bridge, breakdown, build, drop,\noutro) with a confidence; `null` from an analysis made before labels existed."
+        },
         "role": {
           "$ref": "#/$defs/SectionRole",
           "description": "What the section is (intro, body, …)."
@@ -1976,7 +2188,8 @@
         "end_s",
         "role",
         "start_bar",
-        "bars"
+        "bars",
+        "label"
       ],
       "type": "object"
     },
@@ -2088,6 +2301,158 @@
       "required": [
         "session_id",
         "transitions"
+      ],
+      "type": "object"
+    },
+    "SoundCharacter": {
+      "description": "What a song sounds like, in raw units. A value the analysis could not measure is `None`\n(a track without a beat grid has no tempo, swing or drum density).",
+      "properties": {
+        "beats_per_bar": {
+          "description": "The meter: beats in a bar (4, 3, …).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "body_lufs": {
+          "description": "Body level before normalisation, LUFS.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "drum_density": {
+          "description": "Attack density: the onset envelope's mean over the audible part (its own units, the\nsame for every track).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "dynamic_range_lu": {
+          "description": "Dynamic range: the 95th less the 10th percentile of the beats' loudness, LU.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "energy": {
+          "description": "The analysis' overall energy, 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "energy_spread": {
+          "description": "How much the song moves: the standard deviation of its sections' energy, 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "harmony_change": {
+          "description": "How fast the harmony changes: the mean distance (1 − cosine) between the notes of\nconsecutive bars, 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "high_share": {
+          "description": "Share of the body's energy above 4 kHz, 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "intro_s": {
+          "description": "Seconds from the first sound to the first drums (0 when the drums start at once).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "low_share": {
+          "description": "Share of the body's energy below 250 Hz (the engine EQ's low band), 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mid_share": {
+          "description": "Share of the body's energy from 250 Hz to 4 kHz, 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "percussive_share": {
+          "description": "Share of the signal in the percussive part of the harmonic-percussive split, 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "swing": {
+          "description": "Swing: where the strongest attack between two beats falls, as a share of the beat (0.5\nstraight, about 0.67 for a triplet swing); the median over the song.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tempo_folded_bpm": {
+          "description": "Tempo folded into one octave, 80 to 160 BPM (a 170 BPM song reads 85).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tonalness": {
+          "description": "How tonal the song is (the key detector's tonalness), 0..1.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "vocal_share": {
+          "description": "Share of the song where a voice sings, 0..1; `None` until a source knows the vocals\n(AN-03: filled at a set's start, like the sections' vocal activity).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tempo_folded_bpm",
+        "low_share",
+        "mid_share",
+        "high_share",
+        "percussive_share",
+        "drum_density",
+        "dynamic_range_lu",
+        "body_lufs",
+        "vocal_share",
+        "harmony_change",
+        "swing",
+        "intro_s",
+        "tonalness",
+        "beats_per_bar",
+        "energy",
+        "energy_spread"
       ],
       "type": "object"
     },
@@ -2532,12 +2897,52 @@
             "null"
           ]
         },
+        "character": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SoundCharacter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it sounds like, in raw units (AN-06); `null` from an older analysis."
+        },
         "cues": {
           "description": "Cues.",
           "items": {
             "$ref": "#/$defs/CueView"
           },
           "type": "array"
+        },
+        "events": {
+          "default": [],
+          "description": "Breakdowns, builds and drops in time order (AN-02); empty when none was found or the\nanalysis is older.",
+          "items": {
+            "$ref": "#/$defs/MusicalEvent"
+          },
+          "type": "array"
+        },
+        "genre": {
+          "default": null,
+          "description": "Genre, as its tag says (AN-06).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hook": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The hook (AN-04): its occurrences and its strongest bars; `null` when no material\nrepeats."
         },
         "integrated_lufs": {
           "description": "Integrated loudness, LUFS.",
@@ -2549,6 +2954,15 @@
         },
         "key_confidence": {
           "description": "How sure the key detector was, 0 to 1; `null` without a key.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "key_margin": {
+          "default": null,
+          "description": "How clearly its key wins over the next best (AN-05), 0 to 2; `null` without a key.",
           "format": "float",
           "type": [
             "number",
@@ -2608,9 +3022,29 @@
           "description": "Whether its separated stems are ready: the planner may hand vocals over through stem\nlanes (ST-04).",
           "type": "boolean"
         },
+        "title_words": {
+          "default": [],
+          "description": "The words its title links by (AN-06): from the title tag, else from the file's name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "track": {
           "$ref": "#/$defs/LibraryTrack",
           "description": "What `/v1/library` says about it."
+        },
+        "vocals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VocalsView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its vocal lines, when a source that knows the vocals was there at the set's start\n(AN-03); `null` is unknown."
         },
         "waveform": {
           "anyOf": [
@@ -2622,6 +3056,15 @@
             }
           ],
           "description": "The stored waveform (`null` until the track has been loaded once)."
+        },
+        "year": {
+          "default": null,
+          "description": "Year of release or recording, from its tags (AN-06).",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2642,7 +3085,15 @@
         "waveform",
         "art",
         "stems",
-        "stem_waveform"
+        "stem_waveform",
+        "events",
+        "hook",
+        "vocals",
+        "key_margin",
+        "genre",
+        "year",
+        "title_words",
+        "character"
       ],
       "type": "object"
     },
@@ -3036,6 +3487,49 @@
           "type": "string"
         }
       ]
+    },
+    "VocalSource": {
+      "description": "Where a song's vocal lines come from (AN-03, ST-06).",
+      "oneOf": [
+        {
+          "const": "stems",
+          "description": "Its separated vocal stem (the personal build, or stems another program made).",
+          "type": "string"
+        },
+        {
+          "const": "system",
+          "description": "The system's own analysis of the music (Apple's Music Understanding, macOS 27 and\nlater): the sellable build's ears.",
+          "type": "string"
+        }
+      ]
+    },
+    "VocalsView": {
+      "additionalProperties": false,
+      "description": "A song's vocal lines and where they come from, as known when the set started.",
+      "properties": {
+        "lines": {
+          "description": "Each sung line's start and end, seconds of the song, in time order; empty when the\nsource hears no voice.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/VocalSource",
+          "description": "Where they come from."
+        }
+      },
+      "required": [
+        "source",
+        "lines"
+      ],
+      "type": "object"
     },
     "WaveformInfo": {
       "additionalProperties": false,
