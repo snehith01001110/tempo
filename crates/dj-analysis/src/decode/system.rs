@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::mpsc::SyncSender;
 
 use dj_core::analysis::TrackTags;
-use dj_core::decode::{DecodeError, DecodedAudio, Decoder, PieceSink, StreamInfo};
+use dj_core::decode::{DecodeError, DecodedAudio, Decoder, PieceSink, StreamInfo, StreamProbe};
 
 use super::ffi::{ExtFile, os_build};
 use super::{SymphoniaDecoder, protected};
@@ -134,6 +134,27 @@ impl Decoder for AudioToolboxDecoder {
             channels,
             gapless_trimmed: info.gapless_trimmed,
             codec: info.codec,
+        })
+    }
+
+    /// Opens the file without decoding it: its rate, and its length from the packet table.
+    fn probe(&self, path: &Path) -> Result<StreamProbe, DecodeError> {
+        if protected::is_protected(path)? {
+            return Err(DecodeError::Protected);
+        }
+        let format = ExtFile::open(path)
+            .map_err(|e| DecodeError::Unsupported(e.to_string()))?
+            .format();
+        let rate = format.sample_rate_hz.round();
+        if rate < 1.0 || rate > f64::from(u32::MAX) {
+            return Err(DecodeError::Unsupported(format!(
+                "sample rate {}",
+                format.sample_rate_hz
+            )));
+        }
+        Ok(StreamProbe {
+            sample_rate_hz: rate as u32,
+            frames: format.frames,
         })
     }
 

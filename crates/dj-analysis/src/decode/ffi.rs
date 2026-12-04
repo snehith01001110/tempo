@@ -16,6 +16,9 @@ pub(crate) struct FileFormat {
     /// Whether the file has a packet table (priming and remainder frames), which
     /// `ExtAudioFile` uses to trim the encoder delay and padding.
     pub(crate) packet_table: bool,
+    /// The frames the packet table says the file decodes to, when it has one: a hint for
+    /// sizing buffers, never trusted as the length.
+    pub(crate) frames: Option<u64>,
 }
 
 /// A failed AudioToolbox call: its `OSStatus`, and what was being done.
@@ -233,6 +236,7 @@ impl ExtFile {
                 channels: 0,
                 format_id: [0; 4],
                 packet_table: false,
+                frames: None,
             },
         };
         let mut asbd = sys::Asbd::default();
@@ -261,7 +265,7 @@ impl ExtFile {
                 (&raw mut audio_file).cast(),
             )
         };
-        let mut packet_table = false;
+        let (mut packet_table, mut frames) = (false, None);
         if st == 0 && !audio_file.is_null() {
             let mut info = sys::PacketTableInfo::default();
             let mut size = std::mem::size_of::<sys::PacketTableInfo>() as u32;
@@ -276,6 +280,7 @@ impl ExtFile {
                 )
             };
             packet_table = st == 0;
+            frames = (st == 0 && info.valid_frames > 0).then_some(info.valid_frames as u64);
         }
         let channels = asbd.channels_per_frame;
         if channels == 0 || asbd.sample_rate <= 0.0 {
@@ -309,6 +314,7 @@ impl ExtFile {
             channels,
             format_id: asbd.format_id.to_be_bytes(),
             packet_table,
+            frames,
         };
         Ok(this)
     }

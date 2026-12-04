@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_engine::TrackBuffer;
 use dj_fixtures::WavFormat;
 
@@ -26,7 +26,7 @@ fn load_only() {
     let track = if file.is_empty() {
         None
     } else {
-        Some(TrackBuffer::load(&SymphoniaDecoder, Path::new(&file), 48_000).unwrap())
+        Some(TrackBuffer::load(file_decoder(), Path::new(&file), 48_000).unwrap())
     };
     let bytes = track.map_or(0, |t| 2 * t.frames() * std::mem::size_of::<f32>());
     println!("loaded-bytes {bytes}");

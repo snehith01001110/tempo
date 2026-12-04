@@ -161,6 +161,19 @@ impl Decoder for FileDecoder {
         self.pick(path)?.decode_pieces(path, sink)
     }
 
+    fn probe(&self, path: &Path) -> Result<StreamProbe, DecodeError> {
+        self.pick(path)?.probe(path)
+    }
+
+    fn decode_pieces_from(
+        &self,
+        path: &Path,
+        from: u64,
+        sink: &mut WindowSink<'_>,
+    ) -> Result<(), DecodeError> {
+        self.pick(path)?.decode_pieces_from(path, from, sink)
+    }
+
     fn read_tags(&self, path: &Path) -> Result<TrackTags, DecodeError> {
         self.pick(path)?.read_tags(path)
     }

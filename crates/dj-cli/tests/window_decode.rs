@@ -1,13 +1,15 @@
 //! Decoding a window of a track (M10 PF-04): `[start, end)` at the engine rate, decoded from
 //! near `start` only, must be sample for sample the same span of the whole track as the engine
-//! loads it, in every supported file format. MP3 and AAC seek between packets that carry state,
-//! so the decoder starts early and discards; this proves it is enough.
+//! loads it, in every supported file format, through the decoder playback uses. MP3 seeks
+//! between packets that carry state, so symphonia starts early and discards; this proves it is
+//! enough. AAC and ALAC go to the system's decoder (ADR 0039), which decodes from the start
+//! and discards up to the window.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use dj_analysis::decode::SymphoniaDecoder;
+use dj_analysis::decode::file_decoder;
 use dj_core::decode::Decoder;
 use dj_engine::TrackBuffer;
 use dj_fixtures::{FixtureSpec, WavFormat};
@@ -16,9 +18,9 @@ const SR: u32 = 48_000;
 
 /// Checks windows at the start, inside, across the end and past the end of `file`.
 fn check(label: &str, file: &Path) {
-    let whole = TrackBuffer::load(&SymphoniaDecoder, file, SR).unwrap();
+    let whole = TrackBuffer::load(file_decoder(), file, SR).unwrap();
     // The streamed load is the whole decode, converted.
-    let decoded = SymphoniaDecoder.decode(file).unwrap();
+    let decoded = file_decoder().decode(file).unwrap();
     let reference = TrackBuffer::from_decoded(&decoded, SR).unwrap();
     assert!(whole == reference, "{label}: the streamed load differs");
     let n = whole.frames() as u64;
@@ -34,7 +36,7 @@ fn check(label: &str, file: &Path) {
         (n + 10, n + 20),
     ];
     for (start, end) in windows {
-        let w = TrackBuffer::load_window(&SymphoniaDecoder, file, SR, start, end).unwrap();
+        let w = TrackBuffer::load_window(file_decoder(), file, SR, start, end).unwrap();
         let (a, b) = (start.min(n) as usize, end.min(n) as usize);
         assert_eq!(w.frames(), b - a, "{label} [{start}, {end}): length");
         let differ = w
@@ -99,6 +101,18 @@ fn a_window_decodes_as_the_same_span_of_the_whole_track_in_every_format() {
         "mp3_source_124.cbr128.nolametag.mp3",
     ] {
         check(name, &mp3.join(name));
+    }
+
+    // The committed MP4s (AAC-LC, HE-AAC, ALAC), where the system's decoder exists.
+    if dj_analysis::decode::AudioToolboxDecoder::new().is_some() {
+        let m4a = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/m4a");
+        for name in [
+            "mp3_source_124.aac128.m4a",
+            "mp3_source_124.heaac48.m4a",
+            "mp3_source_124.alac.m4a",
+        ] {
+            check(name, &m4a.join(name));
+        }
     }
 
     // What macOS can write: FLAC, AIFF, AAC and ALAC in MP4. Skipped where afconvert is not
