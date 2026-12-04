@@ -108,7 +108,10 @@ fn audit(tmp: &Path, set: &str, names: &[String], models: Option<&Path>) -> Reco
         ),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_dj"))
+    // `scripts/release --dry-run` runs this with the app's own engine (RL-11).
+    let dj = std::env::var_os("DJ_TEST_DJ")
+        .map_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_dj")), PathBuf::from);
+    let output = Command::new(dj)
         .arg("audit")
         .arg("--config")
         .arg(&config)
@@ -163,6 +166,10 @@ fn run(models: Option<&Path>, expected: fn(&str) -> Record) {
     let mut changed = Vec::new();
     for (set, names) in [("club", club), ("songs", songs)] {
         let got = audit(tmp.path(), set, &names, models);
+        println!(
+            "{set}: {} of {} transitions meet every gate; failing {:?}",
+            got.passing, got.transitions, got.failing
+        );
         let want = expected(set);
         if got != want {
             changed.push(format!("{set}: recorded {want:?}\n       now {got:?}"));

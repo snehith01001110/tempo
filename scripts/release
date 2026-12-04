@@ -2,18 +2,41 @@
 # A release: the app, signed and notarized when the owner's credentials are there (RL-07,
 # ADR 0040).
 #
-#   scripts/release [--out DIR]
+#   scripts/release [--out DIR] [--licence-check]
+#   scripts/release --dry-run [--ci] [--out DIR]
 #   scripts/release --check APP
 #
 # Always: builds the sellable app with scripts/app (default features only; the research-models
-# feature and the personal app are refused) and a disk image holding it, in DIR (default
-# target/release-app). Before the disk image is made, the app must pass the wall (ADR 0024).
+# feature and the personal app are refused), checks the bundle (the wall, ADR 0024, and
+# scripts/release-check, RL-11), and makes a disk image holding it, in DIR (default
+# target/release-app).
 #
 # --check APP: the wall alone, on a built bundle; exits 1 and says why when APP is not the
 # sellable build: its build kind is personal, its bundle identifier ends in .personal, it
 # carries its own config.toml, its engine holds a research-only model's hash, or it holds a
 # model file that is not `ship = "yes"` in models/MANIFEST.toml (the Beat This! weights,
 # htdemucs). The personal app (`scripts/app --personal`) fails it by design.
+#
+# --licence-check builds with the licence check on (docs/release/licensing.md); refused while
+# dj_licence::PUBLIC_KEYS are the empty placeholders, since no licence could ever verify.
+#
+# --dry-run (RL-11, ADR 0048) exercises the whole sellable path without credentials and fails
+# loudly if any of these is false (DIR default target/release-dry-run; results in
+# DIR/dry-run.txt):
+#   1-5. the bundle is the sellable build: default features, no research entry or weight, no
+#        AAC decoder; notices and model provenance inside; "camelot" nowhere; the API needs its
+#        token; the licence check and the updater off, no secret inside (scripts/release-check),
+#        and each of those checks catches its condition broken (scripts/release-check
+#        --self-test); the disk image is made and verifies;
+#   6.   cargo deny check, npm run licenses and npm run audit pass;
+#   7.   scripts/perf passes its budgets with this build's engine and models;
+#        Without --ci, the personal app is built too (when models/ has the Beat This! weights)
+#        and must be refused by both the wall and scripts/release-check;
+#   8.   the fixture gates (M8 acceptance, the DSP record) hold with this build's engine, and the
+#        real-set aggregate is measured with it when a music folder is known (DJ_EVAL_MUSIC or
+#        ~/.config/dj/eval-music; only aggregate numbers are printed).
+# --ci runs 1 to 6 (CI, on every push). A dry run never signs for distribution, never submits
+# anything, and ignores DJ_SIGN_IDENTITY and DJ_NOTARY_PROFILE.
 #
 # With DJ_SIGN_IDENTITY (a "Developer ID Application: …" identity in the keychain) and
 # DJ_NOTARY_PROFILE (a profile stored with `xcrun notarytool store-credentials`), it also:
@@ -27,8 +50,11 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="$root/target/release-app"
+out=""
 check=""
+dry_run=0
+ci=0
+licence_check=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
@@ -39,6 +65,9 @@ while [ $# -gt 0 ]; do
       check="${2:?--check needs an app bundle}"
       shift
       ;;
+    --dry-run) dry_run=1 ;;
+    --ci) ci=1 ;;
+    --licence-check) licence_check=1 ;;
     --features | --features=* | --research | --all-features | --personal)
       echo "release: a release is the sellable build only; research-models and the personal app never go into one (ADR 0024)." >&2
       exit 2
@@ -130,6 +159,159 @@ if [ -n "$check" ]; then
   exit 1
 fi
 
+[ "$ci" = 0 ] || [ "$dry_run" = 1 ] || die "--ci is a kind of --dry-run"
+if [ "$licence_check" = 1 ]; then
+  [ "$dry_run" = 0 ] || die "a dry run checks the release as it ships by default: the licence check off"
+  grep '^pub const PUBLIC_KEYS' "$root/crates/dj-licence/src/lib.rs" | grep -qE '"[0-9a-f]{64}"' ||
+    die "the licence keys in dj_licence::PUBLIC_KEYS are the empty placeholders: no licence would ever verify (docs/release/licensing.md, step 2)"
+fi
+name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
+
+# --- The dry run (RL-11) ---------------------------------------------------------------------
+if [ "$dry_run" = 1 ]; then
+  out="${out:-$root/target/release-dry-run}"
+  mkdir -p "$out"
+  summary="$out/dry-run.txt"
+  : >"$summary"
+  failed=0
+  result() { # PASS|FAIL step text
+    printf '%s %s %s\n' "$1" "$2" "$3" | tee -a "$summary"
+    [ "$1" = PASS ] || failed=$((failed + 1))
+  }
+  started=$(date +%s)
+  {
+    echo "dry run of $(git -C "$root" rev-parse --short HEAD)$([ -n "$(git -C "$root" status --porcelain)" ] && echo +changes), $(date '+%Y-%m-%d %H:%M')"
+    echo "load: $(uptime | sed 's/.*load averages*: //')"
+  } | tee -a "$summary"
+  if [ -n "${DJ_SIGN_IDENTITY:-}${DJ_NOTARY_PROFILE:-}" ]; then
+    say "dry run: DJ_SIGN_IDENTITY and DJ_NOTARY_PROFILE are ignored; nothing is signed for distribution or submitted"
+  fi
+
+  # 1-5: the bundle.
+  app="$out/$name.app"
+  if ! env -u DJ_UPDATE_FEED_URL -u DJ_UPDATE_PUBLIC_KEY "$root/scripts/app" --out "$out" >"$out/app.log" 2>&1; then
+    result FAIL 1-5 "scripts/app did not build the app: $(tail -1 "$out/app.log")"
+  else
+    say "$(tail -1 "$out/app.log" | sed 's/^.*app:[^ ]* //')"
+    if "$root/scripts/release-check" "$app" >"$out/release-check.txt" 2>&1; then
+      result PASS 1-5 "the bundle: $(grep -c '^PASS' "$out/release-check.txt") checks pass ($out/release-check.txt)"
+    else
+      result FAIL 1-5 "the bundle: $(grep '^FAIL' "$out/release-check.txt" | tr '\n' ' ')"
+    fi
+    sed 's/^/      /' "$out/release-check.txt" | tee -a "$summary" >/dev/null
+    if "$root/scripts/release-check" --self-test "$app" >"$out/self-test.txt" 2>&1; then
+      result PASS 1-5 "each check fails when its condition is broken: $(tail -1 "$out/self-test.txt" | sed 's/^self-test: //')"
+    else
+      result FAIL 1-5 "the self-test: $(grep 'FAIL' "$out/self-test.txt" | tr '\n' ' ')"
+    fi
+    dmg="$out/$name-dry-run.dmg"
+    stage="$out/dmg-stage"
+    rm -rf "$stage" "$dmg"
+    mkdir -p "$stage"
+    ditto "$app" "$stage/$name.app"
+    ln -s /Applications "$stage/Applications"
+    if hdiutil create -quiet -volname "$name" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" &&
+      hdiutil verify -quiet "$dmg"; then
+      result PASS 1-5 "the disk image is made and verifies ($(du -h "$dmg" | cut -f1 | tr -d ' '))"
+    else
+      result FAIL 1-5 "the disk image could not be made or does not verify"
+    fi
+    rm -rf "$stage" "$dmg"
+    if why="$(wall "$app")"; then
+      result PASS 1-5 "the wall (scripts/release --check) lets the sellable app through"
+    else
+      result FAIL 1-5 "the wall refuses the sellable app: $(printf '%s' "$why" | tr '\n' ';')"
+    fi
+  fi
+  # The personal app (ADR 0024) must be refused by both checks.
+  if [ "$ci" = 0 ]; then
+    if [ -f "$root/models/beat_this_small.onnx" ] && [ -f "$root/models/beat_this.onnx" ]; then
+      say "1-5. the personal app, which must be refused"
+      personal_app="$out/personal/$name Personal.app"
+      if ! "$root/scripts/app" --personal --out "$out/personal" >"$out/personal-app.log" 2>&1; then
+        result FAIL 1-5 "scripts/app --personal did not build: $(tail -1 "$out/personal-app.log")"
+      else
+        why="$(wall "$personal_app" || true)"
+        if "$root/scripts/release-check" "$personal_app" >"$out/release-check-personal.txt" 2>&1; then
+          result FAIL 1-5 "scripts/release-check accepted the personal app"
+        elif [ -z "$why" ]; then
+          result FAIL 1-5 "the wall (scripts/release --check) accepted the personal app"
+        else
+          result PASS 1-5 "the personal app is refused: by the wall ($(printf '%s\n' "$why" | wc -l | tr -d ' ') reasons) and by scripts/release-check ($(grep '^FAIL' "$out/release-check-personal.txt" | cut -d' ' -f2 | sort -u | tr '\n' ' ' | sed 's/ $//'))"
+        fi
+      fi
+      rm -rf "$out/personal"
+    else
+      result PASS 1-5 "the personal app: not built here (models/ lacks the Beat This! weights; scripts/fetch-models); app_wall covers its marks"
+    fi
+  fi
+
+  # 6: licences and advisories.
+  if ! command -v cargo-deny >/dev/null; then
+    result FAIL 6 "cargo deny check: cargo-deny is not installed (cargo install cargo-deny)"
+  elif (cd "$root" && cargo deny check >"$out/deny.txt" 2>&1); then
+    result PASS 6 "cargo deny check: $(grep -E '^(advisories|bans|licenses|sources)' "$out/deny.txt" | tr '\n' ' ')"
+  else
+    result FAIL 6 "cargo deny check: $(grep -E '^(advisories|bans|licenses|sources)|error' "$out/deny.txt" | head -5 | tr '\n' ' ')"
+  fi
+  for task in licenses audit; do
+    if (cd "$root/ui" && npm run --silent "$task" >"$out/npm-$task.txt" 2>&1); then
+      result PASS 6 "npm run $task: $(grep -v '^\s*$' "$out/npm-$task.txt" | tail -1)"
+    else
+      result FAIL 6 "npm run $task: $(grep -v '^\s*$' "$out/npm-$task.txt" | tail -2 | tr '\n' ' ')"
+    fi
+  done
+
+  if [ "$ci" = 0 ] && [ -x "$app/Contents/MacOS/dj-engine" ]; then
+    engine="$app/Contents/MacOS/dj-engine"
+    models="$app/Contents/Resources/models"
+    # 7: the performance budgets, with this build's engine and its models.
+    say "7. scripts/perf with this build (tens of minutes)"
+    if DJ_PERF_DJ="$engine" DJ_PERF_MODELS="$models" "$root/scripts/perf" --label release-dry-run >"$out/perf.txt" 2>&1; then
+      result PASS 7 "scripts/perf: every budget met ($(grep -m1 '^perf: ' "$out/perf.txt"))"
+    else
+      result FAIL 7 "scripts/perf: $(grep -cE 'missed|MISSED' "$out/perf.txt" || true) budget line(s) missed ($(grep -m1 '^perf: ' "$out/perf.txt" || tail -1 "$out/perf.txt"))"
+    fi
+    grep -E '^\| |^  [A-Za-z]' "$out/perf.txt" | sed 's/^/      /' | tee -a "$summary" >/dev/null || true
+
+    # 8: the fixture gates and the real-set aggregate, with this build's engine.
+    say "8. the fixture gates with this build"
+    if (cd "$root" && DJ_TEST_DJ="$engine" cargo test --quiet --release --locked -p dj-cli --test acceptance_m8 \
+      scorecard_with_the_dsp_fallback -- --nocapture >"$out/fixture-gates.txt" 2>&1); then
+      result PASS 8 "the fixture gates hold with this build: $(grep -E '^(club|songs):' "$out/fixture-gates.txt" | tr '\n' ' ')"
+    else
+      result FAIL 8 "the fixture gates: $(grep -E 'panicked|left:|right:|changed' "$out/fixture-gates.txt" | head -4 | tr '\n' ' ')"
+    fi
+    music="${DJ_EVAL_MUSIC:-}"
+    [ -n "$music" ] || music="$(head -1 "$HOME/.config/dj/eval-music" 2>/dev/null || true)"
+    if [ -n "$music" ] && [ -d "$music" ]; then
+      say "8. the real-set aggregate with this build (analysis is kept in $out/real-home)"
+      real="$out/real"
+      mkdir -p "$real" "$out/real-home"
+      if DJ_HOME="$out/real-home" "$engine" audit "$music" --out "$real" --no-clips --summary "$real/summary.json" \
+        --models "$models" --db "$out/real-home/library.sqlite" >"$real/audit.log" 2>&1; then
+        agg="$(tr -d '\n ' <"$real/summary.json" | grep -oE '"(transitions|passing|failing)":(\[[^]]*(\[[^]]*\][^]]*)*\]|[0-9]+)' | awk -F: '!seen[$1]++' | tr '\n' ' ')"
+        result PASS 8 "the real-set aggregate, measured (aggregate only): $agg"
+      else
+        result FAIL 8 "the real-set audit did not run: $(tail -1 "$real/audit.log")"
+      fi
+    else
+      result PASS 8 "the real-set aggregate: no music folder known here (DJ_EVAL_MUSIC, ~/.config/dj/eval-music); not measured"
+    fi
+  elif [ "$ci" = 1 ]; then
+    echo "steps 7 and 8 are not run by --ci" | tee -a "$summary"
+  fi
+
+  echo "dry run: $(($(date +%s) - started)) s, load at the end: $(uptime | sed 's/.*load averages*: //')" | tee -a "$summary"
+  if [ "$failed" -gt 0 ]; then
+    printf '\033[1;31mrelease: DRY RUN FAILED\033[0m %s\n' "$failed result(s) failed; see $summary" >&2
+    exit 1
+  fi
+  say "DRY RUN PASSED ($summary)"
+  exit 0
+fi
+out="${out:-$root/target/release-app}"
+
 identity="${DJ_SIGN_IDENTITY:-}"
 profile="${DJ_NOTARY_PROFILE:-}"
 if [ -n "$identity" ] && [ -z "$profile" ]; then
@@ -151,18 +333,21 @@ if [ -n "$identity" ]; then
   signed=1
 fi
 
-name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
 mkdir -p "$out"
-if [ "$signed" = 1 ]; then
-  "$root/scripts/app" --out "$out" --sign "$identity"
-else
-  "$root/scripts/app" --out "$out"
-fi
+app_args=(--out "$out")
+[ "$signed" = 0 ] || app_args+=(--sign "$identity")
+[ "$licence_check" = 0 ] || app_args+=(--licence-check)
+"$root/scripts/app" "${app_args[@]}"
 app="$out/$name.app"
 # The wall, before anything is packed or signed for others (ADR 0024).
 if ! why="$(wall "$app")"; then
   die "refused: $app is not the sellable build (ADR 0024): $(printf '%s' "$why" | tr '\n' ';')"
 fi
+# The bundle is the sellable build (RL-11) before anything is signed or submitted.
+check_args=()
+[ "$licence_check" = 0 ] || check_args+=(--licence-check)
+"$root/scripts/release-check" ${check_args[@]+"${check_args[@]}"} "$app" ||
+  die "the bundle is not the sellable build (above); nothing was signed or submitted"
 plist="$app/Contents/Info.plist"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
 build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"

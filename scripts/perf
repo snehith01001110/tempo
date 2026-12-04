@@ -6,6 +6,10 @@
 #
 # Output in target/perf/<date>-<label>/bench.json. DJ_HOME stays under target/perf/home.
 # Analysis numbers use the full beat model from models/ (fetched if missing).
+#
+# DJ_PERF_DJ names another `dj` to measure (scripts/release --dry-run passes the app's engine,
+# RL-11) and DJ_PERF_MODELS another model folder (the app's: no beat model, so the DSP tracker);
+# with DJ_PERF_DJ nothing is built.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,10 +27,12 @@ while [ $# -gt 0 ]; do
 done
 
 cd "$root"
-if [ ! -f models/beat_this.onnx ] || [ ! -f models/mel_spectrogram.onnx ]; then
+dj="${DJ_PERF_DJ:-target/release/dj}"
+models="${DJ_PERF_MODELS:-models}"
+if [ -z "${DJ_PERF_MODELS:-}" ] && { [ ! -f models/beat_this.onnx ] || [ ! -f models/mel_spectrogram.onnx ]; }; then
   scripts/fetch-models
 fi
-cargo build --quiet --release -p dj-cli
+[ -n "${DJ_PERF_DJ:-}" ] || cargo build --quiet --release -p dj-cli
 scripts/perf-set target/perf/set
 out="target/perf/$(date +%Y-%m-%d-%H%M%S)-$label"
 mkdir -p "$out" target/perf/home
@@ -35,8 +41,8 @@ status=0
 IFS=',' read -r -a list <<< "$parts"
 for p in "${list[@]}"; do
   # One output folder: `startup` analyses the library that `playback` then plays.
-  DJ_HOME="$root/target/perf/home" target/release/dj bench "$p" --set target/perf/set \
-    --out "$out" --models models $check || status=$?
+  DJ_HOME="$root/target/perf/home" "$dj" bench "$p" --set target/perf/set \
+    --out "$out" --models "$models" $check || status=$?
   [ "$p" = all ] || mv "$out/bench.json" "$out/bench-$p.json"
 done
 echo "perf: $(( $(date +%s) - started )) s; results in $out"

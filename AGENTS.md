@@ -59,13 +59,15 @@ and M9).
 | The room display | Click "Open display" in the console header, drag the window to the TV, press F (or open `http://127.0.0.1:7878/?token=<token>#/display`) |
 | Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open the `UI on` address it prints (it carries the API token) |
-| Build the app (sellable configuration, ad-hoc signed; `target/app/dj.app`) | `scripts/app` |
+| Build the app (sellable configuration, ad-hoc signed; `target/app/dj.app`) | `scripts/app` (`--licence-check` for the licence check, RL-08) |
 | The app's end-to-end check (native panel, a transition, clean quit; opens windows) | `scripts/app-check` |
 | Build the personal app (research-only models, the Beat This! weights; ad hoc only, never distributed; `target/app/dj Personal.app`) | `scripts/app --personal`, then `DJ_HOME=$PWD/target/app-home-personal open -n "target/app/dj Personal.app"` |
 | The personal app's end-to-end check (also: analysed with the beat model, refused by the release wall) | `scripts/app-check --personal` |
 | Whether a built app may be released (the wall, ADR 0024) | `scripts/release --check <app>` |
 | A release: app and disk image; signed and notarized with `DJ_SIGN_IDENTITY` and `DJ_NOTARY_PROFILE` | `scripts/release` |
 | The update check (build 1 updates itself to build 2 with a throwaway key) | `scripts/update-check` |
+| The sellable build proves itself (bundle checks and their self-test, deny, licences, perf, fixture gates, real-set aggregate; RL-11) | `scripts/release --dry-run` (`--ci` for steps 1 to 6) |
+| Check one app bundle is the sellable build (`--self-test` breaks each condition in a copy) | `scripts/release-check <app>` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |
 | Performance against the M10 budgets (all parts, one table, under 15 min) | `scripts/perf --label <name>` (results in `target/perf/<date>-<name>/`) |
 | One part of the bench | `scripts/perf-set target/perf/set`, then `DJ_HOME=$PWD/target/perf/home cargo run --release -p dj-cli -- bench <playback\|analysis\|startup\|scale\|engine> --set target/perf/set --out target/perf/<label> --check` |

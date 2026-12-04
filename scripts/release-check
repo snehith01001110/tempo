@@ -1,0 +1,416 @@
+#!/usr/bin/env bash
+# Checks that an app bundle is the sellable build (RL-11, ADR 0048): conditions 1 to 5 of
+# docs/m10/5-release.md RL-11, read from the bundle itself and from the source it was built
+# from. Prints one line per check and exits 1 if any fails.
+#
+#   scripts/release-check [--licence-check] APP
+#   scripts/release-check --self-test APP
+#
+#   1. The sellable build: DJBuildKind is "sellable", the bundle identifier is not the personal
+#      app's and it carries no config.toml of its own (a personal bundle is refused), the engine
+#      was built with default features (and at most licence-check), no research-only manifest
+#      entry is in the bundle or the engine, no research-only weight or licence file is in the
+#      bundle, and the engine's dependency features hold no AAC decoder (RL-01).
+#   2. The notices are inside and are the repository's (and the engine's own); every shippable
+#      model is there at its hash, with its provenance record and its licence texts beside it;
+#      nothing else is in the models folder.
+#   3. "camelot" appears in nothing that ships: every file, the engine's help for every command
+#      and its API answers. One exception, recorded in ADR 0048: the engine reads records
+#      written before RL-04 through a serde alias, which leaves the lowercase field name in its
+#      binary as data it reads, never shows or writes; that is allowed only while the source has
+#      exactly the known aliases and the binary that many copies.
+#   4. The API needs its token: the bundled engine, started as the shell starts it, refuses
+#      status, a command and the licence without it and answers with it; the shell never
+#      passes --no-token.
+#   5. The licence check and the updater are off (Info.plist, the engine's binary, its API),
+#      and no private key, key file or keychain is inside. `--licence-check` expects the check
+#      on instead (a release built with scripts/release --licence-check).
+#
+# --self-test copies APP once per condition, breaks that one condition in the copy, and checks
+# that the copy fails on it (and that an untouched copy passes). Copies go to
+# target/release-check and are deleted.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+expect_check=off
+self_test=0
+while [ $# -gt 1 ]; do
+  case "$1" in
+    --licence-check) expect_check=on ;;
+    --self-test) self_test=1 ;;
+    *)
+      echo "release-check: unknown argument $1 (see --help)" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+case "${1:-}" in
+  -h | --help | "")
+    sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+    [ -n "${1:-}" ] && exit 0 || exit 2
+    ;;
+esac
+app="$(cd "$1" && pwd)"
+name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
+
+# The lowercase field name the engine still reads (see 3 above): where the source has it, and
+# how many copies the binary holds.
+KNOWN_ALIASES=2
+KNOWN_ALIAS_COPIES=1
+
+# --- Self-test -----------------------------------------------------------------------------
+if [ "$self_test" = 1 ]; then
+  work="$root/target/release-check"
+  rm -rf "$work"
+  mkdir -p "$work"
+  trap 'rm -rf "$work"' EXIT
+  failures=0
+  plist_set() { plutil -replace "$2" -string "$3" "$1/Contents/Info.plist"; }
+  # flip NAME CHECK: makes a copy, runs flip_NAME on it, expects CHECK (such as 1.kind) to fail.
+  flip() {
+    local what="$1" cond="$2" copy="$work/$1.app" out
+    rm -rf "$copy"
+    ditto "$app" "$copy"
+    "flip_$what" "$copy"
+    out="$("$0" "$copy" 2>&1)" && {
+      echo "self-test: FAIL $what: the check passed a bundle with $cond broken" >&2
+      failures=$((failures + 1))
+      rm -rf "$copy"
+      return
+    }
+    if printf '%s\n' "$out" | grep -qF "FAIL $cond "; then
+      printf 'self-test: ok   %-22s %s fails: %s\n' "$what" "$cond" \
+        "$(printf '%s\n' "$out" | grep -m1 -F "FAIL $cond " | cut -c1-110)"
+    else
+      echo "self-test: FAIL $what: check $cond did not fail; the check said:" >&2
+      printf '%s\n' "$out" | grep '^FAIL' >&2 || true
+      failures=$((failures + 1))
+    fi
+    rm -rf "$copy"
+  }
+  research_file="$(sed -n 's/^file = "\(.*\)"$/\1/p' "$root/models/MANIFEST.research.toml" | head -1)"
+  research_sha="$(sed -n 's/^sha256 = "\([0-9a-f]*\)"$/\1/p' "$root/models/MANIFEST.research.toml" | head -1)"
+  shipped_licence="$(sed -n 's/^license_files = \["\([^"]*\)".*$/\1/p' "$root/models/MANIFEST.toml" | head -1)"
+  flip_personal() { plist_set "$1" DJBuildKind personal; }
+  flip_research_feature() { plist_set "$1" DJEngineFeatures research-models; }
+  flip_research_entry() {
+    { echo; sed -n '/^\[\[model\]\]/,$p' "$root/models/MANIFEST.research.toml"; } >>"$1/Contents/Resources/models/MANIFEST.toml"
+  }
+  flip_research_weights() { head -c 4096 /dev/urandom >"$1/Contents/Resources/models/$research_file"; }
+  flip_research_in_engine() { printf '%s' "$research_sha" >>"$1/Contents/MacOS/dj-engine"; }
+  flip_aac_decoder() { plist_set "$1" DJEngineFeatures dj-analysis/symphonia-aac; }
+  flip_no_notices() { rm "$1/Contents/Resources/THIRD-PARTY-NOTICES"; }
+  flip_other_notices() { echo "an extra line" >>"$1/Contents/Resources/THIRD-PARTY-NOTICES"; }
+  flip_no_model_licence() { rm "$1/Contents/Resources/models/$shipped_licence"; }
+  flip_no_provenance() { # the first entry's training-data record
+    local m="$1/Contents/Resources/models/MANIFEST.toml"
+    awk '/^training_data = / && !d {d=1; next} {print}' "$m" >"$m.new" && mv "$m.new" "$m"
+  }
+  flip_word_in_ui() { echo "<!-- Camelot -->" >>"$1/Contents/Resources/ui/index.html"; }
+  flip_engine_without_token() {
+    local exe="$1/Contents/MacOS/dj-engine"
+    mv "$exe" "$exe.real"
+    printf '#!/bin/sh\nexec "$(dirname "$0")/dj-engine.real" "$@" --no-token\n' >"$exe"
+    chmod +x "$exe"
+  }
+  flip_shell_without_token() {
+    printf -- '--no-token' >>"$1/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")"
+  }
+  flip_personal_id() { plist_set "$1" CFBundleIdentifier "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist").personal"; }
+  flip_personal_config() { printf '[analysis.stems]\nallow_research_models = true\n' >"$1/Contents/Resources/config.toml"; }
+  flip_licence_on() { plist_set "$1" DJLicenceCheck on; }
+  flip_update_feed() { plist_set "$1" SUFeedURL "https://example.invalid/appcast.xml"; }
+  flip_update_key() { plist_set "$1" SUPublicEDKey "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="; }
+  flip_private_key() {
+    local dash="-----"
+    printf '%sBEGIN %s%s\nAAAA\n%sEND %s%s\n' "$dash" "PRIVATE KEY" "$dash" "$dash" "PRIVATE KEY" "$dash" \
+      >"$1/Contents/Resources/release.pem"
+  }
+  # An untouched copy passes.
+  copy="$work/untouched.app"
+  ditto "$app" "$copy"
+  if "$0" "$copy" >"$work/untouched.txt" 2>&1; then
+    echo "self-test: ok   untouched copy passes"
+  else
+    echo "self-test: FAIL the untouched copy does not pass:" >&2
+    grep '^FAIL' "$work/untouched.txt" >&2 || cat "$work/untouched.txt" >&2
+    exit 1
+  fi
+  rm -rf "$copy"
+  flip personal 1.kind
+  flip personal_id 1.kind
+  flip personal_config 1.kind
+  flip research_feature 1.features
+  flip research_entry 1.research-entries
+  flip research_weights 1.research-files
+  flip research_in_engine 1.research-entries
+  flip aac_decoder 1.no-aac
+  flip no_notices 2.notices
+  flip other_notices 2.notices
+  flip no_model_licence 2.models
+  flip no_provenance 2.models
+  flip word_in_ui 3.word
+  flip engine_without_token 4.token
+  flip shell_without_token 4.token
+  flip licence_on 5.licence
+  flip update_feed 5.updates
+  flip update_key 5.updates
+  flip private_key 5.secrets
+  if [ "$failures" -gt 0 ]; then
+    echo "self-test: $failures flip(s) not caught" >&2
+    exit 1
+  fi
+  echo "self-test: PASS (19 flips, each caught)"
+  exit 0
+fi
+
+# --- The checks ------------------------------------------------------------------------------
+contents="$app/Contents"
+plist="$contents/Info.plist"
+engine="$contents/MacOS/dj-engine"
+shell="$contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null || echo "$name")"
+resources="$contents/Resources"
+failed=0
+pass() { printf 'PASS %s %s\n' "$1" "$2"; }
+fail() {
+  printf 'FAIL %s %s\n' "$1" "$2"
+  failed=$((failed + 1))
+}
+check() { # id description condition-result(0/1) [detail]
+  if [ "$3" = 0 ]; then pass "$1" "$2"; else fail "$1" "$2${4:+: $4}"; fi
+}
+info() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
+# Fields of every [[model]] entry of a manifest, as "name|file|sha256|ship|licence files".
+entries() {
+  awk '
+    function flush() { if (name != "") print name "|" file "|" sha "|" ship "|" lic; name = ""; file = ""; sha = ""; ship = ""; lic = "" }
+    /^\[\[model\]\]/    { flush() }
+    /^name = /          { gsub(/^name = "|"$/, ""); name = $0 }
+    /^file = /          { gsub(/^file = "|"$/, ""); file = $0 }
+    /^sha256 = /        { gsub(/^sha256 = "|"$/, ""); sha = $0 }
+    /^ship = /          { gsub(/^ship = "|"$/, ""); ship = $0 }
+    /^license_files = / { gsub(/^license_files = \[|\]$|"|,/, ""); lic = $0 }
+    END { flush() }
+  ' "$1"
+}
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+[ -x "$engine" ] && [ -x "$shell" ] && [ -f "$plist" ] || {
+  fail 0. "not an app bundle built by scripts/app: $app"
+  exit 1
+}
+
+# 1. The sellable build -----------------------------------------------------------------------
+kind="$(info DJBuildKind)"
+bundle_id="$(info CFBundleIdentifier)"
+bad=""
+[ "$kind" = sellable ] || bad="$bad DJBuildKind is \"$kind\";"
+case "$bundle_id" in *.personal) bad="$bad the bundle identifier ($bundle_id) is the personal app's;" ;; esac
+[ ! -e "$resources/config.toml" ] || bad="$bad it carries its own config.toml (the personal app's settings);"
+check 1.kind "the bundle is the sellable build (DJBuildKind \"$kind\", $bundle_id, no config.toml)" \
+  "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad a personal build is never released"
+features="$(info DJEngineFeatures)"
+case "$features" in
+  "" | licence-check) ok=0 ;;
+  *) ok=1 ;;
+esac
+check 1.features "the engine has default features${features:+ and $features}" "$ok" \
+  "only default features and licence-check may ship (got \"$features\")"
+bad=""
+research_names="$(entries "$root/models/MANIFEST.research.toml" | cut -d'|' -f1)"
+research_files="$(entries "$root/models/MANIFEST.research.toml" | cut -d'|' -f2)"
+research_shas="$(entries "$root/models/MANIFEST.research.toml" | cut -d'|' -f3)"
+research_licences="$(comm -23 \
+  <(entries "$root/models/MANIFEST.research.toml" | cut -d'|' -f5 | tr ' ' '\n' | sed '/^$/d' | sort -u) \
+  <(entries "$root/models/MANIFEST.toml" | cut -d'|' -f5 | tr ' ' '\n' | sed '/^$/d' | sort -u))"
+bundled_manifest="$resources/models/MANIFEST.toml"
+if [ -f "$bundled_manifest" ]; then
+  for n in $research_names; do
+    entries "$bundled_manifest" | cut -d'|' -f1 | grep -qxF "$n" && bad="$bad entry $n in the bundled manifest;"
+  done
+  for h in $research_shas; do grep -qF "$h" "$bundled_manifest" && bad="$bad a research hash in the bundled manifest;"; done
+fi
+for h in $research_shas $(sed -n 's/^url = "\(.*\)"$/\1/p' "$root/models/MANIFEST.research.toml"); do
+  LC_ALL=C grep -qF "$h" "$engine" && bad="$bad the engine holds $h;"
+done
+check 1.research-entries "no research-only manifest entry in the bundle or the engine" "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad"
+bad=""
+while IFS= read -r -d '' f; do
+  base="$(basename "$f")"
+  for r in $research_files; do [ "$base" = "$r" ] && bad="$bad ${f#"$app/"};"; done
+  for r in $research_licences; do [ "$base" = "$(basename "$r")" ] && bad="$bad ${f#"$app/"};"; done
+  if [ "$(stat -f %z "$f")" -gt 1048576 ]; then
+    h="$(sha "$f")"
+    for r in $research_shas; do [ "$h" = "$r" ] && bad="$bad ${f#"$app/"} (a research weight's hash);"; done
+  fi
+done < <(find "$app" -type f -print0)
+check 1.research-files "no research-only weight or licence file in the bundle" "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad"
+tree="$(cd "$root" && cargo tree --offline --locked -p dj-cli -e normal,build,features --prefix none \
+  ${features:+--features "$features"} 2>&1)" || tree="cargo tree failed: $tree"
+if printf '%s\n' "$tree" | grep -q 'cargo tree failed'; then
+  check 1.no-aac "the engine's dependency features hold no AAC decoder" 1 "$(printf '%s' "$tree" | tail -1)"
+else
+  printf '%s\n' "$tree" | grep -q 'symphonia-codec-aac\|symphonia feature "aac"' && ok=1 || ok=0
+  check 1.no-aac "the engine's dependency features hold no AAC decoder (RL-01)" "$ok" \
+    "symphonia's AAC decoder is in the dependency tree"
+fi
+
+# 2. Notices, models, provenance --------------------------------------------------------------
+notices="$resources/THIRD-PARTY-NOTICES"
+if [ ! -f "$notices" ]; then
+  check 2.notices "the third-party notices are inside" 1 "Contents/Resources/THIRD-PARTY-NOTICES is missing"
+elif ! cmp -s "$notices" "$root/THIRD-PARTY-NOTICES"; then
+  check 2.notices "the third-party notices are inside" 1 "they differ from the repository's THIRD-PARTY-NOTICES"
+elif ! cmp -s <("$engine" licenses 2>/dev/null) "$notices"; then
+  check 2.notices "the third-party notices are inside" 1 "the engine's own (dj licenses) differ from the bundle's"
+else
+  check 2.notices "the third-party notices are inside, the repository's and the engine's own" 0
+fi
+bad=""
+expected="MANIFEST.toml"
+if ! cmp -s "$bundled_manifest" "$root/models/MANIFEST.toml"; then
+  bad="$bad the bundled MANIFEST.toml (the provenance records) is missing or differs from models/MANIFEST.toml;"
+fi
+shipped=0
+while IFS='|' read -r mname mfile msha mship mlic; do
+  [ "$mship" = yes ] || continue
+  shipped=$((shipped + 1))
+  expected="$expected $mfile"
+  f="$resources/models/$mfile"
+  if [ ! -f "$f" ]; then bad="$bad $mname: $mfile missing;"; elif [ "$(sha "$f")" != "$msha" ]; then bad="$bad $mname: $mfile does not match its hash;"; fi
+  # The provenance record (RL-02): every field counsel reads, non-empty, in the bundled manifest.
+  record="$(awk -v n="$mname" '/^\[\[model\]\]/{on=0} $0=="name = \"" n "\""{on=1} on' "$bundled_manifest" 2>/dev/null || true)"
+  for field in sha256 url code_license code_license_url weights_license weights_license_url upstream training_data training_data_note license_files ship_note; do
+    printf '%s\n' "$record" | grep -qE "^$field = .+[^\"\[]" || bad="$bad $mname: no $field in the bundled provenance record;"
+  done
+  [ -n "$mlic" ] || bad="$bad $mname: no licence files named;"
+  for l in $mlic; do
+    expected="$expected $l"
+    if ! cmp -s "$resources/models/$l" "$root/models/$l"; then bad="$bad $mname: licence text $l missing or changed;"; fi
+  done
+done < <(entries "$root/models/MANIFEST.toml")
+while IFS= read -r -d '' f; do
+  rel="${f#"$resources/models/"}"
+  printf '%s\n' $expected | grep -qxF "$rel" || bad="$bad models/$rel is not a shippable model or its licence;"
+done < <(find "$resources/models" -type f -print0 2>/dev/null)
+check 2.models "every shippable model ($shipped) is inside at its hash, with its provenance record and licence texts" \
+  "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad"
+
+# 3. The word -----------------------------------------------------------------------------------
+word="camelot"
+bad=""
+while IFS= read -r -d '' f; do
+  [ "$f" = "$engine" ] && continue
+  if LC_ALL=C grep -qai "$word" "$f"; then bad="$bad ${f#"$app/"};"; fi
+done < <(find "$app" -type f -print0)
+copies="$(LC_ALL=C grep -aoi "$word" "$engine" | grep -c . || true)"
+upper="$(LC_ALL=C grep -aoi "$word" "$engine" | grep -vc "^$word\$" || true)"
+aliases="$(cd "$root" && { git grep -c "alias = \"$word\"" -- 'crates/*/src/*' || true; } | awk -F: '{s+=$2} END {print s+0}')"
+if [ "$upper" != 0 ]; then
+  bad="$bad the engine holds the word with capitals ($upper);"
+elif [ "$copies" -gt "$KNOWN_ALIAS_COPIES" ] || [ "$aliases" != "$KNOWN_ALIASES" ]; then
+  bad="$bad the engine holds the word $copies times (known: $KNOWN_ALIAS_COPIES, the read-only alias; the source has $aliases aliases, known $KNOWN_ALIASES);"
+fi
+helps="$(
+  "$engine" --help 2>&1 || true
+  for c in $("$engine" --help 2>/dev/null | awk '/^Commands:/{on=1; next} /^$/{on=0} on && $1 != "help" {print $1}'); do
+    "$engine" "$c" --help 2>&1 || true
+  done
+)"
+if printf '%s\n' "$helps" | grep -qi "$word"; then bad="$bad the engine's help;"; fi
+# The API's answers are read in 4 below, where the engine runs.
+
+# 4 and 5 need the engine running: as the shell starts it (Engine.swift), on a free port, with
+# its own token, state in a folder of its own.
+home="$(mktemp -d "${TMPDIR:-/tmp}/release-check.XXXXXX")"
+log="$home/engine.log"
+mkdir -p "$home/empty"
+DJ_HOME="$home" "$engine" serve --listen 127.0.0.1:0 --ui "$resources/ui" --models "$resources/models" --mock \
+  >"$log" 2>&1 </dev/null &
+epid=$!
+cleanup_engine() {
+  kill "$epid" 2>/dev/null || true
+  wait "$epid" 2>/dev/null || true
+  rm -rf "$home"
+}
+trap cleanup_engine EXIT
+addr=""
+token=""
+for _ in $(seq 1 150); do
+  addr="$(sed -n 's|^API on http://\([0-9.:]*\)/v1/$|\1|p' "$log" | head -1)"
+  token="$(sed -n 's/^API token: \([0-9a-f]\{64\}\)$/\1/p' "$log" | head -1)"
+  [ -n "$addr" ] && break
+  kill -0 "$epid" 2>/dev/null || break
+  sleep 0.1
+done
+code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
+licence_json=""
+if [ -z "$addr" ]; then
+  fail 4.token "the API needs its token" "the bundled engine did not answer: $(tail -3 "$log" | tr '\n' ' ')"
+else
+  s_none="$(code "http://$addr/v1/status")"
+  p_none="$(code -X POST "http://$addr/v1/play")"
+  l_none="$(code "http://$addr/v1/licence")"
+  if [ -n "$token" ]; then
+    s_tok="$(code -H "Authorization: Bearer $token" "http://$addr/v1/status")"
+    licence_json="$(curl -s --max-time 5 -H "Authorization: Bearer $token" "http://$addr/v1/licence")"
+    for p in status library; do
+      curl -s --max-time 5 -H "Authorization: Bearer $token" "http://$addr/v1/$p" | grep -qi "$word" && bad="$bad the API's /v1/$p;"
+    done
+  else
+    s_tok="no token printed"
+  fi
+  detail="without the token: status $s_none, play $p_none, licence $l_none; with it: status $s_tok"
+  ok=1
+  [ "$s_none" = 401 ] && [ "$p_none" = 401 ] && [ "$l_none" = 401 ] && [ "$s_tok" = 200 ] && ok=0
+  if LC_ALL=C grep -qaF -- "--no-token" "$shell"; then
+    ok=1
+    detail="$detail; the shell passes --no-token"
+  elif ! LC_ALL=C grep -qaF -- "--quit-when-stdin-closes" "$shell"; then
+    ok=1
+    detail="$detail; the shell's arguments to the engine were not found"
+  fi
+  check 4.token "the API needs its token ($detail)" "$ok" "$detail"
+fi
+check 3.word "\"$word\" in nothing that ships (files, help, API; the engine's read-only alias: $copies)" \
+  "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad"
+
+# 5. Licence check and updater off; no secrets ---------------------------------------------------
+lc="$(info DJLicenceCheck)"
+LC_ALL=C grep -qF "BEGIN DJ LICENCE" "$engine" && in_engine=on || in_engine=off
+api_checked="$(printf '%s' "$licence_json" | grep -o '"checked":[a-z]*' | cut -d: -f2)"
+[ "$api_checked" = true ] && api=on || api=off
+[ -n "$licence_json" ] || api="no answer"
+detail="Info.plist $lc, engine $in_engine, API $api; expected $expect_check"
+check 5.licence "the licence check is $expect_check ($detail)" \
+  "$([ "$lc" = "$expect_check" ] && [ "$in_engine" = "$expect_check" ] && [ "$api" = "$expect_check" ] && echo 0 || echo 1)" "$detail"
+feed="$(info SUFeedURL)"
+key="$(info SUPublicEDKey)"
+auto="$(info SUEnableAutomaticChecks)"
+check 5.updates "the updater is off (no feed, no key, no automatic checks)" \
+  "$([ -z "$feed" ] && [ -z "$key" ] && [ "$auto" != true ] && echo 0 || echo 1)" \
+  "SUFeedURL \"$feed\", SUPublicEDKey \"$key\", SUEnableAutomaticChecks $auto"
+bad=""
+dash="-----"
+while IFS= read -r -d '' f; do
+  lower="$(basename "$f" | tr '[:upper:]' '[:lower:]')"
+  case "$lower" in
+    *.p12 | *.pfx | *.key | *.pem | *.keychain | *.keychain-db | id_rsa* | id_ed25519* | .env | licence-key*)
+      bad="$bad ${f#"$app/"} (a key file);"
+      continue
+      ;;
+  esac
+  if LC_ALL=C grep -qaE -e "${dash}BEGIN ([A-Z]+ )?PRIVATE KEY${dash}|${dash}BEGIN (OPENSSH|ENCRYPTED|RSA|EC|DSA) PRIVATE KEY${dash}|${dash}BEGIN PGP PRIVATE KEY BLOCK${dash}" "$f"; then
+    bad="$bad ${f#"$app/"} (a private key);"
+  fi
+done < <(find "$app" -type f -print0)
+env_keys="$(/usr/libexec/PlistBuddy -c 'Print :LSEnvironment' "$plist" 2>/dev/null || true)"
+[ -z "$env_keys" ] || bad="$bad Info.plist sets an environment (LSEnvironment);"
+check 5.secrets "no private key, key file or keychain inside" "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad"
+
+if [ "$failed" -gt 0 ]; then
+  echo "release-check: $failed check(s) failed for $app" >&2
+  exit 1
+fi
+echo "release-check: every check passed for $app"

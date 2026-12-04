@@ -152,6 +152,40 @@ jobs:
             ui/playwright-report
           retention-days: 14
 
+  release:
+    name: Release dry run, steps 1 to 6 (RL-11, the sellable build proves itself)
+    runs-on: macos-26 # the app's only platform
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - uses: actions/cache@v6
+        with:
+          path: |
+            models/*.onnx
+          key: models-small-${{ hashFiles('models/MANIFEST.toml') }}
+      - name: The shippable model files (and the small set)
+        run: scripts/fetch-models --set small
+      - name: The dry run (bundle checks and their self-test, disk image, deny, licences, advisories)
+        run: scripts/release --dry-run --ci
+      - name: dry-run.txt
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-dry-run
+          path: target/release-dry-run/*.txt
+          retention-days: 14
+
   perf:
     name: Performance (dj bench playback, reported, not judged)
     runs-on: macos-26 # the engine's only platform

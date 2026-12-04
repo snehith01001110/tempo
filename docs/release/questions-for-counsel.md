@@ -149,6 +149,11 @@ forks and no stars as of 2026-12-03 (GitHub API). Its history is public.
 - That "Camelot" is a registered mark of Mixed In Key LLC is reported only by third-party
   aggregators; a search found a "CAMELOT WHEEL" filing listed by an aggregator and no record at
   the USPTO itself (unverified).
+- Since RL-04 the word is in nothing the product shows or writes. The engine binary still holds
+  the lowercase field name once, as a read-only alias that lets records written before RL-04
+  (on the owner's own Mac) load; it is never displayed, sent or written (ADR 0048). Is reading
+  an old local file's field name a use of the mark at all? If yes, old records can be rewritten
+  once on first run and the alias removed.
 
 ## 9. Export classification
 
