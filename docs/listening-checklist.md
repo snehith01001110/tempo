@@ -131,3 +131,7 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   rest arriving while it plays. Listen to the opener and the first two transitions: is the
   opening as good as a set that waited for eight songs? Listen for any stutter while the
   opening's two workers run beside the set (measured: 0 underruns at load 50).
+- [ ] AN-06: on the real library, pick a song and the three the sound character calls nearest
+  (`dj_core::character::CharacterScale` over the library) and the three it calls farthest:
+  the near ones sound like the same kind of music (drums, density, how much they sing), the
+  far ones do not. Note pairs where tempo or meter alone decided it.
