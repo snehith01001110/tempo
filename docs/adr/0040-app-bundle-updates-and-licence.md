@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-03): the app bundle (RL-06), signing, notarization and updates
 (RL-07), and the licence file (RL-08). Amends ADR 0021 (who opens the folder picker) and uses
-ADR 0019's token.
+ADR 0019's token. Amended the same day (owner request): both builds are the same app; the
+personal one is never distributed ("Two builds, one app", below).
 
 ## Context
 
@@ -46,7 +47,14 @@ waits up to six seconds, then sends SIGCONT and SIGTERM to the group, then SIGKI
 engine exits, the shell first sends SIGKILL to the group while the group's leader is still
 unreaped (so the group id cannot have been reused), then reaps it. If the engine dies on its
 own, the window says so in plain words with the last lines of its log, and offers Restart
-(which resumes the saved set) or Quit.
+(which resumes the saved set) or Quit. The shell ignores SIGTERM and SIGINT (it takes them
+through dispatch sources) and an ignored signal is inherited, so it resets both to their
+defaults for the engine (`POSIX_SPAWN_SETSIGDEF`); without that the engine and its workers
+ignored the SIGTERM that ends them. When standard input closes the engine first ends its
+workers (ignoring SIGTERM itself for that moment): if the app was killed, the engine's next
+print to the dead pipe panics, and nothing after it would run. Then it saves the set, and only
+then waits for a stem separation to stop. All three were found by the personal app's check,
+whose beat model keeps workers busy longer than the check waits.
 
 **The token stays in two processes.** The engine makes its token (ADR 0019) and prints it on
 its standard output, a pipe only the shell reads. The shell removes `DJ_API_TOKEN` from the
@@ -75,8 +83,8 @@ as the panel is open, and the engine's output and signals queue behind it (found
 Whether macOS then lets the engine (a child of the app) read a protected folder without a
 prompt is part of the first-launch matrix (RL-07), which needs a signed build to mean anything.
 
-**Menu.** About (version, build number and commit; the personal-build label where it applies,
-which `scripts/app` never builds), Check for Updates (disabled unless updates are configured,
+**Menu.** About (version, build number and commit; "Personal build — not for distribution"
+in the personal app), Check for Updates (disabled unless updates are configured,
 RL-07), Choose Music Folder…, Open Display, the standard editing commands (so text fields take
 ⌘C and ⌘V), full screen, and Help > Licences (the bundle's `THIRD-PARTY-NOTICES`).
 
@@ -91,14 +99,27 @@ Desktop and Downloads and on removable and network volumes. Playing audio needs 
 description and the app never records, so there is none for the microphone. The bundle
 identifier defaults to `local.<name>.app` until the owner chooses a name (`DJ_BUNDLE_ID`).
 
-**State.** Where `crates/dj-cli/src/paths.rs` puts it (`$DJ_HOME`, else
-`~/Library/Application Support/dj`): the app is the same engine with the same library, set log
-and ratings as the command line. Starting the app and quitting it without choosing music
+**State.** `$DJ_HOME`, else `~/Library/Application Support/` and the bundle's
+`DJStateFolder`: `dj` for the sellable app, where `crates/dj-cli/src/paths.rs` puts it too, so
+that app is the same engine with the same library, set log and ratings as the command line;
+`dj Personal` for the personal app. The shell hands the engine that folder as `DJ_HOME`. Starting the app and quitting it without choosing music
 leaves a library the command line made byte for byte unchanged (`scripts/app-check`).
 
-**Only the sellable configuration.** `scripts/app` builds the engine with default features,
-refuses `--features`, `--research` and `CARGO_BUILD_FEATURES`, and refuses a binary that
-contains any research-only model's hash (ADR 0024). It signs ad hoc with the hardened runtime
+**The sellable configuration by default.** `scripts/app` builds the engine with default
+features, refuses `--features`, `--research` and `CARGO_BUILD_FEATURES`, refuses a binary that
+contains any research-only model's hash (ADR 0024), and refuses a finished bundle that fails
+`scripts/release --check`.
+
+**Two builds, one app** (owner request, 2026-12-03: "they should both be the same").
+`scripts/app --personal` builds the personal build (ADR 0024) as the same app: the same shell,
+the engine with `research-models`, a `config.toml` that allows research-only models, the Beat
+This! weights and htdemucs inside, named "<name> Personal" with the bundle identifier
+`<id>.personal` and its own state folder, so the two sit side by side. It is ad hoc only
+(`--sign` is refused), its updates are off whatever the environment says (empty feed and key,
+and the shell never starts Sparkle in it), and `scripts/release` refuses it: by option, and by
+the wall it runs on the bundle before the disk image (ADR 0024 lists the checks). It is never
+signed for distribution, never in a disk image, never uploaded. `scripts/console --research`
+stays for development (live UI editing, synthetic tracks). It signs ad hoc with the hardened runtime
 and an empty entitlements file (`app/entitlements.plist`): audio output needs none, the web
 view's JIT runs in WebKit's own process, and nothing may attach a debugger.
 
@@ -195,7 +216,8 @@ part of the app or the bundle.
 
 - The shell is about 1,000 lines of Swift and depends on Sparkle only; the engine is unchanged
   except for `--quit-when-stdin-closes`.
-- `scripts/app-check` proves on the development Mac that the app starts, a folder chosen in
+- `scripts/app-check` (`--personal` for the personal app) proves on the development Mac that
+  the app starts, a folder chosen in
   the native panel plays through a transition (silent device), quitting leaves no process,
   and killing the app outright stops the engine and its workers. The panel's choice in that
   check is made by `DJ_APP_TEST_PANEL_FOLDER`: the panel opens on the folder and is answered as

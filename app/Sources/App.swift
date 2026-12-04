@@ -14,6 +14,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "dj"
     }
 
+    /// The personal build (`scripts/app --personal`, ADR 0024): never distributed.
+    static var personal: Bool {
+        (Bundle.main.object(forInfoDictionaryKey: "DJBuildKind") as? String) == "personal"
+    }
+
     private static var delegate: App?
     private let engine = Engine()
     private var console: Console?
@@ -195,8 +200,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let build = info["CFBundleVersion"] as? String ?? "?"
         let commit = info["DJBuildCommit"] as? String ?? "?"
         var credits = "Build \(build) (\(commit))."
-        if (info["DJBuildKind"] as? String) == "personal" {
-            credits += "\nPersonal build: research-only models; never distribute it."
+        if App.personal {
+            credits += "\nPersonal build — not for distribution. It may use research-only models."
         }
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: App.name,

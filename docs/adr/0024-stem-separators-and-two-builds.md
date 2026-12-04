@@ -1,6 +1,8 @@
 # ADR 0024: Stem separators, research-only models and the two builds
 
-Status: Accepted (2026-12-03). Amends 0002, 0003, 0005, 0006 and 0017.
+Status: Accepted (2026-12-03). Amends 0002, 0003, 0005, 0006 and 0017. Amended the same day
+(owner request): both builds are the same Mac app; the personal one is never distributed
+("The personal build is an app too", below).
 
 ## Context
 
@@ -49,17 +51,50 @@ no allow-list licence for them, which is why they are in the other file.
 
 `scripts/fetch-models --set research` fetches them from their source at the pinned hash after
 printing the terms; it ignores `DJ_MODELS_BASE_URL` (research weights never go on a mirror).
-`scripts/console --research` builds with the feature and turns the setting on for that run.
-A release cannot be built with the feature (RL-11's release script refuses it).
+`scripts/console --research` builds with the feature and turns the setting on for that run;
+`scripts/app --personal` builds the same as an app (below). A release cannot be built with the
+feature (RL-11's release script refuses it, and refuses the personal app).
 
 **The two builds** (`docs/m10/plan.md` section 5):
 
 | | Personal build | Sellable build |
 |---|---|---|
 | Made with | `--features research-models` and `analysis.stems.allow_research_models = true` | default features |
+| As an app | `scripts/app --personal`: "<name> Personal", bundle id `<id>.personal`, ad hoc only | `scripts/app` (and `scripts/release`) |
 | Splitter | `htdemucs` on rten (playback grade); others on trial (ST-02) | none that plays audio until the owner licenses one or clears open weights; a seat behind `StemSeparator` (ST-06) |
 | Vocal awareness | from the vocal stem | Apple's Music Understanding activity analysis (analysis grade, macOS 27; ST-06), else none |
 | Distribution | never | signed and notarized when the owner has an account |
+
+**The personal build is an app too** (owner request, 2026-12-03: "so the user version is on a
+website and the paid version is an app? they should both be the same"). Until then the personal
+build ran only as `scripts/console --research`, an engine and a browser tab, while the app
+(ADR 0040) was the sellable build alone. Now both are the same Swift shell and the same engine
+code; `scripts/app --personal` differs only in what this ADR allows the personal build:
+
+- the engine is built with `--features research-models`, and the bundle carries
+  `Resources/config.toml` with `analysis.stems.allow_research_models = true`, which the shell
+  passes to the engine with `--config` when the bundle has one (the sellable bundle has none);
+- the models are the `ship = "yes"` ones, the Beat This! small and full weights (`counsel`;
+  required) and the research-only ones `models/` has (htdemucs; optional), each checked against
+  its hash, with their licence texts and both manifests;
+- it is named "<name> Personal" with the bundle identifier `<id>.personal`, and keeps its
+  state in `~/Library/Application Support/dj Personal` (`DJStateFolder` in its `Info.plist`;
+  `DJ_HOME` still wins), so it sits beside the sellable app without sharing a library, set log
+  or ratings;
+- it says what it is: "Personal build — not for distribution" in the About window and in the
+  console's Health sheet (`personal_build` in `GET /v1/library`, true when the engine was
+  built with `research-models`, so `scripts/console --research` shows it too).
+
+The wall stays where it was and gains a check at the bundle. `scripts/app --personal` refuses
+`--sign` (ad hoc only, never a Developer ID), writes empty update settings whatever the
+environment says, and the shell never starts the updater in a personal bundle.
+`scripts/release` refuses `--personal`, and before any disk image is made it runs the wall on
+the built bundle (`scripts/release --check APP`, which every sellable `scripts/app` build also
+passes): it refuses a bundle whose build kind is not `sellable`, whose identifier ends in
+`.personal`, that carries a `config.toml`, whose engine holds a research-only model's hash, or
+that holds any model file not marked `ship = "yes"`. `crates/dj-cli/tests/app_wall.rs` proves
+each refusal on bundles made by hand; `scripts/app-check --personal` runs the app end to end and
+proves the wall refuses the real one.
 
 Routes to stems in a sellable build, none taken yet: a licensed on-device library (vendors in
 `docs/release/stem-vendors.md`, ST-06); Spleeter once a person has cleared its weights with

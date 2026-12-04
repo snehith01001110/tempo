@@ -19,7 +19,7 @@
 #   --research     The personal build (ADR 0024): builds with the research-models feature and
 #                  turns analysis.stems.allow_research_models on for this run. Research-only
 #                  weights (scripts/fetch-models --set research) are for this Mac only; never
-#                  distribute that build.
+#                  distribute that build. The same build as an app: scripts/app --personal.
 #   --resume       Continue the last set (same track, position, requests) instead of a new one.
 #   --reanalyze    Forget cached analysis for this state and analyse the folder again.
 #   --reset        Delete this state (library cache, saved session, command log) first.

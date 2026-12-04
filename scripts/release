@@ -3,9 +3,17 @@
 # ADR 0040).
 #
 #   scripts/release [--out DIR]
+#   scripts/release --check APP
 #
 # Always: builds the sellable app with scripts/app (default features only; the research-models
-# feature is refused) and a disk image holding it, in DIR (default target/release-app).
+# feature and the personal app are refused) and a disk image holding it, in DIR (default
+# target/release-app). Before the disk image is made, the app must pass the wall (ADR 0024).
+#
+# --check APP: the wall alone, on a built bundle; exits 1 and says why when APP is not the
+# sellable build: its build kind is personal, its bundle identifier ends in .personal, it
+# carries its own config.toml, its engine holds a research-only model's hash, or it holds a
+# model file that is not `ship = "yes"` in models/MANIFEST.toml (the Beat This! weights,
+# htdemucs). The personal app (`scripts/app --personal`) fails it by design.
 #
 # With DJ_SIGN_IDENTITY (a "Developer ID Application: …" identity in the keychain) and
 # DJ_NOTARY_PROFILE (a profile stored with `xcrun notarytool store-credentials`), it also:
@@ -20,14 +28,19 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/target/release-app"
+check=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
       out="${2:?--out needs a directory}"
       shift
       ;;
-    --features | --features=* | --research | --all-features)
-      echo "release: a release is the sellable build only; research-models never goes into it (ADR 0024)." >&2
+    --check)
+      check="${2:?--check needs an app bundle}"
+      shift
+      ;;
+    --features | --features=* | --research | --all-features | --personal)
+      echo "release: a release is the sellable build only; research-models and the personal app never go into one (ADR 0024)." >&2
       exit 2
       ;;
     -h | --help)
@@ -47,6 +60,75 @@ die() {
   printf '\033[1;31mrelease:\033[0m %s\n' "$*" >&2
   exit 1
 }
+
+# The wall (ADR 0024): whether a built bundle is the sellable build. Prints each reason it is
+# not, one a line, and fails; prints nothing and succeeds when it may be released.
+wall() {
+  local app="$1" plist="$1/Contents/Info.plist" engine="$1/Contents/MacOS/dj-engine"
+  local kind id hash f rel ok=0
+  if [ ! -f "$plist" ]; then
+    echo "it has no Info.plist (not an app bundle)"
+    return 1
+  fi
+  kind="$(/usr/libexec/PlistBuddy -c 'Print :DJBuildKind' "$plist" 2>/dev/null || true)"
+  id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)"
+  if [ "$kind" != sellable ]; then
+    echo "its build kind is \"$kind\", not sellable"
+    ok=1
+  fi
+  case "$id" in *.personal)
+    echo "its bundle identifier ($id) is the personal app's"
+    ok=1
+    ;;
+  esac
+  if [ -e "$app/Contents/Resources/config.toml" ]; then
+    echo "it carries its own config.toml (the personal app's settings)"
+    ok=1
+  fi
+  if [ ! -f "$engine" ]; then
+    echo "it has no engine (Contents/MacOS/dj-engine)"
+    ok=1
+  else
+    while read -r hash; do
+      if LC_ALL=C grep -qF "$hash" "$engine"; then
+        echo "its engine holds a research-only model's hash ($hash): built with research-models"
+        ok=1
+      fi
+    done < <(sed -n 's/^sha256 = "\([0-9a-f]*\)"$/\1/p' "$root/models/MANIFEST.research.toml")
+  fi
+  # Every file under Resources/models is a shippable model, a licence text or the manifest.
+  local shippable
+  shippable="$(awk '
+    /^\[\[model\]\]/ { if (file != "" && ship == "yes") print file; file = ""; ship = "" }
+    /^file = /          { gsub(/^file = "|"$/, ""); file = $0 }
+    /^ship = /          { gsub(/^ship = "|"$/, ""); ship = $0 }
+    END { if (file != "" && ship == "yes") print file }
+  ' "$root/models/MANIFEST.toml")"
+  if [ -d "$app/Contents/Resources/models" ]; then
+    while IFS= read -r f; do
+      rel="${f#"$app/Contents/Resources/models/"}"
+      case "$rel" in
+        MANIFEST.toml | licenses/*) continue ;;
+      esac
+      if ! printf '%s\n' "$shippable" | grep -qxF "$rel"; then
+        echo "it holds models/$rel, which is not a shippable model (ship = \"yes\")"
+        ok=1
+      fi
+    done < <(find "$app/Contents/Resources/models" -type f)
+  fi
+  return "$ok"
+}
+
+if [ -n "$check" ]; then
+  [ -d "$check" ] || die "no app at $check"
+  if why="$(wall "$check")"; then
+    say "$check may be released: it is the sellable build"
+    exit 0
+  fi
+  printf '\033[1;31mrelease:\033[0m refused: %s is not the sellable build (ADR 0024):\n' "$check" >&2
+  printf '%s\n' "$why" | sed 's/^/  - /' >&2
+  exit 1
+fi
 
 identity="${DJ_SIGN_IDENTITY:-}"
 profile="${DJ_NOTARY_PROFILE:-}"
@@ -77,6 +159,10 @@ else
   "$root/scripts/app" --out "$out"
 fi
 app="$out/$name.app"
+# The wall, before anything is packed or signed for others (ADR 0024).
+if ! why="$(wall "$app")"; then
+  die "refused: $app is not the sellable build (ADR 0024): $(printf '%s' "$why" | tr '\n' ';')"
+fi
 plist="$app/Contents/Info.plist"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
 build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"

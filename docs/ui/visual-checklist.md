@@ -365,3 +365,17 @@ in `ui/test-results/screens/webkit/` and `ui/test-results/screens/show/webkit/`.
       Chromium's frame of the same step before calling any of it a WebKit fault.
 - [ ] A build configured for updates (`docs/release/updates.md`): Check for Updates is
       enabled, and Sparkle's own window offers the update and installs it on quit.
+
+## M10: the personal app (owner request)
+
+Build it with `scripts/app --personal`, then
+`DJ_HOME=$PWD/target/app-home-personal open -n "target/app/dj Personal.app"`.
+
+- [ ] Finder shows "dj Personal" beside "dj" in `target/app/`; the Dock and the menu bar name
+      "dj Personal"; both apps can be open at once.
+- [ ] About dj Personal reads "Personal build — not for distribution. It may use research-only
+      models." under the build line.
+- [ ] The Health sheet opens with a "This build" panel: "Personal build — not for distribution"
+      and the sentence under it. The sellable app's Health has no such panel.
+- [ ] Check for Updates is greyed out in the personal app, even when it was built with
+      `DJ_UPDATE_FEED_URL` and `DJ_UPDATE_PUBLIC_KEY` set.

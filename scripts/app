@@ -2,17 +2,27 @@
 # Builds the app: a macOS bundle with the engine inside (RL-06, ADR 0040).
 #
 #   scripts/app [--out DIR] [--sign IDENTITY]
+#   scripts/app --personal [--out DIR]
 #
-# The sellable configuration only (docs/m10/plan.md section 5): the engine with default
-# features (the research-models feature is refused: the personal build is
-# `scripts/console --research`, never an app), the models marked `ship = "yes"` in
-# models/MANIFEST.toml with their licence texts, the third-party notices and the built console.
-# Signed with the hardened runtime: ad hoc by default, so it runs on this Mac; `--sign`
-# names a Developer ID identity (`scripts/release` passes it). Apple Silicon only. Sparkle
-# (the updater, RL-07) is inside, off unless the update settings below are given. Works from a clean checkout (installs the UI's packages
-# when they are missing).
+# Default: the sellable configuration (docs/m10/plan.md section 5): the engine with default
+# features, the models marked `ship = "yes"` in models/MANIFEST.toml with their licence texts,
+# the third-party notices and the built console. Signed with the hardened runtime: ad hoc by
+# default, so it runs on this Mac; `--sign` names a Developer ID identity (`scripts/release`
+# passes it). Apple Silicon only. Sparkle (the updater, RL-07) is inside, off unless the update
+# settings below are given. The result must pass `scripts/release --check` (the wall, ADR
+# 0024). Works from a clean checkout (installs the UI's packages when they are missing).
 #
-# Writes DIR/<name>.app (default target/app), where <name> is dj_core::PRODUCT_NAME.
+# --personal: the personal build as the same app (ADR 0024, 0040), for the owner's Mac only:
+# the engine with `--features research-models`, the setting
+# `analysis.stems.allow_research_models = true` in the bundle's config.toml, and every model
+# the personal build uses (the `ship = "yes"` ones, the Beat This! small and full weights, and
+# htdemucs when models/ has it) with their licence texts. Named "<name> Personal" with its own
+# bundle identifier (<id>.personal) and state folder (~/Library/Application Support/dj
+# Personal, or $DJ_HOME), so it sits beside the sellable app. Ad hoc only (`--sign` is
+# refused), updates always off, never in a disk image: `scripts/release` refuses it.
+#
+# Writes DIR/<name>.app or DIR/<name> Personal.app (default DIR target/app), where <name> is
+# dj_core::PRODUCT_NAME.
 #
 # Settings read from the environment (all optional):
 #   DJ_BUNDLE_ID          the bundle identifier (default local.<name>.app; the owner sets the
@@ -23,12 +33,14 @@
 #
 # Run it with `DJ_HOME` under target/ and `DJ_APP_MOCK=1` for a silent device:
 #   DJ_HOME=$PWD/target/app-home DJ_APP_MOCK=1 target/app/dj.app/Contents/MacOS/dj
-# `scripts/app-check` runs the app's own end-to-end check.
+#   DJ_HOME=$PWD/target/app-home-personal open -n "target/app/dj Personal.app"
+# `scripts/app-check` (`--personal`) runs the app's own end-to-end check.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/target/app"
 identity="-"
+personal=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
@@ -39,9 +51,12 @@ while [ $# -gt 0 ]; do
       identity="${2:?--sign needs an identity}"
       shift
       ;;
+    --personal)
+      personal=1
+      ;;
     --features | --features=* | --research | --all-features)
-      echo "app: the app is the sellable build only; research-models never goes into it (ADR 0024)." >&2
-      echo "app: the personal build is scripts/console --research." >&2
+      echo "app: features are not chosen by hand; research-models goes only into the personal app (ADR 0024)." >&2
+      echo "app: the personal build is scripts/app --personal." >&2
       exit 2
       ;;
     -h | --help)
@@ -55,6 +70,12 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# The wall (ADR 0024): the personal app is never signed for distribution.
+if [ "$personal" = 1 ] && [ "$identity" != "-" ]; then
+  echo "app: the personal app is signed ad hoc only and never distributed; --sign is refused (ADR 0024)." >&2
+  exit 2
+fi
 
 say() { printf '\033[1mapp:\033[0m %s\n' "$*"; }
 die() {
@@ -75,20 +96,40 @@ version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$
 [ -n "$version" ] || die "could not read the workspace version"
 id_name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
 bundle_id="${DJ_BUNDLE_ID:-local.$id_name.app}"
+app_name="$name"
+state_folder="dj"
+kind="sellable"
+if [ "$personal" = 1 ]; then
+  app_name="$name Personal"
+  bundle_id="$bundle_id.personal"
+  state_folder="dj Personal"
+  kind="personal"
+fi
 build="${DJ_BUILD_NUMBER:-$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)}"
 commit="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then commit="$commit+changes"; fi
 
 # --- The engine ---------------------------------------------------------------------------
-say "building the engine (default features)"
-(cd "$root" && cargo build --quiet --release --locked -p dj-cli) || die "the engine did not build"
+research_hashes() { sed -n 's/^sha256 = "\([0-9a-f]*\)"$/\1/p' "$root/models/MANIFEST.research.toml"; }
 engine="$root/target/release/dj"
-# The wall (ST-01): no research entry's hash may be inside the binary.
-while read -r hash; do
-  if LC_ALL=C grep -qF "$hash" "$engine"; then
-    die "the engine contains a research-only model's hash ($hash): it was built with research-models"
-  fi
-done < <(sed -n 's/^sha256 = "\([0-9a-f]*\)"$/\1/p' "$root/models/MANIFEST.research.toml")
+if [ "$personal" = 1 ]; then
+  say "building the engine (personal: research-models)"
+  (cd "$root" && cargo build --quiet --release --locked -p dj-cli --features research-models) ||
+    die "the engine did not build"
+  # The other side of the wall: the personal engine has the research entries.
+  while read -r hash; do
+    LC_ALL=C grep -qF "$hash" "$engine" || die "the engine lacks a research-only model's hash ($hash): not built with research-models"
+  done < <(research_hashes)
+else
+  say "building the engine (default features)"
+  (cd "$root" && cargo build --quiet --release --locked -p dj-cli) || die "the engine did not build"
+  # The wall (ST-01): no research entry's hash may be inside the binary.
+  while read -r hash; do
+    if LC_ALL=C grep -qF "$hash" "$engine"; then
+      die "the engine contains a research-only model's hash ($hash): it was built with research-models"
+    fi
+  done < <(research_hashes)
+fi
 
 # --- The console --------------------------------------------------------------------------
 command -v node >/dev/null || die "Node is missing (brew install node@26, see ui/.nvmrc)"
@@ -110,11 +151,11 @@ swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library \
   "$root"/app/Sources/*.swift -o "$work/shell" || die "the shell did not build"
 
 # --- The bundle ---------------------------------------------------------------------------
-app="$out/$name.app"
+app="$out/$app_name.app"
 rm -rf "$app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/models" "$contents/Frameworks"
-cp "$work/shell" "$contents/MacOS/$name"
+cp "$work/shell" "$contents/MacOS/$app_name"
 # Sparkle, its arm64 code only, without the XPC services (they serve sandboxed apps; this
 # one is not sandboxed).
 ditto --arch arm64 "$sparkle/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
@@ -124,42 +165,80 @@ cp "$engine" "$contents/MacOS/dj-engine"
 cp -R "$root/ui/dist" "$contents/Resources/ui"
 cp "$root/THIRD-PARTY-NOTICES" "$contents/Resources/THIRD-PARTY-NOTICES"
 
-# The shippable models, each checked against its hash, with the licence texts beside them,
-# and the manifest that records their provenance (RL-02).
-shipped=0
-while IFS='|' read -r file sha licences; do
-  src="$root/models/$file"
-  [ -f "$src" ] || die "models/$file is missing (scripts/fetch-models --set small)"
-  [ "$(shasum -a 256 "$src" | cut -d' ' -f1)" = "$sha" ] || die "models/$file does not match its hash"
-  cp "$src" "$contents/Resources/models/$file"
-  for lic in $licences; do
+# The models, each checked against its hash, with the licence texts beside them, and the
+# manifest that records their provenance (RL-02). The sellable app: the `ship = "yes"` entries
+# only. The personal app: those, the Beat This! weights (`ship = "counsel"`, required), and the
+# research-only entries models/ has (htdemucs; optional).
+entries() { # manifest -> name|file|sha|ship|licences, one line an entry
+  awk '
+    function emit() { if (file != "") print name "|" file "|" sha "|" ship "|" lic }
+    /^\[\[model\]\]/ { emit(); name = ""; file = ""; ship = ""; sha = ""; lic = "" }
+    /^name = /          { gsub(/^name = "|"$/, ""); name = $0 }
+    /^file = /          { gsub(/^file = "|"$/, ""); file = $0 }
+    /^sha256 = /        { gsub(/^sha256 = "|"$/, ""); sha = $0 }
+    /^ship = /          { gsub(/^ship = "|"$/, ""); ship = $0 }
+    /^license_files = / { gsub(/^license_files = \[|\]$|"|,/, ""); lic = $0 }
+    END { emit() }
+  ' "$1"
+}
+bundle_model() { # file sha licences
+  local src="$root/models/$1" lic
+  [ "$(shasum -a 256 "$src" | cut -d' ' -f1)" = "$2" ] || die "models/$1 does not match its hash"
+  cp "$src" "$contents/Resources/models/$1"
+  for lic in $3; do
     mkdir -p "$contents/Resources/models/$(dirname "$lic")"
     cp "$root/models/$lic" "$contents/Resources/models/$lic"
   done
   shipped=$((shipped + 1))
-done < <(awk '
-  /^\[\[model\]\]/ { if (file != "" && ship == "yes") print file "|" sha "|" lic; file = ""; ship = ""; sha = ""; lic = "" }
-  /^file = /          { gsub(/^file = "|"$/, ""); file = $0 }
-  /^sha256 = /        { gsub(/^sha256 = "|"$/, ""); sha = $0 }
-  /^ship = /          { gsub(/^ship = "|"$/, ""); ship = $0 }
-  /^license_files = / { gsub(/^license_files = \[|\]$|"|,/, ""); lic = $0 }
-  END { if (file != "" && ship == "yes") print file "|" sha "|" lic }
-' "$root/models/MANIFEST.toml")
+}
+shipped=0
+while IFS='|' read -r mname file sha ship licences; do
+  if [ "$ship" = yes ]; then
+    [ -f "$root/models/$file" ] || die "models/$file is missing (scripts/fetch-models --set small)"
+  elif [ "$personal" = 1 ] && { [ "$mname" = beat_this_small ] || [ "$mname" = beat_this_full ]; }; then
+    [ -f "$root/models/$file" ] || die "models/$file is missing (scripts/fetch-models: the personal app needs Beat This! small and full)"
+  else
+    continue
+  fi
+  bundle_model "$file" "$sha" "$licences"
+done < <(entries "$root/models/MANIFEST.toml")
 cp "$root/models/MANIFEST.toml" "$contents/Resources/models/MANIFEST.toml"
+if [ "$personal" = 1 ]; then
+  research=0
+  while IFS='|' read -r mname file sha ship licences; do
+    if [ ! -f "$root/models/$file" ]; then
+      say "personal: no models/$file, so no $mname (scripts/fetch-models --set research)"
+      continue
+    fi
+    bundle_model "$file" "$sha" "$licences"
+    research=$((research + 1))
+  done < <(entries "$root/models/MANIFEST.research.toml")
+  [ "$research" = 0 ] || cp "$root/models/MANIFEST.research.toml" "$contents/Resources/models/MANIFEST.research.toml"
+  # The run-time switch (ADR 0024), read by the engine through the shell's --config.
+  printf '%s\n' "# The personal app's settings (scripts/app --personal, ADR 0024). Never distributed." \
+    "[analysis.stems]" "allow_research_models = true" >"$contents/Resources/config.toml"
+fi
 
 plist="$contents/Info.plist"
 cp "$root/app/Info.plist" "$plist"
 set_plist() { plutil -replace "$1" -string "$2" "$plist"; }
-set_plist CFBundleName "$name"
-set_plist CFBundleDisplayName "$name"
-set_plist CFBundleExecutable "$name"
+set_plist CFBundleName "$app_name"
+set_plist CFBundleDisplayName "$app_name"
+set_plist CFBundleExecutable "$app_name"
 set_plist CFBundleIdentifier "$bundle_id"
 set_plist CFBundleShortVersionString "$version"
 set_plist CFBundleVersion "$build"
 set_plist DJBuildCommit "$commit"
-set_plist DJBuildKind "sellable"
-set_plist SUFeedURL "${DJ_UPDATE_FEED_URL:-}"
-set_plist SUPublicEDKey "${DJ_UPDATE_PUBLIC_KEY:-}"
+set_plist DJBuildKind "$kind"
+set_plist DJStateFolder "$state_folder"
+if [ "$personal" = 1 ]; then
+  # Never updated from a feed (ADR 0024): the shell also refuses to start the updater.
+  set_plist SUFeedURL ""
+  set_plist SUPublicEDKey ""
+else
+  set_plist SUFeedURL "${DJ_UPDATE_FEED_URL:-}"
+  set_plist SUPublicEDKey "${DJ_UPDATE_PUBLIC_KEY:-}"
+fi
 plutil -lint -s "$plist" || die "Info.plist is not valid"
 
 # --- Signature with the hardened runtime, inside out --------------------------------------
@@ -195,4 +274,11 @@ fi
 codesign --verify --strict --deep "$app" || die "the signature does not verify"
 rm -rf "$work"
 
-say "built $app ($(du -sh "$app" | cut -f1), version $version build $build, $shipped shippable model file(s))"
+if [ "$personal" = 1 ]; then
+  say "built $app ($(du -sh "$app" | cut -f1), version $version build $build, $shipped model file(s))"
+  say "PERSONAL BUILD: research-only models; never distribute it (ADR 0024)"
+else
+  # The wall, on the finished bundle: what a release would refuse, this build refuses too.
+  "$root/scripts/release" --check "$app" >/dev/null || die "the sellable app failed the wall (scripts/release --check \"$app\")"
+  say "built $app ($(du -sh "$app" | cut -f1), version $version build $build, $shipped shippable model file(s))"
+fi

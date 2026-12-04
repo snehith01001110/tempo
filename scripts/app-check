@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The app's own end-to-end check (RL-06, ADR 0040), on the bundle `scripts/app` built.
 #
-#   scripts/app-check [APP]      (default target/app/<name>.app)
+#   scripts/app-check [APP]                (default target/app/<name>.app)
+#   scripts/app-check --personal [APP]     (default target/app/<name> Personal.app)
 #
-# On a silent device (DJ_APP_MOCK=1), with DJ_HOME under target/app-check:
+# On a silent device (DJ_APP_MOCK=1), with DJ_HOME under target/app-check (target/
+# app-check-personal for the personal app):
 #   1. A library made by the command line is only read: the app starts, the engine answers,
 #      the app quits, and the library's files are byte for byte the same.
 #   2. A folder is chosen in the native open panel (DJ_APP_TEST_PANEL_FOLDER makes the panel
@@ -11,19 +13,44 @@
 #      quits on SIGTERM (as from the menu), and no process of the bundle is left.
 #   3. The app is killed outright while the folder is analysed: the engine and its workers
 #      stop by themselves.
-# Opens windows on this Mac's screen while it runs (about three minutes).
+#   4. Without DJ_HOME (and HOME pointed under target/), the engine keeps its state in the
+#      bundle's own folder: ~/Library/Application Support/dj, or "dj Personal" for the
+#      personal app.
+# The personal app also: is the personal build (Info.plist, config.toml, the Beat This! and
+# research weights inside), analyses the fixtures with the Beat This! model (the library keeps
+# its output for every track), and is refused by scripts/release --check.
+# Opens windows on this Mac's screen while it runs (about three minutes; longer for the
+# personal app, whose beat model is slower).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
-app="${1:-$root/target/app/$name.app}"
-shell="$app/Contents/MacOS/$name"
-[ -x "$shell" ] || {
-  echo "app-check: no app at $app (run scripts/app)" >&2
+personal=0
+if [ "${1:-}" = --personal ]; then
+  personal=1
+  shift
+fi
+if [ "$personal" = 1 ]; then
+  app_name="$name Personal"
+  work="$root/target/app-check-personal"
+  slow=4
+else
+  app_name="$name"
+  work="$root/target/app-check"
+  slow=1
+fi
+app="${1:-$root/target/app/$app_name.app}"
+[ -d "$app" ] || {
+  echo "app-check: no app at $app (run scripts/app$([ "$personal" = 1 ] && echo ' --personal'))" >&2
   exit 1
 }
 app="$(cd "$app" && pwd)"
-work="$root/target/app-check"
+app_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+shell="$app/Contents/MacOS/$app_name"
+[ -x "$shell" ] || {
+  echo "app-check: no shell at $shell" >&2
+  exit 1
+}
 music="$work/music"
 fixtures="$root/fixtures/out"
 
@@ -63,7 +90,33 @@ launch() { # home [panel folder]
   echo $!
 }
 
+plist_get() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist" 2>/dev/null || true; }
+
 [ "$(running)" = 0 ] || fail "the app is already running; quit it first"
+
+# --- 0. Which build this is ---------------------------------------------------------------
+kind="$(plist_get DJBuildKind)"
+if [ "$personal" = 1 ]; then
+  say "0. the personal build"
+  [ "$kind" = personal ] || fail "the build kind is \"$kind\", not personal"
+  case "$(plist_get CFBundleIdentifier)" in *.personal) ;; *) fail "the bundle identifier does not end in .personal" ;; esac
+  [ -z "$(plist_get SUFeedURL)" ] && [ -z "$(plist_get SUPublicEDKey)" ] || fail "updates are configured in the personal app"
+  grep -qx 'allow_research_models = true' "$app/Contents/Resources/config.toml" ||
+    fail "the bundle's config.toml does not allow research-only models"
+  for m in beat_this_small.onnx beat_this.onnx; do
+    [ -f "$app/Contents/Resources/models/$m" ] || fail "models/$m is not in the bundle"
+  done
+  research_in="$(cd "$app/Contents/Resources/models" && ls htdemucs.onnx 2>/dev/null || true)"
+  say "   personal: Beat This! small and full inside; research weights: ${research_in:-none}"
+  if "$root/scripts/release" --check "$app" >"$work.release-check.log" 2>&1; then
+    fail "scripts/release --check accepted the personal app"
+  fi
+  say "   scripts/release --check refuses it: $(grep -c '^  - ' "$work.release-check.log") reason(s)"
+  rm -f "$work.release-check.log"
+else
+  [ "$kind" = sellable ] || fail "the build kind is \"$kind\", not sellable"
+  "$root/scripts/release" --check "$app" >/dev/null || fail "scripts/release --check refused the sellable app"
+fi
 [ -f "$fixtures/house_124_am.wav" ] || cargo run --quiet --release -p dj-fixtures -- "$fixtures" >/dev/null
 rm -rf "$work"
 mkdir -p "$music" "$work/empty-models"
@@ -93,14 +146,22 @@ say "2. a folder chosen in the native panel, played through a transition"
 start=$(date +%s)
 pid="$(launch "$home" "$music")"
 wait_line "$home/app-engine.log" '^analysing ' 60 || fail "no folder reached the engine in 60 s"
-wait_line "$home/app-engine.log" 'now playing' 180 || fail "nothing played in 180 s"
-for ((i = 0; i < 300; i++)); do
+wait_line "$home/app-engine.log" 'now playing' $((180 * slow)) || fail "nothing played in $((180 * slow)) s"
+for ((i = 0; i < 300 * slow; i++)); do
   [ -s "$home/transitions.jsonl" ] && break
   kill -0 "$pid" 2>/dev/null || fail "the app stopped"
   sleep 1
 done
-[ -s "$home/transitions.jsonl" ] || fail "no transition was played in 300 s"
+[ -s "$home/transitions.jsonl" ] || fail "no transition was played in $((300 * slow)) s"
 say "   a transition after $(($(date +%s) - start)) s"
+if [ "$personal" = 1 ]; then
+  # The beat model ran: the library keeps each track's raw output of the beat model by name.
+  beat="$(sqlite3 "$home/library.sqlite" "select count(distinct track_id) from model_outputs where model like 'beat_this_%'")"
+  all="$(sqlite3 "$home/library.sqlite" "select count(*) from analyses")"
+  [ "$beat" -gt 0 ] && [ "$beat" = "$all" ] || fail "$beat of $all analyses were made with the Beat This! model"
+  stems="$(sqlite3 "$home/library.sqlite" "select count(*) from stem_layers where separator like 'htdemucs%'" 2>/dev/null || echo 0)"
+  say "   personal: $beat of $all tracks analysed with the Beat This! model; $stems separated by htdemucs so far"
+fi
 kill -TERM "$pid"
 wait_gone 20 || fail "processes left 20 s after quitting: $(running)"
 grep -q 'standard input closed: quitting' "$home/app-engine.log" || fail "the engine did not stop by itself"
@@ -118,5 +179,20 @@ sleep 1
 kill -KILL "$pid"
 wait_gone 20 || fail "processes left 20 s after the app was killed: $(running)"
 say "   the engine and its workers stopped by themselves"
+
+# --- 4. The bundle's own state folder -----------------------------------------------------
+folder="$(plist_get DJStateFolder)"
+fake="$work/user-home"
+expect="$fake/Library/Application Support/$folder"
+mkdir -p "$fake"
+say "4. without DJ_HOME: the state goes to ~/Library/Application Support/$folder"
+env -u DJ_HOME HOME="$fake" DJ_APP_MOCK=1 "$shell" >>"$work/shell.log" 2>&1 &
+pid=$!
+wait_line "$expect/app-engine.log" '^API on http://' 60 || fail "the engine did not answer from $expect in 60 s"
+kill -TERM "$pid"
+wait_gone 20 || fail "processes left 20 s after quitting: $(running)"
+[ -f "$expect/session.json" ] || [ -f "$expect/commands.jsonl" ] || [ -f "$expect/app-engine.log" ] ||
+  fail "nothing was written to $expect"
+say "   the engine's state and log are in $folder"
 
 say "PASS"

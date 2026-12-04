@@ -73,12 +73,21 @@ final class Engine {
             "--models", resources.appendingPathComponent("models").path,
             "--quit-when-stdin-closes",
         ]
+        // The bundle's own settings, when it has them: the personal build's turn research-only
+        // models on (ADR 0024). The sellable build has none and runs on the defaults.
+        let config = resources.appendingPathComponent("config.toml")
+        if FileManager.default.fileExists(atPath: config.path) {
+            args += ["--config", config.path]
+        }
         if resume { args.append("--resume") }
         // A silent device instead of the sound card: development and the app's own checks.
         if ProcessInfo.processInfo.environment["DJ_APP_MOCK"] == "1" { args.append("--mock") }
         var env = ProcessInfo.processInfo.environment
         // The engine makes its own token; one from the environment would be visible to others.
         env.removeValue(forKey: "DJ_API_TOKEN")
+        // The state folder: `DJ_HOME` when set, else the bundle's own (the personal build keeps
+        // its library, sets and ratings apart from the sellable one's).
+        env["DJ_HOME"] = Engine.stateHome().path
         openLog()
         do {
             try spawn(args: args, env: env)
@@ -132,7 +141,17 @@ final class Engine {
         defer { posix_spawnattr_destroy(&attr) }
         // A group of its own (so it and its workers can be ended together), and no descriptor
         // of this process but the three above.
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        // SIGTERM and SIGINT back to their defaults: this process ignores both (it takes them
+        // through dispatch sources), and an ignored signal is inherited, so the engine and its
+        // analysis workers would ignore the SIGTERM that ends them (found when workers slower
+        // than the check's 20 s, the personal build's beat model, outlived a killed app).
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        sigaddset(&defaults, SIGTERM)
+        sigaddset(&defaults, SIGINT)
+        posix_spawnattr_setsigdefault(&attr, &defaults)
+        posix_spawnattr_setflags(
+            &attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
         posix_spawnattr_setpgroup(&attr, 0)
         let argv = args.map { strdup($0) } + [nil]
         let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -318,17 +337,30 @@ final class Engine {
         return "It was stopped by signal \(signal)."
     }
 
-    /// The engine's own log beside its state: `$DJ_HOME`, else where `dj` keeps it
-    /// (`crates/dj-cli/src/paths.rs`). Lines that name the token are left out.
-    private func openLog() {
+    /// Where the engine keeps its state: `$DJ_HOME`, else `~/Library/Application Support/`
+    /// and the bundle's `DJStateFolder` (`scripts/app` writes it: `dj` for the sellable build,
+    /// where `crates/dj-cli/src/paths.rs` puts it too; `dj Personal` for the personal build).
+    static func stateHome() -> URL {
         let env = ProcessInfo.processInfo.environment
-        let home: URL
         if let h = env["DJ_HOME"], !h.isEmpty {
-            home = URL(fileURLWithPath: h, isDirectory: true)
-        } else {
-            home = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/dj", isDirectory: true)
+            return URL(fileURLWithPath: h, isDirectory: true)
         }
+        let folder = (Bundle.main.object(forInfoDictionaryKey: "DJStateFolder") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "dj"
+        let user: URL
+        if let h = env["HOME"], !h.isEmpty {
+            user = URL(fileURLWithPath: h, isDirectory: true)
+        } else {
+            user = FileManager.default.homeDirectoryForCurrentUser
+        }
+        return user.appendingPathComponent("Library/Application Support", isDirectory: true)
+            .appendingPathComponent(folder, isDirectory: true)
+    }
+
+    /// The engine's own log beside its state ([`stateHome`]). Lines that name the token are
+    /// left out.
+    private func openLog() {
+        let home = Engine.stateHome()
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let file = home.appendingPathComponent("app-engine.log")
         FileManager.default.createFile(atPath: file.path, contents: nil)

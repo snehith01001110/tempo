@@ -24,7 +24,7 @@ and M9).
 | License and advisory audit | `cargo deny check` |
 | Fetch all models (full + small) | `scripts/fetch-models` |
 | Fetch the research-only weights (personal build only, ADR 0024) | `scripts/fetch-models --set research` |
-| The personal build (research-only models allowed) | `cargo build --release -p dj-cli --features research-models`; `scripts/console --research` |
+| The personal build (research-only models allowed) | `cargo build --release -p dj-cli --features research-models`; `scripts/console --research`; as an app, `scripts/app --personal` |
 | Split files into stems (personal build; config with `analysis.stems.allow_research_models = true`) | `target/release/dj separate <files> --out target/stems --config <research.toml>` (`--raw` also writes float stems) |
 | Separation budget (personal build) | `target/release/dj bench separation --set <perf set> --out target/bench` |
 | htdemucs on a fixture, two runs identical (personal build, weights fetched) | `cargo test --release -p dj-analysis --features research-models --test htdemucs` |
@@ -61,6 +61,9 @@ and M9).
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open the `UI on` address it prints (it carries the API token) |
 | Build the app (sellable configuration, ad-hoc signed; `target/app/dj.app`) | `scripts/app` |
 | The app's end-to-end check (native panel, a transition, clean quit; opens windows) | `scripts/app-check` |
+| Build the personal app (research-only models, the Beat This! weights; ad hoc only, never distributed; `target/app/dj Personal.app`) | `scripts/app --personal`, then `DJ_HOME=$PWD/target/app-home-personal open -n "target/app/dj Personal.app"` |
+| The personal app's end-to-end check (also: analysed with the beat model, refused by the release wall) | `scripts/app-check --personal` |
+| Whether a built app may be released (the wall, ADR 0024) | `scripts/release --check <app>` |
 | A release: app and disk image; signed and notarized with `DJ_SIGN_IDENTITY` and `DJ_NOTARY_PROFILE` | `scripts/release` |
 | The update check (build 1 updates itself to build 2 with a throwaway key) | `scripts/update-check` |
 | Soak (12 h of set time, about 7 min) | `cargo run --release -p dj-cli -- soak <dir>` |

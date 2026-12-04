@@ -19,8 +19,10 @@ private let testUpdate = ProcessInfo.processInfo.environment["DJ_APP_TEST_UPDATE
 
 @MainActor
 final class Updates: NSObject {
-    /// The feed and key, when this build has both.
+    /// The feed and key, when this build has both. Never in the personal build (ADR 0024): it
+    /// is never distributed, so nothing may update it from a feed.
     static var configured: Bool {
+        if App.personal { return false }
         let info = Bundle.main.infoDictionary ?? [:]
         let feed = (info["SUFeedURL"] as? String) ?? ""
         let key = (info["SUPublicEDKey"] as? String) ?? ""
