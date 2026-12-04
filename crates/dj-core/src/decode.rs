@@ -86,6 +86,21 @@ pub struct StreamInfo {
     pub codec: String,
 }
 
+/// Where [`Decoder::decode_pieces_from`] hands each piece; it returns
+/// [`std::ops::ControlFlow::Break`] to stop decoding early (a window needs no more).
+pub type WindowSink<'a> =
+    dyn FnMut(u32, &[&[f32]]) -> Result<std::ops::ControlFlow<()>, DecodeError> + 'a;
+
+/// What a file's container says about its audio before anything is decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamProbe {
+    /// Native sample rate.
+    pub sample_rate_hz: u32,
+    /// Length in frames as the container records it, when it does. A hint for sizing buffers,
+    /// never trusted as the length: the decoded stream decides.
+    pub frames: Option<u64>,
+}
+
 /// Turns audio files into PCM and reads their tags.
 pub trait Decoder: Send + Sync {
     /// Identity and version, e.g. `symphonia-0.6.1`. Part of the analysis provenance.
@@ -120,6 +135,45 @@ pub trait Decoder: Send + Sync {
             gapless_trimmed: audio.gapless_trimmed,
             codec: audio.codec,
         })
+    }
+
+    /// The stream's sample rate and recorded length, read without decoding. The default
+    /// decodes the whole file.
+    fn probe(&self, path: &Path) -> Result<StreamProbe, DecodeError> {
+        let audio = self.decode(path)?;
+        Ok(StreamProbe {
+            sample_rate_hz: audio.sample_rate_hz,
+            frames: Some(audio.frames() as u64),
+        })
+    }
+
+    /// Decodes from frame `from` on (frames counted as [`Decoder::decode`] counts them), in
+    /// pieces, until the end of the file or until `sink` breaks. The first piece starts exactly
+    /// at `from`, and the pieces are sample for sample what `decode` returns from there. A
+    /// decoder that can seek starts near `from` instead of at the beginning (decoding some
+    /// frames before it, which it discards, so its state is what it would have been).
+    ///
+    /// The default decodes from the beginning and discards what comes before `from`.
+    fn decode_pieces_from(
+        &self,
+        path: &Path,
+        from: u64,
+        sink: &mut WindowSink<'_>,
+    ) -> Result<(), DecodeError> {
+        let mut at = 0u64;
+        let mut done = false;
+        self.decode_pieces(path, &mut |rate, piece| {
+            let n = piece.first().map_or(0, |c| c.len()) as u64;
+            let skip = from.saturating_sub(at).min(n) as usize;
+            at += n;
+            if done || skip as u64 == n {
+                return Ok(());
+            }
+            let rest: Vec<&[f32]> = piece.iter().map(|c| &c[skip..]).collect();
+            done = sink(rate, &rest)?.is_break();
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// Reads title, artist, album and the BPM and key hints from the file's tags.

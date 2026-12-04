@@ -2,17 +2,21 @@
 //! the system's AudioToolbox for AAC and ALAC, and protected files refused.
 
 use std::fs::File;
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use dj_core::analysis::{TagSource, TagValue, TrackTags};
-use dj_core::decode::{DecodeError, DecodedAudio, Decoder, PieceSink, StreamInfo};
+use dj_core::decode::{
+    DecodeError, DecodedAudio, Decoder, PieceSink, StreamInfo, StreamProbe, WindowSink,
+};
 use dj_core::music::{CirclePosition, Key, Mode, PitchClass};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, RawValue, StandardTag, Tag};
+use symphonia::core::units::Timestamp;
 
 mod ffi;
 mod protected;
@@ -192,6 +196,137 @@ impl SymphoniaDecoder {
     }
 }
 
+impl SymphoniaDecoder {
+    /// Decodes from frame `from` on (see [`Decoder::decode_pieces_from`]); from 0 it is the
+    /// whole-file decode every other method is defined by. Further in, it seeks to
+    /// [`PREROLL_FRAMES`] before `from` where the container's timestamps count frames, decodes
+    /// from there and discards up to `from`, so codecs that carry state from one packet to the
+    /// next (MP3, AAC, Vorbis) have it back. Where the timestamps do not count frames, or the
+    /// seek fails, it decodes from the beginning and counts.
+    ///
+    /// The frame count after a seek comes from the packets' timestamps. A file with damaged
+    /// packets before `from` (which the whole decode skips without counting) is therefore
+    /// read from where its timestamps say; such a file is not otherwise sample-exact either.
+    fn stream(
+        path: &Path,
+        from: u64,
+        sink: &mut WindowSink<'_>,
+    ) -> Result<StreamInfo, DecodeError> {
+        let mut format = Self::open(path)?;
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or_else(|| DecodeError::Unsupported("no audio track".to_owned()))?;
+        let track_id = track.id;
+        let gapless_info = track.delay.is_some() || track.padding.is_some();
+        let frames_tick = track.time_base.is_some_and(|tb| {
+            tb.numer.get() == 1
+                && track
+                    .codec_params
+                    .as_ref()
+                    .and_then(|p| p.audio())
+                    .and_then(|p| p.sample_rate)
+                    == Some(tb.denom.get())
+        });
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or_else(|| DecodeError::Unsupported("no audio codec parameters".to_owned()))?
+            .clone();
+        let mut decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
+            .map_err(|e| DecodeError::Unsupported(e.to_string()))?;
+        let codec = decoder.codec_info().short_name.to_owned();
+
+        // Where the next decoded frame sits in the whole decode: counted from 0, or (after a
+        // seek) read from each packet's timestamp.
+        let target = from.saturating_sub(PREROLL_FRAMES);
+        let mut seeked = false;
+        if target > 0 && frames_tick {
+            let to = SeekTo::Timestamp {
+                ts: Timestamp::from(target as i64),
+                track_id,
+            };
+            if format.seek(SeekMode::Accurate, to).is_ok() {
+                decoder.reset();
+                seeked = true;
+            } else {
+                format = Self::open(path)?;
+            }
+        }
+
+        let mut channels = 0usize;
+        let mut frames = 0usize;
+        let mut at = 0i64;
+        let mut sample_rate = params.sample_rate.unwrap_or(0);
+        let mut scratch: Vec<Vec<f32>> = Vec::new();
+        let mut decode_errors = 0usize;
+        loop {
+            let packet = match format.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => break,
+                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    break;
+                }
+                Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
+            };
+            if packet.track_id != track_id {
+                continue;
+            }
+            match decoder.decode(&packet) {
+                Ok(buf) => {
+                    sample_rate = buf.spec().rate();
+                    buf.copy_to_vecs_planar::<f32>(&mut scratch);
+                    if channels == 0 {
+                        channels = scratch.len();
+                    }
+                    if scratch.len() != channels {
+                        return Err(DecodeError::Corrupt(
+                            "channel count changed mid-stream".to_owned(),
+                        ));
+                    }
+                    let n = scratch.first().map_or(0, Vec::len);
+                    if seeked {
+                        at = packet.pts.get() + packet.trim_start.get() as i64;
+                    }
+                    let skip = (from as i64 - at).clamp(0, n as i64) as usize;
+                    at += n as i64;
+                    frames += n - skip;
+                    if n > skip {
+                        let piece: Vec<&[f32]> = scratch.iter().map(|c| &c[skip..]).collect();
+                        if sink(sample_rate, &piece)?.is_break() {
+                            break;
+                        }
+                    }
+                }
+                // A damaged packet is skipped, as players do; too many means a broken file.
+                Err(SymError::DecodeError(_)) => {
+                    decode_errors += 1;
+                    if decode_errors > 50 {
+                        return Err(DecodeError::Corrupt("too many damaged packets".to_owned()));
+                    }
+                }
+                Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
+            }
+        }
+        if channels == 0 || (frames == 0 && from == 0) || sample_rate == 0 {
+            return Err(DecodeError::Corrupt("no audio decoded".to_owned()));
+        }
+        Ok(StreamInfo {
+            sample_rate_hz: sample_rate,
+            channels,
+            frames,
+            gapless_trimmed: gapless_info,
+            codec,
+        })
+    }
+}
+
+/// Frames decoded and discarded before a window's start after a seek: enough for every
+/// supported codec's state (an MP3 bit reservoir and filter bank, an AAC or Vorbis overlap)
+/// to be what a decode from the beginning would have left, many times over.
+const PREROLL_FRAMES: u64 = 16_384;
+
 /// Whether `b` starts like a JPEG or PNG image.
 fn is_image(b: &[u8]) -> bool {
     b.starts_with(&[0xFF, 0xD8, 0xFF]) || b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A])
@@ -281,78 +416,35 @@ impl Decoder for SymphoniaDecoder {
         path: &Path,
         sink: &mut PieceSink<'_>,
     ) -> Result<StreamInfo, DecodeError> {
-        let mut format = Self::open(path)?;
+        Self::stream(path, 0, &mut |rate, piece| {
+            sink(rate, piece).map(|()| ControlFlow::Continue(()))
+        })
+    }
+
+    fn probe(&self, path: &Path) -> Result<StreamProbe, DecodeError> {
+        let format = Self::open(path)?;
         let track = format
             .default_track(TrackType::Audio)
             .ok_or_else(|| DecodeError::Unsupported("no audio track".to_owned()))?;
-        let track_id = track.id;
-        let gapless_info = track.delay.is_some() || track.padding.is_some();
-        let params = track
+        let rate = track
             .codec_params
             .as_ref()
             .and_then(|p| p.audio())
-            .ok_or_else(|| DecodeError::Unsupported("no audio codec parameters".to_owned()))?
-            .clone();
-        let mut decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
-            .map_err(|e| DecodeError::Unsupported(e.to_string()))?;
-        let codec = decoder.codec_info().short_name.to_owned();
-
-        let mut channels = 0usize;
-        let mut frames = 0usize;
-        let mut sample_rate = params.sample_rate.unwrap_or(0);
-        let mut scratch: Vec<Vec<f32>> = Vec::new();
-        let mut decode_errors = 0usize;
-        loop {
-            let packet = match format.next_packet() {
-                Ok(Some(packet)) => packet,
-                Ok(None) => break,
-                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    break;
-                }
-                Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
-            };
-            if packet.track_id != track_id {
-                continue;
-            }
-            match decoder.decode(&packet) {
-                Ok(buf) => {
-                    sample_rate = buf.spec().rate();
-                    buf.copy_to_vecs_planar::<f32>(&mut scratch);
-                    if channels == 0 {
-                        channels = scratch.len();
-                    }
-                    if scratch.len() != channels {
-                        return Err(DecodeError::Corrupt(
-                            "channel count changed mid-stream".to_owned(),
-                        ));
-                    }
-                    let piece: Vec<&[f32]> = scratch.iter().map(Vec::as_slice).collect();
-                    frames += piece.first().map_or(0, |c| c.len());
-                    if piece.first().is_some_and(|c| !c.is_empty()) {
-                        sink(sample_rate, &piece)?;
-                    }
-                }
-                // A damaged packet is skipped, as players do; too many means a broken file.
-                Err(SymError::DecodeError(_)) => {
-                    decode_errors += 1;
-                    if decode_errors > 50 {
-                        return Err(DecodeError::Corrupt("too many damaged packets".to_owned()));
-                    }
-                }
-                Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
-            }
-        }
-        if channels == 0 || frames == 0 || sample_rate == 0 {
-            return Err(DecodeError::Corrupt("no audio decoded".to_owned()));
-        }
-        Ok(StreamInfo {
-            sample_rate_hz: sample_rate,
-            channels,
-            frames,
-            gapless_trimmed: gapless_info,
-            codec,
+            .and_then(|p| p.sample_rate)
+            .ok_or_else(|| DecodeError::Unsupported("no sample rate".to_owned()))?;
+        Ok(StreamProbe {
+            sample_rate_hz: rate,
+            frames: track.num_frames,
         })
+    }
+
+    fn decode_pieces_from(
+        &self,
+        path: &Path,
+        from: u64,
+        sink: &mut WindowSink<'_>,
+    ) -> Result<(), DecodeError> {
+        Self::stream(path, from, sink).map(|_| ())
     }
 
     fn read_tags(&self, path: &Path) -> Result<TrackTags, DecodeError> {
