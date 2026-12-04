@@ -220,16 +220,20 @@ pub fn warp(clip: &Clip, sr: f64) -> Vec<CurvePoint> {
     let mut out: Vec<CurvePoint> = Vec::new();
     for (i, p) in a.iter().enumerate() {
         let here = [p.output_sample as f64 / sr, p.source_frame / sr];
-        let keep = i == 0 || i + 1 == a.len() || {
+        let keep = i == 0 || i + 1 == a.len() || p.is_jump() || {
             let (prev, next) = (a[i - 1], a[i + 1]);
             let slope = |x: &dj_core::timeline::WarpAnchor, y: &dj_core::timeline::WarpAnchor| {
-                (y.source_frame - x.source_frame)
+                (y.source_frame - x.leaves_from())
                     / (y.output_sample as f64 - x.output_sample as f64).max(1.0)
             };
             (slope(&prev, p) - slope(p, &next)).abs() > 1e-6
         };
         if keep {
             out.push(here);
+        }
+        // A jump (ADR 0025): the curve drops (or rises) straight to where playback continues.
+        if let Some(to) = p.jump_to {
+            out.push([here[0], to / sr]);
         }
     }
     out
@@ -276,4 +280,37 @@ pub struct SetLogView {
     pub session_id: String,
     /// Played transitions, newest first.
     pub transitions: Vec<SetLogEntry>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dj_core::ids::{Digest, TrackId};
+    use dj_core::timeline::{MediaRef, WarpAnchor, WarpMap};
+
+    #[test]
+    fn a_loop_shows_in_the_warp_curve_as_a_drop_back() {
+        let clip = Clip {
+            deck: 0,
+            media: MediaRef {
+                track_id: TrackId(Digest::of_bytes(b"x")),
+                path: None,
+            },
+            trim_db: 0.0,
+            warp: WarpMap {
+                anchors: vec![
+                    WarpAnchor::new(0, 0.0),
+                    WarpAnchor::new(100, 100.0),
+                    WarpAnchor::jump(200, 200.0, 100.0),
+                    WarpAnchor::new(300, 200.0),
+                    WarpAnchor::new(400, 300.0),
+                ],
+            },
+            lanes: DeckLanes::default(),
+        };
+        assert_eq!(
+            warp(&clip, 100.0),
+            vec![[0.0, 0.0], [2.0, 2.0], [2.0, 1.0], [4.0, 3.0]]
+        );
+    }
 }
