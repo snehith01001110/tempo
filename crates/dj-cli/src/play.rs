@@ -1460,6 +1460,9 @@ impl LiveSet {
             }
         }
         v.metrics.page_ins = crate::ffi::process_usage(std::process::id()).map_or(0, |u| u.pageins);
+        (v.metrics.audio_bytes, v.metrics.stem_bytes) = self.cache.media().bytes();
+        v.metrics.audio_budget_bytes = u64::from(self.config.engine.memory.mixes_mb) * 1_000_000;
+        v.metrics.plan_ahead = self.session.plan_ahead() as u32;
         v
     }
 

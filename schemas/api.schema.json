@@ -1107,6 +1107,20 @@
       "additionalProperties": false,
       "description": "Engine and session health.",
       "properties": {
+        "audio_budget_bytes": {
+          "default": 0,
+          "description": "The budget for decoded mixes, bytes (`engine.memory.mixes_mb`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "audio_bytes": {
+          "default": 0,
+          "description": "Bytes of decoded mixes the engine holds now (PF-04).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "block_budget_us": {
           "description": "Real-time budget of one block, in µs.",
           "format": "uint64",
@@ -1199,6 +1213,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "plan_ahead": {
+          "default": 0,
+          "description": "Songs the set plans past the one coming in: 2, or 1 while the songs would not fit\nthe budget (very long tracks). Audio is never dropped to stay inside it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "plan_errors": {
           "description": "Plans that failed to compile, and dead-air interventions.",
           "format": "uint64",
@@ -1242,6 +1263,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "stem_bytes": {
+          "default": 0,
+          "description": "Bytes of decoded stems the engine holds now.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "xruns": {
           "description": "Device underruns since start.",
           "format": "uint64",
@@ -1270,7 +1298,11 @@
         "device_resampled",
         "device_error",
         "device_reopens",
-        "page_ins"
+        "page_ins",
+        "audio_bytes",
+        "stem_bytes",
+        "audio_budget_bytes",
+        "plan_ahead"
       ],
       "type": "object"
     },

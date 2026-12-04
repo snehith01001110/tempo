@@ -418,6 +418,10 @@ export type MeasuredView = {
 
 /** Engine and session health. */
 export type MetricsView = {
+  /** The budget for decoded mixes, bytes (`engine.memory.mixes_mb`). */
+  audio_budget_bytes: number;
+  /** Bytes of decoded mixes the engine holds now (PF-04). */
+  audio_bytes: number;
   /** Real-time budget of one block, in µs. */
   block_budget_us: number;
   /** Frames per device callback, as the device was opened; `null` when the device chose. */
@@ -450,6 +454,11 @@ export type MetricsView = {
    * how a shortage of memory reaches the audio. Rising while a set plays is a warning.
    */
   page_ins: number;
+  /**
+   * Songs the set plans past the one coming in: 2, or 1 while the songs would not fit
+   * the budget (very long tracks). Audio is never dropped to stay inside it.
+   */
+  plan_ahead: number;
   /** Plans that failed to compile, and dead-air interventions. */
   plan_errors: number;
   /**
@@ -467,6 +476,8 @@ export type MetricsView = {
   ring_capacity_frames: number;
   /** Fewest frames left in the render ring at a device callback, over the last second. */
   ring_low_frames: number;
+  /** Bytes of decoded stems the engine holds now. */
+  stem_bytes: number;
   /** Device underruns since start. */
   xruns: number;
 };

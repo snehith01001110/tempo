@@ -283,6 +283,19 @@ pub struct MetricsView {
     /// how a shortage of memory reaches the audio. Rising while a set plays is a warning.
     #[serde(default)]
     pub page_ins: u64,
+    /// Bytes of decoded mixes the engine holds now (PF-04).
+    #[serde(default)]
+    pub audio_bytes: u64,
+    /// Bytes of decoded stems the engine holds now.
+    #[serde(default)]
+    pub stem_bytes: u64,
+    /// The budget for decoded mixes, bytes (`engine.memory.mixes_mb`).
+    #[serde(default)]
+    pub audio_budget_bytes: u64,
+    /// Songs the set plans past the one coming in: 2, or 1 while the songs would not fit
+    /// the budget (very long tracks). Audio is never dropped to stay inside it.
+    #[serde(default)]
+    pub plan_ahead: u32,
 }
 
 /// What the control loop publishes.

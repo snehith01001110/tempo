@@ -30,6 +30,8 @@ pub struct EngineConfig {
     pub echo: EchoConfig,
     /// Output device and fail-safes.
     pub output: OutputConfig,
+    /// How much decoded audio the live process keeps in memory (PF-04).
+    pub memory: MemoryConfig,
 }
 
 impl Default for EngineConfig {
@@ -45,6 +47,7 @@ impl Default for EngineConfig {
             stretch: StretchConfig::default(),
             echo: EchoConfig::default(),
             output: OutputConfig::default(),
+            memory: MemoryConfig::default(),
         }
     }
 }
@@ -134,6 +137,11 @@ impl EngineConfig {
             "engine.stretch.jump_crossfade_ms",
         )?;
         in_range(self.echo.max_delay_s, 0.1, 16.0, "engine.echo.max_delay_s")?;
+        ensure(
+            self.memory.mixes_mb >= 100,
+            "engine.memory.mixes_mb",
+            "must be at least 100",
+        )?;
         ensure(
             self.echo.tail_highpass_hz > 0.0
                 && self.echo.tail_highpass_hz < self.echo.tail_lowpass_hz
@@ -336,6 +344,31 @@ impl Default for OutputConfig {
             reopen_retry_ms: 500,
             reopen_retry_max_ms: 8_000,
             device_buffer_frames: 512,
+        }
+    }
+}
+
+/// Byte budgets for the decoded audio the live process holds (PF-04, ADR 0037). A four-minute
+/// track at 48 kHz takes 92 MB as the engine holds it (stereo 32-bit float).
+///
+/// Audio is never dropped to stay inside a budget. When the songs the plan needs would not fit
+/// (very long tracks), the set plans one song past the one coming in instead of two, so a song
+/// fewer is held; the status reports it (`metrics.plan_ahead`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MemoryConfig {
+    /// Decoded mixes (whole tracks at the engine rate), MB. 600 holds six four-minute tracks;
+    /// a set needs three or four at a time.
+    pub mixes_mb: u32,
+    /// Decoded stems, MB (ST-05 plays them inside it).
+    pub stems_mb: u32,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            mixes_mb: 600,
+            stems_mb: 500,
         }
     }
 }

@@ -173,6 +173,11 @@ rated by the host: `set_played`, `set_rated`, `set_up`, `set_down` for this set,
   output second (1 at its own speed). `metrics.output_lufs` is the output's momentary
   loudness (400 ms, K-weighted, the analysis' and audit's definition) and
   `metrics.output_peak_db` its last 100 ms's sample peak.
+- `metrics.audio_bytes` and `metrics.stem_bytes` are the decoded mixes and stems the engine
+  holds now, and `metrics.audio_budget_bytes` the budget for mixes (`engine.memory.mixes_mb`).
+  `metrics.plan_ahead` is how many songs the set plans past the one coming in: 2, or 1 while
+  those songs would not fit the budget (very long tracks). Nothing that plays is dropped to
+  stay inside it (PF-04, ADR 0037).
 - `now_s` is output time since the set (or the resumed set) started, on a 0.1 s grid.
   Everything in a status is computed at that time, so a status changes at most ten times a
   second while a set plays.

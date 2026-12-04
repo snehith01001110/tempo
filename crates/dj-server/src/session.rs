@@ -27,8 +27,11 @@ use crate::record::{
 /// How far ahead of the rendered position changes may take effect, in seconds. Covers the
 /// render look-ahead and the control loop's own latency.
 const LEAD_S: f64 = 0.5;
-/// Planned transitions kept beyond the committed ones.
+/// Planned transitions kept beyond the committed ones; one fewer when the songs would not fit
+/// the memory budget for decoded audio (`engine.memory.mixes_mb`, PF-04).
 const PLAN_AHEAD: usize = 2;
+/// Bytes one second of a track takes as the engine holds it, per engine sample (stereo f32).
+const BYTES_PER_FRAME: f64 = 8.0;
 /// Clips stay in the engine's timeline this long after their audio ends (effect tails).
 const KEEP_BEHIND_S: f64 = 12.0;
 /// A resumed set fades in over this long.
@@ -240,6 +243,9 @@ pub struct Session {
     pool_sizes: Vec<(usize, usize)>,
     /// Pool changes so far (for their request ids).
     pool_changes: u64,
+    /// The last replan planned one song ahead instead of [`PLAN_AHEAD`]: the songs would not
+    /// have fit `engine.memory.mixes_mb` (PF-04).
+    short_of_memory: bool,
 }
 
 impl Session {
@@ -283,6 +289,7 @@ impl Session {
             unavailable: BTreeSet::new(),
             pool_sizes: Vec::new(),
             pool_changes: 0,
+            short_of_memory: false,
         };
         session.pool_sizes.push((0, session.pool_len()));
         session.replan(0);
@@ -359,6 +366,7 @@ impl Session {
         }
         let mut pinned = self.pinned.as_ref().map(|(p, _)| p.clone());
         let mut candidate = self.plan.clone();
+        self.short_of_memory = false;
         while steps.len() < fixed + PLAN_AHEAD {
             candidate.steps = steps.clone();
             let state = self.state_from(&candidate);
@@ -427,6 +435,14 @@ impl Session {
                 (step, _) => (step, cause),
             };
             match step {
+                // Past the first song ahead, a song is planned only if the songs the engine
+                // then holds fit the budget: never fewer than one, and audio is never dropped.
+                Some(s)
+                    if steps.len() > fixed && !self.fits(&candidate.first, &steps, &s, fixed) =>
+                {
+                    self.short_of_memory = true;
+                    break;
+                }
                 Some(s) => {
                     steps.push(s);
                     causes.push(cause);
@@ -455,6 +471,30 @@ impl Session {
             }
             Err(e) => self.error(&format!("the plan did not compile: {e}")),
         }
+    }
+
+    /// Whether the songs the engine holds once `next` is planned after `steps` fit the budget
+    /// for decoded mixes: the song going out of the last started transition, the one coming
+    /// in, and those planned after it (their lengths at the engine rate).
+    fn fits(&self, first: &TrackId, steps: &[Step], next: &Step, fixed: usize) -> bool {
+        let order: Vec<TrackId> = std::iter::once(*first)
+            .chain(steps.iter().map(|s| s.track))
+            .chain(std::iter::once(next.track))
+            .collect();
+        let from = fixed.saturating_sub(1);
+        let seconds: f64 = order[from.min(order.len())..]
+            .iter()
+            .filter_map(|id| self.planner.track(*id))
+            .map(|t| t.duration_s.max(0.0))
+            .sum();
+        let budget = f64::from(self.config.engine.memory.mixes_mb) * 1e6;
+        seconds * self.sr * BYTES_PER_FRAME <= budget
+    }
+
+    /// Songs planned past the one coming in: [`PLAN_AHEAD`], or one when the songs would not
+    /// fit the memory budget for decoded audio (PF-04).
+    pub fn plan_ahead(&self) -> usize {
+        if self.short_of_memory { 1 } else { PLAN_AHEAD }
     }
 
     fn state_from(&self, plan: &SetPlan) -> SetState {
@@ -670,6 +710,7 @@ impl Session {
             unavailable: BTreeSet::new(),
             pool_sizes: Vec::new(),
             pool_changes: 0,
+            short_of_memory: false,
         };
         session.pool_sizes.push((0, session.pool_len()));
         let base = snapshot.history.len();
@@ -1297,7 +1338,7 @@ impl Session {
             let _ = self.skip(now, DEAD_AIR_CALLER);
         }
         let planned_after = self.plan.steps.len().saturating_sub(self.committed(now));
-        if planned_after < PLAN_AHEAD || self.dirty {
+        if planned_after < self.plan_ahead() || self.dirty {
             self.replan(now);
         }
         if !self.dirty {

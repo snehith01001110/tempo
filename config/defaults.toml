@@ -291,6 +291,10 @@ reopen_retry_ms = 500
 reopen_retry_max_ms = 8000
 device_buffer_frames = 512
 
+[engine.memory]
+mixes_mb = 600
+stems_mb = 500
+
 [library]
 analysis_workers = 0
 max_attempts = 3

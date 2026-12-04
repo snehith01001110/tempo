@@ -31,6 +31,10 @@ export const metrics = (over: Partial<MetricsView> = {}): MetricsView => ({
   device_error: null,
   device_reopens: 0,
   page_ins: 0,
+  audio_bytes: 0,
+  stem_bytes: 0,
+  audio_budget_bytes: 600_000_000,
+  plan_ahead: 2,
   ...over,
 });
 
