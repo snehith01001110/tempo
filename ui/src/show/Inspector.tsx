@@ -41,6 +41,16 @@ export const INTENT: Record<TemplateKind, string> = {
     "A clean edit on a phrase: the old song stops and the new one starts on its one, the classic way to switch genre.",
   plain_crossfade:
     "A crossfade without beat alignment: the fallback when the analysis is missing or not trusted.",
+  vocal_safe_blend:
+    "A blend that keeps the two vocals apart: the new song's drums come first, and its vocal waits until the old song's line is over.",
+  part_swap:
+    "The songs trade parts one at a time, drums, then bass, then music, then vocal, so each part plays from one song at a time.",
+  drums_bridge:
+    "Only the old song's drums carry the beat under the new song's music, so no two keys ever sound together.",
+  acapella_bridge:
+    "One song's vocal sings alone over the other song's beat and music: never two vocals at once.",
+  half_double_time:
+    "A blend between songs a tempo octave apart (70 with 140): one groove at a time, the drums handing over at the bass swap.",
 };
 
 const CAUSE: Record<Cause, string> = {

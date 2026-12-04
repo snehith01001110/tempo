@@ -12,4 +12,9 @@ export const TEMPLATE_LABELS: Record<TemplateKind, string> = {
   filter_fade: "Filter fade",
   cut_on_one: "Cut on the one",
   plain_crossfade: "Crossfade",
+  vocal_safe_blend: "Vocal-safe blend",
+  part_swap: "Part swap",
+  drums_bridge: "Drums bridge",
+  acapella_bridge: "Acapella bridge",
+  half_double_time: "Half and double time",
 };

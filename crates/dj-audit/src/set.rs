@@ -30,6 +30,11 @@ pub struct SetGates {
     pub range_window: usize,
     /// V6: body level difference between neighbouring songs, at most, LU.
     pub level_step_lu: f32,
+    /// V7: with stems ready, the share of transitions using a stem technique, at least, at a
+    /// style of `stems_style_from` or more.
+    pub stems_used_min: f32,
+    /// V7: the style from which `stems_used_min` applies.
+    pub stems_style_from: f64,
 }
 
 impl Default for SetGates {
@@ -41,6 +46,8 @@ impl Default for SetGates {
             range_min_with_stems: 7,
             range_window: 20,
             level_step_lu: 3.0,
+            stems_used_min: 0.40,
+            stems_style_from: 0.5,
         }
     }
 }
@@ -66,6 +73,8 @@ pub struct SetEntry {
     pub variant: String,
     /// The technique declares a moment (a drop, a cut, a reset).
     pub moment: bool,
+    /// A stem technique, played with both songs' stems (V7, TX-06).
+    pub stems: bool,
 }
 
 /// The set scorecard.
@@ -91,7 +100,7 @@ pub struct SetScorecard {
     /// V6: the largest body level difference between neighbouring songs, LU, and how many
     /// neighbours differ by more than the gate.
     pub level_steps: (f32, usize),
-    /// V7: share of transitions using a stem technique (not applicable until stems play).
+    /// V7: share of transitions using a stem technique (TX-06), when stems were ready.
     pub stems_used: Option<f32>,
     /// V8: the wow inventory, counts by move (not applicable until those moves exist).
     pub wow: Option<Vec<(String, usize)>>,
@@ -152,6 +161,9 @@ pub fn score_set(
         steps.iter().filter(|s| **s > gates.level_step_lu).count(),
     );
 
+    let stems_used =
+        stems.then(|| entries.iter().filter(|e| e.stems).count() as f32 / n.max(1) as f32);
+
     let judged = n >= gates.min_transitions;
     let mut failures = Vec::new();
     if judged {
@@ -193,6 +205,16 @@ pub fn score_set(
                 ));
             }
         }
+        if let (Some(share), Some(style)) = (stems_used, style)
+            && style >= gates.stems_style_from - 1e-9
+            && share < gates.stems_used_min - 1e-6
+        {
+            failures.push(format!(
+                "stems used: {:.0} % (gate {:.0} % at style {style:.2})",
+                share * 100.0,
+                gates.stems_used_min * 100.0
+            ));
+        }
         if level_steps.1 > 0 {
             failures.push(format!(
                 "level steps: {} over {:.1} LU, largest {:.1} LU",
@@ -210,7 +232,7 @@ pub fn score_set(
         moments,
         song_length: None,
         level_steps,
-        stems_used: None,
+        stems_used,
         wow: None,
         failures,
     }
@@ -227,6 +249,7 @@ mod tests {
             family: family.into(),
             variant: format!("{family}/{len}"),
             moment: family == "cut_on_one",
+            stems: false,
         }
     }
 

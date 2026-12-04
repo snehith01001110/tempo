@@ -202,3 +202,15 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   does entering that late sound like a DJ's moment, or like a song started in the middle?
 - [ ] TX-05: a quick blend, echo-out or cut on a half phrase (4 bars into an 8-bar phrase):
   does it land where the music turns, or does it sound early?
+- [ ] TX-06: each stem technique on real music with htdemucs stems (personal build; the
+  audit's clips of `vocal_safe_blend`, `part_swap`, `drums_bridge`, `acapella_bridge`,
+  `half_double_time` and `echo_out/.../vocal`): does the part that is meant to carry (the
+  bridging drums, the acapella, B's drums first) carry, or does the mix thin out? Are
+  separation artefacts audible where a stem plays alone (a vocal over the other song's beat,
+  drums alone under music)?
+- [ ] TX-06: a drums bridge between songs whose keys clash: does it sound like no clash at
+  all (only A's drums under B), or does A's drum stem bleed pitched sound?
+- [ ] TX-06: the vocal-only echo-out: A's instrumental leaves over the build as the echo
+  opens. Does the build sound like a deliberate acapella, or like a hole before the drop?
+- [ ] TX-06: a part swap: does trading drums, bass, music and vocal one at a time sound like
+  one record turning into another, or like two records glued at four seams?

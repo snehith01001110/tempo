@@ -1,5 +1,20 @@
 {
   "$defs": {
+    "AcapellaDirection": {
+      "description": "Which way an acapella bridge goes (TX-06).",
+      "oneOf": [
+        {
+          "const": "outgoing",
+          "description": "A's vocal sings on over B's instrumental.",
+          "type": "string"
+        },
+        {
+          "const": "incoming",
+          "description": "B's vocal arrives over A's instrumental.",
+          "type": "string"
+        }
+      ]
+    },
     "Ack": {
       "additionalProperties": false,
       "description": "The answer to a command.",
@@ -684,12 +699,18 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "vocal_only": {
+          "default": false,
+          "description": "Only A's vocal is echoed out (TX-06, with A's stems): A's drums, bass and music leave\nover the build, so its last line alone feeds the echo and rings in the tail. Absent in\nrecords before TX-06: the whole song.",
+          "type": "boolean"
         }
       },
       "required": [
         "delay_beats",
         "feedback",
-        "tail_bars"
+        "tail_bars",
+        "vocal_only"
       ],
       "type": "object"
     },
@@ -2996,6 +3017,17 @@
     "TechniqueParams": {
       "description": "A family's parameters (ADR 0033). Each is set only for the families it belongs to; an\nabsent one means the value the family had fixed before TX-02, so old records replay as\nthey played.",
       "properties": {
+        "acapella": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcapellaDirection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Acapella bridge: whose vocal bridges (TX-06)."
+        },
         "bass_swap": {
           "anyOf": [
             {
@@ -3128,6 +3160,31 @@
         {
           "const": "plain_crossfade",
           "description": "An equal-power crossfade without beat alignment. The fallback when analysis is missing\nor untrusted, and the fail-safe when no other plan is valid near the end of a track.",
+          "type": "string"
+        },
+        {
+          "const": "vocal_safe_blend",
+          "description": "A blend that keeps the two vocals apart (TX-06). B's drums come first; A's vocal ends\nwith the line it is singing at the middle, and B's vocal comes in on the next bar line,\nnever before the middle. Bar by bar: B's drums rise from the pivot while A plays on;\nB's music joins at the bass swap (or before its vocal); the low end changes hands as in\na blend; A fades as in a blend. Without stems, B's mid band (where its vocal sits) opens\nover the bar before its vocal is due, and only the timing keeps the vocals apart: A must\nsing nothing from then on and B nothing before.\n\nNeeds: what the blend needs, and both songs' vocal lines.",
+          "type": "string"
+        },
+        {
+          "const": "part_swap",
+          "description": "Over 16 or 32 beats the songs trade parts (TX-06): drums over the first bar, the bass at\nthe middle (on a bar), the music three quarters in, A's vocal there too or at the end\nof the line it is singing, B's vocal a beat later; each part plays from one song at a\ntime and the level holds.\n\nNeeds: both songs' stems, what the blend needs, A's line at the three-quarter mark over\ntwo beats before the end. Never chosen without stems.",
+          "type": "string"
+        },
+        {
+          "const": "drums_bridge",
+          "description": "Only A's drums carry the beat under B (TX-06): A's bass, music and vocal leave over the\nbeat before the middle of the overlap, where B's music and vocal arrive; at the end\nA's drums hand over to B's drums and bass. No pitched part of A sounds with one of B,\nso the keys need not agree.\n\nNeeds: both songs' stems, a beat-matchable pair, A's vocal lines and no line of A\nacross the middle. Never chosen without stems.",
+          "type": "string"
+        },
+        {
+          "const": "acapella_bridge",
+          "description": "One song's vocal sings over the other's instrumental (TX-06), on the two decks with\nstem lanes ([`AcapellaDirection`]). Outgoing: A's instrumental leaves over the two beats\nbefore the middle as B's arrives, A's vocal sings on to the end of its line, and B's\nvocal comes in at the end. Incoming: A is not singing; B's vocal arrives over A's\ninstrumental from the pivot, and B's instrumental takes over at the middle. Never two\nvocals at once, and one song's drums carry the beat.\n\nNeeds: both songs' stems and vocal lines, keys that fit; outgoing, A singing across the\nmiddle and its line over by the beat before the end; incoming, A silent from a bar\nbefore the pivot and B singing in the first half. Never chosen without stems.",
+          "type": "string"
+        },
+        {
+          "const": "half_double_time",
+          "description": "A blend between songs whose tempos fold at 2:1 (70 with 140, 85 with 170; TX-06): one\ngroove at a time. B's drums (without stems, its highs) stay out until the bass swap,\nwhere A's leave as B's arrive; a half-time and a double-time pattern never play\ntogether.\n\nNeeds: a pair matched at double or half time, and what the blend needs.",
           "type": "string"
         }
       ]

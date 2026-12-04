@@ -100,6 +100,32 @@ const FIRST_DOWN: Record<TemplateKind, Reason[]> = {
     "keys_clash",
     "too_long",
   ],
+  vocal_safe_blend: [
+    "vocals_clash",
+    "off_beat",
+    "too_long",
+    "keys_clash",
+    "level_dipped",
+    "bass_muddy",
+  ],
+  part_swap: ["off_beat", "level_dipped", "keys_clash", "vocals_clash", "too_long", "bass_muddy"],
+  drums_bridge: ["level_dipped", "off_beat", "too_long", "wrong_moment", "too_plain", "bass_muddy"],
+  acapella_bridge: [
+    "level_dipped",
+    "keys_clash",
+    "off_beat",
+    "vocals_clash",
+    "wrong_moment",
+    "too_long",
+  ],
+  half_double_time: [
+    "off_beat",
+    "bass_muddy",
+    "keys_clash",
+    "too_long",
+    "level_dipped",
+    "wrong_moment",
+  ],
 };
 
 /** How many reasons are shown before "More". */

@@ -6,12 +6,14 @@
 
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
+use dj_core::stems::Stem;
 use dj_core::timeline::{
     AutomationLane, Clip, CurveShape, DeckLanes, LanePoint, MasterLanes, MediaRef,
     TIMELINE_SCHEMA_VERSION, Timeline, TimelineLimits, WarpAnchor, WarpMap,
 };
 use dj_core::transition::{
-    ClipRole, Declarations, FilterParams, FilterSweep, TemplateKind, TempoPlan, TransitionSpec,
+    AcapellaDirection, ClipRole, Declarations, FilterParams, FilterSweep, TemplateKind, TempoPlan,
+    TransitionSpec,
 };
 
 use crate::PlanError;
@@ -146,6 +148,29 @@ struct Lanes {
     delay: LaneB,
     pitch: LaneB,
     vocals: LaneB,
+    eq_mid: LaneB,
+    eq_high: LaneB,
+    drums: LaneB,
+    bass: LaneB,
+    other: LaneB,
+}
+
+impl Lanes {
+    /// The lane of `stem`.
+    fn stem(&mut self, stem: Stem) -> &mut LaneB {
+        match stem {
+            Stem::Drums => &mut self.drums,
+            Stem::Bass => &mut self.bass,
+            Stem::Vocals => &mut self.vocals,
+            Stem::Other => &mut self.other,
+        }
+    }
+}
+
+/// Moves `lane` from `v0` at master beat `from` to `v1` at `to` (linear), holding `v1` after.
+fn step(lane: &mut LaneB, at: &impl Fn(f64) -> u64, (from, to): (f64, f64), (v0, v1): (f32, f32)) {
+    lane.at(at(from), v0, CurveShape::Linear);
+    lane.at(at(to), v1, CurveShape::Hold);
 }
 
 struct ClipB {
@@ -279,13 +304,21 @@ impl ClipB {
                 echo_feedback: l.feedback.build(start),
                 echo_delay_samples: l.delay.build(start),
                 pitch_semitones: l.pitch.build(start),
-                stems: l
-                    .vocals
-                    .build(start)
-                    .map(|vocals| dj_core::timeline::StemLanes {
-                        vocals: Some(vocals),
-                        ..Default::default()
-                    }),
+                eq_mid: l.eq_mid.build(start),
+                eq_high: l.eq_high.build(start),
+                stems: {
+                    let lanes = dj_core::timeline::StemLanes {
+                        drums: l.drums.build(start),
+                        bass: l.bass.build(start),
+                        vocals: l.vocals.build(start),
+                        other: l.other.build(start),
+                    };
+                    (lanes.drums.is_some()
+                        || lanes.bass.is_some()
+                        || lanes.vocals.is_some()
+                        || lanes.other.is_some())
+                    .then_some(lanes)
+                },
                 ..DeckLanes::default()
             },
             sources: None,
@@ -449,7 +482,15 @@ fn synced(
         );
     }
     let tr = &cfg.transitions;
-    if a.has_stems() && b.has_stems() {
+    let stems = a.has_stems() && b.has_stems();
+    let own_vocals = matches!(
+        spec.template,
+        TemplateKind::VocalSafeBlend
+            | TemplateKind::PartSwap
+            | TemplateKind::DrumsBridge
+            | TemplateKind::AcapellaBridge
+    );
+    if stems && !own_vocals {
         // Vocal handover: A's vocals are out by the midpoint, B's come in after it, so two
         // vocals never overlap.
         let mid = (len / 2.0).floor();
@@ -494,6 +535,18 @@ fn synced(
                 .at(at(mid - 1.0), 0.0, CurveShape::Linear);
             b_clip.lanes.eq_low.at(at(mid), 1.0, CurveShape::Hold);
         }
+        TemplateKind::PartSwap | TemplateKind::DrumsBridge | TemplateKind::AcapellaBridge => {
+            let marks = crate::templates::vocal_marks(
+                a,
+                b,
+                spec.template,
+                &spec.params,
+                (a0, b0, ratio),
+                clock.length,
+            )
+            .unwrap_or_default();
+            parts(a_clip, &mut b_clip, spec, a, marks, len, cfg, sr, &at);
+        }
         _ => {
             // B rises to its blend level by the midpoint (a bar line), A fades from there.
             // The bass swaps at the first bar from the swap point (ADR 0033: a quarter, half or
@@ -537,6 +590,67 @@ fn synced(
             // so A stays up while B's lows are out).
             let incoming = |m: f64| if m >= swap { 1.0 } else { 0.0 };
             synced_fade_out(a_clip, &levels, mid, len, incoming, &at);
+            let beat = 1.0f64.min(swap);
+            match spec.template {
+                TemplateKind::VocalSafeBlend => {
+                    // B's drums first; its music at the swap (or with its vocal, if that is
+                    // earlier); A's vocal out at the end of its line at the middle, B's on the
+                    // next bar. Without stems, B's mid band (its vocal's) opens over the bar
+                    // before its vocal is due, once A has no more to sing.
+                    let marks = crate::templates::vocal_marks(
+                        a,
+                        b,
+                        spec.template,
+                        &spec.params,
+                        (a0, b0, ratio),
+                        clock.length,
+                    )
+                    .unwrap_or_default();
+                    let v = marks.b_in.unwrap_or(mid).clamp(1.0, len);
+                    if stems {
+                        let music = swap.min(v - 1.0).max(beat);
+                        b_clip.lanes.other.at(at(0.0), 0.0, CurveShape::Hold);
+                        step(
+                            &mut b_clip.lanes.other,
+                            &at,
+                            (music - beat, music),
+                            (0.0, 1.0),
+                        );
+                        if let Some(e) = marks.a_out {
+                            step(
+                                &mut a_clip.lanes.vocals,
+                                &at,
+                                ((e - 0.25).max(0.0), e),
+                                (1.0, 0.0),
+                            );
+                        }
+                        b_clip.lanes.vocals.at(at(0.0), 0.0, CurveShape::Hold);
+                        step(&mut b_clip.lanes.vocals, &at, (v - 1.0, v), (0.0, 1.0));
+                    } else {
+                        let bar = beats_per_bar;
+                        b_clip.lanes.eq_mid.at(at(0.0), 0.0, CurveShape::Hold);
+                        step(
+                            &mut b_clip.lanes.eq_mid,
+                            &at,
+                            ((v - bar).max(0.0), v),
+                            (0.0, 1.0),
+                        );
+                    }
+                }
+                TemplateKind::HalfDoubleTime => {
+                    // One groove at a time: B's drums (its highs) out until the swap, where
+                    // A's leave.
+                    let (a_lane, b_lane) = if stems {
+                        (&mut a_clip.lanes.drums, &mut b_clip.lanes.drums)
+                    } else {
+                        (&mut a_clip.lanes.eq_high, &mut b_clip.lanes.eq_high)
+                    };
+                    b_lane.at(at(0.0), 0.0, CurveShape::Hold);
+                    step(b_lane, &at, (swap - beat, swap), (0.0, 1.0));
+                    step(a_lane, &at, (swap - beat, swap), (1.0, 0.0));
+                }
+                _ => {}
+            }
         }
     }
     let placed = PlacedTransition {
@@ -553,6 +667,112 @@ fn synced(
         clips: Vec::new(),
     };
     Ok((b_clip, placed))
+}
+
+/// The techniques that trade parts (TX-06; their intent is on [`TemplateKind`]): a part swap,
+/// a drums bridge and an acapella bridge, over `len` master beats from the pivot; the vocals
+/// change hands at `marks`. The low end (kick and bass) changes hands within half a beat, the
+/// music over a beat, so the bass lines and the keys meet for no longer than that.
+#[allow(clippy::too_many_arguments)]
+fn parts(
+    a_clip: &mut ClipB,
+    b_clip: &mut ClipB,
+    spec: &TransitionSpec,
+    a: &Prepared,
+    marks: crate::templates::VocalMarks,
+    len: f64,
+    cfg: &dj_core::config::PlannerConfig,
+    sr: f64,
+    at: &impl Fn(f64) -> u64,
+) {
+    let h = crate::templates::Handover::of(a, spec.length_beats);
+    let (bar, half) = (h.bar, h.half);
+    const QUICK: f64 = 0.5;
+    let (a_l, b_l) = (&mut a_clip.lanes, &mut b_clip.lanes);
+    let a_out = marks.a_out.unwrap_or(half).clamp(0.25, len);
+    let b_in = marks.b_in.unwrap_or(len).clamp(1.0, len);
+    // B's vocal rises over the beat before `b_in`; A's fader closes over the last half beat.
+    b_l.vocals.at(at(0.0), 0.0, CurveShape::Hold);
+    step(&mut b_l.vocals, at, (b_in - 1.0, b_in), (0.0, 1.0));
+    a_l.gain.at(at(len - QUICK), 1.0, CurveShape::Linear);
+    a_l.gain.at(at(len), 0.0, CurveShape::Hold);
+    // B's part `stem` comes in by master beat `m` over `over` beats.
+    let b_in_by = |b_l: &mut Lanes, stem: Stem, m: f64, over: f64| {
+        b_l.stem(stem).at(at(0.0), 0.0, CurveShape::Hold);
+        step(b_l.stem(stem), at, (m - over, m), (0.0, 1.0));
+    };
+    match spec.template {
+        TemplateKind::PartSwap => {
+            // B's drums arrive over the first bar as A's leave, their low end cut until the
+            // bass changes hands at the middle; the music changes hands three quarters in, or
+            // a beat after A's vocal has finished its line.
+            step(&mut a_l.vocals, at, (a_out - 0.25, a_out), (1.0, 0.0));
+            let music = h.three_quarters.max(a_out + 1.0).min(len - 1.0);
+            b_l.gain.at(at(0.0), 0.0, CurveShape::EqualPower);
+            b_l.gain.at(at(bar), 1.0, CurveShape::Hold);
+            step(&mut a_l.drums, at, (0.0, bar), (1.0, 0.0));
+            b_l.eq_low.at(at(0.0), 0.0, CurveShape::Hold);
+            step(&mut b_l.eq_low, at, (half - QUICK, half), (0.0, 1.0));
+            b_in_by(b_l, Stem::Bass, half, QUICK);
+            step(&mut a_l.bass, at, (half - QUICK, half), (1.0, 0.0));
+            b_in_by(b_l, Stem::Other, music, 1.0);
+            step(&mut a_l.other, at, (music - 1.0, music), (1.0, 0.0));
+        }
+        TemplateKind::DrumsBridge => {
+            // A's bass, music and vocal leave as B's music and vocal arrive, at the middle;
+            // A's drums carry the beat under them until the end, where B's drums and bass
+            // take over (one low end at a time: A's kick, then B's).
+            step(&mut a_l.vocals, at, (a_out - 0.25, a_out), (1.0, 0.0));
+            step(&mut a_l.bass, at, (half - QUICK, half), (1.0, 0.0));
+            step(&mut a_l.other, at, (half - 1.0, half), (1.0, 0.0));
+            b_l.gain.at(at(0.0), 0.0, CurveShape::Hold);
+            b_l.gain.at(at(half - 1.0), 0.0, CurveShape::EqualPower);
+            b_l.gain.at(at(half), 1.0, CurveShape::Hold);
+            b_in_by(b_l, Stem::Drums, len, QUICK);
+            b_in_by(b_l, Stem::Bass, len, QUICK);
+        }
+        TemplateKind::AcapellaBridge => match spec.params.acapella {
+            Some(AcapellaDirection::Incoming) => {
+                // A is not singing; B's vocal arrives over A's music from the pivot; B's music
+                // takes over at the middle.
+                a_l.vocals.at(at(0.0), 0.0, CurveShape::Hold);
+                b_l.gain.at(at(0.0), 0.0, CurveShape::EqualPower);
+                b_l.gain.at(at(1.0), 1.0, CurveShape::Hold);
+                for (stem, over) in [
+                    (Stem::Drums, QUICK),
+                    (Stem::Bass, QUICK),
+                    (Stem::Other, 1.0),
+                ] {
+                    step(a_l.stem(stem), at, (half - over, half), (1.0, 0.0));
+                    b_in_by(b_l, stem, half, over);
+                }
+            }
+            _ => {
+                // A's music leaves as B's arrives at the middle; A's vocal sings on to the end
+                // of its line, into an echo that rings until B's vocal comes in at the end.
+                for (stem, over) in [
+                    (Stem::Drums, QUICK),
+                    (Stem::Bass, QUICK),
+                    (Stem::Other, 1.0),
+                ] {
+                    step(a_l.stem(stem), at, (half - over, half), (1.0, 0.0));
+                }
+                b_l.gain.at(at(0.0), 0.0, CurveShape::Hold);
+                b_l.gain.at(at(half - 1.0), 0.0, CurveShape::EqualPower);
+                b_l.gain.at(at(half), 1.0, CurveShape::Hold);
+                let tr = &cfg.transitions;
+                let period = a.beat_period().unwrap_or(0.5);
+                let delay = (tr.echo_delay_beats * period * sr) as f32;
+                a_l.delay
+                    .at(at(a_out - 1.0), delay.max(1.0), CurveShape::Hold);
+                a_l.feedback
+                    .at(at(a_out - 1.0), tr.echo_feedback, CurveShape::Hold);
+                a_l.send.at(at(a_out - 1.0), 0.0, CurveShape::Linear);
+                a_l.send.at(at(a_out), tr.echo_send, CurveShape::Hold);
+            }
+        },
+        _ => {}
+    }
 }
 
 fn unsynced(
@@ -578,6 +798,7 @@ fn unsynced(
             let build_start = pivot_s - f64::from(spec.length_beats) * period;
             let echo = echo_of(spec, a, cfg);
             let delay = (echo.delay_beats * period * sr) as f32;
+            let tail_end = pivot_s + echo.tail_s;
             let lanes = &mut a_clip.lanes;
             lanes
                 .delay
@@ -587,7 +808,6 @@ fn unsynced(
                 .at(at(build_start), echo.feedback, CurveShape::Hold);
             if let Some(e) = spec.params.echo {
                 // The tail rings its bars, then its feedback closes over the last beat.
-                let tail_end = pivot_s + echo.tail_s;
                 lanes.feedback.at(
                     at((tail_end - period).max(pivot_s)),
                     e.feedback,
@@ -597,6 +817,17 @@ fn unsynced(
             }
             lanes.send.at(at(build_start), 0.0, CurveShape::Linear);
             lanes.send.at(at(pivot_s), tr.echo_send, CurveShape::Hold);
+            if spec.params.echo.is_some_and(|e| e.vocal_only) && a.has_stems() {
+                // Only the vocal is echoed out (TX-06): A's instrumental leaves over the build
+                // as the send opens, so the echo is fed its last line and little else, and only
+                // the vocal rings in the tail. On A's own deck: the vocal needs no deck of its
+                // own when the instrumental leaves with the build.
+                for stem in [Stem::Drums, Stem::Bass, Stem::Other] {
+                    let lane = lanes.stem(stem);
+                    lane.at(at(build_start), 1.0, CurveShape::EqualPower);
+                    lane.at(at(pivot_s - ECHO_DRY_STOP_S), 0.0, CurveShape::Hold);
+                }
+            }
             lanes
                 .gain
                 .at(at(pivot_s - ECHO_DRY_STOP_S), 1.0, CurveShape::Linear);

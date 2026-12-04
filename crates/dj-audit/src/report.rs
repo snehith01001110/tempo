@@ -154,6 +154,10 @@ pub struct SetsSummary {
     pub level_step_worst_lu: f32,
     /// V6: neighbours over the gate, over all sets.
     pub level_steps_over: usize,
+    /// V7: share of all transitions using a stem technique, over the sets with stems ready
+    /// (`None` when none had them).
+    #[serde(default)]
+    pub stems_used: Option<f32>,
     /// Set gates failed, by name, counted over sets.
     pub failing: Vec<(String, usize)>,
 }
@@ -198,6 +202,15 @@ pub fn summarize_sets(sets: &[SetScorecard]) -> Option<SetsSummary> {
         moments_share: sets.iter().map(|s| s.moments.0).sum::<usize>() as f32 / total.max(1) as f32,
         level_step_worst_lu: sets.iter().map(|s| s.level_steps.0).fold(0.0, f32::max),
         level_steps_over: sets.iter().map(|s| s.level_steps.1).sum(),
+        stems_used: {
+            let with: Vec<&SetScorecard> = sets.iter().filter(|s| s.stems_used.is_some()).collect();
+            let n: usize = with.iter().map(|s| s.transitions).sum();
+            let used: f32 = with
+                .iter()
+                .map(|s| s.stems_used.unwrap_or(0.0) * s.transitions as f32)
+                .sum();
+            (!with.is_empty()).then(|| used / n.max(1) as f32)
+        },
         failing,
     })
 }
@@ -418,7 +431,7 @@ pub fn summary_text(s: &Summary) -> String {
     if let Some(v) = &s.sets {
         let _ = writeln!(
             o,
-            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 n/a; V6 level steps over 3 LU {} (largest {:.1} LU); V7 n/a; V8 n/a",
+            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 n/a; V6 level steps over 3 LU {} (largest {:.1} LU); V7 {}; V8 n/a",
             v.sets,
             v.judged,
             v.passing,
@@ -428,7 +441,11 @@ pub fn summary_text(s: &Summary) -> String {
             v.range_min,
             v.moments_share * 100.0,
             v.level_steps_over,
-            v.level_step_worst_lu
+            v.level_step_worst_lu,
+            v.stems_used.map_or_else(
+                || "n/a (no stems)".to_owned(),
+                |x| format!("stems used {:.0} %", x * 100.0)
+            )
         );
         if !v.failing.is_empty() {
             let f: Vec<String> = v.failing.iter().map(|(n, c)| format!("{n}: {c}")).collect();
@@ -479,14 +496,18 @@ fn set_html(s: &SetScorecard) -> String {
         "<table><tr><td>V1 spread</td><td>{spread}</td><td>V2 runs</td><td>{} family, {} variant</td></tr>\
          <tr><td>V3 range</td><td>{} families</td><td>V4 moments</td><td>{} ({:.0} %)</td></tr>\
          <tr><td>V5 song length</td><td>{na}</td><td>V6 level steps</td><td>{} over 3 LU, largest {:.1} LU</td></tr>\
-         <tr><td>V7 stems used</td><td>{na}</td><td>V8 wow inventory</td><td>{na}</td></tr></table>",
+         <tr><td>V7 stems used</td><td>{}</td><td>V8 wow inventory</td><td>{na}</td></tr></table>",
         s.family_runs,
         s.variant_repeats,
         s.range,
         s.moments.0,
         s.moments.1 * 100.0,
         s.level_steps.1,
-        s.level_steps.0
+        s.level_steps.0,
+        s.stems_used.map_or_else(
+            || "<span class=\"muted\">no stems</span>".to_owned(),
+            |x| format!("{:.0} %", x * 100.0)
+        )
     );
     o
 }

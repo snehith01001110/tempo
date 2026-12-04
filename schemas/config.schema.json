@@ -332,6 +332,11 @@
           "unknown_lufs": -14.0
         },
         "templates": {
+          "acapella_bridge": {
+            "base": 0.15,
+            "tonal_overlap": 1.0,
+            "wow": 0.3
+          },
           "blend_bass_swap": {
             "base": 0.0,
             "tonal_overlap": 1.0,
@@ -342,6 +347,11 @@
             "tonal_overlap": 0.05,
             "wow": 0.07
           },
+          "drums_bridge": {
+            "base": 0.15,
+            "tonal_overlap": 0.0,
+            "wow": 0.2
+          },
           "echo_out": {
             "base": 0.3,
             "tonal_overlap": 0.15,
@@ -351,6 +361,16 @@
             "base": 0.25,
             "tonal_overlap": 0.5,
             "wow": 0.1
+          },
+          "half_double_time": {
+            "base": 0.1,
+            "tonal_overlap": 1.0,
+            "wow": 0.15
+          },
+          "part_swap": {
+            "base": 0.1,
+            "tonal_overlap": 1.0,
+            "wow": 0.2
           },
           "plain_crossfade": {
             "base": 0.8,
@@ -366,6 +386,11 @@
             "base": 0.1,
             "tonal_overlap": 1.0,
             "wow": 0.1
+          },
+          "vocal_safe_blend": {
+            "base": 0.05,
+            "tonal_overlap": 1.0,
+            "wow": 0.12
           }
         },
         "tempo": {
@@ -1857,6 +1882,11 @@
           "description": "Base cost and tonal overlap of each template.",
           "$ref": "#/$defs/TemplateCosts",
           "default": {
+            "acapella_bridge": {
+              "base": 0.15,
+              "tonal_overlap": 1.0,
+              "wow": 0.3
+            },
             "blend_bass_swap": {
               "base": 0.0,
               "tonal_overlap": 1.0,
@@ -1867,6 +1897,11 @@
               "tonal_overlap": 0.05,
               "wow": 0.07
             },
+            "drums_bridge": {
+              "base": 0.15,
+              "tonal_overlap": 0.0,
+              "wow": 0.2
+            },
             "echo_out": {
               "base": 0.3,
               "tonal_overlap": 0.15,
@@ -1876,6 +1911,16 @@
               "base": 0.25,
               "tonal_overlap": 0.5,
               "wow": 0.1
+            },
+            "half_double_time": {
+              "base": 0.1,
+              "tonal_overlap": 1.0,
+              "wow": 0.15
+            },
+            "part_swap": {
+              "base": 0.1,
+              "tonal_overlap": 1.0,
+              "wow": 0.2
             },
             "plain_crossfade": {
               "base": 0.8,
@@ -1891,6 +1936,11 @@
               "base": 0.1,
               "tonal_overlap": 1.0,
               "wow": 0.1
+            },
+            "vocal_safe_blend": {
+              "base": 0.05,
+              "tonal_overlap": 1.0,
+              "wow": 0.12
             }
           }
         },
@@ -2679,6 +2729,15 @@
       "description": "Base cost, tonal overlap and wow of each family. Lower base cost means preferred when\nfeasible: long synced blends first, the plain crossfade last. The wow values are small\nagainst the differences in base cost: they lean a choice, they do not decide a pair alone.",
       "type": "object",
       "properties": {
+        "acapella_bridge": {
+          "description": "`AcapellaBridge` (TX-06): a vocal over the other song's music, all tonal.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.15,
+            "tonal_overlap": 1.0,
+            "wow": 0.3
+          }
+        },
         "blend_bass_swap": {
           "description": "`BlendBassSwap`.",
           "$ref": "#/$defs/TemplateCost",
@@ -2697,6 +2756,15 @@
             "wow": 0.07
           }
         },
+        "drums_bridge": {
+          "description": "`DrumsBridge` (TX-06): no pitched part of A plays with B's, so no tonal overlap.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.15,
+            "tonal_overlap": 0.0,
+            "wow": 0.2
+          }
+        },
         "echo_out": {
           "description": "`EchoOut`.",
           "$ref": "#/$defs/TemplateCost",
@@ -2713,6 +2781,24 @@
             "base": 0.25,
             "tonal_overlap": 0.5,
             "wow": 0.1
+          }
+        },
+        "half_double_time": {
+          "description": "`HalfDoubleTime` (TX-06).",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.1,
+            "tonal_overlap": 1.0,
+            "wow": 0.15
+          }
+        },
+        "part_swap": {
+          "description": "`PartSwap` (TX-06).",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.1,
+            "tonal_overlap": 1.0,
+            "wow": 0.2
           }
         },
         "plain_crossfade": {
@@ -2740,6 +2826,15 @@
             "base": 0.1,
             "tonal_overlap": 1.0,
             "wow": 0.1
+          }
+        },
+        "vocal_safe_blend": {
+          "description": "`VocalSafeBlend` (TX-06).",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.05,
+            "tonal_overlap": 1.0,
+            "wow": 0.12
           }
         }
       },

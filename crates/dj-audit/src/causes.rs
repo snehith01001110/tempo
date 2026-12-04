@@ -12,13 +12,18 @@ use dj_planner::{CostParts, Step};
 use crate::set::family;
 
 /// Every family the planner can choose between (the fail-safe crossfade is not a choice).
-pub const FAMILIES: [TemplateKind; 6] = [
+pub const FAMILIES: [TemplateKind; 11] = [
     TemplateKind::BlendBassSwap,
     TemplateKind::QuickBlend,
     TemplateKind::TempoRampBlend,
     TemplateKind::EchoOut,
     TemplateKind::FilterFade,
     TemplateKind::CutOnOne,
+    TemplateKind::VocalSafeBlend,
+    TemplateKind::PartSwap,
+    TemplateKind::DrumsBridge,
+    TemplateKind::AcapellaBridge,
+    TemplateKind::HalfDoubleTime,
 ];
 
 /// Why a family lost.
@@ -55,6 +60,13 @@ pub enum Cause {
     LookAhead,
     /// It repeats a family or a variant just played, or a moment over the budget (TX-03).
     Variety,
+    /// The family plays only with both songs' stems, and they are not ready, or the parts it
+    /// moves do not fit here (a line across a handover; TX-06).
+    NoStems,
+    /// The songs do not fold at double or half time (TX-06).
+    NotFolded,
+    /// A song's vocal lines are unknown, or the vocals cannot be kept apart here (TX-06).
+    NoVocalLines,
 }
 
 impl Cause {
@@ -67,6 +79,9 @@ impl Cause {
             Cause::KeyClash => "key clash or unknown key",
             Cause::NoPhrasePoint => "no phrase point",
             Cause::NoBeatlessPassage => "no beatless passage",
+            Cause::NoStems => "no stems, or the parts do not fit",
+            Cause::NotFolded => "not at double or half time",
+            Cause::NoVocalLines => "vocals unknown or not kept apart",
             Cause::PredictedHole => "predicted hole",
             Cause::PredictedJump => "predicted jump",
             Cause::PredictedGate => "predicted gate failure",
@@ -176,6 +191,16 @@ fn absent(t: TemplateKind, facts: PairFacts, tempo: &TempoMatchConfig) -> Cause 
             }
         }
         TemplateKind::FilterFade => Cause::NoBeatlessPassage,
+        TemplateKind::DrumsBridge | TemplateKind::AcapellaBridge if facts.both_full => {
+            Cause::NoStems
+        }
+        TemplateKind::HalfDoubleTime if facts.both_full => Cause::NotFolded,
+        TemplateKind::VocalSafeBlend if facts.both_full => Cause::NoVocalLines,
+        TemplateKind::PartSwap
+        | TemplateKind::VocalSafeBlend
+        | TemplateKind::DrumsBridge
+        | TemplateKind::AcapellaBridge
+        | TemplateKind::HalfDoubleTime => Cause::NotBeatMatchable,
         _ => Cause::NoPhrasePoint,
     }
 }

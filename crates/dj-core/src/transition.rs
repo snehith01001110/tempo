@@ -55,11 +55,55 @@ pub enum TemplateKind {
     /// An equal-power crossfade without beat alignment. The fallback when analysis is missing
     /// or untrusted, and the fail-safe when no other plan is valid near the end of a track.
     PlainCrossfade,
+    /// A blend that keeps the two vocals apart (TX-06). B's drums come first; A's vocal ends
+    /// with the line it is singing at the middle, and B's vocal comes in on the next bar line,
+    /// never before the middle. Bar by bar: B's drums rise from the pivot while A plays on;
+    /// B's music joins at the bass swap (or before its vocal); the low end changes hands as in
+    /// a blend; A fades as in a blend. Without stems, B's mid band (where its vocal sits) opens
+    /// over the bar before its vocal is due, and only the timing keeps the vocals apart: A must
+    /// sing nothing from then on and B nothing before.
+    ///
+    /// Needs: what the blend needs, and both songs' vocal lines.
+    VocalSafeBlend,
+    /// Over 16 or 32 beats the songs trade parts (TX-06): drums over the first bar, the bass at
+    /// the middle (on a bar), the music three quarters in, A's vocal there too or at the end
+    /// of the line it is singing, B's vocal a beat later; each part plays from one song at a
+    /// time and the level holds.
+    ///
+    /// Needs: both songs' stems, what the blend needs, A's line at the three-quarter mark over
+    /// two beats before the end. Never chosen without stems.
+    PartSwap,
+    /// Only A's drums carry the beat under B (TX-06): A's bass, music and vocal leave over the
+    /// beat before the middle of the overlap, where B's music and vocal arrive; at the end
+    /// A's drums hand over to B's drums and bass. No pitched part of A sounds with one of B,
+    /// so the keys need not agree.
+    ///
+    /// Needs: both songs' stems, a beat-matchable pair, A's vocal lines and no line of A
+    /// across the middle. Never chosen without stems.
+    DrumsBridge,
+    /// One song's vocal sings over the other's instrumental (TX-06), on the two decks with
+    /// stem lanes ([`AcapellaDirection`]). Outgoing: A's instrumental leaves over the two beats
+    /// before the middle as B's arrives, A's vocal sings on to the end of its line, and B's
+    /// vocal comes in at the end. Incoming: A is not singing; B's vocal arrives over A's
+    /// instrumental from the pivot, and B's instrumental takes over at the middle. Never two
+    /// vocals at once, and one song's drums carry the beat.
+    ///
+    /// Needs: both songs' stems and vocal lines, keys that fit; outgoing, A singing across the
+    /// middle and its line over by the beat before the end; incoming, A silent from a bar
+    /// before the pivot and B singing in the first half. Never chosen without stems.
+    AcapellaBridge,
+    /// A blend between songs whose tempos fold at 2:1 (70 with 140, 85 with 170; TX-06): one
+    /// groove at a time. B's drums (without stems, its highs) stay out until the bass swap,
+    /// where A's leave as B's arrive; a half-time and a double-time pattern never play
+    /// together.
+    ///
+    /// Needs: a pair matched at double or half time, and what the blend needs.
+    HalfDoubleTime,
 }
 
 impl TemplateKind {
     /// Every family, in a fixed order.
-    pub const ALL: [TemplateKind; 7] = [
+    pub const ALL: [TemplateKind; 12] = [
         TemplateKind::BlendBassSwap,
         TemplateKind::QuickBlend,
         TemplateKind::TempoRampBlend,
@@ -67,6 +111,11 @@ impl TemplateKind {
         TemplateKind::FilterFade,
         TemplateKind::CutOnOne,
         TemplateKind::PlainCrossfade,
+        TemplateKind::VocalSafeBlend,
+        TemplateKind::PartSwap,
+        TemplateKind::DrumsBridge,
+        TemplateKind::AcapellaBridge,
+        TemplateKind::HalfDoubleTime,
     ];
 
     /// The family's name on the wire and in reports (`blend_bass_swap`, `echo_out`, ...).
@@ -79,7 +128,21 @@ impl TemplateKind {
             TemplateKind::FilterFade => "filter_fade",
             TemplateKind::CutOnOne => "cut_on_one",
             TemplateKind::PlainCrossfade => "plain_crossfade",
+            TemplateKind::VocalSafeBlend => "vocal_safe_blend",
+            TemplateKind::PartSwap => "part_swap",
+            TemplateKind::DrumsBridge => "drums_bridge",
+            TemplateKind::AcapellaBridge => "acapella_bridge",
+            TemplateKind::HalfDoubleTime => "half_double_time",
         }
+    }
+
+    /// Whether the family plays only with both songs' stems (TX-06): it has no stemless form
+    /// and is never chosen without them.
+    pub const fn needs_stems(self) -> bool {
+        matches!(
+            self,
+            TemplateKind::PartSwap | TemplateKind::DrumsBridge | TemplateKind::AcapellaBridge
+        )
     }
 
     /// What the family declares to the scorecard (ADR 0022, 0033): a cut contains a moment (B
@@ -107,7 +170,14 @@ impl TemplateKind {
     pub const fn is_synced(self) -> bool {
         matches!(
             self,
-            TemplateKind::BlendBassSwap | TemplateKind::QuickBlend | TemplateKind::TempoRampBlend
+            TemplateKind::BlendBassSwap
+                | TemplateKind::QuickBlend
+                | TemplateKind::TempoRampBlend
+                | TemplateKind::VocalSafeBlend
+                | TemplateKind::PartSwap
+                | TemplateKind::DrumsBridge
+                | TemplateKind::AcapellaBridge
+                | TemplateKind::HalfDoubleTime
         )
     }
 }
@@ -193,6 +263,12 @@ impl TransitionSpec {
         }
         if let Some(e) = p.echo {
             v.push_str(&format!("/echo-{}b-{}bar", e.delay_beats, e.tail_bars));
+            if e.vocal_only {
+                v.push_str("/vocal");
+            }
+        }
+        if let Some(d) = p.acapella {
+            v.push_str(&format!("/{}", d.name()));
         }
         if let Some(f) = p.filter {
             v.push_str(&format!("/{}-q{}", f.swept.name(), f.resonance));
@@ -318,6 +394,35 @@ pub struct EchoParams {
     pub feedback: f32,
     /// Bars the echo rings after A's dry signal stops; then its feedback closes.
     pub tail_bars: u32,
+    /// Only A's vocal is echoed out (TX-06, with A's stems): A's drums, bass and music leave
+    /// over the build, so its last line alone feeds the echo and rings in the tail. Absent in
+    /// records before TX-06: the whole song.
+    #[serde(default)]
+    pub vocal_only: bool,
+}
+
+/// Which way an acapella bridge goes (TX-06).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcapellaDirection {
+    /// A's vocal sings on over B's instrumental.
+    Outgoing,
+    /// B's vocal arrives over A's instrumental.
+    Incoming,
+}
+
+impl AcapellaDirection {
+    /// Both directions.
+    pub const ALL: [AcapellaDirection; 2] =
+        [AcapellaDirection::Outgoing, AcapellaDirection::Incoming];
+
+    /// Its name in variants.
+    pub const fn name(self) -> &'static str {
+        match self {
+            AcapellaDirection::Outgoing => "acapella-out",
+            AcapellaDirection::Incoming => "acapella-in",
+        }
+    }
 }
 
 /// A filter fade's filter (ADR 0033).
@@ -343,4 +448,7 @@ pub struct TechniqueParams {
     pub filter: Option<FilterParams>,
     /// Cut on the one: beats of silence before B lands (0 or 1).
     pub cut_gap_beats: u32,
+    /// Acapella bridge: whose vocal bridges (TX-06).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acapella: Option<AcapellaDirection>,
 }

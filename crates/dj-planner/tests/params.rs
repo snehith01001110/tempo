@@ -120,6 +120,7 @@ fn an_echo_out_plays_its_delay_feedback_and_tail() {
             delay_beats,
             feedback,
             tail_bars,
+            vocal_only: false,
         });
         let t = timeline(&p, &step, spec);
         let lanes = &clip(&t, 0).lanes;

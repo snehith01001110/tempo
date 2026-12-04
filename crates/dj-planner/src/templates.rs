@@ -11,7 +11,8 @@ use dj_core::analysis::{
 };
 use dj_core::config::PlannerConfig;
 use dj_core::transition::{
-    EchoParams, FilterParams, SwapPoint, TechniqueParams, TemplateKind, TempoPlan, TransitionSpec,
+    AcapellaDirection, EchoParams, FilterParams, SwapPoint, TechniqueParams, TemplateKind,
+    TempoPlan, TransitionSpec,
 };
 
 use crate::clock::SyncClock;
@@ -1126,11 +1127,46 @@ fn synced(
         }
         _ => {}
     }
+    // The techniques that use the stems or the vocal lines (TX-06), 16 and 32 beats each.
+    let stems = p.a.has_stems() && p.b.has_stems();
+    let folded = (ratio - 1.0).abs() > 1e-6;
+    let mut stem_families: Vec<TemplateKind> = Vec::new();
+    if !p.express && matches!(class, SyncClass::Free | SyncClass::Ramp) {
+        if folded {
+            stem_families.push(TemplateKind::HalfDoubleTime);
+        }
+        if class == SyncClass::Free {
+            if p.a.vocal_lines().is_some() && p.b.vocal_lines().is_some() {
+                stem_families.push(TemplateKind::VocalSafeBlend);
+            }
+            if stems {
+                stem_families.push(TemplateKind::PartSwap);
+                stem_families.push(TemplateKind::DrumsBridge);
+                stem_families.push(TemplateKind::AcapellaBridge);
+            }
+        }
+    }
+    for &template in &stem_families {
+        for length in [16, 32] {
+            lengths.push((template, length));
+        }
+    }
     // Each length with the bass handovers it allows (ADR 0033): a quick blend swaps at its
     // middle; a blend of 32 beats or more may swap early, in the middle or late.
     let mut options: Vec<(TemplateKind, u32, TechniqueParams)> = Vec::new();
     for &(template, length) in &lengths {
-        if template == TemplateKind::QuickBlend {
+        if template == TemplateKind::AcapellaBridge {
+            for direction in AcapellaDirection::ALL {
+                let params = TechniqueParams {
+                    acapella: Some(direction),
+                    ..TechniqueParams::default()
+                };
+                options.push((template, length, params));
+            }
+        } else if matches!(
+            template,
+            TemplateKind::PartSwap | TemplateKind::DrumsBridge | TemplateKind::QuickBlend
+        ) {
             options.push((template, length, TechniqueParams::default()));
         } else if length >= 32 && !p.express {
             for &swap in &tr.bass_swap_points {
@@ -1180,6 +1216,9 @@ fn synced(
                     continue;
                 };
                 if clock.max_deviation > stretch_limit(p, cfg, exit.time, entry.time) {
+                    continue;
+                }
+                if !stem_fits(p, template, &params, (a0, b0, ratio), length) {
                     continue;
                 }
                 let (Some(a_start), Some(a_end), Some(b_free)) = (
@@ -1262,6 +1301,209 @@ fn synced(
     }
 }
 
+/// Where the parts of a stem technique change hands, in master beats from the pivot (TX-06),
+/// as the compiler writes them and the preconditions check them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Handover {
+    /// Beats per bar of A.
+    pub(crate) bar: f64,
+    /// The middle of the overlap, on a bar.
+    pub(crate) half: f64,
+    /// Three quarters in, on a bar.
+    pub(crate) three_quarters: f64,
+}
+
+impl Handover {
+    pub(crate) fn of(a: &Prepared, length: u32) -> Self {
+        let bar = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
+        let len = f64::from(length);
+        let on_bar = |x: f64| ((x / bar).round() * bar).clamp(bar, (len - bar).max(bar));
+        Self {
+            bar,
+            half: on_bar(len / 2.0),
+            three_quarters: on_bar(len * 0.75),
+        }
+    }
+}
+
+/// Where the vocals change hands in a technique that moves them (TX-06), master beats from the
+/// pivot: A's vocal is out by `a_out` (it fades over the quarter beat before), B's vocal is in
+/// by `b_in` (it rises over the beat before). `None` where the technique leaves a vocal to the
+/// song's own fader.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct VocalMarks {
+    pub(crate) a_out: Option<f64>,
+    pub(crate) b_in: Option<f64>,
+}
+
+/// A line edge this close to a handover counts as on it: a quarter beat, seconds.
+fn edge_tolerance(t: &Prepared) -> f64 {
+    t.beat_period().unwrap_or(0.5) / 4.0
+}
+
+/// Whether one of `t`'s lines sounds across its own second `x` (unknown lines: it may).
+fn crosses(t: &Prepared, x: Option<f64>) -> bool {
+    let tol = edge_tolerance(t);
+    match (t.vocal_lines(), x) {
+        (Some(lines), Some(x)) => lines.iter().any(|&(s, e)| s < x - tol && e > x + tol),
+        _ => true,
+    }
+}
+
+/// The master beat (whole, from the pivot at A's beat `a0`) by which the line of A sounding
+/// at master beat `x` has ended; `x` when none sounds there. `None` when A's lines or beats are
+/// unknown.
+fn line_end_from(a: &Prepared, a0: usize, x: f64) -> Option<f64> {
+    let lines = a.vocal_lines()?;
+    let t = a.beat_time(a0 as f64 + x)?;
+    let tol = edge_tolerance(a);
+    match lines.iter().find(|&&(s, e)| s < t - tol && e > t + tol) {
+        None => Some(x),
+        Some(&(_, end)) => {
+            let mut m = x;
+            loop {
+                let bt = a.beat_time(a0 as f64 + m)?;
+                if bt >= end - tol {
+                    return Some(m);
+                }
+                m += 1.0;
+            }
+        }
+    }
+}
+
+/// The vocal marks of `template` from A's beat `a0` and B's beat `b0` at `ratio` B beats per
+/// A beat over `length` beats (TX-06), or `None` when the technique does not fit there: the
+/// preconditions on the vocal lines each family states.
+pub(crate) fn vocal_marks(
+    a: &Prepared,
+    b: &Prepared,
+    template: TemplateKind,
+    params: &TechniqueParams,
+    (a0, b0, ratio): (usize, usize, f64),
+    length: u32,
+) -> Option<VocalMarks> {
+    let stems = a.has_stems() && b.has_stems();
+    let h = Handover::of(a, length);
+    let len = f64::from(length);
+    let a_time = |m: f64| a.beat_time(a0 as f64 + m);
+    let b_time = |m: f64| b.beat_time(b0 as f64 + ratio * m);
+    let sings = |t: &Prepared, from: Option<f64>, to: Option<f64>| match (from, to) {
+        (Some(f), Some(e)) => sings_in(t, f, e),
+        _ => true,
+    };
+    let on_bar_after = |m: f64| (m / h.bar).ceil() * h.bar;
+    match template {
+        TemplateKind::VocalSafeBlend => {
+            a.vocal_lines()?;
+            b.vocal_lines()?;
+            if stems {
+                // A's vocal ends with its line at the middle (or before the one starting
+                // there); B's comes in on the next bar line, after the middle.
+                let e = line_end_from(a, a0, h.half)?;
+                let v = on_bar_after(e).max(h.half);
+                (v + 1.0 <= len).then_some(VocalMarks {
+                    a_out: Some(e),
+                    b_in: Some(v + 1.0),
+                })
+            } else {
+                // Only the timing keeps the vocals apart: A sings nothing from B's vocal entry
+                // (a bar after A's last line before the middle) to the end, and B nothing
+                // before it.
+                let e = line_end_from(a, a0, h.half)?;
+                let v = on_bar_after(e).max(h.half) + h.bar;
+                (v <= len
+                    && !sings(a, a_time(v - h.bar), a_time(len))
+                    && !sings(b, b_time(0.0), b_time(v - h.bar)))
+                .then_some(VocalMarks {
+                    a_out: None,
+                    b_in: Some(v),
+                })
+            }
+        }
+        // A's vocal leaves with its music three quarters in, or at the end of the line it is
+        // singing there; B's a beat later.
+        TemplateKind::PartSwap => {
+            let e = line_end_from(a, a0, h.three_quarters)?;
+            // The music leaves a beat after the vocal, a beat before the end at the latest.
+            (stems && e <= len - 2.0).then_some(VocalMarks {
+                a_out: Some(e),
+                b_in: Some(e + 1.0),
+            })
+        }
+        // A's pitched parts leave at the middle, never mid-line, as B's music and vocal arrive.
+        TemplateKind::DrumsBridge => (stems
+            && a.vocal_lines().is_some()
+            && !crosses(a, a_time(h.half)))
+        .then_some(VocalMarks {
+            a_out: Some(h.half),
+            b_in: Some(h.half + 1.0),
+        }),
+        TemplateKind::AcapellaBridge if stems => match params.acapella? {
+            // A sings across the middle, alone over B's music for at least two beats; its line
+            // ends a beat before the end, where B's vocal comes in, and no other starts.
+            AcapellaDirection::Outgoing => {
+                a.vocal_lines()?;
+                if !crosses(a, a_time(h.half)) {
+                    return None;
+                }
+                let e = line_end_from(a, a0, h.half)?;
+                let tol = edge_tolerance(a);
+                let next = a_time(e).map(|t| t + tol);
+                let end = a_time(len).map(|t| t - tol);
+                (e >= h.half + 2.0 && e <= len - 1.0 && !sings(a, next, end)).then_some(
+                    VocalMarks {
+                        a_out: Some(e),
+                        b_in: Some(len),
+                    },
+                )
+            }
+            // A is silent from a bar before the pivot to the end; B sings in the first half,
+            // over A's music.
+            AcapellaDirection::Incoming => {
+                a.vocal_lines()?;
+                b.vocal_lines()?;
+                (!sings(a, a_time(-h.bar), a_time(len))
+                    && sings_in_opt(b, b_time(0.0), b_time(h.half)))
+                .then_some(VocalMarks {
+                    a_out: Some(0.0),
+                    b_in: Some(1.0),
+                })
+            }
+        },
+        _ => None,
+    }
+}
+
+/// Whether `t` sings somewhere in `from..to` (unknown times: no).
+fn sings_in_opt(t: &Prepared, from: Option<f64>, to: Option<f64>) -> bool {
+    match (from, to) {
+        (Some(f), Some(e)) => sings_in(t, f, e),
+        _ => false,
+    }
+}
+
+/// Whether a technique that uses the stems or the vocal lines may play this pair here
+/// (TX-06), beyond what every synced technique needs.
+fn stem_fits(
+    p: &PairInput<'_>,
+    template: TemplateKind,
+    params: &TechniqueParams,
+    at: (usize, usize, f64),
+    length: u32,
+) -> bool {
+    match template {
+        TemplateKind::VocalSafeBlend
+        | TemplateKind::PartSwap
+        | TemplateKind::DrumsBridge
+        | TemplateKind::AcapellaBridge => {
+            vocal_marks(p.a, p.b, template, params, at, length).is_some()
+        }
+        TemplateKind::HalfDoubleTime => (at.2 - 1.0).abs() > 1e-6,
+        _ => true,
+    }
+}
+
 /// Pitch shifts worth trying for B: none, and ±1.. semitones when the keys clash.
 fn pitch_options(p: &PairInput<'_>, max_pitch: i8) -> Vec<i8> {
     let mut out = vec![0];
@@ -1333,7 +1575,12 @@ fn unsynced(
                 let moment = cue_cost(cfg, t, exit, entry) + misfit(cfg, p, t, exit, entry, None);
                 let base = cfg.templates.get(t).base;
                 let level = level_cost(cfg, p, exit.time - f64::from(build) * period, entry.time);
+                // The vocal-only form needs a line of A in the build to echo (TX-06).
+                let sings = sings_in(p.a, exit.time - f64::from(build) * period, exit.time);
                 for echo in echo_options(cfg, p.a, p.express) {
+                    if echo.is_some_and(|e| e.vocal_only) && !sings {
+                        continue;
+                    }
                     let mut spec = common(t, build, f64::from(build) * period);
                     spec.params.echo = echo;
                     offer(
@@ -1537,6 +1784,12 @@ fn plain_spec(
     }
 }
 
+/// Whether `t` has a vocal line sounding somewhere in `from..to` (its own seconds).
+fn sings_in(t: &Prepared, from: f64, to: f64) -> bool {
+    t.vocal_lines()
+        .is_some_and(|l| l.iter().any(|&(s, e)| s < to && e > from))
+}
+
 /// The echoes an echo-out may use (ADR 0033): every delay and tail of the grid, each with the
 /// feedback that brings its repeats down by `echo_tail_decay_db` over the tail. The express one
 /// keeps the fixed echo of `echo_delay_beats`, `echo_feedback` and `echo_tail_s` (`None`).
@@ -1551,13 +1804,22 @@ pub(crate) fn echo_options(
     let tr = &cfg.transitions;
     let bpb = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
     let mut out = Vec::with_capacity(tr.echo_delays_beats.len() * tr.echo_tail_bars.len());
+    // With A's stems, each echo also in its vocal-only form (TX-06).
+    let forms: &[bool] = if a.has_stems() {
+        &[false, true]
+    } else {
+        &[false]
+    };
     for &delay_beats in &tr.echo_delays_beats {
         for &tail_bars in &tr.echo_tail_bars {
-            out.push(Some(EchoParams {
-                delay_beats,
-                feedback: echo_feedback(tr.echo_tail_decay_db, delay_beats, tail_bars, bpb),
-                tail_bars,
-            }));
+            for &vocal_only in forms {
+                out.push(Some(EchoParams {
+                    delay_beats,
+                    feedback: echo_feedback(tr.echo_tail_decay_db, delay_beats, tail_bars, bpb),
+                    tail_bars,
+                    vocal_only,
+                }));
+            }
         }
     }
     out

@@ -43,6 +43,11 @@ export const DECLARES_MOMENT: Record<TemplateKind, boolean> = {
   filter_fade: false,
   cut_on_one: true,
   plain_crossfade: false,
+  vocal_safe_blend: false,
+  part_swap: false,
+  drums_bridge: false,
+  acapella_bridge: false,
+  half_double_time: false,
 };
 
 /** What the moments are worked out from: one transition as the status and its detail say. */

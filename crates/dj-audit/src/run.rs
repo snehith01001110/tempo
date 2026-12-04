@@ -262,11 +262,21 @@ fn lane_value(
         .unwrap_or(default)
 }
 
-fn is_synced(t: TemplateKind) -> bool {
+/// Whether a transition of `template` and `variant` is a stem technique (V7, TX-06): one of
+/// the families that move parts, or the vocal-only echo-out.
+pub fn uses_stems(template: TemplateKind, variant: &str) -> bool {
     matches!(
-        t,
-        TemplateKind::BlendBassSwap | TemplateKind::QuickBlend | TemplateKind::TempoRampBlend
-    )
+        template,
+        TemplateKind::VocalSafeBlend
+            | TemplateKind::PartSwap
+            | TemplateKind::DrumsBridge
+            | TemplateKind::AcapellaBridge
+            | TemplateKind::HalfDoubleTime
+    ) || (template == TemplateKind::EchoOut && variant.contains("/vocal"))
+}
+
+fn is_synced(t: TemplateKind) -> bool {
+    t.is_synced()
 }
 
 /// Audits `compiled`: renders the mix and each song alone, measures every transition.
@@ -577,10 +587,17 @@ pub fn audit_with_stems(
 
     let entries: Vec<SetEntry> = transitions
         .iter()
-        .map(|t| SetEntry {
-            family: set::family(t.template),
-            variant: t.variant.clone(),
-            moment: t.declares.moment,
+        .zip(&compiled.transitions)
+        .map(|(t, placed)| {
+            let played = |id: &TrackId| extras.with_stems.contains(id);
+            SetEntry {
+                family: set::family(t.template),
+                variant: t.variant.clone(),
+                moment: t.declares.moment,
+                stems: uses_stems(t.template, &t.variant)
+                    && played(&placed.from)
+                    && played(&placed.to),
+            }
         })
         .collect();
     let bodies: Vec<f32> = tracks.iter().map(|t| t.body_lufs).collect();

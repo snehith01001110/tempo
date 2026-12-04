@@ -9,7 +9,9 @@
 //! what the automation lets through, and from the low band the scorecard's S5 (bass clash).
 
 use dj_core::config::PlannerConfig;
-use dj_core::transition::{FilterSweep, TemplateKind, TempoPlan, TransitionSpec};
+use dj_core::transition::{
+    AcapellaDirection, FilterSweep, TemplateKind, TempoPlan, TransitionSpec,
+};
 
 use crate::compile::{
     ECHO_DRY_STOP_S, FILL_TOLERANCE_LU, echo_of, fill_gain, filter_of, swap_from,
@@ -506,6 +508,90 @@ pub(crate) fn predict(
                 )
             }
             (
+                TemplateKind::PartSwap | TemplateKind::DrumsBridge | TemplateKind::AcapellaBridge,
+                TempoPlan::Synced { beats_ratio, .. },
+            ) => {
+                // The parts change hands at compile's marks (TX-06); per-stem loudness is not
+                // known here, so each part counts as a quarter of its song's power, and the
+                // low end changes hands with the bass: at the middle, or (a drums bridge) at
+                // the end.
+                let a0 = spec.outgoing_bar.and_then(|bar| a.downbeat_index(bar))? as f64;
+                let b0 = spec.incoming_bar.and_then(|bar| b.downbeat_index(bar))? as f64;
+                let len = f64::from(spec.length_beats);
+                let master = move |u: f64| a.beat_index_at(spec.outgoing_s + u).map(|j| j - a0);
+                let b_src = move |u: f64| master(u).and_then(|m| b.beat_time(b0 + beats_ratio * m));
+                let end_u = a
+                    .beat_time(a0 + len)
+                    .map_or(len * period, |t| t - spec.outgoing_s);
+                let h = crate::templates::Handover::of(a, spec.length_beats);
+                let (bar, half, tq) = (h.bar, h.half, h.three_quarters);
+                let template = spec.template;
+                let incoming = spec.params.acapella == Some(AcapellaDirection::Incoming);
+                // The power of each song's parts still playing at master beat `m`.
+                let shares = move |m: f64| -> (f64, f64) {
+                    let up = |from: f64, to: f64| ramp(0.0, 1.0, from, to, m);
+                    match template {
+                        TemplateKind::PartSwap => (
+                            0.25 * (1.0 - up(0.0, bar))
+                                + 0.25 * (1.0 - up(half - 0.5, half))
+                                + 0.5 * (1.0 - up(tq - 1.0, tq)),
+                            0.25 * up(0.0, bar)
+                                + 0.25 * up(half - 0.5, half)
+                                + 0.25 * up(tq - 1.0, tq)
+                                + 0.25 * up(tq, tq + 1.0),
+                        ),
+                        TemplateKind::DrumsBridge => (
+                            0.25 + 0.75 * (1.0 - up(half - 1.0, half)),
+                            0.5 * up(half - 1.0, half) + 0.5 * up(len - 0.5, len),
+                        ),
+                        _ if incoming => (
+                            0.75 * (1.0 - up(half - 1.0, half)),
+                            0.25 * up(0.0, 1.0) + 0.75 * up(half - 1.0, half),
+                        ),
+                        _ => (
+                            0.75 * (1.0 - up(half - 1.0, half)) + 0.25,
+                            0.75 * up(half - 1.0, half) + 0.25 * up(len - 1.0, len),
+                        ),
+                    }
+                };
+                let (low_from, low_to) = if template == TemplateKind::DrumsBridge {
+                    (len - 0.5, len)
+                } else {
+                    (half - 0.5, half)
+                };
+                let low = move |u: f64, to_b: bool| {
+                    let m = master(u).unwrap_or(0.0);
+                    let x = ramp(0.0, 1.0, low_from, low_to, m);
+                    through(HPF_OPEN_HZ, LPF_OPEN_HZ, if to_b { x } else { 1.0 - x })
+                };
+                (
+                    Part {
+                        track: a,
+                        src: Box::new(native_a),
+                        gain: Box::new(move |u| match master(u) {
+                            None => 1.0,
+                            Some(m) if m < 0.0 => 1.0,
+                            Some(m) if m >= len => 0.0,
+                            Some(m) => shares(m).0.sqrt(),
+                        }),
+                        bands: Box::new(move |u| low(u, false)),
+                    },
+                    Part {
+                        track: b,
+                        src: Box::new(b_src),
+                        gain: Box::new(move |u| match master(u) {
+                            None => 0.0,
+                            Some(m) if m < 0.0 => 0.0,
+                            Some(m) if m >= len => 1.0,
+                            Some(m) => shares(m).1.sqrt(),
+                        }),
+                        bands: Box::new(move |u| low(u, true)),
+                    },
+                    None,
+                    (0.0, end_u),
+                )
+            }
+            (
                 _,
                 TempoPlan::Synced {
                     beats_ratio,
@@ -760,11 +846,27 @@ pub(crate) fn predict(
         period,
         spec.template == TemplateKind::EchoOut,
     );
+    // With both songs' stems, the techniques that move parts keep the vocals apart by their
+    // lanes, and a drums bridge lets the pitched parts meet only over its two-beat handover
+    // (TX-06).
+    let stems = a.has_stems() && b.has_stems();
+    let (vocal_clash_bars, both_audible_s) = match spec.template {
+        TemplateKind::PartSwap | TemplateKind::AcapellaBridge | TemplateKind::VocalSafeBlend
+            if stems =>
+        {
+            (vocal_clash_bars.map(|_| 0.0), audible_steps as f64 * STEP_S)
+        }
+        TemplateKind::DrumsBridge if stems => (
+            vocal_clash_bars.map(|_| 0.0),
+            (audible_steps as f64 * STEP_S).min(2.0 * period),
+        ),
+        _ => (vocal_clash_bars, audible_steps as f64 * STEP_S),
+    };
     Some(Prediction {
         hole_lu: body_a.min(body_b) - lowest,
         jump_db,
         bass_clash_beats: clash_steps as f64 * STEP_S / period.max(1e-3),
-        both_audible_s: audible_steps as f64 * STEP_S,
+        both_audible_s,
         vocal_clash_bars,
         vocal_cut,
         from_s: from,

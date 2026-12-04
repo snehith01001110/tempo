@@ -236,6 +236,31 @@ base = 0.8
 tonal_overlap = 0.7
 wow = 0.0
 
+[planner.templates.vocal_safe_blend]
+base = 0.05
+tonal_overlap = 1.0
+wow = 0.12
+
+[planner.templates.part_swap]
+base = 0.1
+tonal_overlap = 1.0
+wow = 0.2
+
+[planner.templates.drums_bridge]
+base = 0.15
+tonal_overlap = 0.0
+wow = 0.2
+
+[planner.templates.acapella_bridge]
+base = 0.15
+tonal_overlap = 1.0
+wow = 0.3
+
+[planner.templates.half_double_time]
+base = 0.1
+tonal_overlap = 1.0
+wow = 0.15
+
 [planner.selection]
 tempo_weight = 0.3
 key_weight = 0.6

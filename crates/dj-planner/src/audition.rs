@@ -387,6 +387,17 @@ impl Planner {
             .find(|s| s.transition == *spec)
     }
 
+    /// Every feasible option from the current track into `to` (not express), as steps with
+    /// their whole cost after what was just played, in the order of their cost before variety
+    /// (tests and tools that need a variant the per-family list does not show, TX-06).
+    pub fn options(
+        &self,
+        state: &SetState,
+        to: dj_core::ids::TrackId,
+    ) -> Result<Vec<Step>, PlanError> {
+        self.all_steps(state, to, false)
+    }
+
     /// Every feasible option from the current track into `to`, as steps with their whole
     /// cost after what was just played, cheapest first.
     fn all_steps(

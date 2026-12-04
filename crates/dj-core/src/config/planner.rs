@@ -949,6 +949,16 @@ pub struct TemplateCosts {
     pub cut_on_one: TemplateCost,
     /// `PlainCrossfade`.
     pub plain_crossfade: TemplateCost,
+    /// `VocalSafeBlend` (TX-06).
+    pub vocal_safe_blend: TemplateCost,
+    /// `PartSwap` (TX-06).
+    pub part_swap: TemplateCost,
+    /// `DrumsBridge` (TX-06): no pitched part of A plays with B's, so no tonal overlap.
+    pub drums_bridge: TemplateCost,
+    /// `AcapellaBridge` (TX-06): a vocal over the other song's music, all tonal.
+    pub acapella_bridge: TemplateCost,
+    /// `HalfDoubleTime` (TX-06).
+    pub half_double_time: TemplateCost,
 }
 
 impl Default for TemplateCosts {
@@ -966,6 +976,11 @@ impl Default for TemplateCosts {
             filter_fade: c(0.25, 0.5, 0.1),
             cut_on_one: c(0.35, 0.05, 0.07),
             plain_crossfade: c(0.8, 0.7, 0.0),
+            vocal_safe_blend: c(0.05, 1.0, 0.12),
+            part_swap: c(0.1, 1.0, 0.2),
+            drums_bridge: c(0.15, 0.0, 0.2),
+            acapella_bridge: c(0.15, 1.0, 0.3),
+            half_double_time: c(0.1, 1.0, 0.15),
         }
     }
 }
@@ -982,10 +997,15 @@ impl TemplateCosts {
             T::FilterFade => self.filter_fade,
             T::CutOnOne => self.cut_on_one,
             T::PlainCrossfade => self.plain_crossfade,
+            T::VocalSafeBlend => self.vocal_safe_blend,
+            T::PartSwap => self.part_swap,
+            T::DrumsBridge => self.drums_bridge,
+            T::AcapellaBridge => self.acapella_bridge,
+            T::HalfDoubleTime => self.half_double_time,
         }
     }
 
-    fn iter(&self) -> [(TemplateCost, &'static str); 7] {
+    fn iter(&self) -> [(TemplateCost, &'static str); 12] {
         [
             (self.blend_bass_swap, "planner.templates.blend_bass_swap"),
             (self.quick_blend, "planner.templates.quick_blend"),
@@ -994,6 +1014,11 @@ impl TemplateCosts {
             (self.filter_fade, "planner.templates.filter_fade"),
             (self.cut_on_one, "planner.templates.cut_on_one"),
             (self.plain_crossfade, "planner.templates.plain_crossfade"),
+            (self.vocal_safe_blend, "planner.templates.vocal_safe_blend"),
+            (self.part_swap, "planner.templates.part_swap"),
+            (self.drums_bridge, "planner.templates.drums_bridge"),
+            (self.acapella_bridge, "planner.templates.acapella_bridge"),
+            (self.half_double_time, "planner.templates.half_double_time"),
         ]
     }
 }
