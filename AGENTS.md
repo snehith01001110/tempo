@@ -60,7 +60,7 @@ and M9).
 | Run the engine with the console (rebuilds what changed, opens the browser) | `scripts/console [music dir]`: without a folder, choose one in the console each time (only `--resume` reuses the last one) (`--test` for synthetic tracks, `--dev` for live UI editing, `--resume`, `--mock`; `--help` for all). State stays in `target/console` unless `--real` |
 | Serve the API and a built UI | `cargo run --release -p dj-cli -- serve <dir> --ui ui/dist`, then open the `UI on` address it prints (it carries the API token) |
 | Build the app (sellable configuration, ad-hoc signed; `target/app/dj.app`) | `scripts/app` (`--licence-check` for the licence check, RL-08) |
-| The app's end-to-end check (native panel, a transition, clean quit; opens windows) | `scripts/app-check` |
+| The app's end-to-end check (native panel, a transition, clean quit, the licence; opens windows) | `scripts/app-check` (`--licence-only` for the licence part alone) |
 | Build the personal app (research-only models, the Beat This! weights; ad hoc only, never distributed; `target/app/dj Personal.app`) | `scripts/app --personal`, then `DJ_HOME=$PWD/target/app-home-personal open -n "target/app/dj Personal.app"` |
 | The personal app's end-to-end check (also: analysed with the beat model, refused by the release wall) | `scripts/app-check --personal` |
 | Whether a built app may be released (the wall, ADR 0024) | `scripts/release --check <app>` |
