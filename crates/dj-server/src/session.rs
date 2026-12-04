@@ -496,10 +496,6 @@ impl Session {
                 self.causes = causes;
                 self.shortlists = shortlists;
                 self.windows = windows;
-                // Auditions of transitions now committed are history.
-                let done = &self.plan.steps[..self.committed(now).min(self.plan.steps.len())];
-                self.auditions
-                    .retain(|(_, plays)| !done.iter().any(|d| d.transition == plays.transition));
             }
             Err(e) => self.error(&format!("the plan did not compile: {e}")),
         }
@@ -1005,6 +1001,25 @@ impl Session {
                 }
             }
         };
+        // What it chose must still start after the commit point: an earlier exit may not.
+        if plays.transition != next.transition {
+            let mut candidate = self.plan.clone();
+            candidate.steps.truncate(fixed);
+            candidate.steps.push(plays.clone());
+            let horizon = self.s(now + self.lead);
+            match compile(&self.planner, &candidate, &self.config) {
+                Ok(c)
+                    if c.transitions
+                        .get(fixed)
+                        .is_some_and(|t| t.start_s > horizon) => {}
+                _ => {
+                    return Self::reject(
+                        request_id,
+                        "what it chose would start before the commit point",
+                    );
+                }
+            }
+        }
         let message = format!(
             "auditioned: {} plays{}",
             plays.transition.variant(),
@@ -1019,8 +1034,13 @@ impl Session {
         if self.settled.len() > SETTLED_KEPT {
             self.settled.remove(0);
         }
+        // Kept (as many as the notes), not dropped once committed: a replan that picks the
+        // same transition again must play what was auditioned, or it would be auditioned again.
         self.auditions.retain(|(p, _)| *p != r.predicted);
         self.auditions.push((r.predicted.clone(), plays));
+        if self.auditions.len() > SETTLED_KEPT {
+            self.auditions.remove(0);
+        }
         self.replan(now);
         self.accept(request_id, None, &message)
     }

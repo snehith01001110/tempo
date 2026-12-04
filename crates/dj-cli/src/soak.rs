@@ -102,6 +102,7 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     let started = Instant::now();
     let mut seq = 0u64;
     let (mut auditions, mut repaired, mut audition_s) = (0u64, 0u64, 0.0f64);
+    let mut refused: Option<dj_core::transition::TransitionSpec> = None;
     while device.status().frames_played < total {
         let status = ctl.status();
         let now = status.rendered;
@@ -171,6 +172,7 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
         // time waits for it, so every one is settled before its commit point.
         if config.planner.audition.enabled
             && let Some((_, plan, state, chosen, skip)) = session.audition_job(now)
+            && refused.as_ref() != Some(&chosen.transition)
         {
             let mut ids: Vec<TrackId> = plan.order().iter().rev().take(2).copied().collect();
             ids.push(chosen.track);
@@ -197,6 +199,7 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
                 skip,
             };
             let started = Instant::now();
+            let chosen_spec = job.chosen.transition.clone();
             match crate::audition::audition(&config, &job) {
                 Ok(done) => {
                     auditions += 1;
@@ -213,13 +216,19 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
                         now,
                     );
                     if !ack.accepted {
+                        // Once: it plays as predicted (as live, where a pick is handed over once).
+                        println!("audition refused: {}", ack.message);
                         violations.push(format!("audition refused: {}", ack.message));
+                        refused = Some(chosen_spec);
                     }
                     if let Err(e) = session.check() {
                         violations.push(format!("{:.1} s: {e}", now as f64 / f64::from(sr)));
                     }
                 }
-                Err(e) => violations.push(format!("audition: {e}")),
+                Err(e) => {
+                    violations.push(format!("audition: {e}"));
+                    refused = Some(chosen_spec);
+                }
             }
         }
         if let Some(t) = session.update(now, status.quiet_samples) {

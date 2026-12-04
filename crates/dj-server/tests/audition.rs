@@ -42,11 +42,22 @@ fn command(kind: CommandKind, n: u32) -> Command {
 }
 
 /// Settles each next transition with the planner's second candidate (as an audition that
-/// rejected the first would), and returns how many were changed.
-fn settle(session: &mut Session, now: u64, n: &mut u32) -> usize {
+/// rejected the first would), and returns how many were changed. A transition is handed out
+/// once: `seen` keeps those that were.
+fn settle(
+    session: &mut Session,
+    now: u64,
+    n: &mut u32,
+    seen: &mut Vec<dj_core::transition::TransitionSpec>,
+) -> usize {
     let Some((_, _, state, chosen, _)) = session.audition_job(now) else {
         return 0;
     };
+    assert!(
+        !seen.contains(&chosen.transition),
+        "a settled transition was handed out again"
+    );
+    seen.push(chosen.transition.clone());
     let candidates = session
         .planner()
         .audition_candidates(&state, &chosen, 4)
@@ -70,8 +81,12 @@ fn settle(session: &mut Session, now: u64, n: &mut u32) -> usize {
         ),
         now,
     );
-    assert!(ack.accepted, "{ack:?}");
     session.check().unwrap();
+    if !ack.accepted {
+        // An earlier exit chosen too close to the commit point plays as predicted.
+        assert!(ack.message.contains("commit point"), "{ack:?}");
+        return 0;
+    }
     let i = session
         .plan()
         .steps
@@ -88,10 +103,10 @@ fn an_audition_settles_the_next_transition_and_the_log_replays_it() {
     let all = pool();
     let mut session = Session::new(Planner::new(all.clone(), &cfg), &cfg, None).unwrap();
     let mut now = 0u64;
-    let (mut n, mut changed) = (0u32, 0usize);
+    let (mut n, mut changed, mut seen) = (0u32, 0usize, Vec::new());
     while now < sample(30.0 * 60.0) {
-        changed += settle(&mut session, now, &mut n);
-        let until = now + sample(5.0);
+        changed += settle(&mut session, now, &mut n, &mut seen);
+        let until = now + sample(0.5);
         run(&mut session, &mut now, until);
     }
     session.check().unwrap();

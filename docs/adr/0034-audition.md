@@ -66,6 +66,12 @@ give the same set, byte for byte. The live process adds a time limit
 so far decides, or the prediction plays; the result is a command in the command log, so a
 replay gives the same set whatever the timing was.
 
+The session keeps what each audition settled (the prediction's pick and what plays, the last
+32): a replan that picks the same transition again plays what was auditioned instead of
+asking again. A result is refused when the transition it settles is no longer the next one,
+when what it chose is not one of the planner's options for the pair, or when what it chose
+would start before the commit point (an earlier exit chosen late).
+
 **A skip** auditions its short form: `skip_candidates` (2), no repairs, a `skip_deadline_s`
 (2 s) deadline.
 
@@ -75,6 +81,10 @@ and jump, the repairs that made what plays). The audit's summary reports S15 als
 prediction against audition, and the audition against the audit.
 
 ## Consequences
+
+- On the owner's music (system activity off, five seeds) 454 of 480 transitions met every gate
+  without audition and 469 with it (30 repaired); the audition and the audit still disagree on
+  10 (TX-04's record).
 
 - An offline audit takes about one render (0.6 to 1.0 s on the dev Mac under load) per
   transition when the planner's pick passes, more when it does not.
