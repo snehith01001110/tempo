@@ -61,6 +61,20 @@ struct EntryMeta {
     scales: Vec<(Stem, f32)>,
 }
 
+/// A stored entry's files, as [`FsStemStore::stored`] gives them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredStems {
+    /// The file's own sample rate, which the stems are stored at.
+    pub sample_rate_hz: u32,
+    /// Channels.
+    pub channels: u32,
+    /// The true length in frames (the files are padded to whole FLAC blocks past it).
+    pub frames: u64,
+    /// Each stored stem ([`STORED_STEMS`]): its FLAC file and the factor its decoded values are
+    /// multiplied by.
+    pub files: Vec<(Stem, PathBuf, f32)>,
+}
+
 /// One stored entry, as [`FsStemStore::entries`] lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StemEntry {
@@ -108,6 +122,42 @@ impl FsStemStore {
             .ok()
             .and_then(|t| serde_json::from_str::<EntryMeta>(&t).ok())
             .is_some_and(|m| m.format == STEM_FORMAT)
+    }
+
+    /// Where `track`'s stored stems by `separator` are, for reading spans of them without
+    /// loading them whole (ST-05), or `None` if there is no entry of the current format. Marks
+    /// the entry used, as [`StemStore::load`] does.
+    pub fn stored(
+        &self,
+        track: TrackId,
+        separator: &str,
+    ) -> Result<Option<StoredStems>, StemStoreError> {
+        let dir = self.dir(track, separator);
+        let meta_path = dir.join("entry.json");
+        let Ok(text) = std::fs::read_to_string(&meta_path) else {
+            return Ok(None);
+        };
+        let meta: EntryMeta = serde_json::from_str(&text).map_err(|e| corrupt(&meta_path, e))?;
+        if meta.format != STEM_FORMAT {
+            return Ok(None);
+        }
+        let mut files = Vec::with_capacity(STORED_STEMS.len());
+        for stem in STORED_STEMS {
+            let scale = meta
+                .scales
+                .iter()
+                .find(|(s, _)| *s == stem)
+                .map(|(_, k)| *k)
+                .ok_or_else(|| corrupt(&meta_path, format!("no scale for {}", stem.name())))?;
+            files.push((stem, dir.join(format!("{}.flac", stem.name())), scale));
+        }
+        self.mark_used_at(track, separator, now_unix_ms())?;
+        Ok(Some(StoredStems {
+            sample_rate_hz: meta.sample_rate_hz,
+            channels: meta.channels,
+            frames: meta.frames,
+            files,
+        }))
     }
 
     /// Records that `track`'s stems by `separator` were used at `unix_ms`.

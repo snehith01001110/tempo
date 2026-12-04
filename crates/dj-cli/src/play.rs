@@ -1113,10 +1113,13 @@ impl LiveSet {
         let sep = crate::stems::Separation::start(&self.config, &models, db, tracks, ready, jobs);
         if let Some(id) = sep.separator() {
             self.stem_separator = Some(id.to_owned());
-            self.cache.set_stem_source(crate::library::StemSource {
-                store: sep.store().clone(),
-                separator: id.to_owned(),
-            });
+            self.cache.set_stem_source(
+                crate::library::StemSource {
+                    store: sep.store().clone(),
+                    separator: id.to_owned(),
+                },
+                u64::from(self.config.engine.memory.stems_mb) * 1_000_000,
+            );
             let ids: Vec<TrackId> = self
                 .library
                 .plan
@@ -1186,21 +1189,43 @@ impl LiveSet {
             if list.is_empty() {
                 continue;
             }
-            self.stem_events += 1;
-            self.session.command(
-                Command {
-                    caller: "stems".into(),
-                    request_id: format!("stems-{}", self.stem_events),
-                    idempotency_key: None,
-                    kind: if kind {
-                        CommandKind::StemsReady(list.clone())
-                    } else {
-                        CommandKind::StemsGone(list.clone())
-                    },
-                },
-                now,
-            );
+            self.stems_command(list.clone(), kind, now);
             self.mark_stems(&list, kind);
+        }
+    }
+
+    /// Tells the session that `ids`' stems came (`ready`) or went: a logged input (ST-04).
+    fn stems_command(&mut self, ids: Vec<TrackId>, ready: bool, now: u64) {
+        self.stem_events += 1;
+        self.session.command(
+            Command {
+                caller: "stems".into(),
+                request_id: format!("stems-{}", self.stem_events),
+                idempotency_key: None,
+                kind: if ready {
+                    CommandKind::StemsReady(ids)
+                } else {
+                    CommandKind::StemsGone(ids)
+                },
+            },
+            now,
+        );
+    }
+
+    /// The loader gave up `ids`' stems for this set (unreadable, over the stem budget, or not
+    /// ready in time; ST-05): the set replans them without stems. They stay stored, so the
+    /// track details still show them.
+    #[allow(clippy::print_stdout)]
+    fn stems_unusable(&mut self, ids: Vec<TrackId>, now: u64) {
+        println!("playing {} tracks without their stems", ids.len());
+        for t in &mut self.library.plan {
+            if ids.contains(&t.id) {
+                t.has_stems = false;
+            }
+        }
+        self.stems_command(ids, false, now);
+        if let Some(t) = self.session.update(now, self.ctl.status().quiet_samples) {
+            self.waiting = Some(t);
         }
     }
 
@@ -1303,17 +1328,21 @@ impl LiveSet {
         // Tracks load on the loader thread; a new timeline waits for its tracks while the
         // engine plays the one it has (which already reaches past the next transitions).
         // Tracks whose clips have stem lanes are loaded with their stems (ST-04).
+        // Tracks whose clips move a stem are loaded with their stems over those spans
+        // (ST-05); stems that cannot be ready in time or would not fit are given up, and the
+        // set replans those tracks without them (a logged input).
+        let needs = stem_needs(&self.session.window(now), self.sr);
         self.cache.want_stems(
-            self.session
-                .compiled()
-                .timeline
-                .clips
-                .iter()
-                .filter(|c| c.lanes.stems.is_some())
-                .map(|c| c.media.track_id),
+            needs,
+            now,
+            (STEMS_READY_MARGIN_S * f64::from(self.sr)) as u64,
         );
         let mut failed = self.cache.request(&self.session.wanted(now));
         failed.extend(self.cache.poll());
+        let unusable = self.cache.take_unusable_stems();
+        if !unusable.is_empty() {
+            self.stems_unusable(unusable, now);
+        }
         if !failed.is_empty() {
             for (id, why) in failed {
                 println!("leaving out a track that cannot be read: {why}");
@@ -1796,6 +1825,31 @@ impl LiveSet {
 
 /// How often the separation job is told what the plan and shortlist hold.
 const STEM_PRIORITY_EVERY: Duration = Duration::from_secs(1);
+
+/// Stems not loaded this long before they are first played are given up, and the transition
+/// is replanned without them (ST-05): output seconds.
+const STEMS_READY_MARGIN_S: f64 = 1.0;
+
+/// The stem windows `timeline` plays, per track (ST-05): every clip's, merged.
+fn stem_needs(timeline: &dj_core::timeline::Timeline, sr: u32) -> Vec<crate::library::StemNeed> {
+    let mut by_track: HashMap<TrackId, Vec<dj_engine::StemSpan>> = HashMap::new();
+    for clip in &timeline.clips {
+        let spans = dj_engine::stem_windows(clip, sr, u64::MAX);
+        if !spans.is_empty() {
+            by_track
+                .entry(clip.media.track_id)
+                .or_default()
+                .extend(spans);
+        }
+    }
+    by_track
+        .into_iter()
+        .map(|(id, mut spans)| {
+            dj_engine::merge_spans(&mut spans);
+            crate::library::StemNeed { id, spans }
+        })
+        .collect()
+}
 
 /// Each of `tracks`' detail for the API, from its entry in `listed`.
 fn track_details(

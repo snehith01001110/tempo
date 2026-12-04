@@ -9,7 +9,7 @@ use dj_analysis::decode::file_decoder;
 use dj_core::analysis::AnalysisOutcome;
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
-use dj_engine::{MediaLibrary, StemBuffers, TrackBuffer};
+use dj_engine::{MediaLibrary, StemBuffers, StemWindow, TrackBuffer};
 use dj_library::Library;
 use dj_planner::PlanTrack;
 
@@ -228,9 +228,13 @@ pub(crate) fn playable(
     }
 }
 
-/// A decoded track, or why it could not be, and its stems when they were asked for and could
-/// be loaded.
-type Loaded = (TrackId, Result<TrackBuffer, String>, Option<StemBuffers>);
+/// What the loader hands back.
+enum Loaded {
+    /// A track's mix, or why it could not be decoded.
+    Track(TrackId, Result<TrackBuffer, String>),
+    /// A track's stem windows (those asked for), or why they could not be read.
+    Stems(TrackId, Result<StemBuffers, String>),
+}
 
 /// Where a track's stems are read from: the stem store and the separator's id (ST-04).
 #[derive(Clone, Debug)]
@@ -241,27 +245,57 @@ pub(crate) struct StemSource {
     pub(crate) separator: String,
 }
 
-/// What the loader is asked: a track, its file, and where to read its stems if they are
-/// wanted.
-type LoadRequest = (TrackId, PathBuf, Option<StemSource>);
+/// What the loader is asked.
+enum LoadRequest {
+    /// A track's mix, from its file.
+    Track(TrackId, PathBuf),
+    /// Spans of a track's stems (ST-05), with its loaded mix (`other` is derived from it).
+    Stems {
+        id: TrackId,
+        mix: Arc<TrackBuffer>,
+        source: StemSource,
+        windows: Vec<(u64, u64)>,
+    },
+}
 
-/// Decoded tracks kept in memory: exactly those the engine's timeline needs. Decoding runs on
-/// a loader thread (TR-15), so a long file never stalls the control loop: it asks with
-/// [`MediaCache::request`] and collects with [`MediaCache::poll`].
+/// The spans of a track's stems the timeline plays (ST-05).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StemNeed {
+    /// The track.
+    pub(crate) id: TrackId,
+    /// Its spans, merged, in track order.
+    pub(crate) spans: Vec<dj_engine::StemSpan>,
+}
+
+/// Stems a window needs per frame: four stereo `f32` buffers.
+const STEM_BYTES_PER_FRAME: u64 = 4 * 2 * 4;
+
+/// Decoded tracks kept in memory: exactly those the engine's timeline needs, with their stems
+/// over the windows the timeline plays them (ST-05). Decoding runs on a loader thread (TR-15),
+/// so a long file never stalls the control loop: it asks with [`MediaCache::request`] and
+/// collects with [`MediaCache::poll`].
 pub(crate) struct MediaCache {
     media: MediaLibrary,
     paths: HashMap<TrackId, PathBuf>,
     sample_rate_hz: u32,
     /// Tracks asked of the loader and not back yet.
     in_flight: BTreeSet<TrackId>,
+    /// Tracks whose stems were asked of the loader and are not back yet.
+    stems_in_flight: BTreeSet<TrackId>,
     to_loader: std::sync::mpsc::Sender<LoadRequest>,
     from_loader: std::sync::mpsc::Receiver<Loaded>,
     /// Where stems are read from, when the set has a separator.
     stem_source: Option<StemSource>,
-    /// Tracks whose stems the timeline plays (a clip with stem lanes): loaded with them.
-    want_stems: BTreeSet<TrackId>,
-    /// Tracks whose stems could not be loaded: they play from the mix.
+    /// The stem windows the timeline plays, in the order they are needed.
+    want_stems: Vec<StemNeed>,
+    /// The byte budget for stem windows (`engine.memory.stems_mb`).
+    stems_budget: u64,
+    /// Tracks whose stems are not used this set: they could not be read, would not fit the
+    /// budget or could not be ready in time. Reported once through
+    /// [`MediaCache::take_unusable_stems`]; the set replans them without stems.
     stems_failed: BTreeSet<TrackId>,
+    /// Tracks newly in `stems_failed`, not yet reported.
+    stems_unusable: Vec<TrackId>,
 }
 
 /// Where the loader keeps the waveforms it makes (ADR 0028).
@@ -312,21 +346,30 @@ impl MediaCache {
         // Ends when the cache (the request sender) is dropped.
         std::thread::spawn(move || {
             let mut lib = None;
-            while let Ok((id, path, stems)) = requests.recv() {
-                let (loaded, stems) = match stems {
-                    Some(source) => load_with_stems(id, &path, sample_rate_hz, &source),
-                    None => (
-                        TrackBuffer::load(file_decoder(), &path, sample_rate_hz)
-                            .map_err(|e| format!("{}: {e}", path.display())),
-                        None,
+            while let Ok(request) = requests.recv() {
+                let loaded = match request {
+                    LoadRequest::Track(id, path) => {
+                        let loaded = TrackBuffer::load(file_decoder(), &path, sample_rate_hz)
+                            .map_err(|e| format!("{}: {e}", path.display()));
+                        // Made once per track (the first time it is ever loaded), before it is
+                        // handed over: about a fifth of a second for a four-minute song, well
+                        // ahead of need.
+                        if let (Ok(track), Some(store)) = (&loaded, &waveforms) {
+                            store.ensure(&mut lib, id, track);
+                        }
+                        Loaded::Track(id, loaded)
+                    }
+                    LoadRequest::Stems {
+                        id,
+                        mix,
+                        source,
+                        windows,
+                    } => Loaded::Stems(
+                        id,
+                        load_stem_windows(id, &mix, &source, &windows, sample_rate_hz),
                     ),
                 };
-                // Made once per track (the first time it is ever loaded), before it is handed
-                // over: about a fifth of a second for a four-minute song, well ahead of need.
-                if let (Ok(track), Some(store)) = (&loaded, &waveforms) {
-                    store.ensure(&mut lib, id, track);
-                }
-                if results.send((id, loaded, stems)).is_err() {
+                if results.send(loaded).is_err() {
                     break;
                 }
             }
@@ -336,51 +379,154 @@ impl MediaCache {
             paths,
             sample_rate_hz,
             in_flight: BTreeSet::new(),
+            stems_in_flight: BTreeSet::new(),
             to_loader,
             from_loader,
             stem_source: None,
-            want_stems: BTreeSet::new(),
+            want_stems: Vec::new(),
+            stems_budget: u64::MAX,
             stems_failed: BTreeSet::new(),
+            stems_unusable: Vec::new(),
         }
     }
 
-    /// Reads stems from `source` for the tracks [`MediaCache::want_stems`] names (ST-04).
-    pub(crate) fn set_stem_source(&mut self, source: StemSource) {
+    /// Reads stems from `source` for the windows [`MediaCache::want_stems`] names (ST-04),
+    /// within `budget_bytes` at once (ST-05).
+    pub(crate) fn set_stem_source(&mut self, source: StemSource, budget_bytes: u64) {
         self.stem_source = Some(source);
+        self.stems_budget = budget_bytes;
     }
 
-    /// The tracks whose stems the timeline plays. A track loaded without them is loaded again
-    /// with them; one whose stems cannot be read plays from its mix (the engine ignores its
-    /// stem lanes).
-    pub(crate) fn want_stems(&mut self, ids: impl IntoIterator<Item = TrackId>) {
-        self.want_stems = ids.into_iter().collect();
+    /// The stem windows the timeline plays, at output sample `now`. Spans the timeline has
+    /// played past are dropped. Tracks whose windows would take the stems past their byte
+    /// budget (counted in the order they are needed), or whose stems are needed within
+    /// `ready_margin` samples and are not loaded, are given up for the set (reported by
+    /// [`MediaCache::take_unusable_stems`]); a track whose stems cannot be read plays from
+    /// its mix meanwhile (the engine ignores its stem lanes).
+    pub(crate) fn want_stems(&mut self, mut needs: Vec<StemNeed>, now: u64, ready_margin: u64) {
+        for n in &mut needs {
+            n.spans.retain(|s| s.needed_until >= now);
+        }
+        needs.retain(|n| !n.spans.is_empty() && !self.stems_failed.contains(&n.id));
+        let first = |n: &StemNeed| n.spans.iter().map(|s| s.needed_from).min();
+        needs.sort_by_key(|n| (first(n), n.id));
+        let mut bytes = 0u64;
+        let mut give_up = Vec::new();
+        for n in &needs {
+            bytes += n
+                .spans
+                .iter()
+                .map(|s| (s.end - s.start) * STEM_BYTES_PER_FRAME)
+                .sum::<u64>();
+            let late = n
+                .spans
+                .iter()
+                .any(|s| s.needed_from <= now + ready_margin && !self.covered(n.id, s));
+            if self.stem_source.is_some() && (bytes > self.stems_budget || late) {
+                tracing::info!(
+                    "stems of {} not used: {}",
+                    n.id,
+                    if late {
+                        "not loaded in time"
+                    } else {
+                        "over the stem budget"
+                    }
+                );
+                give_up.push(n.id);
+            }
+        }
+        for id in give_up {
+            self.give_up_stems(id);
+        }
+        needs.retain(|n| !self.stems_failed.contains(&n.id));
+        self.want_stems = needs;
     }
 
-    /// Whether `id` should be loaded with its stems and is not (yet).
-    fn missing_stems(&self, id: TrackId) -> bool {
-        self.stem_source.is_some()
-            && self.want_stems.contains(&id)
-            && !self.stems_failed.contains(&id)
-            && self.media.get_stems(&id).is_none()
+    /// Stops using `id`'s stems this set.
+    fn give_up_stems(&mut self, id: TrackId) {
+        if self.stems_failed.insert(id) {
+            self.stems_unusable.push(id);
+        }
     }
 
-    /// Asks the loader for what `wanted` lists and is neither loaded nor on its way; drops
-    /// what it does not list. Returns at once. A track without a file is returned as failed.
+    /// Tracks whose stems were given up since the last call: the set replans them without.
+    pub(crate) fn take_unusable_stems(&mut self) -> Vec<TrackId> {
+        std::mem::take(&mut self.stems_unusable)
+    }
+
+    /// Whether `id`'s loaded stems hold `span` (as far as the track goes).
+    fn covered(&self, id: TrackId, span: &dj_engine::StemSpan) -> bool {
+        let (Some(stems), Some(mix)) = (self.media.get_stems(&id), self.media.get(&id)) else {
+            return false;
+        };
+        let end = span.end.min(mix.frames() as u64);
+        span.start >= end || stems.covers(span.start, end)
+    }
+
+    /// The stem windows `id` should have loaded and does not (yet).
+    fn missing_stems(&self, id: TrackId) -> Vec<(u64, u64)> {
+        if self.stem_source.is_none() || self.stems_failed.contains(&id) {
+            return Vec::new();
+        }
+        self.want_stems
+            .iter()
+            .filter(|n| n.id == id)
+            .flat_map(|n| &n.spans)
+            .filter(|s| !self.covered(id, s))
+            .map(|s| (s.start, s.end))
+            .collect()
+    }
+
+    /// Whether a loaded window still serves a span the timeline plays.
+    fn still_wanted(&self, id: TrackId, window: &StemWindow) -> bool {
+        let end = window.start + window.frames();
+        self.want_stems
+            .iter()
+            .filter(|n| n.id == id)
+            .flat_map(|n| &n.spans)
+            .any(|s| s.start < end && window.start < s.end)
+    }
+
+    /// Drops loaded stem windows the timeline no longer plays (shared windows: nothing is
+    /// copied; the engine lets go of its own when its next timeline arrives).
+    fn trim_stems(&mut self) {
+        for id in self.media.with_stems() {
+            let Some(stems) = self.media.get_stems(&id) else {
+                continue;
+            };
+            let keep: Vec<Arc<StemWindow>> = stems
+                .windows
+                .iter()
+                .filter(|w| self.still_wanted(id, w))
+                .cloned()
+                .collect();
+            if keep.is_empty() {
+                self.media.remove_stems(&id);
+            } else if keep.len() < stems.windows.len() {
+                self.media.insert_stems(id, StemBuffers::from_shared(keep));
+            }
+        }
+    }
+
+    /// Asks the loader for what `wanted` lists and is neither loaded nor on its way, and for
+    /// the stem windows of loaded tracks that lack them; drops what it does not list. Returns
+    /// at once. A track without a file is returned as failed.
     pub(crate) fn request(&mut self, wanted: &[TrackId]) -> Vec<(TrackId, String)> {
         let want: BTreeSet<TrackId> = wanted.iter().copied().collect();
         self.media.retain(|id| want.contains(id));
+        self.trim_stems();
         let mut failed = Vec::new();
-        for id in want {
-            if (self.media.contains(&id) && !self.missing_stems(id)) || self.in_flight.contains(&id)
-            {
+        for &id in &want {
+            if self.media.contains(&id) || self.in_flight.contains(&id) {
                 continue;
             }
-            let stems = self
-                .missing_stems(id)
-                .then(|| self.stem_source.clone())
-                .flatten();
             match self.paths.get(&id) {
-                Some(path) if self.to_loader.send((id, path.clone(), stems)).is_ok() => {
+                Some(path)
+                    if self
+                        .to_loader
+                        .send(LoadRequest::Track(id, path.clone()))
+                        .is_ok() =>
+                {
                     self.in_flight.insert(id);
                 }
                 Some(path) => {
@@ -393,7 +539,47 @@ impl MediaCache {
                 None => failed.push((id, "no file for this track".to_owned())),
             }
         }
+        self.request_stems(&want);
         failed
+    }
+
+    /// Asks the loader for the stem windows of the loaded tracks in `want` that lack them.
+    fn request_stems(&mut self, want: &BTreeSet<TrackId>) {
+        let asks: Vec<(TrackId, Vec<(u64, u64)>)> = want
+            .iter()
+            .filter(|id| !self.stems_in_flight.contains(id) && !self.in_flight.contains(id))
+            .map(|&id| (id, self.missing_stems(id)))
+            .filter(|(_, w)| !w.is_empty())
+            .collect();
+        for (id, windows) in asks {
+            let (Some(mix), Some(source)) = (self.media.get(&id), self.stem_source.clone()) else {
+                continue;
+            };
+            let request = LoadRequest::Stems {
+                id,
+                mix,
+                source,
+                windows,
+            };
+            if self.to_loader.send(request).is_ok() {
+                self.stems_in_flight.insert(id);
+            } else {
+                self.give_up_stems(id);
+            }
+        }
+    }
+
+    /// Waits for everything asked of the loader.
+    fn wait(&mut self, failed: &mut Vec<(TrackId, String)>) {
+        while !self.in_flight.is_empty() || !self.stems_in_flight.is_empty() {
+            match self.from_loader.recv() {
+                Ok(loaded) => self.take(loaded, failed),
+                Err(_) => {
+                    self.in_flight.clear();
+                    self.stems_in_flight.clear();
+                }
+            }
+        }
     }
 
     /// Takes what the loader has finished. Returns the tracks that could not be loaded.
@@ -406,47 +592,68 @@ impl MediaCache {
     }
 
     /// Puts what the loader returned in place.
-    fn take(&mut self, (id, loaded, stems): Loaded, failed: &mut Vec<(TrackId, String)>) {
-        self.in_flight.remove(&id);
-        let asked_stems = self.missing_stems(id);
+    fn take(&mut self, loaded: Loaded, failed: &mut Vec<(TrackId, String)>) {
         match loaded {
-            Ok(track) => {
+            Loaded::Track(id, Ok(track)) => {
+                self.in_flight.remove(&id);
                 self.media.insert(id, track);
-                match stems {
-                    Some(s) => self.media.insert_stems(id, s),
-                    // Asked for and not read: not asked again this set.
-                    None if asked_stems => {
-                        self.stems_failed.insert(id);
+            }
+            Loaded::Track(id, Err(why)) => {
+                self.in_flight.remove(&id);
+                failed.push((id, why));
+            }
+            Loaded::Stems(id, result) => {
+                self.stems_in_flight.remove(&id);
+                match result {
+                    // Only while the track is still held; beside the windows it has that
+                    // are still played and not inside a new one.
+                    Ok(new) if self.media.contains(&id) => {
+                        let inside = |w: &StemWindow| new.covers(w.start, w.start + w.frames());
+                        let mut windows = new.windows.clone();
+                        if let Some(old) = self.media.get_stems(&id) {
+                            windows.extend(
+                                old.windows
+                                    .iter()
+                                    .filter(|w| self.still_wanted(id, w) && !inside(w))
+                                    .cloned(),
+                            );
+                        }
+                        self.media
+                            .insert_stems(id, StemBuffers::from_shared(windows));
                     }
-                    None => {}
+                    Ok(_) => {}
+                    Err(why) => {
+                        tracing::warn!("stems of {id}: {why}");
+                        self.give_up_stems(id);
+                    }
                 }
             }
-            Err(why) => failed.push((id, why)),
         }
     }
 
-    /// Whether every track in `ids` is loaded, none of them is being loaded again (with its
-    /// stems), and none waits for its stems.
+    /// Whether every track in `ids` is loaded, none of them is being loaded, and none waits
+    /// for its stem windows.
     pub(crate) fn has_all(&self, ids: impl IntoIterator<Item = TrackId>) -> bool {
         ids.into_iter().all(|id| {
-            self.media.contains(&id) && !self.in_flight.contains(&id) && !self.missing_stems(id)
+            self.media.contains(&id)
+                && !self.in_flight.contains(&id)
+                && self.missing_stems(id).is_empty()
         })
     }
 
-    /// Loads what `wanted` lists and is missing, waiting for it; drops what it does not list.
-    /// Returns the tracks that could not be loaded (file gone or unreadable), with why; the
-    /// caller stops planning them. Never fails as a whole: one bad file must not end a set.
-    /// For start-up and offline use; the live loop uses `request` and `poll`.
+    /// Loads what `wanted` lists and is missing (with the stem windows it needs), waiting for
+    /// it; drops what it does not list. Returns the tracks that could not be loaded (file gone
+    /// or unreadable), with why; the caller stops planning them. Never fails as a whole: one
+    /// bad file must not end a set. For start-up and offline use; the live loop uses
+    /// `request` and `poll`.
     pub(crate) fn ensure(&mut self, wanted: &[TrackId]) -> Vec<(TrackId, String)> {
         let mut failed = self.request(wanted);
-        while !self.in_flight.is_empty() {
-            match self.from_loader.recv() {
-                Ok(loaded) => self.take(loaded, &mut failed),
-                Err(_) => break,
-            }
-        }
-        // Anything that came back for a track no longer wanted is dropped again.
+        self.wait(&mut failed);
+        // The mixes are in: their stem windows.
         let want: BTreeSet<TrackId> = wanted.iter().copied().collect();
+        self.request_stems(&want);
+        self.wait(&mut failed);
+        // Anything that came back for a track no longer wanted is dropped again.
         self.media.retain(|id| want.contains(id));
         failed
     }
@@ -461,41 +668,215 @@ impl MediaCache {
     }
 }
 
-/// Decodes `path` once for the engine (resampled) and for its stems (at the file's rate, as
-/// they are stored): the mix, and the four stems at the engine rate if they can be read.
-fn load_with_stems(
+/// Track frames `[start, end)` of each window of `id`'s stored stems at the engine rate,
+/// decoding only those spans of the stored files (ST-05): vocals, drums and bass from the
+/// store, `other` as the mix minus those three, so the four sum to the mix over each window.
+fn load_stem_windows(
     id: TrackId,
-    path: &Path,
-    sample_rate_hz: u32,
+    mix: &TrackBuffer,
     source: &StemSource,
-) -> (Result<TrackBuffer, String>, Option<StemBuffers>) {
+    windows: &[(u64, u64)],
+    sample_rate_hz: u32,
+) -> Result<StemBuffers, String> {
+    use dj_core::stems::Stem;
+    let stored = source
+        .store
+        .stored(id, &source.separator)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "no stems stored".to_owned())?;
+    let frames = mix.frames() as u64;
+    let expected = TrackBuffer::frames_at(stored.frames, stored.sample_rate_hz, sample_rate_hz);
+    if expected.abs_diff(frames) > 1 {
+        return Err(format!(
+            "stored for {} frames at {} Hz ({expected} at the engine rate); the file has {frames}",
+            stored.frames, stored.sample_rate_hz
+        ));
+    }
+    let slot = |s: Stem| Stem::ALL.iter().position(|x| *x == s).unwrap_or(0);
+    let mut out = Vec::with_capacity(windows.len());
+    for &(start, end) in windows {
+        let end = end.min(frames);
+        if start >= end {
+            continue;
+        }
+        let (a, b) = (start as usize, end as usize);
+        let n = b - a;
+        let mut other = TrackBuffer {
+            left: mix.left[a..b].to_vec(),
+            right: mix.right[a..b].to_vec(),
+        };
+        let mut window = StemWindow {
+            start,
+            stems: Default::default(),
+        };
+        for (stem, path, scale) in &stored.files {
+            let mut buf =
+                TrackBuffer::load_window(file_decoder(), path, sample_rate_hz, start, end)
+                    .map_err(|e| e.to_string())?;
+            // Within its capacity (the window's length): never moved.
+            buf.left.resize(n, 0.0);
+            buf.right.resize(n, 0.0);
+            for (ch, rest) in [
+                (&mut buf.left, &mut other.left),
+                (&mut buf.right, &mut other.right),
+            ] {
+                for (v, r) in ch.iter_mut().zip(rest.iter_mut()) {
+                    *v *= *scale;
+                    *r -= *v;
+                }
+            }
+            window.stems[slot(*stem)] = Some(buf);
+        }
+        window.stems[slot(Stem::Other)] = Some(other);
+        out.push(window);
+    }
+    Ok(StemBuffers::from_windows(out))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::print_stdout)]
+mod tests {
     use dj_core::decode::Decoder;
-    use dj_core::stems::StemStore;
-    let decoded = match file_decoder().decode(path) {
-        Ok(d) => d,
-        Err(e) => return (Err(format!("{}: {e}", path.display())), None),
-    };
-    let track = match TrackBuffer::from_decoded(&decoded, sample_rate_hz) {
-        Ok(t) => t,
-        Err(e) => return (Err(format!("{}: {e}", path.display())), None),
-    };
-    let stems = match source.store.load(
-        id,
-        &source.separator,
-        decoded.sample_rate_hz,
-        &decoded.channels,
-    ) {
-        Ok(Some(audio)) => {
-            drop(decoded);
-            StemBuffers::from_audio(&audio, sample_rate_hz)
-                .map_err(|e| tracing::warn!("stems of {}: {e}", path.display()))
-                .ok()
+    use dj_core::stems::{Stem, StemStore};
+    use dj_fixtures::{WavFormat, catalog, render, write_fixture};
+
+    use super::*;
+
+    fn residual_db(a: &[f32], b: &[f32]) -> f64 {
+        let worst = a
+            .iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max);
+        20.0 * f64::from(worst).max(1e-12).log10()
+    }
+
+    /// ST-05: windows of a track's stored stems, read without loading them whole: the four sum
+    /// to the mix over each window, and each stored stem equals the same span of the whole
+    /// load.
+    #[test]
+    fn stem_windows_sum_to_the_mix_and_match_the_whole_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spec = catalog()
+            .into_iter()
+            .find(|s| s.name == "house_124_am")
+            .unwrap();
+        let rendered = render(&spec);
+        let path = write_fixture(tmp.path(), &rendered, WavFormat::Pcm16).unwrap();
+        let id = TrackId(dj_core::ids::Digest::of_bytes(b"house"));
+        let source = StemSource {
+            store: dj_library::FsStemStore::new(tmp.path().join("store")),
+            separator: "folder:1".into(),
+        };
+        source
+            .store
+            .save(id, &source.separator, &rendered.stems)
+            .unwrap();
+        let sr = 48_000;
+        let mix = TrackBuffer::load(file_decoder(), &path, sr).unwrap();
+        let frames = mix.frames() as u64;
+        println!(
+            "{} Hz file, {frames} frames at {sr} Hz",
+            rendered.stems.sample_rate_hz
+        );
+        let windows = [
+            (sr as u64, 5 * sr as u64),
+            (frames - 3 * sr as u64, frames + 999),
+        ];
+        let got = load_stem_windows(id, &mix, &source, &windows, sr).unwrap();
+        assert_eq!(got.windows.len(), 2);
+        // The whole load, as ST-04 made it.
+        let decoded = file_decoder().decode(&path).unwrap();
+        let whole = source
+            .store
+            .load(
+                id,
+                &source.separator,
+                decoded.sample_rate_hz,
+                &decoded.channels,
+            )
+            .unwrap()
+            .unwrap();
+        let whole = StemBuffers::from_audio(&whole, sr).unwrap();
+        let whole = &whole.windows[0];
+        for (k, w) in got.windows.iter().enumerate() {
+            let (a, n) = (w.start as usize, w.frames() as usize);
+            assert_eq!(w.start, windows[k].0);
+            assert_eq!(w.start + w.frames(), windows[k].1.min(frames));
+            let mut sum = vec![0.0f32; n];
+            for stem in w.stems.iter().flatten() {
+                for (s, v) in sum.iter_mut().zip(&stem.left) {
+                    *s += v;
+                }
+            }
+            let r = residual_db(&sum, &mix.left[a..a + n]);
+            println!("window {k}: the four against the mix {r:.1} dB");
+            assert!(r < -90.0, "{r:.1} dB");
+            if k == 0 {
+                for stem in [Stem::Drums, Stem::Bass, Stem::Vocals] {
+                    let i = Stem::ALL.iter().position(|s| *s == stem).unwrap();
+                    let (Some(part), Some(all)) = (&w.stems[i], &whole.stems[i]) else {
+                        panic!("{stem:?} missing");
+                    };
+                    let r = residual_db(&part.left, &all.left[a..a + n]);
+                    println!("window {k}: {stem:?} against the whole load {r:.1} dB");
+                    assert!(r < -120.0, "{r:.1} dB");
+                }
+            }
         }
-        Ok(None) => None,
-        Err(e) => {
-            tracing::warn!("stems of {}: {e}", path.display());
-            None
-        }
-    };
-    (Ok(track), stems)
+        // Nothing stored: an error, so the set plays it without stems.
+        let other = TrackId(dj_core::ids::Digest::of_bytes(b"none"));
+        assert!(load_stem_windows(other, &mix, &source, &windows, sr).is_err());
+    }
+
+    /// ST-05: the stem budget (500 MB by default) holds a 64-bar passage at 128 BPM for two
+    /// songs; past the budget, and when stems are not loaded a second before they play, a
+    /// track's stems are given up (once) and the rest are kept.
+    #[test]
+    fn the_stem_budget_and_the_ready_time_give_stems_up() {
+        let sr = 48_000u64;
+        let budget =
+            u64::from(dj_core::config::Config::default().engine.memory.stems_mb) * 1_000_000;
+        let mut cache = MediaCache::new(HashMap::new(), sr as u32, None);
+        cache.set_stem_source(
+            StemSource {
+                store: dj_library::FsStemStore::new("/nonexistent"),
+                separator: "folder:1".into(),
+            },
+            budget,
+        );
+        // 64 bars of 4 beats at 128 BPM: 120 s, plus the 2 s margins.
+        let passage = (64.0 * 4.0 * 60.0 / 128.0 + 4.0) * sr as f64;
+        let need = |name: &str, from_s: u64, seconds: f64| StemNeed {
+            id: TrackId(dj_core::ids::Digest::of_bytes(name.as_bytes())),
+            spans: vec![dj_engine::StemSpan {
+                start: 0,
+                end: seconds as u64,
+                needed_from: from_s * sr,
+                needed_until: from_s * sr + seconds as u64,
+            }],
+        };
+        let (a, b, c) = (
+            need("a", 60, passage),
+            need("b", 60, passage),
+            need("c", 200, passage),
+        );
+        cache.want_stems(vec![a.clone(), b.clone()], 0, sr);
+        assert!(
+            cache.take_unusable_stems().is_empty(),
+            "two songs' 64 bars fit"
+        );
+        // A third song's passage after them does not: it is given up, the first two stay.
+        cache.want_stems(vec![a.clone(), b.clone(), c.clone()], 0, sr);
+        assert_eq!(cache.take_unusable_stems(), vec![c.id]);
+        cache.want_stems(vec![a.clone(), b.clone(), c.clone()], 0, sr);
+        assert!(cache.take_unusable_stems().is_empty(), "reported once");
+        // Not loaded a second before they play: given up.
+        cache.want_stems(vec![a.clone(), b.clone()], 59 * sr + 1, sr);
+        let mut late = cache.take_unusable_stems();
+        late.sort();
+        let mut both = vec![a.id, b.id];
+        both.sort();
+        assert_eq!(late, both);
+    }
 }
