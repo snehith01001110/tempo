@@ -10,7 +10,9 @@ use dj_core::ids::TrackId;
 use dj_core::music::KeyRelation;
 use dj_core::timeline::{Clip, Timeline, WarpMap};
 use dj_core::transition::TemplateKind;
-use dj_engine::{EngineError, RenderRange, TrackLoader, render_range, timeline_length};
+use dj_engine::{
+    EngineError, RenderRange, TrackLoader, render_range, render_range_metered, timeline_length,
+};
 use dj_planner::{Compiled, PlacedTransition};
 use serde::{Deserialize, Serialize};
 
@@ -145,6 +147,29 @@ pub struct Audit {
     /// The set scorecard, V1 to V8 (M10).
     #[serde(default)]
     pub set: SetScorecard,
+    /// The longest time the master limiter held the mix down by more than
+    /// [`LIMITER_HOLD_DB`], seconds (M10 EN-04; at most [`LIMITER_HOLD_MAX_S`] to pass).
+    #[serde(default)]
+    pub limiter_hold_s: f64,
+}
+
+/// The limiter's gain reduction [`Audit::limiter_hold_s`] counts, dB.
+pub const LIMITER_HOLD_DB: f32 = 3.0;
+/// How long the limiter may hold more than [`LIMITER_HOLD_DB`] at a stretch, seconds: past it
+/// the mix is audibly squashed (four decks at once without gain staging).
+pub const LIMITER_HOLD_MAX_S: f64 = 1.0;
+
+/// The longest run of blocks in which the limiter's gain (one value per block, linear, as
+/// [`dj_engine::render_range_metered`] gives them) was more than `over_db` below unity, in
+/// seconds.
+pub fn limiter_hold_s(gains: &[f32], block_frames: u32, sample_rate_hz: u32, over_db: f32) -> f64 {
+    let limit = 10f32.powf(-over_db / 20.0);
+    let (mut run, mut longest) = (0usize, 0usize);
+    for g in gains {
+        run = if *g < limit { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest as f64 * f64::from(block_frames) / f64::from(sample_rate_hz.max(1))
 }
 
 /// One transition's audio clip being written while the mix renders.
@@ -291,6 +316,7 @@ pub fn audit(
     let mut peak = 0.0f32;
     let mut seams = SeamTaps::new(timeline, config.engine.stretch.jump_crossfade_ms, None);
     let mut write_error: Option<AuditError> = None;
+    let mut limiter_gains = Vec::new();
     {
         let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
             mix_meter.push(l, r);
@@ -329,12 +355,13 @@ pub fn audit(
             position += l.len() as u64;
             Ok(())
         };
-        render_range(
+        render_range_metered(
             &config.engine,
             timeline,
             &RenderRange::whole(frames),
             load,
             &mut sink,
+            &mut |g| limiter_gains.push(g),
         )?;
     }
     if let Some(e) = write_error {
@@ -464,6 +491,12 @@ pub fn audit(
         mix,
         mix_peak_dbfs: 20.0 * peak.max(1e-9).log10(),
         set,
+        limiter_hold_s: limiter_hold_s(
+            &limiter_gains,
+            config.engine.block_frames,
+            sr_u,
+            LIMITER_HOLD_DB,
+        ),
     })
 }
 
