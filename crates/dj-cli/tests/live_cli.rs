@@ -924,13 +924,15 @@ fn a_transition_is_recorded_and_can_be_rated() {
         let counts: serde_json::Value = serde_json::from_str(&body).unwrap();
         let after = set_log();
         let played = |log: &serde_json::Value| log["transitions"].as_array().unwrap().len();
-        let oldest_measured = after["transitions"]
-            .as_array()
-            .and_then(|t| t.last())
-            .is_some_and(|t| t["measured"]["hole_lu"].is_f64());
+        // The set log is republished on the live process's own cadence: the rating and the
+        // measurement reach it after the counts may.
+        let oldest = after["transitions"].as_array().and_then(|t| t.last());
+        let oldest_measured = oldest.is_some_and(|t| t["measured"]["hole_lu"].is_f64());
+        let oldest_rated = oldest.is_some_and(|t| t["rating"]["verdict"] == "up");
         if played(&before) == played(&after)
             && counts["set_played"].as_u64() == Some(played(&after) as u64)
             && oldest_measured
+            && oldest_rated
         {
             break (counts, after);
         }
