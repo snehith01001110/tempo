@@ -90,9 +90,11 @@ test("the library and the set log over the live show; Health; accessibility", as
     const lib = page.getByRole("dialog", { name: "Library" });
     await expect(lib).toBeVisible();
     await expect(lib.getByText("4 playable tracks")).toBeVisible();
+    // At least 20 frames a second, averaged over 3 s: one slow second on a shared CI machine
+    // (19 frames in 25b760f's run) is not the show stopping.
     const before = await framesDrawn(page);
-    await page.waitForTimeout(1000);
-    expect(await framesDrawn(page)).toBeGreaterThan(before + 20);
+    await page.waitForTimeout(3000);
+    expect(await framesDrawn(page)).toBeGreaterThan(before + 60);
     await expect(lib.getByRole("listitem").first()).toContainText(
       /any technique|no beat-matching|crossfade only/,
     );
