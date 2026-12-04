@@ -67,4 +67,9 @@ What TR-14 left, decided:
   within 2 s, now with one repair round and three renders at most; no render starts after
   the deadline): the candidates and the repairs are the window's options, and the session
   looks the result up among them.
+- **A shortened transition holds the outgoing song until the incoming one sounds.** A
+  skip during a running transition fades A from the skip; when B enters later (a tempo
+  ramp's lead-in, a tease's gap before the real entry, ADR 0052), A now holds its level
+  until B's clip starts and fades after. A skip in a tease's gap faded A for 38 s to near
+  silence (a hole of 24 LU) before.
 - Planner version 11 (10 is TX-08's): what a skip plays changed.

@@ -57,7 +57,8 @@ a moment and V8 counts a tease as a wow.
 - A tease commits its transition 16 to 40 bars earlier than a blend would; requests that
   arrive in that time wait for the next transition.
 - Known limitation: a skip during a tease's gap still runs the session's short form of the
-  committed transition (compressing A until B's real entry); the tease is dropped or faded,
-  never cut.
+  committed transition (A holds its level until B's real entry, then fades: ADR 0026's
+  TX-12 amendment); the tease is dropped or faded, never cut. A skip there waits for that
+  entry, which may be later than the skip's wait at slow tempos.
 - The loop-in's S7 can only be judged when the loop's hits rise above `MIN_HIT_RISE_DB`; on
   the fixtures, B's drums stem with its low end cut is judged only when B is an instrumental.
