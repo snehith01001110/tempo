@@ -12,6 +12,8 @@ use crate::TimeStretcher;
 pub struct SignalsmithStretcher {
     inner: Stretch,
     channels: usize,
+    /// See [`TimeStretcher::step_interval`].
+    interval: usize,
 }
 
 impl SignalsmithStretcher {
@@ -39,7 +41,14 @@ impl SignalsmithStretcher {
         }
         inner.set_transpose_factor_semitones(0.0, None);
         inner.reset();
-        Self { inner, channels: 2 }
+        // The default preset steps every 0.03 s of output (`presetDefault`: interval
+        // `sampleRate * 0.03`, as an integer), the first at the first output after a reset.
+        let interval = (sample_rate as f32 * 0.03) as usize;
+        Self {
+            inner,
+            channels: 2,
+            interval,
+        }
     }
 }
 
@@ -70,5 +79,9 @@ impl TimeStretcher for SignalsmithStretcher {
 
     fn process(&mut self, input: &[f32], output: &mut [f32]) {
         self.inner.process(input, output);
+    }
+
+    fn step_interval(&self) -> usize {
+        self.interval
     }
 }

@@ -111,7 +111,13 @@ impl Engine {
         Self {
             cfg: cfg.clone(),
             block,
-            decks: (0..cfg.decks).map(|_| Deck::new(cfg, block)).collect(),
+            decks: (0..cfg.decks)
+                .map(|i| {
+                    let mut deck = Deck::new(cfg, block);
+                    deck.set_stagger(usize::from(i), usize::from(cfg.decks));
+                    deck
+                })
+                .collect(),
             current: None,
             limiter: Limiter::new(
                 cfg.gain.limiter_ceiling_dbtp,

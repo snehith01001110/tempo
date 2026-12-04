@@ -129,6 +129,8 @@ pub(crate) struct Deck {
     st_in: Vec<f32>,
     st_out: Vec<f32>,
     preroll_buf: Vec<f32>,
+    /// Where in the stretcher's step interval this deck's steps fall, output frames.
+    stagger: u64,
 }
 
 /// Neutral value of each smoothed parameter.
@@ -191,7 +193,16 @@ impl Deck {
             st_in: vec![0.0; 2 * max_in],
             st_out: vec![0.0; 2 * block],
             preroll_buf: vec![0.0; 2 * preroll],
+            stagger: 0,
         }
+    }
+
+    /// Staggers this deck, the `index`-th of `decks`, so its stretcher's periodic steps fall
+    /// at its own share of the step interval and not in the same blocks as the other decks'
+    /// (M10 EN-04: four decks engaged together all stepped at once).
+    pub(crate) fn set_stagger(&mut self, index: usize, decks: usize) {
+        let interval = self.stretcher.step_interval();
+        self.stagger = (interval * index / decks.max(1)) as u64;
     }
 
     /// Renders `n` frames starting at output sample `t0` for `clip` and adds them to the bus.
@@ -486,8 +497,18 @@ impl Deck {
     /// Starts the stretcher so its output is aligned with the warp target from `t0` on.
     fn engage(&mut self, warp: &WarpMap, track: &Reader<'_>, t0: u64, ratio: f64) {
         self.stretcher.reset();
-        let lead =
-            played_extrapolated(warp, track.jumps, t0 as f64 + self.latency_out) + self.latency_in;
+        // The stretcher steps at its first output after a reset and every interval after.
+        // Starting it `early` frames before `t0` (and discarding them) puts its steps at this
+        // deck's phase of the interval (`set_stagger`).
+        let interval = self.stretcher.step_interval() as u64;
+        let early = if interval > 0 {
+            ((t0 % interval + interval - self.stagger % interval) % interval).min(t0)
+        } else {
+            0
+        };
+        let start = t0 - early;
+        let lead = played_extrapolated(warp, track.jumps, start as f64 + self.latency_out)
+            + self.latency_in;
         self.cursor = lead.round() as i64;
         let pre = self.preroll as i64;
         for k in 0..self.preroll {
@@ -496,6 +517,13 @@ impl Deck {
             self.preroll_buf[2 * k + 1] = r;
         }
         self.stretcher.seek(&self.preroll_buf, ratio.max(0.25));
+        let block = self.st_l.len() as u64;
+        let mut t = start;
+        while t < t0 {
+            let n = (t0 - t).min(block);
+            self.run_stretcher(warp, track, t, n as usize);
+            t += n;
+        }
         self.engaged = true;
         self.xfade = 0.0;
     }

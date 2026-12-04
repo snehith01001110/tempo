@@ -133,6 +133,20 @@ pub fn render_range(
     load: &mut TrackLoader<'_>,
     sink: &mut FrameSink<'_>,
 ) -> Result<(), EngineError> {
+    render_range_metered(cfg, timeline, range, load, sink, &mut |_| {})
+}
+
+/// Like [`render_range`], handing `limiter_gain` the master limiter's smallest gain in each
+/// block it renders (linear, 1 where it did nothing), in order (M10 EN-04: how long the
+/// limiter holds the mix down).
+pub fn render_range_metered(
+    cfg: &EngineConfig,
+    timeline: &Timeline,
+    range: &RenderRange,
+    load: &mut TrackLoader<'_>,
+    sink: &mut FrameSink<'_>,
+    limiter_gain: &mut dyn FnMut(f32),
+) -> Result<(), EngineError> {
     let sr = f64::from(cfg.sample_rate_hz);
     let ahead = (WINDOW_AHEAD_S * sr) as u64;
     let behind = (WINDOW_BEHIND_S * sr) as u64;
@@ -197,6 +211,7 @@ pub fn render_range(
             next_window = now + step;
         }
         engine.render_block(&mut bl, &mut br);
+        limiter_gain(engine.take_limiter_min_gain());
         let from = skip.min(block);
         skip -= from;
         let take = (block - from).min(remaining);

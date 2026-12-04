@@ -29,7 +29,7 @@ pub use live::{Controller, LiveStatus, Renderer, RingSource, live};
 pub use media::{MediaLibrary, StemBuffers, TrackBuffer};
 pub use offline::{
     FrameSink, RenderRange, Rendered, Swap, TrackLoader, WavSink, render, render_range,
-    render_windowed, timeline_length, write_wav,
+    render_range_metered, render_windowed, timeline_length, write_wav,
 };
 pub use output::{AudioOutput, FrameSource, MockOutput, OutputError, OutputInfo, OutputStatus};
 

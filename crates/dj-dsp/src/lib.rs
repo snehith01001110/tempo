@@ -47,4 +47,11 @@ pub trait TimeStretcher: Send {
     /// Consumes all of `input` and fills all of `output` (both interleaved). The playback ratio
     /// for this block is `input frames / output frames`.
     fn process(&mut self, input: &[f32], output: &mut [f32]);
+
+    /// Output frames between the stretcher's heavy periodic steps, counted from a
+    /// [`TimeStretcher::reset`] (whose first output frame takes one); 0 when it has none. The
+    /// engine staggers its decks by it, so their steps do not land in the same block.
+    fn step_interval(&self) -> usize {
+        0
+    }
 }
