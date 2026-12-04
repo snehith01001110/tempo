@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# The update check (RL-07, ADR 0040): one test build updates itself to the next through Sparkle,
+# from a feed under target/, signed with a throwaway key made for this run and deleted after it.
+#
+#   scripts/update-check
+#
+# Builds two apps with scripts/app (build numbers 1 and 2, the bundle identifier
+# local.<name>.update-check, the feed and the throwaway public key filled in), puts build 2 in a
+# zip with its EdDSA signature in an appcast, starts build 1 with DJ_APP_TEST_UPDATE=1 (check at
+# once, download without asking, quit so that Sparkle installs, no relaunch), and passes when
+# build 1's bundle has become build 2, its signature verifies and nothing of it is left running.
+# First the same archive is served with a wrong signature and must be refused. Opens a window
+# for a moment.
+#
+# Build 1 runs from a temporary folder outside ~/Documents (deleted at exit): Sparkle's
+# installer and its agent are processes of their own, and macOS asks the person before they may
+# touch a folder in Documents, a question nobody sees here, so an app under this checkout's
+# target/ is never replaced. The state directory stays under target/.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$root/target/update-check"
+name="$(sed -n 's/^pub const PRODUCT_NAME: &str = "\(.*\)";$/\1/p' "$root/crates/dj-core/src/lib.rs")"
+
+say() { printf '\033[1mupdate-check:\033[0m %s\n' "$*"; }
+server=""
+cleanup() {
+  rm -rf "$dir/key"
+  declare -F forget >/dev/null && forget
+  if [ -n "${place:-}" ] && [ -d "$place" ]; then
+    pkill -KILL -f "$place/$name.app/Contents/" 2>/dev/null || true
+    rm -rf "$place"
+  fi
+  [ -n "$server" ] && kill -TERM "$server" 2>/dev/null || true
+}
+fail() {
+  printf '\033[1;31mupdate-check: FAIL\033[0m %s\n' "$*" >&2
+  [ -f "$dir/shell.log" ] && sed 's/^/  shell: /' "$dir/shell.log" | tail -20 >&2
+  exit 1
+}
+trap cleanup EXIT
+
+rm -rf "$dir"
+mkdir -p "$dir/feed" "$dir/home"
+swiftc -O -swift-version 6 "$root/app/test/ed25519.swift" -o "$dir/ed25519" || fail "the key tool did not build"
+public="$("$dir/ed25519" keygen "$dir/key")"
+# The feed is served over HTTP on 127.0.0.1 (Sparkle fetches http and https only) by dj serve,
+# whose --ui serves a folder's files as they are.
+port=""
+for p in $(seq 18751 18799); do
+  if ! lsof -nP -iTCP:"$p" -sTCP:LISTEN -t >/dev/null 2>&1; then
+    port=$p
+    break
+  fi
+done
+[ -n "$port" ] || fail "no free port in 18751-18799"
+base="http://127.0.0.1:$port"
+feed="$base/appcast.xml"
+serve_feed() { # (re)starts the server on the feed folder as it is now
+  [ -n "$server" ] && { kill -TERM "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
+  echo '<!doctype html><title>feed</title>' >"$dir/feed/index.html"
+  mkdir -p "$dir/server/models"
+  DJ_HOME="$dir/server" "$root/target/release/dj" serve --ui "$dir/feed" --no-token --mock \
+    --listen "127.0.0.1:$port" --state-dir "$dir/server" --db "$dir/server/lib.sqlite" \
+    --models "$dir/server/models" >"$dir/server.log" 2>&1 &
+  server=$!
+  local i
+  for ((i = 0; i < 100; i++)); do
+    curl -fsS -o /dev/null "$feed" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  fail "the feed server did not start (see $dir/server.log)"
+}
+id_name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
+export DJ_BUNDLE_ID="local.$id_name.update-check"
+export DJ_UPDATE_FEED_URL="$feed" DJ_UPDATE_PUBLIC_KEY="$public"
+# The test builds' own settings and caches (not the app's), fresh for each run.
+forget() {
+  defaults delete "$DJ_BUNDLE_ID" >/dev/null 2>&1 || true
+  rm -rf "$HOME/Library/Caches/$DJ_BUNDLE_ID" "$HOME/Library/HTTPStorages/$DJ_BUNDLE_ID"
+}
+forget
+
+say "building build 1 and build 2 (throwaway key, feed $feed)"
+DJ_BUILD_NUMBER=1 "$root/scripts/app" --out "$dir/v1" >/dev/null || fail "build 1 did not build"
+DJ_BUILD_NUMBER=2 "$root/scripts/app" --out "$dir/v2" >/dev/null || fail "build 2 did not build"
+place="$(mktemp -d "${TMPDIR:-/tmp}/update-check.XXXXXX")"
+ditto "$dir/v1/$name.app" "$place/$name.app"
+app="$place/$name.app"
+version_of() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$1/Contents/Info.plist"; }
+[ "$(version_of "$app")" = 1 ] || fail "build 1 is not build 1"
+
+# The feed: one item, build 2, signed with the throwaway key.
+appcast() { # build zip signature
+  local length
+  length="$(stat -f %z "$2")"
+  cat >"$dir/feed/appcast.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>$name update check</title>
+    <item>
+      <title>Build $1</title>
+      <sparkle:version>$1</sparkle:version>
+      <sparkle:shortVersionString>build $1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+      <enclosure url="$base/$(basename "$2")" length="$length" type="application/octet-stream"
+                 sparkle:edSignature="$3"/>
+    </item>
+  </channel>
+</rss>
+EOF
+}
+run_v1() { # seconds; returns when the app has quit or the time is up
+  : >"$dir/shell.log"
+  DJ_HOME="$dir/home" DJ_APP_MOCK=1 DJ_APP_TEST_UPDATE=1 "$app/Contents/MacOS/$name" >>"$dir/shell.log" 2>&1 &
+  local pid=$! i
+  for ((i = 0; i < $1 * 5; i++)); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.2
+  done
+  kill -TERM "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+
+# --- A tampered archive is refused --------------------------------------------------------
+say "1. an archive whose signature does not match is refused"
+ditto -c -k --keepParent "$dir/v2/$name.app" "$dir/feed/$name-2.zip"
+good="$("$dir/ed25519" sign "$dir/key/private.key" "$dir/feed/$name-2.zip")"
+other="$("$dir/ed25519" sign "$dir/key/private.key" "$dir/ed25519")"
+appcast 2 "$dir/feed/$name-2.zip" "$other"
+serve_feed
+run_v1 60
+grep -q 'updates: installing' "$dir/shell.log" && fail "an archive with a wrong signature was installed"
+grep -q 'updates: aborted.*signed' "$dir/shell.log" || fail "the update was not refused for its signature"
+sleep 3
+[ "$(version_of "$app")" = 1 ] || fail "build 1 changed after a refused update"
+say "   refused; build 1 is unchanged"
+
+# --- A good one is installed --------------------------------------------------------------
+say "2. build 1 updates itself to build 2"
+appcast 2 "$dir/feed/$name-2.zip" "$good"
+serve_feed
+start=$(date +%s)
+run_v1 120
+grep -q 'updates: installing' "$dir/shell.log" || fail "build 1 did not find or install build 2"
+for ((i = 0; i < 300; i++)); do
+  [ "$(version_of "$app" 2>/dev/null)" = 2 ] && break
+  sleep 0.2
+done
+[ "$(version_of "$app")" = 2 ] || fail "the bundle is still build $(version_of "$app") after the install"
+codesign --verify --strict --deep "$app" || fail "the updated bundle's signature does not verify"
+for ((i = 0; i < 100; i++)); do
+  pgrep -f "$app/Contents/MacOS/" >/dev/null || break
+  sleep 0.2
+done
+pgrep -f "$app/Contents/MacOS/" >/dev/null && fail "processes of the app are still running"
+say "   installed in $(($(date +%s) - start)) s; the bundle is build 2 and verifies; nothing left running"
+rm -rf "$dir/key"
+say "PASS"
