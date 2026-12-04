@@ -178,6 +178,11 @@ pub enum Repair {
     Shorter,
     /// Another family from the same exit (anything else).
     OtherFamily,
+    /// A mashup passage with two voices or a key clash (TX-07): the acapella bridge in the
+    /// same direction, the passage's shorter form.
+    AcapellaBridge,
+    /// A mashup passage whose acapella bridge did not help (TX-07): a blend with a bass swap.
+    Blend,
 }
 
 impl Repair {
@@ -193,6 +198,8 @@ impl Repair {
             Repair::PitchShift => "pitch_shift",
             Repair::Shorter => "shorter",
             Repair::OtherFamily => "other_family",
+            Repair::AcapellaBridge => "acapella_bridge",
+            Repair::Blend => "blend",
         }
     }
 }
@@ -256,6 +263,10 @@ fn is_repair(r: Repair, c: &TransitionSpec, o: &TransitionSpec, bar_s: f64) -> b
             same_family && same_exit && same_entry && o.length_beats < c.length_beats
         }
         Repair::OtherFamily => !same_family && same_exit,
+        Repair::AcapellaBridge => {
+            o.template == TemplateKind::AcapellaBridge && o.params.acapella == c.params.acapella
+        }
+        Repair::Blend => o.template == TemplateKind::BlendBassSwap,
     }
 }
 
@@ -330,7 +341,16 @@ impl Planner {
         let c = &candidate.transition;
         let mut out: Vec<(Repair, Step)> = Vec::new();
         for f in faults {
-            for &r in table(f) {
+            // A mashup passage with two voices or a key clash takes its next-best forms
+            // first (TX-07): the acapella bridge, then a blend.
+            let list = if c.template == TemplateKind::MashupPassage
+                && matches!(f, Fault::VocalClash | Fault::KeyClash)
+            {
+                &[Repair::AcapellaBridge, Repair::Blend][..]
+            } else {
+                table(f)
+            };
+            for &r in list {
                 if out.iter().any(|(x, _)| *x == r) {
                     continue;
                 }
@@ -439,6 +459,7 @@ impl Planner {
             b,
             express,
             window: None,
+            mashups: self.pair_mashups_of(a.id(), to),
         })
     }
 }

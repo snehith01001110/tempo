@@ -49,6 +49,9 @@ pub(crate) struct PairInput<'a> {
     pub(crate) express: bool,
     /// Restrict A's pivot to this window of A's time (skip), instead of A's mix-out cues.
     pub(crate) window: Option<(f64, f64)>,
+    /// The mashup map's entries for this pair (TX-07): A's vocal over B's music as A leaves,
+    /// and B's vocal over A's music as B arrives.
+    pub(crate) mashups: &'a [dj_core::mashup::MashupFit],
 }
 
 /// A chosen transition.
@@ -312,6 +315,7 @@ fn run_into(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, B
             && p.b.capability == MixCapability::Full
         {
             synced(p, cfg, &exits, &entries, tm.beats_ratio, tm.gap, &mut out);
+            mashup(p, cfg, tm.beats_ratio, &mut out);
         }
         unsynced(p, cfg, &exits, &entries, &mut out);
     }
@@ -1472,6 +1476,203 @@ pub(crate) fn vocal_marks(
             }
         },
         _ => None,
+    }
+}
+
+/// Where the parts of a mashup passage change hands (TX-07), master beats from the pivot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MashupMarks {
+    /// The instrumentals hand over by here (outgoing: the end of the passage's first bar;
+    /// incoming: the end of the passage).
+    pub(crate) swap: f64,
+    /// A's vocal is out by here (outgoing: the end of its line at the passage's end;
+    /// incoming: the pivot).
+    pub(crate) a_out: f64,
+    /// B's vocal is in by here (outgoing: the bar line after A's vocal; incoming: the pivot).
+    pub(crate) b_in: f64,
+    /// The overlap, master beats.
+    pub(crate) len: u32,
+}
+
+/// The marks of a mashup passage of `params` from A's beat `a0` and B's beat `b0` at
+/// `ratio` B beats per A beat (TX-07), or `None` when the vocals do not allow it there:
+/// outgoing, A's line at the passage's end must end within two bars; incoming, A must be
+/// between lines at the pivot and B sing in the passage.
+pub(crate) fn mashup_marks(
+    a: &Prepared,
+    b: &Prepared,
+    params: &TechniqueParams,
+    (a0, b0, ratio): (usize, usize, f64),
+) -> Option<MashupMarks> {
+    let m = params.mashup?;
+    a.vocal_lines()?;
+    b.vocal_lines()?;
+    let bar = f64::from(a.grid()?.beats_per_bar.max(1));
+    let a_time = |m: f64| a.beat_time(a0 as f64 + m);
+    let b_time = |m: f64| b.beat_time(b0 as f64 + ratio * m);
+    match params.acapella? {
+        AcapellaDirection::Outgoing => {
+            let passage = f64::from(m.bars) * bar;
+            let a_out = line_end_from(a, a0, passage)?;
+            if a_out > passage + 2.0 * bar {
+                return None;
+            }
+            // B's vocal rises over the beat before the next bar line; a line A starts after
+            // its vocal is out is never heard (its lane is down), so none is cut.
+            let v = ((a_out + 1.0) / bar).ceil() * bar;
+            Some(MashupMarks {
+                swap: bar,
+                a_out,
+                b_in: v,
+                len: v as u32,
+            })
+        }
+        AcapellaDirection::Incoming => {
+            let b_bar = f64::from(b.grid()?.beats_per_bar.max(1));
+            let passage = (f64::from(m.bars) * b_bar / ratio.max(1e-6) / bar).round() * bar;
+            (passage >= 2.0 * bar
+                && !crosses(a, a_time(0.0))
+                && sings_in_opt(b, b_time(0.0), b_time(passage)))
+            .then_some(MashupMarks {
+                swap: passage,
+                a_out: 0.0,
+                b_in: 0.0,
+                len: passage as u32,
+            })
+        }
+    }
+}
+
+/// Mashup passages from the map's entries for the pair (TX-07): each entry fixes the pivot
+/// (the passage's first bar in each song), the direction, the length and the instrumental's
+/// shift; the passage is offered where the clock, the stretch limit, the vocal lines and A's
+/// exit rules allow it. The map's score, not the key labels, prices the notes; the audition
+/// still judges the key clash and the vocals (S9, S6).
+fn mashup(p: &PairInput<'_>, cfg: &PlannerConfig, ratio: f64, out: &mut Best) {
+    if p.express || p.window.is_some() || !cfg.mashup.enabled {
+        return;
+    }
+    if !(p.a.has_stems() && p.b.has_stems()) {
+        return;
+    }
+    let max_shift = i16::from(cfg.mashup.max_shift_semitones);
+    for fit in p.mashups {
+        let (direction, a_bar, b_bar, fit_ratio, shift) =
+            if fit.vocal == p.a.id() && fit.music == p.b.id() && fit.vocal_leaves {
+                (
+                    AcapellaDirection::Outgoing,
+                    fit.vocal_bar,
+                    fit.music_bar,
+                    fit.beats_ratio,
+                    fit.shift,
+                )
+            } else if fit.vocal == p.b.id() && fit.music == p.a.id() && !fit.vocal_leaves {
+                (
+                    AcapellaDirection::Incoming,
+                    fit.music_bar,
+                    fit.vocal_bar,
+                    1.0 / fit.beats_ratio.max(1e-6),
+                    0,
+                )
+            } else {
+                continue;
+            };
+        if (fit_ratio - ratio).abs() > 1e-6 {
+            continue;
+        }
+        let pitch = i16::from(p.a_pitch) + i16::from(shift);
+        let Ok(pitch) = i8::try_from(pitch) else {
+            continue;
+        };
+        if i16::from(pitch).abs() > max_shift {
+            continue;
+        }
+        let (Some(a0), Some(b0)) = (p.a.downbeat_index(a_bar), p.b.downbeat_index(b_bar)) else {
+            continue;
+        };
+        let params = TechniqueParams {
+            acapella: Some(direction),
+            mashup: Some(dj_core::transition::MashupParams {
+                bars: fit.bars,
+                score: fit.score,
+            }),
+            ..TechniqueParams::default()
+        };
+        let Some(marks) = mashup_marks(p.a, p.b, &params, (a0, b0, ratio)) else {
+            continue;
+        };
+        let length = marks.len;
+        let Some(clock) = SyncClock::new(
+            p.a,
+            a0,
+            p.b,
+            b0,
+            ratio,
+            length,
+            cfg.tempo.ramp_max_change_per_bar,
+        ) else {
+            continue;
+        };
+        let (Some(exit_s), Some(entry_s)) = (p.a.bar_time(a_bar), p.b.bar_time(b_bar)) else {
+            continue;
+        };
+        if clock.max_deviation > stretch_limit(p, cfg, exit_s, entry_s) {
+            continue;
+        }
+        let (Some(a_start), Some(a_end), Some(b_free)) = (
+            clock.a_ramp_start(p.a),
+            p.a.beat_time(a0 as f64 + f64::from(length)),
+            clock.b_native_from(p.b),
+        ) else {
+            continue;
+        };
+        if a_start < p.a_free_from_s - EPS_S
+            || a_end < exit_from(p, cfg)
+            || a_end > p.a.audible().1 + EPS_S
+            || b_free > p.b.audible().1
+        {
+            continue;
+        }
+        let technique = cfg.templates.get(TemplateKind::MashupPassage).base
+            + cfg.mashup.misfit_cost * (1.0 - f64::from(fit.score)).max(0.0);
+        let level = level_cost(cfg, p, a_start.min(exit_s), b_free);
+        let penalty = if pitch != 0 {
+            cfg.key.pitch_shift_penalty
+        } else {
+            0.0
+        };
+        let period = p.a.beat_period().unwrap_or(0.5);
+        offer(
+            out,
+            cfg,
+            p,
+            Choice {
+                risky: false,
+                spec: TransitionSpec {
+                    template: TemplateKind::MashupPassage,
+                    express: false,
+                    outgoing: p.a.id(),
+                    incoming: p.b.id(),
+                    outgoing_bar: Some(a_bar),
+                    outgoing_s: exit_s,
+                    incoming_bar: Some(b_bar),
+                    incoming_s: entry_s,
+                    length_beats: length,
+                    length_s: f64::from(length) * period,
+                    tempo: TempoPlan::Synced {
+                        beats_ratio: ratio,
+                        ramp_before_beats: clock.before,
+                        ramp_after_beats: clock.after,
+                    },
+                    pitch_shift_semitones: pitch,
+                    params,
+                },
+                cost: technique + level + penalty,
+                parts: parts(technique, 0.0, 0.0, level, (0.0, penalty)),
+                b_free_from_s: b_free,
+                tempo_gap: None,
+            },
+        );
     }
 }
 

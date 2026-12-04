@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use dj_core::analysis::MixCapability;
 use dj_core::config::{Config, PlannerConfig, VarietyConfig};
 use dj_core::ids::TrackId;
+use dj_core::mashup::MashupFit;
 use dj_core::transition::{TemplateKind, TransitionSpec};
 
 use crate::PlanError;
@@ -169,6 +170,12 @@ pub struct Planner {
     avoided: BTreeSet<usize>,
     /// Tracks shorter than this (seconds of audio) are never chosen, only requested.
     min_track_s: f64,
+    /// Every entry of the mashup map the planner was given (TX-07), by (vocal, music, the
+    /// vocal's song leaves).
+    mashups: std::collections::BTreeMap<(TrackId, TrackId, bool), MashupFit>,
+    /// The entries kept (the best `planner.mashup.partners` per song and role), by (outgoing,
+    /// incoming) indices.
+    pair_fits: HashMap<(usize, usize), Vec<MashupFit>>,
 }
 
 #[derive(Clone, Debug)]
@@ -221,7 +228,124 @@ impl Planner {
             cache: RefCell::new(HashMap::new()),
             excluded: BTreeSet::new(),
             avoided: BTreeSet::new(),
+            mashups: std::collections::BTreeMap::new(),
+            pair_fits: HashMap::new(),
         }
+    }
+
+    /// Adds entries of the mashup map (TX-07): an entry for a pair and role it already has
+    /// replaces it. Entries for tracks it does not have are kept for when they join. The
+    /// planner keeps the best `planner.mashup.partners` per song and role (by score, then by
+    /// the other song's id), so the result does not depend on the order entries arrive in.
+    pub fn add_mashups(&mut self, fits: &[MashupFit]) {
+        if fits.is_empty() {
+            return;
+        }
+        for f in fits {
+            self.mashups.insert((f.vocal, f.music, f.vocal_leaves), *f);
+        }
+        self.keep_mashups();
+    }
+
+    /// The entries it keeps and plays from (the best per song and role), in a fixed order:
+    /// what a planner of a few of its songs needs to plan their pairs as this one does.
+    pub fn kept_mashups(&self) -> Vec<MashupFit> {
+        let mut out: Vec<MashupFit> = self.pair_fits.values().flatten().copied().collect();
+        out.sort_by(|x, y| {
+            (x.vocal, x.music, x.vocal_leaves).cmp(&(y.vocal, y.music, y.vocal_leaves))
+        });
+        out
+    }
+
+    /// Every entry of the mashup map the planner was given, in a fixed order.
+    pub fn mashups(&self) -> Vec<MashupFit> {
+        self.mashups.values().copied().collect()
+    }
+
+    /// The songs whose parts fit with `id`'s well enough to be partners (TX-07: an entry of the
+    /// map kept for them, scoring `planner.mashup.partner_score` or more, either song giving
+    /// the vocal), each with its best score, best first. What selection (TX-10) weighs.
+    pub fn mashup_partners(&self, id: TrackId) -> Vec<(TrackId, f32)> {
+        let Some(&i) = self.index.get(&id) else {
+            return Vec::new();
+        };
+        let mut best: HashMap<usize, f32> = HashMap::new();
+        for (&(a, b), fits) in &self.pair_fits {
+            let other = if a == i {
+                b
+            } else if b == i {
+                a
+            } else {
+                continue;
+            };
+            for f in fits {
+                if f64::from(f.score) >= self.cfg.mashup.partner_score {
+                    let e = best.entry(other).or_insert(f.score);
+                    *e = e.max(f.score);
+                }
+            }
+        }
+        let mut out: Vec<(TrackId, f32)> = best
+            .into_iter()
+            .map(|(j, s)| (self.tracks[j].id(), s))
+            .collect();
+        out.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
+        out
+    }
+
+    /// Whether `b` is a mashup partner of `a` (either way round).
+    fn is_partner(&self, a: usize, b: usize) -> bool {
+        let good = |fits: Option<&Vec<MashupFit>>| {
+            fits.is_some_and(|v| {
+                v.iter()
+                    .any(|f| f64::from(f.score) >= self.cfg.mashup.partner_score)
+            })
+        };
+        good(self.pair_fits.get(&(a, b))) || good(self.pair_fits.get(&(b, a)))
+    }
+
+    /// The kept entries for the song `a` leaving into `b`.
+    pub(crate) fn pair_mashups_of(&self, a: TrackId, b: TrackId) -> &[MashupFit] {
+        match (self.index.get(&a), self.index.get(&b)) {
+            (Some(&a), Some(&b)) => self.pair_mashups(a, b),
+            _ => &[],
+        }
+    }
+
+    /// The kept entries for `a` leaving into `b`.
+    fn pair_mashups(&self, a: usize, b: usize) -> &[MashupFit] {
+        self.pair_fits.get(&(a, b)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keeps the best entries per song and role, keyed by the pair they serve.
+    fn keep_mashups(&mut self) {
+        let mut by_song: HashMap<(TrackId, bool), Vec<MashupFit>> = HashMap::new();
+        for f in self.mashups.values() {
+            if self.index.contains_key(&f.vocal) && self.index.contains_key(&f.music) {
+                by_song
+                    .entry((f.vocal, f.vocal_leaves))
+                    .or_default()
+                    .push(*f);
+            }
+        }
+        let keep = self.cfg.mashup.partners as usize;
+        let mut pair_fits: HashMap<(usize, usize), Vec<MashupFit>> = HashMap::new();
+        for (_, mut fits) in by_song {
+            fits.sort_by(|x, y| y.score.total_cmp(&x.score).then(x.music.cmp(&y.music)));
+            for f in fits.into_iter().take(keep) {
+                let (v, m) = (self.index[&f.vocal], self.index[&f.music]);
+                let key = if f.vocal_leaves { (v, m) } else { (m, v) };
+                pair_fits.entry(key).or_default().push(f);
+            }
+        }
+        for v in pair_fits.values_mut() {
+            v.sort_by(|x, y| {
+                (x.vocal, x.vocal_leaves, x.vocal_bar).cmp(&(y.vocal, y.vocal_leaves, y.vocal_bar))
+            });
+        }
+        self.pair_fits = pair_fits;
+        // Pair choices were made without them.
+        self.cache.borrow_mut().clear();
     }
 
     /// Planner configuration.
@@ -616,6 +740,7 @@ impl Planner {
                 b: &self.tracks[b],
                 express: false,
                 window: None,
+                mashups: self.pair_mashups(current, b),
             },
             &self.cfg,
         );
@@ -694,6 +819,7 @@ impl Planner {
             b: &self.tracks[b],
             express,
             window: None,
+            mashups: self.pair_mashups(current, b),
         };
         let position = state.history.len();
         let choice = if express {
@@ -766,6 +892,7 @@ impl Planner {
                     b: &self.tracks[b],
                     express: sooner,
                     window: Some(window),
+                    mashups: &[],
                 },
                 &self.cfg,
             );
@@ -953,9 +1080,16 @@ impl Planner {
             _ => 0.5,
         };
         let key = key_cost(shifted(ta.key(), a_pitch), tb.key(), &self.cfg.key);
+        // A mashup partner of the song playing is told to selection (TX-07; TX-10 weighs it).
+        let partner = if self.cfg.mashup.enabled && self.is_partner(a, b) {
+            self.cfg.mashup.partner_bonus
+        } else {
+            0.0
+        };
         sel.tempo_weight * tempo
             + sel.key_weight * key
             + sel.energy_weight * self.energy_cost(a, b, position, set_length)
+            - partner
     }
 
     fn tempo_cost(&self, gap: f64) -> f64 {
@@ -1068,6 +1202,7 @@ impl Planner {
                         b: &self.tracks[b],
                         express: false,
                         window: None,
+                        mashups: self.pair_mashups(a, b),
                     },
                     &self.cfg,
                 );
@@ -1185,7 +1320,17 @@ impl Planner {
                 cost += v.moment_over_budget_cost;
             }
         }
-        cost - v.wow_weight * 2.0 * v.style * self.cfg.templates.get(family).wow
+        cost - v.wow_weight * 2.0 * v.style * self.wow(spec)
+    }
+
+    /// What `spec`'s family adds to a set (ADR 0033): its wow value, except that a mashup
+    /// passage earns it only on a pair of partners (TX-07, `planner.mashup.partner_score`).
+    fn wow(&self, spec: &TransitionSpec) -> f64 {
+        let wow = self.cfg.templates.get(spec.template).wow;
+        match spec.params.mashup {
+            Some(m) if f64::from(m.score) < self.cfg.mashup.partner_score => 0.0,
+            _ => wow,
+        }
     }
 
     /// The opening track: closest to the arc's starting energy, preferring fully mixable

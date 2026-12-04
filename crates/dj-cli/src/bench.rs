@@ -1646,7 +1646,8 @@ fn audition(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
     };
     let config = dj_core::config::Config::default();
     let library = crate::library::tracks(&music, &common, None, &config, false, None)?;
-    let planner = dj_planner::Planner::new(library.plan.clone(), &config);
+    let mut planner = dj_planner::Planner::new(library.plan.clone(), &config);
+    planner.add_mashups(&library.mashups);
     let analyses: std::collections::HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> =
         library
             .plan

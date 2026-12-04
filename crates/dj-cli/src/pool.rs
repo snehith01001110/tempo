@@ -310,6 +310,8 @@ fn find(folder: &[FolderTrack], query: &str) -> Option<TrackId> {
         meta: std::collections::HashMap::new(),
         vocal_lines: std::collections::HashMap::new(),
         vocal_sources: std::collections::HashMap::new(),
+        mashups: Vec::new(),
+        mashup_work: crate::mashup::MapWork::default(),
     };
     names.find(query).ok()
 }

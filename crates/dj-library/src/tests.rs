@@ -399,3 +399,35 @@ fn a_library_written_before_the_kind_column_is_read_and_filled() {
         "only the lost file"
     );
 }
+
+#[test]
+fn mashup_pairs_are_kept_per_ordered_pair_and_inputs() {
+    use dj_core::mashup::MashupFit;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();
+    std::fs::write(dir.path().join("b.mp3"), b"bbbb").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(dir.path(), &audio).unwrap();
+    let ids: Vec<TrackId> = lib.tracks().unwrap().iter().map(|t| t.track_id).collect();
+    let (a, b) = (ids[0], ids[1]);
+    let fit = MashupFit {
+        vocal: a,
+        music: b,
+        vocal_leaves: true,
+        vocal_bar: 40,
+        music_bar: 8,
+        bars: 16,
+        shift: -1,
+        beats_ratio: 1.0,
+        stretch: 0.02,
+        score: 0.7,
+    };
+    assert_eq!(lib.mashup_pair(a, b, "x").unwrap(), None);
+    lib.store_mashup_pair(a, b, "x", &[fit]).unwrap();
+    lib.store_mashup_pair(b, a, "x", &[]).unwrap();
+    assert_eq!(lib.mashup_pair(a, b, "x").unwrap(), Some(vec![fit]));
+    // Nothing fits the other way: kept, so it is not computed again.
+    assert_eq!(lib.mashup_pair(b, a, "x").unwrap(), Some(Vec::new()));
+    // Other inputs (a layer measured again, another configuration): computed again.
+    assert_eq!(lib.mashup_pair(a, b, "y").unwrap(), None);
+}

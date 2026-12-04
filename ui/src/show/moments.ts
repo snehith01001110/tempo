@@ -47,6 +47,7 @@ export const DECLARES_MOMENT: Record<TemplateKind, boolean> = {
   part_swap: false,
   drums_bridge: false,
   acapella_bridge: false,
+  mashup_passage: false,
   half_double_time: false,
 };
 

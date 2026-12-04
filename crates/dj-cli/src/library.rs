@@ -28,6 +28,10 @@ pub(crate) struct Tracks {
     pub(crate) vocal_lines: HashMap<TrackId, Vec<(f64, f64)>>,
     /// Where each track's vocal lines came from (for the show, SH-10).
     pub(crate) vocal_sources: HashMap<TrackId, dj_server::VocalSource>,
+    /// The mashup map's entries among the tracks with stems (TX-07), for the planner.
+    pub(crate) mashups: Vec<dj_core::mashup::MashupFit>,
+    /// What building them did.
+    pub(crate) mashup_work: crate::mashup::MapWork,
 }
 
 /// What a track is shown with, besides its file name.
@@ -45,12 +49,15 @@ impl Tracks {
     /// Marks the tracks whose stems are stored and measured for the configured separator
     /// (ST-04), and takes each track's activity from whichever source it has (AN-03), fixed
     /// for the set: stems that arrive later change `has_stems` only, so a replay sees the same
-    /// analyses. Returns the tracks with stems.
+    /// analyses. The mashup map's entries among them are read from the library, and those not
+    /// stored computed when `compute` (offline commands; the live process computes them in the
+    /// background, TX-07). Returns the tracks with stems.
     pub(crate) fn mark_stems(
         &mut self,
         config: &Config,
         models: &Path,
         db: &Path,
+        compute: bool,
     ) -> std::collections::HashSet<TrackId> {
         let ids: Vec<TrackId> = self.plan.iter().map(|t| t.id).collect();
         let ready = crate::stems::Separation::ready_now(config, models, db, &ids);
@@ -63,6 +70,20 @@ impl Tracks {
             self.vocal_lines.insert(id, spans);
             self.vocal_sources.insert(id, source);
         }
+        // The mashup map among them (TX-07): stored pairs are read, the rest computed.
+        let (fits, work) = crate::mashup::entries(config, models, db, &self.plan, None, || compute);
+        if work.sides > 0 {
+            tracing::info!(
+                "mashup map: {} songs, {} pairs computed in {:.1} s, {} read, {} entries",
+                work.sides,
+                work.computed,
+                work.seconds,
+                work.read,
+                fits.len()
+            );
+        }
+        self.mashups = fits;
+        self.mashup_work = work;
         ready
     }
 
@@ -176,7 +197,7 @@ pub(crate) fn tracks(
     // Tracks whose stems are stored and measured have them from the start (ST-04); the rest
     // arrive as the background job separates them.
     let models = crate::paths::models_dir(common.models.clone());
-    tracks.mark_stems(config, &models, &db);
+    tracks.mark_stems(config, &models, &db, true);
     Ok(tracks)
 }
 
@@ -235,6 +256,8 @@ pub(crate) fn playable(
         // Filled with the stems by `Tracks::mark_stems`.
         vocal_lines: HashMap::new(),
         vocal_sources: HashMap::new(),
+        mashups: Vec::new(),
+        mashup_work: crate::mashup::MapWork::default(),
     }
 }
 

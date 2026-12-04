@@ -49,6 +49,8 @@ export const INTENT: Record<TemplateKind, string> = {
     "Only the old song's drums carry the beat under the new song's music, so no two keys ever sound together.",
   acapella_bridge:
     "One song's vocal sings alone over the other song's beat and music: never two vocals at once.",
+  mashup_passage:
+    "One song's vocal sings over the other song's beat and music for a passage, in a key that fits: never two vocals at once.",
   half_double_time:
     "A blend between songs a tempo octave apart (70 with 140): one groove at a time, the drums handing over at the bass swap.",
 };

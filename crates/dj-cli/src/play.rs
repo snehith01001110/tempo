@@ -670,7 +670,7 @@ impl Supervisor<'_> {
                         // Stems and activity as at the start (ST-04, AN-03).
                         let mut added = added;
                         let models = crate::paths::models_dir(self.args.common.models.clone());
-                        let ready = added.mark_stems(&self.config, &models, &self.db);
+                        let ready = added.mark_stems(&self.config, &models, &self.db, false);
                         let joined = set.pool_changed(added, removed);
                         // Tracks that joined are separated behind the set too (ST-04); those
                         // with stems stored are announced to the session (a logged input).
@@ -753,7 +753,7 @@ impl Supervisor<'_> {
         }
         let mut tracks = tracks;
         let models = crate::paths::models_dir(self.args.common.models.clone());
-        tracks.mark_stems(&self.config, &models, &self.db);
+        tracks.mark_stems(&self.config, &models, &self.db, false);
         if let Some(old) = self.set.take() {
             old.stop()?;
             self.jobs.set_playing(false);
@@ -927,6 +927,8 @@ struct LiveSet {
     stem_source: Option<crate::library::StemSource>,
     /// Stem events sent to the session.
     stem_events: u64,
+    /// The mashup map's job for tracks whose stems arrive mid-set (TX-07).
+    mapper: Option<crate::mashup::Mapper>,
     /// When the separation job's priorities were last updated.
     stem_priority_at: Option<Instant>,
     /// Track details changed: the API's assets need handing over again.
@@ -958,7 +960,8 @@ impl LiveSet {
             frames_per_point: config.visuals.frames_per_point,
         };
         let sr = config.engine.sample_rate_hz;
-        let planner = Planner::new(library.plan.clone(), config);
+        let mut planner = Planner::new(library.plan.clone(), config);
+        planner.add_mashups(&library.mashups);
         // Read before the planner moves into the session.
         let listed = dj_server::library_tracks(&library.plan, &planner, |id| library.name(id));
         let details = track_details(&library.plan, &listed, &planner, &waveforms, &library);
@@ -1104,6 +1107,7 @@ impl LiveSet {
             stem_separator: None,
             stem_source: None,
             stem_events: 0,
+            mapper: None,
             stem_priority_at: None,
             assets_dirty: false,
             gone: std::collections::BTreeSet::new(),
@@ -1122,13 +1126,17 @@ impl LiveSet {
         let models = crate::paths::models_dir(common.models.clone());
         let mut tracks = self.stem_tracks(None);
         tracks.sort_by(|a, b| a.path.cmp(&b.path));
-        let ready = self
+        let ready: std::collections::HashSet<TrackId> = self
             .library
             .plan
             .iter()
             .filter(|t| t.has_stems)
             .map(|t| t.id)
             .collect();
+        // The map's entries not stored yet are computed behind the set (TX-07).
+        let mapper = crate::mashup::Mapper::start(&self.config, &models, db, Some(jobs.clone()));
+        mapper.add(self.library.plan.clone(), ready.clone());
+        self.mapper = Some(mapper);
         let sep = crate::stems::Separation::start(&self.config, &models, db, tracks, ready, jobs);
         if let Some(id) = sep.separator() {
             self.stem_separator = Some(id.to_owned());
@@ -1191,11 +1199,29 @@ impl LiveSet {
             }
             sep.set_priority(&plan, &shortlist);
         }
+        let now = self.ctl.status().rendered;
+        // The map's entries for stems that arrived (TX-07): a logged input, like the stems.
+        let computed = self
+            .mapper
+            .as_ref()
+            .map(crate::mashup::Mapper::poll)
+            .unwrap_or_default();
+        for fits in computed {
+            self.stem_events += 1;
+            self.session.command(
+                Command {
+                    caller: "stems".into(),
+                    request_id: format!("mashups-{}", self.stem_events),
+                    idempotency_key: None,
+                    kind: CommandKind::MashupFits(fits),
+                },
+                now,
+            );
+        }
         let changes = sep.changes();
         if changes.is_empty() {
             return;
         }
-        let now = self.ctl.status().rendered;
         let (ready, gone): (Vec<_>, Vec<_>) = changes
             .into_iter()
             .partition(|c| matches!(c, crate::stems::Change::Ready(_)));
@@ -1212,6 +1238,9 @@ impl LiveSet {
             }
             self.stems_command(list.clone(), kind, now);
             self.mark_stems(&list, kind);
+            if kind && let Some(m) = &self.mapper {
+                m.add(self.library.plan.clone(), list.into_iter().collect());
+            }
         }
     }
 
@@ -1287,6 +1316,12 @@ impl LiveSet {
         let ids: Vec<TrackId> = added.plan.iter().map(|t| t.id).collect();
         self.cache
             .add_paths(added.paths.iter().map(|(id, p)| (*id, p.clone())));
+        let with_stems: std::collections::HashSet<TrackId> = added
+            .plan
+            .iter()
+            .filter(|t| t.has_stems)
+            .map(|t| t.id)
+            .collect();
         let new = self.library.extend(added);
         for t in &ids {
             self.gone.remove(t);
@@ -1302,6 +1337,12 @@ impl LiveSet {
         if !ack.accepted {
             tracing::warn!("the pool did not change: {}", ack.message);
             return Vec::new();
+        }
+        // The map's entries of the tracks that joined, against the pool (TX-07).
+        if let Some(m) = &self.mapper
+            && !with_stems.is_empty()
+        {
+            m.add(self.library.plan.clone(), with_stems);
         }
         println!(
             "{}  {} tracks joined the set, {} left ({} in the pool)",
@@ -1760,7 +1801,9 @@ impl LiveSet {
             .filter_map(|id| self.library.vocal_lines.get(id).map(|v| (*id, v.clone())))
             .collect();
         let now_s = now as f64 / f64::from(self.sr);
+        let mashups = crate::mashup::kept_among(self.session.planner(), &ids);
         self.auditions.add(crate::audition::Job {
+            mashups,
             deadline: crate::audition::deadline(&self.config, now_s, commit_s, skip),
             plan,
             state,

@@ -160,7 +160,8 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     } else {
         library.vocal_lines.clone()
     };
-    let planner = Planner::new(library.plan.clone(), &config);
+    let mut planner = Planner::new(library.plan.clone(), &config);
+    planner.add_mashups(&library.mashups);
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()
@@ -323,6 +324,16 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     }
     let mut summary = dj_audit::report::summarize_transitions(&all);
     summary.sets = dj_audit::report::summarize_sets(&sets);
+    if !with_stems.is_empty() {
+        summary.mashup_map = Some(dj_audit::report::MashupMapSummary {
+            songs: library.mashup_work.sides,
+            entries: library.mashups.len(),
+            songs_with_partner: ids
+                .iter()
+                .filter(|id| !planner.mashup_partners(**id).is_empty())
+                .count(),
+        });
+    }
     summary.analysis = Some(dj_audit::library::summarize_analyses(
         analyses.values().map(AsRef::as_ref),
         &config.planner.confidence,
@@ -332,6 +343,16 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
             .with_context(|| format!("writing {}", path.display()))?;
     }
     print!("{}", dj_audit::report::summary_text(&summary));
+    if library.mashup_work.sides > 0 {
+        let w = &library.mashup_work;
+        println!(
+            "mashup map: {} ordered pairs computed in {:.1} s ({:.1} ms a pair), {} read",
+            w.computed,
+            w.seconds,
+            1e3 * w.seconds / w.computed.max(1) as f64,
+            w.read
+        );
+    }
     if audition_renders > 0 {
         println!(
             "audition: {audition_renders} renders in {audition_s:.1} s ({:.2} s a render)",

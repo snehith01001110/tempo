@@ -562,6 +562,14 @@ export type LicenceView = {
   trial_days_left: number | null;
 };
 
+/** A mashup passage's parameters (TX-07, ADR 0035). */
+export type MashupParams = {
+  /** Bars of the vocal's song over the other's instrumental. */
+  bars: number;
+  /** The mashup map's score for the passage (mean note fit, 0 to 1). */
+  score: number;
+};
+
 /** What the played transition measured (FB-05), once measured. */
 export type MeasuredView = {
   /** Beat offset median, ms (synced blends with clear hits). */
@@ -1042,7 +1050,7 @@ export type SwapPoint = "early" | "middle" | "late";
  * they played.
  */
 export type TechniqueParams = {
-  /** Acapella bridge: whose vocal bridges (TX-06). */
+  /** Acapella bridge and mashup passage: whose vocal bridges (TX-06, TX-07). */
   acapella?: AcapellaDirection | null;
   /** Blends with a bass swap and tempo rides: where the bass changes hands. */
   bass_swap: SwapPoint | null;
@@ -1052,6 +1060,8 @@ export type TechniqueParams = {
   echo: EchoParams | null;
   /** Filter fade: the filter. */
   filter: FilterParams | null;
+  /** Mashup passage: its length and how well the map found the parts to fit (TX-07). */
+  mashup?: MashupParams | null;
 };
 
 /** The best option of one technique for this pair. */
@@ -1080,7 +1090,7 @@ export type TechniqueView = {
  * quickly without a hard cut. The type keeps its M3 name, `TemplateKind`, so records written
  * before families had parameters still load.
  */
-export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade" | "vocal_safe_blend" | "part_swap" | "drums_bridge" | "acapella_bridge" | "half_double_time";
+export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade" | "vocal_safe_blend" | "part_swap" | "drums_bridge" | "acapella_bridge" | "half_double_time" | "mashup_passage";
 
 /** How tempo is handled during a transition. */
 export type TempoPlan = {

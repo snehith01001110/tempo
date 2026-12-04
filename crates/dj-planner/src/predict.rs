@@ -508,7 +508,10 @@ pub(crate) fn predict(
                 )
             }
             (
-                TemplateKind::PartSwap | TemplateKind::DrumsBridge | TemplateKind::AcapellaBridge,
+                TemplateKind::PartSwap
+                | TemplateKind::DrumsBridge
+                | TemplateKind::AcapellaBridge
+                | TemplateKind::MashupPassage,
                 TempoPlan::Synced { beats_ratio, .. },
             ) => {
                 // The parts change hands at compile's marks (TX-06); per-stem loudness is not
@@ -524,14 +527,42 @@ pub(crate) fn predict(
                     .beat_time(a0 + len)
                     .map_or(len * period, |t| t - spec.outgoing_s);
                 let h = crate::templates::Handover::of(a, spec.length_beats);
-                let (bar, half, tq) = (h.bar, h.half, h.three_quarters);
+                let (bar, mut half, tq) = (h.bar, h.half, h.three_quarters);
+                // A mashup passage moves its parts at its own marks, as compile does (TX-07).
+                let marks = if spec.template == TemplateKind::MashupPassage {
+                    let m = crate::templates::mashup_marks(
+                        a,
+                        b,
+                        &spec.params,
+                        (a0 as usize, b0 as usize, beats_ratio),
+                    )?;
+                    half = m.swap;
+                    Some(m)
+                } else {
+                    None
+                };
                 let template = spec.template;
                 let incoming = spec.params.acapella == Some(AcapellaDirection::Incoming);
                 // The power of each song's parts still playing at master beat `m`.
                 let shares = move |m: f64| -> (f64, f64) {
                     let up = |from: f64, to: f64| ramp(0.0, 1.0, from, to, m);
-                    match template {
-                        TemplateKind::PartSwap => (
+                    match (template, marks) {
+                        (TemplateKind::MashupPassage, Some(k)) if incoming => (
+                            // A's instrumental, its vocal out; B's vocal alone, then B's
+                            // instrumental at the end.
+                            0.75 * (1.0 - up(k.swap - 0.5, k.swap)),
+                            0.25 * up(0.0, 0.25) + 0.75 * up(k.swap - 0.5, k.swap),
+                        ),
+                        (TemplateKind::MashupPassage, Some(k)) => (
+                            // A's vocal to the end of its line; A's instrumental out at the
+                            // swap, as B's rises over the first bar (its bass on the bar line).
+                            0.25 * (1.0 - up((k.a_out - 0.25).max(k.swap), k.a_out))
+                                + 0.75 * (1.0 - up(k.swap - 0.5, k.swap)),
+                            0.5 * up(0.0, k.swap)
+                                + 0.25 * up(k.swap - 0.5, k.swap)
+                                + 0.25 * up(k.b_in - 1.0, k.b_in),
+                        ),
+                        (TemplateKind::PartSwap, _) => (
                             0.25 * (1.0 - up(0.0, bar))
                                 + 0.25 * (1.0 - up(half - 0.5, half))
                                 + 0.5 * (1.0 - up(tq - 1.0, tq)),
@@ -540,7 +571,7 @@ pub(crate) fn predict(
                                 + 0.25 * up(tq - 1.0, tq)
                                 + 0.25 * up(tq, tq + 1.0),
                         ),
-                        TemplateKind::DrumsBridge => (
+                        (TemplateKind::DrumsBridge, _) => (
                             0.25 + 0.75 * (1.0 - up(half - 1.0, half)),
                             0.5 * up(half - 1.0, half) + 0.5 * up(len - 0.5, len),
                         ),
@@ -844,14 +875,20 @@ pub(crate) fn predict(
         (body_a, body_b),
         (from, window),
         period,
-        spec.template == TemplateKind::EchoOut,
+        // An outgoing mashup passage echoes A's vocal out at the end of its line (TX-07).
+        spec.template == TemplateKind::EchoOut
+            || (spec.template == TemplateKind::MashupPassage
+                && spec.params.acapella == Some(AcapellaDirection::Outgoing)),
     );
     // With both songs' stems, the techniques that move parts keep the vocals apart by their
     // lanes, and a drums bridge lets the pitched parts meet only over its two-beat handover
     // (TX-06).
     let stems = a.has_stems() && b.has_stems();
     let (vocal_clash_bars, both_audible_s) = match spec.template {
-        TemplateKind::PartSwap | TemplateKind::AcapellaBridge | TemplateKind::VocalSafeBlend
+        TemplateKind::PartSwap
+        | TemplateKind::AcapellaBridge
+        | TemplateKind::VocalSafeBlend
+        | TemplateKind::MashupPassage
             if stems =>
         {
             (vocal_clash_bars.map(|_| 0.0), audible_steps as f64 * STEP_S)

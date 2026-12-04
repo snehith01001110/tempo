@@ -261,6 +261,11 @@ base = 0.1
 tonal_overlap = 1.0
 wow = 0.15
 
+[planner.templates.mashup_passage]
+base = 0.15
+tonal_overlap = 1.0
+wow = 0.5
+
 [planner.selection]
 tempo_weight = 0.3
 key_weight = 0.6
@@ -367,6 +372,30 @@ exit_without_drums = 0.1
 pitched_entry_unsure_key = 0.1
 vocal_first_blend = 0.2
 overlap_into_ending = 0.15
+
+[planner.mashup]
+enabled = true
+max_stretch = 0.08
+preferred_stretch = 0.05
+stretch_score_cost = 0.05
+max_shift_semitones = 2
+shift_score_cost = 0.02
+passage_bars = [
+    16,
+    32,
+]
+sung_share = 0.6
+body_tolerance_lu = 3.0
+bleed_cost = 0.15
+outgoing_from_fraction = 0.4
+incoming_until_fraction = 0.5
+incoming_remaining_s = 60.0
+max_starts = 12
+min_score = 0.6
+partner_score = 0.7
+partners = 3
+partner_bonus = 0.15
+misfit_cost = 0.5
 
 [engine]
 sample_rate_hz = 48000

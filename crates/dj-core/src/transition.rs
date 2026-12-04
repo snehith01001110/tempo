@@ -99,11 +99,26 @@ pub enum TemplateKind {
     ///
     /// Needs: a pair matched at double or half time, and what the blend needs.
     HalfDoubleTime,
+    /// A mashup passage (TX-07, ADR 0035): for 16 to 32 bars one song's vocal sings over the
+    /// other song's instrumental, on bars the mashup map found to fit, note against note
+    /// (`crate::mashup`). Outgoing ([`AcapellaDirection::Outgoing`]): over the first bar of the
+    /// passage B's drums and music rise without its vocal and A's instrumental leaves, the
+    /// low end changing hands on the bar line; A's vocal sings on over B to the end of the
+    /// line it is singing at the passage's end, into an echo, and B's own vocal comes in on
+    /// the next bar line. Incoming: A's vocal stops at the pivot (A is between lines) and B's
+    /// vocal alone sings over A's instrumental for the passage; at its end B's drums, bass and
+    /// music take over from A's on a bar line. Never two vocals at once, never two basslines,
+    /// one song's drums at a time; the instrumental is the song that may be pitched (the map's
+    /// shift), the vocal keeps its key.
+    ///
+    /// Needs: both songs' stems and vocal lines, an entry of the mashup map for the pair in
+    /// this direction, and what the blend needs. Never chosen without stems.
+    MashupPassage,
 }
 
 impl TemplateKind {
     /// Every family, in a fixed order.
-    pub const ALL: [TemplateKind; 12] = [
+    pub const ALL: [TemplateKind; 13] = [
         TemplateKind::BlendBassSwap,
         TemplateKind::QuickBlend,
         TemplateKind::TempoRampBlend,
@@ -116,6 +131,7 @@ impl TemplateKind {
         TemplateKind::DrumsBridge,
         TemplateKind::AcapellaBridge,
         TemplateKind::HalfDoubleTime,
+        TemplateKind::MashupPassage,
     ];
 
     /// The family's name on the wire and in reports (`blend_bass_swap`, `echo_out`, ...).
@@ -133,6 +149,7 @@ impl TemplateKind {
             TemplateKind::DrumsBridge => "drums_bridge",
             TemplateKind::AcapellaBridge => "acapella_bridge",
             TemplateKind::HalfDoubleTime => "half_double_time",
+            TemplateKind::MashupPassage => "mashup_passage",
         }
     }
 
@@ -141,7 +158,10 @@ impl TemplateKind {
     pub const fn needs_stems(self) -> bool {
         matches!(
             self,
-            TemplateKind::PartSwap | TemplateKind::DrumsBridge | TemplateKind::AcapellaBridge
+            TemplateKind::PartSwap
+                | TemplateKind::DrumsBridge
+                | TemplateKind::AcapellaBridge
+                | TemplateKind::MashupPassage
         )
     }
 
@@ -178,6 +198,7 @@ impl TemplateKind {
                 | TemplateKind::DrumsBridge
                 | TemplateKind::AcapellaBridge
                 | TemplateKind::HalfDoubleTime
+                | TemplateKind::MashupPassage
         )
     }
 }
@@ -269,6 +290,9 @@ impl TransitionSpec {
         }
         if let Some(d) = p.acapella {
             v.push_str(&format!("/{}", d.name()));
+        }
+        if let Some(m) = p.mashup {
+            v.push_str(&format!("/{}bars", m.bars));
         }
         if let Some(f) = p.filter {
             v.push_str(&format!("/{}-q{}", f.swept.name(), f.resonance));
@@ -448,7 +472,19 @@ pub struct TechniqueParams {
     pub filter: Option<FilterParams>,
     /// Cut on the one: beats of silence before B lands (0 or 1).
     pub cut_gap_beats: u32,
-    /// Acapella bridge: whose vocal bridges (TX-06).
+    /// Acapella bridge and mashup passage: whose vocal bridges (TX-06, TX-07).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acapella: Option<AcapellaDirection>,
+    /// Mashup passage: its length and how well the map found the parts to fit (TX-07).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mashup: Option<MashupParams>,
+}
+
+/// A mashup passage's parameters (TX-07, ADR 0035).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MashupParams {
+    /// Bars of the vocal's song over the other's instrumental.
+    pub bars: u32,
+    /// The mashup map's score for the passage (mean note fit, 0 to 1).
+    pub score: f32,
 }

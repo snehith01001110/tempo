@@ -16,5 +16,6 @@ export const TEMPLATE_LABELS: Record<TemplateKind, string> = {
   part_swap: "Part swap",
   drums_bridge: "Drums bridge",
   acapella_bridge: "Acapella bridge",
+  mashup_passage: "Mashup passage",
   half_double_time: "Half and double time",
 };

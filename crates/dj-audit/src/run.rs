@@ -272,6 +272,7 @@ pub fn uses_stems(template: TemplateKind, variant: &str) -> bool {
             | TemplateKind::DrumsBridge
             | TemplateKind::AcapellaBridge
             | TemplateKind::HalfDoubleTime
+            | TemplateKind::MashupPassage
     ) || (template == TemplateKind::EchoOut && variant.contains("/vocal"))
 }
 

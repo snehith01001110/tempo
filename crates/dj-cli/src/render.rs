@@ -178,7 +178,8 @@ fn auto(
     config: &Config,
 ) -> anyhow::Result<(Compiled, HashMap<TrackId, PathBuf>)> {
     let library = crate::library::tracks(dir, &args.common, args.workers, config, false, None)?;
-    let planner = Planner::new(library.plan.clone(), config);
+    let mut planner = Planner::new(library.plan.clone(), config);
+    planner.add_mashups(&library.mashups);
     // Each transition auditioned before the next is planned (TX-04), as live and as an audit.
     let plan = if config.planner.audition.enabled {
         let analyses: HashMap<TrackId, std::sync::Arc<dj_core::analysis::TrackAnalysis>> = library

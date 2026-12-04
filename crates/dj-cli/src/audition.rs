@@ -41,6 +41,8 @@ pub(crate) struct Job {
     pub(crate) media: HashMap<TrackId, Arc<TrackBuffer>>,
     /// Their vocal lines, where known.
     pub(crate) vocal_lines: HashMap<TrackId, Vec<(f64, f64)>>,
+    /// The mashup map's entries the session's planner keeps among them (TX-07).
+    pub(crate) mashups: Vec<dj_core::mashup::MashupFit>,
     /// Where the stems of those with stems ready are read from (TX-06), if the build
     /// separates: stem techniques are auditioned as they play.
     pub(crate) stems: Option<crate::library::StemSource>,
@@ -181,7 +183,8 @@ pub(crate) fn deadline(config: &Config, now_s: f64, commit_s: f64, skip: bool) -
 pub(crate) fn audition(config: &Config, job: &Job) -> Result<Done, String> {
     // A planner of the songs the transition touches: the pair's options and costs are the
     // session planner's (they depend on the two songs, the state and the configuration).
-    let planner = Planner::new(job.tracks.clone(), config);
+    let mut planner = Planner::new(job.tracks.clone(), config);
+    planner.add_mashups(&job.mashups);
     let analyses: HashMap<TrackId, Arc<TrackAnalysis>> = job
         .tracks
         .iter()

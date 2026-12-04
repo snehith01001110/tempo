@@ -273,6 +273,13 @@ impl Library {
                  version INTEGER NOT NULL,
                  layer TEXT NOT NULL,
                  PRIMARY KEY (track_id, separator));
+             CREATE TABLE IF NOT EXISTS mashup_pairs (
+                 vocal TEXT NOT NULL REFERENCES tracks(track_id),
+                 music TEXT NOT NULL REFERENCES tracks(track_id),
+                 version INTEGER NOT NULL,
+                 inputs TEXT NOT NULL,
+                 fits TEXT NOT NULL,
+                 PRIMARY KEY (vocal, music));
              CREATE TABLE IF NOT EXISTS system_activity (
                  track_id TEXT NOT NULL REFERENCES tracks(track_id),
                  source TEXT NOT NULL,
@@ -523,6 +530,56 @@ impl Library {
                     track.to_string(),
                     separator,
                     dj_core::stems::STEM_LAYER_VERSION
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        json.map(|j| serde_json::from_str(&j).map_err(LibraryError::from))
+            .transpose()
+    }
+
+    /// Stores the mashup map's entries for the ordered pair (`vocal`, `music`) (TX-07),
+    /// computed from inputs digested as `inputs`; an empty list records that nothing fits.
+    pub fn store_mashup_pair(
+        &mut self,
+        vocal: TrackId,
+        music: TrackId,
+        inputs: &str,
+        fits: &[dj_core::mashup::MashupFit],
+    ) -> Result<()> {
+        let json = serde_json::to_string(fits)?;
+        self.conn.execute(
+            "INSERT INTO mashup_pairs (vocal, music, version, inputs, fits) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(vocal, music) DO UPDATE SET version = ?3, inputs = ?4, fits = ?5",
+            params![
+                vocal.to_string(),
+                music.to_string(),
+                dj_core::mashup::MASHUP_MAP_VERSION,
+                inputs,
+                json
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The mashup map's stored entries for (`vocal`, `music`), if they were computed by this
+    /// version of the map from inputs digested as `inputs`.
+    pub fn mashup_pair(
+        &self,
+        vocal: TrackId,
+        music: TrackId,
+        inputs: &str,
+    ) -> Result<Option<Vec<dj_core::mashup::MashupFit>>> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT fits FROM mashup_pairs WHERE vocal = ?1 AND music = ?2
+                   AND version = ?3 AND inputs = ?4",
+                params![
+                    vocal.to_string(),
+                    music.to_string(),
+                    dj_core::mashup::MASHUP_MAP_VERSION,
+                    inputs
                 ],
                 |r| r.get(0),
             )

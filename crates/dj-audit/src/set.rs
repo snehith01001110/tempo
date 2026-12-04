@@ -102,7 +102,8 @@ pub struct SetScorecard {
     pub level_steps: (f32, usize),
     /// V7: share of transitions using a stem technique (TX-06), when stems were ready.
     pub stems_used: Option<f32>,
-    /// V8: the wow inventory, counts by move (not applicable until those moves exist).
+    /// V8: the wow inventory, counts by move: the moves that exist so far (TX-07: mashup
+    /// passages). The plan's other moves join as their tickets land.
     pub wow: Option<Vec<(String, usize)>>,
     /// Set gates not met, in words (reported, not asserted, until TX-03).
     pub failures: Vec<String>,
@@ -233,7 +234,13 @@ pub fn score_set(
         song_length: None,
         level_steps,
         stems_used,
-        wow: None,
+        wow: Some(vec![(
+            "mashup_passage".to_owned(),
+            entries
+                .iter()
+                .filter(|e| e.family == "mashup_passage")
+                .count(),
+        )]),
         failures,
     }
 }

@@ -55,6 +55,21 @@ pub struct Summary {
     /// Exits that follow a hook (TX-05): (following one, with the outgoing song's hook known).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exits_after_hook: Option<(usize, usize)>,
+    /// The mashup map the sets were planned with (TX-07), when any song had stems.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mashup_map: Option<MashupMapSummary>,
+}
+
+/// The mashup map over the audited folder (TX-07), as aggregates.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MashupMapSummary {
+    /// Songs with a stems layer the map could read.
+    pub songs: usize,
+    /// Entries of the map (ordered pair and role) scoring `planner.mashup.min_score` or more.
+    pub entries: usize,
+    /// Songs with at least one partner (an entry kept for them scoring
+    /// `planner.mashup.partner_score` or more).
+    pub songs_with_partner: usize,
 }
 
 /// What audition did over a set of transitions (TX-04).
@@ -158,8 +173,19 @@ pub struct SetsSummary {
     /// (`None` when none had them).
     #[serde(default)]
     pub stems_used: Option<f32>,
+    /// V8: mashup passages over all sets (TX-07).
+    #[serde(default)]
+    pub mashup_passages: usize,
     /// Set gates failed, by name, counted over sets.
     pub failing: Vec<(String, usize)>,
+}
+
+/// V8's count of mashup passages in a set.
+fn mashups(s: &SetScorecard) -> usize {
+    s.wow
+        .as_ref()
+        .and_then(|w| w.iter().find(|(m, _)| m == "mashup_passage"))
+        .map_or(0, |(_, c)| *c)
 }
 
 /// Aggregates set scorecards.
@@ -211,6 +237,7 @@ pub fn summarize_sets(sets: &[SetScorecard]) -> Option<SetsSummary> {
                 .sum();
             (!with.is_empty()).then(|| used / n.max(1) as f32)
         },
+        mashup_passages: sets.iter().map(mashups).sum(),
         failing,
     })
 }
@@ -314,6 +341,7 @@ pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
             let known: Vec<bool> = t.iter().filter_map(|x| x.after_hook).collect();
             (!known.is_empty()).then(|| (known.iter().filter(|&&b| b).count(), known.len()))
         },
+        mashup_map: None,
     }
 }
 
@@ -422,6 +450,13 @@ pub fn summary_text(s: &Summary) -> String {
             pair(a.agreement_p90)
         );
     }
+    if let Some(m) = &s.mashup_map {
+        let _ = writeln!(
+            o,
+            "  mashup map: {} songs with stems, {} entries, {} songs with a partner",
+            m.songs, m.entries, m.songs_with_partner
+        );
+    }
     if let Some((after, known)) = s.exits_after_hook {
         let _ = writeln!(
             o,
@@ -431,7 +466,7 @@ pub fn summary_text(s: &Summary) -> String {
     if let Some(v) = &s.sets {
         let _ = writeln!(
             o,
-            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 n/a; V6 level steps over 3 LU {} (largest {:.1} LU); V7 {}; V8 n/a",
+            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 n/a; V6 level steps over 3 LU {} (largest {:.1} LU); V7 {}; V8 mashup passages {}",
             v.sets,
             v.judged,
             v.passing,
@@ -445,7 +480,8 @@ pub fn summary_text(s: &Summary) -> String {
             v.stems_used.map_or_else(
                 || "n/a (no stems)".to_owned(),
                 |x| format!("stems used {:.0} %", x * 100.0)
-            )
+            ),
+            v.mashup_passages
         );
         if !v.failing.is_empty() {
             let f: Vec<String> = v.failing.iter().map(|(n, c)| format!("{n}: {c}")).collect();
@@ -496,7 +532,7 @@ fn set_html(s: &SetScorecard) -> String {
         "<table><tr><td>V1 spread</td><td>{spread}</td><td>V2 runs</td><td>{} family, {} variant</td></tr>\
          <tr><td>V3 range</td><td>{} families</td><td>V4 moments</td><td>{} ({:.0} %)</td></tr>\
          <tr><td>V5 song length</td><td>{na}</td><td>V6 level steps</td><td>{} over 3 LU, largest {:.1} LU</td></tr>\
-         <tr><td>V7 stems used</td><td>{}</td><td>V8 wow inventory</td><td>{na}</td></tr></table>",
+         <tr><td>V7 stems used</td><td>{}</td><td>V8 wow inventory</td><td>{} mashup passages</td></tr></table>",
         s.family_runs,
         s.variant_repeats,
         s.range,
@@ -507,7 +543,8 @@ fn set_html(s: &SetScorecard) -> String {
         s.stems_used.map_or_else(
             || "<span class=\"muted\">no stems</span>".to_owned(),
             |x| format!("{:.0} %", x * 100.0)
-        )
+        ),
+        mashups(s)
     );
     o
 }

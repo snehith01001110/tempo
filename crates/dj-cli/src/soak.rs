@@ -75,7 +75,8 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     } else {
         all.clone()
     };
-    let planner = Planner::new(known.clone(), &config);
+    let mut planner = Planner::new(known.clone(), &config);
+    planner.add_mashups(&library.mashups);
     let mut session = Session::new(planner, &config, None).context("starting the session")?;
     session.log_pool(known.iter().map(|t| t.id).collect());
     let mut gone: Vec<TrackId> = Vec::new();
@@ -181,6 +182,7 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
             }
             let job = crate::audition::Job {
                 stems: None,
+                mashups: crate::mashup::kept_among(session.planner(), &ids),
                 media: ids
                     .iter()
                     .filter_map(|id| cache.media().get(id).map(|b| (*id, b)))

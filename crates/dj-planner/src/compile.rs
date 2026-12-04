@@ -489,6 +489,7 @@ fn synced(
             | TemplateKind::PartSwap
             | TemplateKind::DrumsBridge
             | TemplateKind::AcapellaBridge
+            | TemplateKind::MashupPassage
     );
     if stems && !own_vocals {
         // Vocal handover: A's vocals are out by the midpoint, B's come in after it, so two
@@ -546,6 +547,14 @@ fn synced(
             )
             .unwrap_or_default();
             parts(a_clip, &mut b_clip, spec, a, marks, len, cfg, sr, &at);
+        }
+        TemplateKind::MashupPassage => {
+            let marks = crate::templates::mashup_marks(a, b, &spec.params, (a0, b0, ratio))
+                .ok_or_else(infeasible)?;
+            if marks.len != clock.length {
+                return Err(infeasible());
+            }
+            mashup_parts(a_clip, &mut b_clip, spec, a, marks, cfg, sr, &at);
         }
         _ => {
             // B rises to its blend level by the midpoint (a bar line), A fades from there.
@@ -772,6 +781,88 @@ fn parts(
             }
         },
         _ => {}
+    }
+}
+
+/// A mashup passage (TX-07; its intent is on [`TemplateKind::MashupPassage`]): one song's
+/// vocal over the other's instrumental for the passage, the instrumentals handing over at
+/// `marks.swap` (the low end within half a beat, the music over a beat), the vocals at
+/// `marks.a_out` and `marks.b_in`.
+#[allow(clippy::too_many_arguments)]
+fn mashup_parts(
+    a_clip: &mut ClipB,
+    b_clip: &mut ClipB,
+    spec: &TransitionSpec,
+    a: &Prepared,
+    marks: crate::templates::MashupMarks,
+    cfg: &dj_core::config::PlannerConfig,
+    sr: f64,
+    at: &impl Fn(f64) -> u64,
+) {
+    const QUICK: f64 = 0.5;
+    let len = f64::from(marks.len);
+    let swap = marks.swap;
+    let (a_l, b_l) = (&mut a_clip.lanes, &mut b_clip.lanes);
+    // A's instrumental leaves at the swap; A's fader closes over the last half beat.
+    for (stem, over) in [
+        (Stem::Drums, QUICK),
+        (Stem::Bass, QUICK),
+        (Stem::Other, 1.0),
+    ] {
+        step(a_l.stem(stem), at, (swap - over, swap), (1.0, 0.0));
+    }
+    a_l.gain.at(at(len - QUICK), 1.0, CurveShape::Linear);
+    a_l.gain.at(at(len), 0.0, CurveShape::Hold);
+    match spec.params.acapella {
+        Some(AcapellaDirection::Incoming) => {
+            // A is between lines: its vocal stays out from the pivot; B's vocal alone comes in
+            // over A's instrumental, and B's instrumental takes over at the end.
+            a_l.vocals.at(at(0.0), 0.0, CurveShape::Hold);
+            b_l.vocals.at(at(0.0), 1.0, CurveShape::Hold);
+            b_l.gain.at(at(0.0), 0.0, CurveShape::EqualPower);
+            b_l.gain.at(at(0.25), 1.0, CurveShape::Hold);
+            for (stem, over) in [
+                (Stem::Drums, QUICK),
+                (Stem::Bass, QUICK),
+                (Stem::Other, 1.0),
+            ] {
+                b_l.stem(stem).at(at(0.0), 0.0, CurveShape::Hold);
+                step(b_l.stem(stem), at, (swap - over, swap), (0.0, 1.0));
+            }
+        }
+        _ => {
+            // B's drums and music rise over the passage's first bar, its bass and low end held
+            // out until A's leave on the bar line; A's vocal sings on to the end of its line,
+            // into an echo, and B's vocal comes in on the next bar line.
+            b_l.gain.at(at(0.0), 0.0, CurveShape::EqualPower);
+            b_l.gain.at(at(swap), 1.0, CurveShape::Hold);
+            b_l.eq_low.at(at(0.0), 0.0, CurveShape::Hold);
+            step(&mut b_l.eq_low, at, (swap - QUICK, swap), (0.0, 1.0));
+            b_l.bass.at(at(0.0), 0.0, CurveShape::Hold);
+            step(&mut b_l.bass, at, (swap - QUICK, swap), (0.0, 1.0));
+            b_l.vocals.at(at(0.0), 0.0, CurveShape::Hold);
+            step(
+                &mut a_l.vocals,
+                at,
+                ((marks.a_out - 0.25).max(swap), marks.a_out),
+                (1.0, 0.0),
+            );
+            step(
+                &mut b_l.vocals,
+                at,
+                (marks.b_in - 1.0, marks.b_in),
+                (0.0, 1.0),
+            );
+            let tr = &cfg.transitions;
+            let period = a.beat_period().unwrap_or(0.5);
+            let delay = (tr.echo_delay_beats * period * sr) as f32;
+            let open = (marks.a_out - 1.0).max(swap);
+            a_l.delay.at(at(open), delay.max(1.0), CurveShape::Hold);
+            a_l.feedback
+                .at(at(open), tr.echo_feedback, CurveShape::Hold);
+            a_l.send.at(at(open), 0.0, CurveShape::Linear);
+            a_l.send.at(at(marks.a_out), tr.echo_send, CurveShape::Hold);
+        }
     }
 }
 

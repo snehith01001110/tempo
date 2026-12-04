@@ -27,7 +27,6 @@ pub(crate) enum JobKind {
     #[allow(dead_code)] // its ticket is not built yet
     Separation,
     /// Building the mashup map (TX-07).
-    #[allow(dead_code)] // its ticket is not built yet
     MashupMap,
     /// Transcribing sung words (AN-07).
     #[allow(dead_code)] // its ticket is not built yet

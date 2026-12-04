@@ -253,7 +253,8 @@ pub(crate) fn run(args: ReplayArgs) -> anyhow::Result<ExitCode> {
     let log = Log::read(&state_dir(args.state_dir.as_deref()))?;
     let library =
         crate::library::tracks(&args.dir, &args.common, args.workers, &config, false, None)?;
-    let planner = Planner::new(library.plan.clone(), &config);
+    let mut planner = Planner::new(library.plan.clone(), &config);
+    planner.add_mashups(&library.mashups);
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()

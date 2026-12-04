@@ -1526,6 +1526,27 @@
       ],
       "type": "object"
     },
+    "MashupParams": {
+      "description": "A mashup passage's parameters (TX-07, ADR 0035).",
+      "properties": {
+        "bars": {
+          "description": "Bars of the vocal's song over the other's instrumental.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "score": {
+          "description": "The mashup map's score for the passage (mean note fit, 0 to 1).",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bars",
+        "score"
+      ],
+      "type": "object"
+    },
     "MeasuredView": {
       "additionalProperties": false,
       "description": "What the played transition measured (FB-05), once measured.",
@@ -3026,7 +3047,7 @@
               "type": "null"
             }
           ],
-          "description": "Acapella bridge: whose vocal bridges (TX-06)."
+          "description": "Acapella bridge and mashup passage: whose vocal bridges (TX-06, TX-07)."
         },
         "bass_swap": {
           "anyOf": [
@@ -3070,6 +3091,17 @@
           ],
           "default": null,
           "description": "Filter fade: the filter."
+        },
+        "mashup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MashupParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mashup passage: its length and how well the map found the parts to fit (TX-07)."
         }
       },
       "required": [
@@ -3185,6 +3217,11 @@
         {
           "const": "half_double_time",
           "description": "A blend between songs whose tempos fold at 2:1 (70 with 140, 85 with 170; TX-06): one\ngroove at a time. B's drums (without stems, its highs) stay out until the bass swap,\nwhere A's leave as B's arrive; a half-time and a double-time pattern never play\ntogether.\n\nNeeds: a pair matched at double or half time, and what the blend needs.",
+          "type": "string"
+        },
+        {
+          "const": "mashup_passage",
+          "description": "A mashup passage (TX-07, ADR 0035): for 16 to 32 bars one song's vocal sings over the\nother song's instrumental, on bars the mashup map found to fit, note against note\n(`crate::mashup`). Outgoing ([`AcapellaDirection::Outgoing`]): over the first bar of the\npassage B's drums and music rise without its vocal and A's instrumental leaves, the\nlow end changing hands on the bar line; A's vocal sings on over B to the end of the\nline it is singing at the passage's end, into an echo, and B's own vocal comes in on\nthe next bar line. Incoming: A's vocal stops at the pivot (A is between lines) and B's\nvocal alone sings over A's instrumental for the passage; at its end B's drums, bass and\nmusic take over from A's on a bar line. Never two vocals at once, never two basslines,\none song's drums at a time; the instrumental is the song that may be pitched (the map's\nshift), the vocal keeps its key.\n\nNeeds: both songs' stems and vocal lines, an entry of the mashup map for the pair in\nthis direction, and what the blend needs. Never chosen without stems.",
           "type": "string"
         }
       ]

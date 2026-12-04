@@ -12,7 +12,7 @@ use dj_planner::{CostParts, Step};
 use crate::set::family;
 
 /// Every family the planner can choose between (the fail-safe crossfade is not a choice).
-pub const FAMILIES: [TemplateKind; 11] = [
+pub const FAMILIES: [TemplateKind; 12] = [
     TemplateKind::BlendBassSwap,
     TemplateKind::QuickBlend,
     TemplateKind::TempoRampBlend,
@@ -24,6 +24,7 @@ pub const FAMILIES: [TemplateKind; 11] = [
     TemplateKind::DrumsBridge,
     TemplateKind::AcapellaBridge,
     TemplateKind::HalfDoubleTime,
+    TemplateKind::MashupPassage,
 ];
 
 /// Why a family lost.
@@ -65,6 +66,9 @@ pub enum Cause {
     NoStems,
     /// The songs do not fold at double or half time (TX-06).
     NotFolded,
+    /// A song lacks stems, or the mashup map has no passage for the pair where the songs
+    /// allow it (TX-07).
+    NoMashupFit,
     /// A song's vocal lines are unknown, or the vocals cannot be kept apart here (TX-06).
     NoVocalLines,
 }
@@ -80,6 +84,7 @@ impl Cause {
             Cause::NoPhrasePoint => "no phrase point",
             Cause::NoBeatlessPassage => "no beatless passage",
             Cause::NoStems => "no stems, or the parts do not fit",
+            Cause::NoMashupFit => "no stems, or no mashup passage fits",
             Cause::NotFolded => "not at double or half time",
             Cause::NoVocalLines => "vocals unknown or not kept apart",
             Cause::PredictedHole => "predicted hole",
@@ -197,6 +202,7 @@ fn absent(t: TemplateKind, facts: PairFacts, tempo: &TempoMatchConfig) -> Cause 
         | TemplateKind::DrumsBridge
         | TemplateKind::AcapellaBridge
         | TemplateKind::HalfDoubleTime
+        | TemplateKind::MashupPassage
             if facts.both_full && facts.tempo_gap.is_none_or(|g| g > tempo.sync_with_ramp_max) =>
         {
             Cause::TempoGap
@@ -205,12 +211,14 @@ fn absent(t: TemplateKind, facts: PairFacts, tempo: &TempoMatchConfig) -> Cause 
             Cause::NoStems
         }
         TemplateKind::HalfDoubleTime if facts.both_full => Cause::NotFolded,
+        TemplateKind::MashupPassage if facts.both_full => Cause::NoMashupFit,
         TemplateKind::VocalSafeBlend if facts.both_full => Cause::NoVocalLines,
         TemplateKind::PartSwap
         | TemplateKind::VocalSafeBlend
         | TemplateKind::DrumsBridge
         | TemplateKind::AcapellaBridge
-        | TemplateKind::HalfDoubleTime => Cause::NotBeatMatchable,
+        | TemplateKind::HalfDoubleTime
+        | TemplateKind::MashupPassage => Cause::NotBeatMatchable,
         _ => Cause::NoPhrasePoint,
     }
 }

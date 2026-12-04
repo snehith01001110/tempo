@@ -146,6 +146,7 @@ pub fn signal_for_command(
         CommandKind::Status
         | CommandKind::StemsReady(_)
         | CommandKind::StemsGone(_)
+        | CommandKind::MashupFits(_)
         | CommandKind::Auditioned(_)
         | CommandKind::Library { .. } => return None,
     };

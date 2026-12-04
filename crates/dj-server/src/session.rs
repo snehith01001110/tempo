@@ -116,6 +116,10 @@ pub enum CommandKind {
     /// These tracks' stems were deleted to keep the stem store under its cap (ST-04): the
     /// planner stops using them from the next replan.
     StemsGone(Vec<TrackId>),
+    /// Entries of the mashup map, computed in the background as stems arrive (TX-07): the
+    /// planner may play their passages from the next replan. Logged like any command, so a
+    /// replay plans with the same map.
+    MashupFits(Vec<dj_core::mashup::MashupFit>),
     /// An audition settled the next transition (TX-04, ADR 0034): what the prediction chose,
     /// what plays instead, and what the audition did. Sent by the engine, never by a client,
     /// and logged like any command, so a replay of the log plays what was auditioned whatever
@@ -593,6 +597,16 @@ impl Session {
             CommandKind::Technique(template) => self.technique(*template, now, &command.request_id),
             CommandKind::StemsReady(ids) => self.stems(ids, true, now, &command.request_id),
             CommandKind::StemsGone(ids) => self.stems(ids, false, now, &command.request_id),
+            CommandKind::MashupFits(fits) => {
+                self.planner.add_mashups(fits);
+                self.replan(now);
+                Ack {
+                    request_id: command.request_id.clone(),
+                    accepted: true,
+                    effective_at_s: None,
+                    message: format!("{} mashup map entries", fits.len()),
+                }
+            }
             CommandKind::Auditioned(r) => self.auditioned(r, now, &command.request_id),
             CommandKind::Library { .. } => Self::reject(
                 &command.request_id,
@@ -868,6 +882,8 @@ impl Session {
             )
         } else {
             let mut planner = Planner::new(tracks, &self.config);
+            // The map computed so far stays (TX-07).
+            planner.add_mashups(&self.planner.mashups());
             for t in &added {
                 self.gone.remove(t);
             }

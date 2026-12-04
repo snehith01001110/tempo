@@ -118,6 +118,14 @@ const FIRST_DOWN: Record<TemplateKind, Reason[]> = {
     "wrong_moment",
     "too_long",
   ],
+  mashup_passage: [
+    "keys_clash",
+    "vocals_clash",
+    "off_beat",
+    "too_long",
+    "level_dipped",
+    "wrong_moment",
+  ],
   half_double_time: [
     "off_beat",
     "bass_muddy",

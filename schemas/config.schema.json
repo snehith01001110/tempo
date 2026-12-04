@@ -251,6 +251,30 @@
           "max_pitch_shift_semitones": 1,
           "pitch_shift_penalty": 0.3
         },
+        "mashup": {
+          "bleed_cost": 0.15,
+          "body_tolerance_lu": 3.0,
+          "enabled": true,
+          "incoming_remaining_s": 60.0,
+          "incoming_until_fraction": 0.5,
+          "max_shift_semitones": 2,
+          "max_starts": 12,
+          "max_stretch": 0.08,
+          "min_score": 0.6,
+          "misfit_cost": 0.5,
+          "outgoing_from_fraction": 0.4,
+          "partner_bonus": 0.15,
+          "partner_score": 0.7,
+          "partners": 3,
+          "passage_bars": [
+            16,
+            32
+          ],
+          "preferred_stretch": 0.05,
+          "shift_score_cost": 0.02,
+          "stretch_score_cost": 0.05,
+          "sung_share": 0.6
+        },
         "points": {
           "after_hook": 1.0,
           "before_breakdown": 0.6,
@@ -366,6 +390,11 @@
             "base": 0.1,
             "tonal_overlap": 1.0,
             "wow": 0.15
+          },
+          "mashup_passage": {
+            "base": 0.15,
+            "tonal_overlap": 1.0,
+            "wow": 0.5
           },
           "part_swap": {
             "base": 0.1,
@@ -1534,6 +1563,137 @@
       },
       "additionalProperties": false
     },
+    "MashupConfig": {
+      "description": "The mashup map and the mashup passage (TX-07, ADR 0035). The map compares one song's vocal\nnotes per beat with another song's bass-and-music notes per beat (both from the stems),\nover passages that start on phrase boundaries, at every shift of the instrumental within\n`max_shift_semitones`; the passage plays the best of them. Planner parameters: they never\nkey the analysis cache, but they key the stored map (a changed value computes it again).",
+      "type": "object",
+      "properties": {
+        "bleed_cost": {
+          "description": "What the instrumental's own vocal takes off a passage's score, per share of its beats\non which it sings (muted by its stem, a vocal leaves bleed; a passage without one is\npreferred).",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "body_tolerance_lu": {
+          "description": "A passage of the instrumental's song is at body level when its beats' mean loudness is\nwithin this of the song's body level, LU.",
+          "type": "number",
+          "format": "double",
+          "default": 3.0
+        },
+        "enabled": {
+          "description": "Build the map and offer the passage. Off, the planner plays as before TX-07.",
+          "type": "boolean",
+          "default": true
+        },
+        "incoming_remaining_s": {
+          "description": "After the incoming song's passage, at least this much of it is left to play, seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 60.0
+        },
+        "incoming_until_fraction": {
+          "description": "The incoming song's passage starts at or before this share of its span.",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "max_shift_semitones": {
+          "description": "The largest shift of the instrumental's song, semitones (the vocal keeps its key).",
+          "type": "integer",
+          "format": "uint8",
+          "default": 2,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "max_starts": {
+          "description": "Passage starts tried per song and pair at most (evenly over its phrase starts): bounds\nthe work per pair.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 12,
+          "minimum": 0
+        },
+        "max_stretch": {
+          "description": "The largest tempo difference between the two songs, after folding at 2:1, as a share\n(the scorecard's stretch gate, S12: the vocal is never stretched more).",
+          "type": "number",
+          "format": "double",
+          "default": 0.08
+        },
+        "min_score": {
+          "description": "A passage scoring under this is not offered: the notes do not fit.",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        },
+        "misfit_cost": {
+          "description": "What each unit of score under 1 adds to a passage's cost.",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "outgoing_from_fraction": {
+          "description": "The outgoing song's passage starts at or after this share of its span (it has played\nmost of itself).",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        },
+        "partner_bonus": {
+          "description": "What selection takes off a candidate's pre-score when it is a partner of the song\nplaying (TX-10 weighs it with the rest of selection).",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "partner_score": {
+          "description": "A passage scoring this or more makes its pair partners: selection prefers them by\n`partner_bonus`, and the passage earns its family's wow. Between `min_score` and this\nit may play, without either.",
+          "type": "number",
+          "format": "double",
+          "default": 0.7
+        },
+        "partners": {
+          "description": "Partners kept per song and role, best first.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        },
+        "passage_bars": {
+          "description": "Passage lengths tried, in the vocal's bars (16 to 64).",
+          "type": "array",
+          "default": [
+            16,
+            32
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "preferred_stretch": {
+          "description": "Up to this tempo difference a pair costs nothing for it; beyond, its score falls\nlinearly by `stretch_score_cost` at `max_stretch`.",
+          "type": "number",
+          "format": "double",
+          "default": 0.05
+        },
+        "shift_score_cost": {
+          "description": "What each semitone of shift takes off a passage's score (a shifted song sounds less\nlike itself).",
+          "type": "number",
+          "format": "double",
+          "default": 0.02
+        },
+        "stretch_score_cost": {
+          "description": "What a stretch at `max_stretch` takes off a passage's score.",
+          "type": "number",
+          "format": "double",
+          "default": 0.05
+        },
+        "sung_share": {
+          "description": "A passage of the vocal's song counts as sung when its vocal sounds on at least this\nshare of its beats (the stems' sounding share, at least half of each beat).",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        }
+      },
+      "additionalProperties": false
+    },
     "MemoryConfig": {
       "description": "Byte budgets for the decoded audio the live process holds (PF-04, ADR 0037). A four-minute\ntrack at 48 kHz takes 92 MB as the engine holds it (stereo 32-bit float).\n\nAudio is never dropped to stay inside a budget. When the songs the plan needs would not fit\n(very long tracks), the set plans one song past the one coming in instead of two, so a song\nfewer is held; the status reports it (`metrics.plan_ahead`).",
       "type": "object",
@@ -1778,6 +1938,34 @@
             "pitch_shift_penalty": 0.3
           }
         },
+        "mashup": {
+          "description": "The mashup map and the mashup passage (TX-07).",
+          "$ref": "#/$defs/MashupConfig",
+          "default": {
+            "bleed_cost": 0.15,
+            "body_tolerance_lu": 3.0,
+            "enabled": true,
+            "incoming_remaining_s": 60.0,
+            "incoming_until_fraction": 0.5,
+            "max_shift_semitones": 2,
+            "max_starts": 12,
+            "max_stretch": 0.08,
+            "min_score": 0.6,
+            "misfit_cost": 0.5,
+            "outgoing_from_fraction": 0.4,
+            "partner_bonus": 0.15,
+            "partner_score": 0.7,
+            "partners": 3,
+            "passage_bars": [
+              16,
+              32
+            ],
+            "preferred_stretch": 0.05,
+            "shift_score_cost": 0.02,
+            "stretch_score_cost": 0.05,
+            "sung_share": 0.6
+          }
+        },
         "points": {
           "description": "Where a song is left and the next one entered (TX-05).",
           "$ref": "#/$defs/PointsConfig",
@@ -1916,6 +2104,11 @@
               "base": 0.1,
               "tonal_overlap": 1.0,
               "wow": 0.15
+            },
+            "mashup_passage": {
+              "base": 0.15,
+              "tonal_overlap": 1.0,
+              "wow": 0.5
             },
             "part_swap": {
               "base": 0.1,
@@ -2790,6 +2983,15 @@
             "base": 0.1,
             "tonal_overlap": 1.0,
             "wow": 0.15
+          }
+        },
+        "mashup_passage": {
+          "description": "`MashupPassage` (TX-07): a vocal over the other song's music, all tonal; the map's\nscore, not the key labels, prices the fit, and its wow is earned only by partners\n(`planner.mashup.partner_score`).",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.15,
+            "tonal_overlap": 1.0,
+            "wow": 0.5
           }
         },
         "part_swap": {

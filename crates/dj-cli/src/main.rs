@@ -17,6 +17,7 @@ mod ffi;
 mod jobs;
 mod library;
 mod licence;
+mod mashup;
 mod measure;
 mod paths;
 mod play;
@@ -43,7 +44,7 @@ const VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (commit ",
     env!("DJ_BUILD_COMMIT"),
-    ", planner 8)"
+    ", planner 9)"
 );
 
 /// Automatic DJ engine.

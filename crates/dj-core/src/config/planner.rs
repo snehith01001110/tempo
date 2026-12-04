@@ -38,6 +38,94 @@ pub struct PlannerConfig {
     pub audition: AuditionConfig,
     /// Where a song is left and the next one entered (TX-05).
     pub points: PointsConfig,
+    /// The mashup map and the mashup passage (TX-07).
+    pub mashup: MashupConfig,
+}
+
+/// The mashup map and the mashup passage (TX-07, ADR 0035). The map compares one song's vocal
+/// notes per beat with another song's bass-and-music notes per beat (both from the stems),
+/// over passages that start on phrase boundaries, at every shift of the instrumental within
+/// `max_shift_semitones`; the passage plays the best of them. Planner parameters: they never
+/// key the analysis cache, but they key the stored map (a changed value computes it again).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MashupConfig {
+    /// Build the map and offer the passage. Off, the planner plays as before TX-07.
+    pub enabled: bool,
+    /// The largest tempo difference between the two songs, after folding at 2:1, as a share
+    /// (the scorecard's stretch gate, S12: the vocal is never stretched more).
+    pub max_stretch: f64,
+    /// Up to this tempo difference a pair costs nothing for it; beyond, its score falls
+    /// linearly by `stretch_score_cost` at `max_stretch`.
+    pub preferred_stretch: f64,
+    /// What a stretch at `max_stretch` takes off a passage's score.
+    pub stretch_score_cost: f64,
+    /// The largest shift of the instrumental's song, semitones (the vocal keeps its key).
+    pub max_shift_semitones: u8,
+    /// What each semitone of shift takes off a passage's score (a shifted song sounds less
+    /// like itself).
+    pub shift_score_cost: f64,
+    /// Passage lengths tried, in the vocal's bars (16 to 64).
+    pub passage_bars: Vec<u32>,
+    /// A passage of the vocal's song counts as sung when its vocal sounds on at least this
+    /// share of its beats (the stems' sounding share, at least half of each beat).
+    pub sung_share: f64,
+    /// A passage of the instrumental's song is at body level when its beats' mean loudness is
+    /// within this of the song's body level, LU.
+    pub body_tolerance_lu: f64,
+    /// What the instrumental's own vocal takes off a passage's score, per share of its beats
+    /// on which it sings (muted by its stem, a vocal leaves bleed; a passage without one is
+    /// preferred).
+    pub bleed_cost: f64,
+    /// The outgoing song's passage starts at or after this share of its span (it has played
+    /// most of itself).
+    pub outgoing_from_fraction: f64,
+    /// The incoming song's passage starts at or before this share of its span.
+    pub incoming_until_fraction: f64,
+    /// After the incoming song's passage, at least this much of it is left to play, seconds.
+    pub incoming_remaining_s: f64,
+    /// Passage starts tried per song and pair at most (evenly over its phrase starts): bounds
+    /// the work per pair.
+    pub max_starts: u32,
+    /// A passage scoring under this is not offered: the notes do not fit.
+    pub min_score: f64,
+    /// A passage scoring this or more makes its pair partners: selection prefers them by
+    /// `partner_bonus`, and the passage earns its family's wow. Between `min_score` and this
+    /// it may play, without either.
+    pub partner_score: f64,
+    /// Partners kept per song and role, best first.
+    pub partners: u32,
+    /// What selection takes off a candidate's pre-score when it is a partner of the song
+    /// playing (TX-10 weighs it with the rest of selection).
+    pub partner_bonus: f64,
+    /// What each unit of score under 1 adds to a passage's cost.
+    pub misfit_cost: f64,
+}
+
+impl Default for MashupConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_stretch: 0.08,
+            preferred_stretch: 0.05,
+            stretch_score_cost: 0.05,
+            max_shift_semitones: 2,
+            shift_score_cost: 0.02,
+            passage_bars: vec![16, 32],
+            sung_share: 0.6,
+            body_tolerance_lu: 3.0,
+            bleed_cost: 0.15,
+            outgoing_from_fraction: 0.4,
+            incoming_until_fraction: 0.5,
+            incoming_remaining_s: 60.0,
+            max_starts: 12,
+            min_score: 0.6,
+            partner_score: 0.7,
+            partners: 3,
+            partner_bonus: 0.15,
+            misfit_cost: 0.5,
+        }
+    }
 }
 
 /// Where a song is left and the next one entered (TX-05, ADR 0050), as a DJ chooses: leave
@@ -203,6 +291,79 @@ impl Default for GainStagingConfig {
 
 impl PlannerConfig {
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
+        let mu = &self.mashup;
+        in_range(mu.max_stretch, 0.0, 0.2, "planner.mashup.max_stretch")?;
+        in_range(
+            mu.preferred_stretch,
+            0.0,
+            mu.max_stretch,
+            "planner.mashup.preferred_stretch",
+        )?;
+        in_range(
+            mu.stretch_score_cost,
+            0.0,
+            1.0,
+            "planner.mashup.stretch_score_cost",
+        )?;
+        in_range(
+            f64::from(mu.max_shift_semitones),
+            0.0,
+            6.0,
+            "planner.mashup.max_shift_semitones",
+        )?;
+        in_range(
+            mu.shift_score_cost,
+            0.0,
+            1.0,
+            "planner.mashup.shift_score_cost",
+        )?;
+        ensure(
+            !mu.passage_bars.is_empty() && mu.passage_bars.iter().all(|&b| (16..=64).contains(&b)),
+            "planner.mashup.passage_bars",
+            "one or more lengths of 16 to 64 bars",
+        )?;
+        in_range(mu.sung_share, 0.0, 1.0, "planner.mashup.sung_share")?;
+        in_range(
+            mu.body_tolerance_lu,
+            0.0,
+            20.0,
+            "planner.mashup.body_tolerance_lu",
+        )?;
+        in_range(mu.bleed_cost, 0.0, 1.0, "planner.mashup.bleed_cost")?;
+        in_range(
+            mu.outgoing_from_fraction,
+            0.0,
+            1.0,
+            "planner.mashup.outgoing_from_fraction",
+        )?;
+        in_range(
+            mu.incoming_until_fraction,
+            0.0,
+            1.0,
+            "planner.mashup.incoming_until_fraction",
+        )?;
+        in_range(
+            mu.incoming_remaining_s,
+            0.0,
+            600.0,
+            "planner.mashup.incoming_remaining_s",
+        )?;
+        in_range(
+            f64::from(mu.max_starts),
+            1.0,
+            64.0,
+            "planner.mashup.max_starts",
+        )?;
+        in_range(mu.min_score, 0.0, 1.0, "planner.mashup.min_score")?;
+        in_range(
+            mu.partner_score,
+            mu.min_score,
+            1.0,
+            "planner.mashup.partner_score",
+        )?;
+        in_range(f64::from(mu.partners), 1.0, 16.0, "planner.mashup.partners")?;
+        in_range(mu.partner_bonus, 0.0, 2.0, "planner.mashup.partner_bonus")?;
+        in_range(mu.misfit_cost, 0.0, 4.0, "planner.mashup.misfit_cost")?;
         let au = &self.audition;
         in_range(
             f64::from(au.candidates),
@@ -959,6 +1120,10 @@ pub struct TemplateCosts {
     pub acapella_bridge: TemplateCost,
     /// `HalfDoubleTime` (TX-06).
     pub half_double_time: TemplateCost,
+    /// `MashupPassage` (TX-07): a vocal over the other song's music, all tonal; the map's
+    /// score, not the key labels, prices the fit, and its wow is earned only by partners
+    /// (`planner.mashup.partner_score`).
+    pub mashup_passage: TemplateCost,
 }
 
 impl Default for TemplateCosts {
@@ -981,6 +1146,7 @@ impl Default for TemplateCosts {
             drums_bridge: c(0.15, 0.0, 0.2),
             acapella_bridge: c(0.15, 1.0, 0.3),
             half_double_time: c(0.1, 1.0, 0.15),
+            mashup_passage: c(0.15, 1.0, 0.5),
         }
     }
 }
@@ -1002,10 +1168,11 @@ impl TemplateCosts {
             T::DrumsBridge => self.drums_bridge,
             T::AcapellaBridge => self.acapella_bridge,
             T::HalfDoubleTime => self.half_double_time,
+            T::MashupPassage => self.mashup_passage,
         }
     }
 
-    fn iter(&self) -> [(TemplateCost, &'static str); 12] {
+    fn iter(&self) -> [(TemplateCost, &'static str); 13] {
         [
             (self.blend_bass_swap, "planner.templates.blend_bass_swap"),
             (self.quick_blend, "planner.templates.quick_blend"),
@@ -1019,6 +1186,7 @@ impl TemplateCosts {
             (self.drums_bridge, "planner.templates.drums_bridge"),
             (self.acapella_bridge, "planner.templates.acapella_bridge"),
             (self.half_double_time, "planner.templates.half_double_time"),
+            (self.mashup_passage, "planner.templates.mashup_passage"),
         ]
     }
 }
