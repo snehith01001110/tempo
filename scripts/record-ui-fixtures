@@ -28,9 +28,10 @@ node "$root/ui/scripts/record-status.mjs" \
   --music "$music" \
   --out "$root/ui/src/test/fixtures"
 
-# The songs with stems: a sung song with a build, a drop and a breakdown, and a set partner.
+# The songs with stems: a sung song with a build, a drop and a breakdown, a song with a hook,
+# and a set partner.
 cargo run --quiet --release -p dj-fixtures -- --stems --only house_124_am --only edm_drop_128 \
-  "$songs/out"
+  --only pop_hook_first_118 "$songs/out"
 mkdir -p "$songs/music"
 mv "$songs/out/"*.wav "$songs/music/"
 node "$root/ui/scripts/record-songs.mjs" \
@@ -38,4 +39,4 @@ node "$root/ui/scripts/record-songs.mjs" \
   --music "$songs/music" \
   --stems "$songs/out/stems" \
   --out "$root/ui/src/test/fixtures/songs.json" \
-  --song edm_drop_128
+  --song edm_drop_128 --song pop_hook_first_118
