@@ -55,6 +55,10 @@ const authFetch = (url, init = {}) =>
 async function main() {
   const home = mkdtempSync(join(tmpdir(), "dj-record-"));
   mkdirSync(join(home, "no-models"));
+  // Apple's activity analysis is off, so the recording is the same on every Mac (on macOS 27
+  // it would hear the synthetic songs' vocals as none rather than unknown).
+  const config = join(home, "dj.toml");
+  writeFileSync(config, "[analysis.stems]\nsystem_activity = false\n");
   const child = spawn(
     dj,
     [
@@ -65,6 +69,8 @@ async function main() {
       "house_124_am",
       "--models",
       join(home, "no-models"),
+      "--config",
+      config,
       "--listen",
       "127.0.0.1:0",
     ],
