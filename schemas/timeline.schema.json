@@ -399,6 +399,14 @@
       "description": "A point of a [`WarpMap`].",
       "type": "object",
       "properties": {
+        "jump_to": {
+          "description": "A jump: playback continues from this source frame after this anchor. Absent on\nordinary anchors, and never on a map's first or last anchor.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "output_sample": {
           "description": "Output sample.",
           "type": "integer",
@@ -406,7 +414,7 @@
           "minimum": 0
         },
         "source_frame": {
-          "description": "Source frame playing at that output sample.",
+          "description": "Source frame playing at that output sample (at a jump: the frame the segment arriving\nhere ends on).",
           "type": "number",
           "format": "double"
         }
@@ -418,11 +426,11 @@
       ]
     },
     "WarpMap": {
-      "description": "Monotone mapping from output samples to source frames.\n\nBetween consecutive anchors the source position is interpolated linearly; the slope is the\nplayback ratio (1.0 = native speed). During beat-synced passages the planner places one\nanchor per beat, which also locks variable-tempo tracks to the master grid. The deck plays\nfrom the first anchor to the last and is silent outside that span.",
+      "description": "Mapping from output samples to source frames, monotone between jumps.\n\nBetween consecutive anchors the source position is interpolated linearly; the slope is the\nplayback ratio (1.0 = native speed). During beat-synced passages the planner places one\nanchor per beat, which also locks variable-tempo tracks to the master grid. The deck plays\nfrom the first anchor to the last and is silent outside that span.\n\nAn anchor may be a **jump** ([`WarpAnchor::jump_to`], ADR 0025): the segment arriving at it\nends at its `source_frame`, the segment leaving it starts at `jump_to`. A loop is a jump\nback; a roll is a run of shorter and shorter loops. Output time always increases; the\nengine plays a jump as one continuous signal (a short crossfade from the old position to\nthe new), so the time-stretcher, filters and echo never restart.",
       "type": "object",
       "properties": {
         "anchors": {
-          "description": "At least two anchors, strictly increasing in both coordinates.",
+          "description": "At least two anchors, strictly increasing in output sample; within each segment the\nsource frame strictly increases too (from the first anchor's `jump_to`, if it has one).",
           "type": "array",
           "items": {
             "$ref": "#/$defs/WarpAnchor"

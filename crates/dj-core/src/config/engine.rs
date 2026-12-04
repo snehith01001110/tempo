@@ -127,6 +127,12 @@ impl EngineConfig {
             10.0,
             "engine.stretch.max_drift_ms",
         )?;
+        in_range(
+            self.stretch.jump_crossfade_ms,
+            1.0,
+            10.0,
+            "engine.stretch.jump_crossfade_ms",
+        )?;
         in_range(self.echo.max_delay_s, 0.1, 16.0, "engine.echo.max_delay_s")?;
         ensure(
             self.echo.tail_highpass_hz > 0.0
@@ -254,6 +260,11 @@ pub struct StretchConfig {
     /// correction larger than this (a source jump in the timeline) re-seeks the stretcher
     /// instead, in milliseconds.
     pub max_drift_ms: f64,
+    /// A jump inside a clip (a loop's wrap, a roll; ADR 0025) is played as one continuous
+    /// signal: the old source position fades out while the new one fades in, equal-power,
+    /// over this long, ending on the jump so the beat jumped to lands whole. In milliseconds of
+    /// source; at most 10, which the timeline's spacing between jumps leaves room for.
+    pub jump_crossfade_ms: f64,
 }
 
 impl Default for StretchConfig {
@@ -261,6 +272,7 @@ impl Default for StretchConfig {
         Self {
             bypass_crossfade_ms: 20.0,
             max_drift_ms: 1.0,
+            jump_crossfade_ms: 8.0,
         }
     }
 }

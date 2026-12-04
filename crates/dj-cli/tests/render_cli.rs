@@ -81,6 +81,7 @@ fn anchor(t_s: f64, source_s: f64) -> WarpAnchor {
     WarpAnchor {
         output_sample: (t_s * OUT_RATE).round() as u64,
         source_frame: source_s * OUT_RATE,
+        jump_to: None,
     }
 }
 

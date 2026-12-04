@@ -23,6 +23,7 @@ fn anchor(output_sample: u64, source_frame: f64) -> WarpAnchor {
     WarpAnchor {
         output_sample,
         source_frame,
+        jump_to: None,
     }
 }
 
@@ -95,6 +96,168 @@ fn example_validates_and_matches_committed_file() {
     crate::golden::check("schemas/examples/timeline-blend.json", &json);
     let parsed = Timeline::from_json(&json, &TimelineLimits::default()).unwrap();
     assert_eq!(parsed, timeline);
+}
+
+/// One clip that loops a bar: 8 bars natively, then bar 8 (4 beats) four times, then a roll
+/// of 2, 1 and ½ beats on its last beat, then on from bar 9 at the output time an unlooped
+/// clip would reach it 4 bars and 3½ beats later (ADR 0025).
+fn example_loop() -> Timeline {
+    let bar = 4 * BEAT;
+    let src = |beats: u64| (beats * BEAT) as f64;
+    let mut anchors = vec![anchor(0, 0.0)];
+    let mut out = 8 * bar;
+    // Four passes of bar 8: the first three end with a jump back to its start.
+    for _ in 0..3 {
+        anchors.push(WarpAnchor::jump(out + bar, src(36), src(32)));
+        out += bar;
+    }
+    out += bar;
+    // A roll on the last beat of bar 8: 2, 1 and ½ beats, each a loop of the one before.
+    for half_beats in [4u64, 2, 1] {
+        let len = half_beats * BEAT / 2;
+        anchors.push(WarpAnchor::jump(out, src(36), src(36) - len as f64));
+        out += len;
+    }
+    anchors.push(anchor(out + 4 * bar, src(36) + (4 * bar) as f64));
+    Timeline {
+        schema_version: TIMELINE_SCHEMA_VERSION,
+        sample_rate_hz: SR,
+        revision: 1,
+        start_sample: 0,
+        clips: vec![Clip {
+            deck: 0,
+            media: MediaRef {
+                track_id: track("example track A"),
+                path: Some("fixtures/out/house_124_a_minor.wav".to_owned()),
+            },
+            trim_db: -2.5,
+            warp: WarpMap { anchors },
+            lanes: DeckLanes::default(),
+        }],
+        master: MasterLanes::default(),
+    }
+}
+
+#[test]
+fn loop_example_validates_and_matches_committed_file() {
+    let timeline = example_loop();
+    timeline.validate(&TimelineLimits::default()).unwrap();
+    let mut json = timeline.to_json().unwrap();
+    json.push('\n');
+    crate::golden::check("schemas/examples/timeline-loop.json", &json);
+    let parsed = Timeline::from_json(&json, &TimelineLimits::default()).unwrap();
+    assert_eq!(parsed, timeline);
+}
+
+#[test]
+fn a_jump_moves_the_source_and_played_frames_count_on() {
+    let warp = WarpMap {
+        anchors: vec![
+            anchor(0, 1_000.0),
+            WarpAnchor::jump(4_000, 5_000.0, 1_000.0),
+            WarpAnchor::jump(8_000, 5_000.0, 3_000.0),
+            anchor(10_000, 5_000.0),
+        ],
+    };
+    assert_eq!(warp.jumps().count(), 2);
+    assert_eq!(warp.source_at(3_999), Some(4_999.0));
+    assert_eq!(warp.source_at(4_000), Some(1_000.0));
+    assert_eq!(warp.source_at(8_000), Some(3_000.0));
+    assert_eq!(warp.ratio_at(9_000), Some(1.0));
+    assert_eq!(warp.played_at(3_999), Some(4_999.0));
+    assert_eq!(warp.played_at(4_000), Some(5_000.0));
+    assert_eq!(warp.played_at(8_000), Some(9_000.0));
+    assert_eq!(warp.played_at(10_000), Some(11_000.0));
+    // Without jumps the played position is the source position.
+    let plain = &example_blend().clips[1].warp;
+    for t in [32 * BEAT, 40 * BEAT + 17, 96 * BEAT] {
+        assert_eq!(plain.played_at(t), plain.source_at(t));
+    }
+}
+
+#[test]
+fn jumps_are_checked() {
+    let limits = TimelineLimits::default();
+    let check = |anchors: Vec<WarpAnchor>| {
+        let mut t = example_loop();
+        t.clips[0].warp.anchors = anchors;
+        t.validate(&limits).map_err(|e| e.to_string())
+    };
+    let s = |ms: u64| ms * u64::from(SR) / 1_000;
+    // A loop of 100 ms, played twice.
+    assert!(
+        check(vec![
+            anchor(0, 0.0),
+            WarpAnchor::jump(s(100), s(100) as f64, 0.0),
+            anchor(s(200), s(100) as f64),
+        ])
+        .is_ok()
+    );
+    let err = |anchors, want: &str| {
+        let e = check(anchors).unwrap_err();
+        assert!(e.contains(want), "expected `{want}` in `{e}`");
+    };
+    err(
+        vec![
+            WarpAnchor::jump(0, 0.0, 10.0),
+            anchor(s(100), s(100) as f64),
+        ],
+        "first and last",
+    );
+    err(
+        vec![anchor(0, 0.0), WarpAnchor::jump(s(100), s(100) as f64, 0.0)],
+        "first and last",
+    );
+    err(
+        vec![
+            anchor(0, 0.0),
+            WarpAnchor::jump(s(100), s(100) as f64, f64::NAN),
+            anchor(s(200), s(100) as f64),
+        ],
+        "jump_to must be finite",
+    );
+    // Too soon after the start, and too soon after another jump.
+    err(
+        vec![
+            anchor(0, 0.0),
+            WarpAnchor::jump(s(10), s(10) as f64, 0.0),
+            anchor(s(200), s(190) as f64),
+        ],
+        "less than 20 ms",
+    );
+    err(
+        vec![
+            anchor(0, 0.0),
+            WarpAnchor::jump(s(100), s(100) as f64, 0.0),
+            WarpAnchor::jump(s(110), s(10) as f64, 0.0),
+            anchor(s(200), s(90) as f64),
+        ],
+        "less than 20 ms",
+    );
+    // The segment after a jump still moves forward within the ratio limits.
+    err(
+        vec![
+            anchor(0, 0.0),
+            WarpAnchor::jump(s(100), s(100) as f64, s(300) as f64),
+            anchor(s(200), s(250) as f64),
+        ],
+        "strictly increase",
+    );
+    err(
+        vec![
+            anchor(0, 0.0),
+            WarpAnchor::jump(s(100), s(100) as f64, 0.0),
+            anchor(s(200), s(300) as f64),
+        ],
+        "playback ratio",
+    );
+    // A bounded number of jumps per clip.
+    let mut many = vec![anchor(0, 0.0)];
+    for k in 1..=129u64 {
+        many.push(WarpAnchor::jump(k * s(50), s(50) as f64, 0.0));
+    }
+    many.push(anchor(130 * s(50), s(50) as f64));
+    err(many, "more than 128 jumps");
 }
 
 #[test]
@@ -284,12 +447,13 @@ fn arb_warp() -> impl Strategy<Value = WarpMap> {
     (
         0u64..10_000_000,
         0.0f64..1.0e7,
-        prop::collection::vec((1u64..200_000, 0.6f64..1.9), 1..40),
+        prop::collection::vec((1u64..200_000, 0.6f64..1.9, 0u8..8), 1..40),
     )
         .prop_map(|(start_out, start_src, steps)| {
             let mut anchors = vec![anchor(start_out, start_src)];
             let (mut out, mut src) = (start_out, start_src);
-            for (step, ratio) in steps {
+            let mut since = start_out;
+            for (step, ratio, jump) in steps {
                 let next_src = src + step as f64 * ratio;
                 // Guard against float rounding pushing the slope out of bounds.
                 let slope = (next_src - src) / step as f64;
@@ -298,10 +462,18 @@ fn arb_warp() -> impl Strategy<Value = WarpMap> {
                 }
                 out += step;
                 src = next_src;
-                anchors.push(anchor(out, src));
+                // One anchor in eight jumps back (20 ms at 96 kHz apart at least).
+                if jump == 0 && out - since >= 1_920 {
+                    let to = src * 0.5;
+                    anchors.push(WarpAnchor::jump(out, src, to));
+                    src = to;
+                    since = out;
+                } else {
+                    anchors.push(anchor(out, src));
+                }
             }
-            if anchors.len() < 2 {
-                anchors.push(anchor(start_out + 1, start_src + 1.0));
+            if anchors.len() < 2 || anchors.last().is_some_and(WarpAnchor::is_jump) {
+                anchors.push(anchor(out + 1, src + 1.0));
             }
             WarpMap { anchors }
         })
@@ -435,11 +607,11 @@ proptest! {
     }
 
     #[test]
-    fn warp_source_is_monotone(warp in arb_warp(), probes in prop::collection::vec(any::<u64>(), 2..50)) {
+    fn warp_played_position_is_monotone(warp in arb_warp(), probes in prop::collection::vec(any::<u64>(), 2..50)) {
         let (start, end) = warp.span().unwrap();
         let mut ts: Vec<u64> = probes.into_iter().map(|p| start + p % (end - start + 1)).collect();
         ts.sort_unstable();
-        let sources: Vec<f64> = ts.iter().map(|&t| warp.source_at(t).unwrap()).collect();
+        let sources: Vec<f64> = ts.iter().map(|&t| warp.played_at(t).unwrap()).collect();
         for pair in sources.windows(2) {
             prop_assert!(pair[1] >= pair[0]);
         }

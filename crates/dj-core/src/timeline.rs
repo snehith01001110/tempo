@@ -80,16 +80,23 @@ pub struct MediaRef {
     pub path: Option<String>,
 }
 
-/// Monotone mapping from output samples to source frames.
+/// Mapping from output samples to source frames, monotone between jumps.
 ///
 /// Between consecutive anchors the source position is interpolated linearly; the slope is the
 /// playback ratio (1.0 = native speed). During beat-synced passages the planner places one
 /// anchor per beat, which also locks variable-tempo tracks to the master grid. The deck plays
 /// from the first anchor to the last and is silent outside that span.
+///
+/// An anchor may be a **jump** ([`WarpAnchor::jump_to`], ADR 0025): the segment arriving at it
+/// ends at its `source_frame`, the segment leaving it starts at `jump_to`. A loop is a jump
+/// back; a roll is a run of shorter and shorter loops. Output time always increases; the
+/// engine plays a jump as one continuous signal (a short crossfade from the old position to
+/// the new), so the time-stretcher, filters and echo never restart.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WarpMap {
-    /// At least two anchors, strictly increasing in both coordinates.
+    /// At least two anchors, strictly increasing in output sample; within each segment the
+    /// source frame strictly increases too (from the first anchor's `jump_to`, if it has one).
     pub anchors: Vec<WarpAnchor>,
 }
 
@@ -99,11 +106,51 @@ pub struct WarpMap {
 pub struct WarpAnchor {
     /// Output sample.
     pub output_sample: u64,
-    /// Source frame playing at that output sample.
+    /// Source frame playing at that output sample (at a jump: the frame the segment arriving
+    /// here ends on).
     pub source_frame: f64,
+    /// A jump: playback continues from this source frame after this anchor. Absent on
+    /// ordinary anchors, and never on a map's first or last anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_to: Option<f64>,
+}
+
+impl WarpAnchor {
+    /// An ordinary anchor (not a jump).
+    pub const fn new(output_sample: u64, source_frame: f64) -> Self {
+        Self {
+            output_sample,
+            source_frame,
+            jump_to: None,
+        }
+    }
+
+    /// A jump: the segment arriving here ends at `from`; playback continues from `to`.
+    pub const fn jump(output_sample: u64, from: f64, to: f64) -> Self {
+        Self {
+            output_sample,
+            source_frame: from,
+            jump_to: Some(to),
+        }
+    }
+
+    /// The source frame the segment after this anchor starts from.
+    pub fn leaves_from(&self) -> f64 {
+        self.jump_to.unwrap_or(self.source_frame)
+    }
+
+    /// Whether this anchor is a jump.
+    pub const fn is_jump(&self) -> bool {
+        self.jump_to.is_some()
+    }
 }
 
 impl WarpMap {
+    /// The jump anchors, in output order.
+    pub fn jumps(&self) -> impl Iterator<Item = &WarpAnchor> {
+        self.anchors.iter().filter(|a| a.is_jump())
+    }
+
     /// Output span `[first, last]` the deck plays, if the map has anchors.
     pub fn span(&self) -> Option<(u64, u64)> {
         Some((
@@ -127,18 +174,35 @@ impl WarpMap {
         Some((&self.anchors[after - 1], &self.anchors[after]))
     }
 
-    /// Source frame at output sample `t`, or `None` outside the playing span.
+    /// Source frame at output sample `t`, or `None` outside the playing span. At a jump
+    /// anchor's own output sample this is the frame jumped to.
     pub fn source_at(&self, t: u64) -> Option<f64> {
         let (a, b) = self.segment_at(t)?;
         let span = (b.output_sample - a.output_sample) as f64;
         let x = (t - a.output_sample) as f64 / span;
-        Some(a.source_frame + (b.source_frame - a.source_frame) * x)
+        let from = a.leaves_from();
+        Some(from + (b.source_frame - from) * x)
     }
 
     /// Playback ratio at output sample `t`, or `None` outside the playing span.
     pub fn ratio_at(&self, t: u64) -> Option<f64> {
         let (a, b) = self.segment_at(t)?;
-        Some((b.source_frame - a.source_frame) / (b.output_sample - a.output_sample) as f64)
+        Some((b.source_frame - a.leaves_from()) / (b.output_sample - a.output_sample) as f64)
+    }
+
+    /// Source frames played from the first anchor up to output sample `t`, counted
+    /// continuously through jumps, plus the first anchor's source frame: equal to
+    /// [`WarpMap::source_at`] while no jump has been passed. `None` outside the playing span.
+    /// Linear in the number of anchors; the engine precomputes what it needs instead.
+    pub fn played_at(&self, t: u64) -> Option<f64> {
+        let source = self.source_at(t)?;
+        let offset: f64 = self
+            .anchors
+            .iter()
+            .filter(|a| a.output_sample <= t)
+            .filter_map(|a| a.jump_to.map(|to| a.source_frame - to))
+            .sum();
+        Some(source + offset)
     }
 }
 
@@ -456,6 +520,12 @@ pub struct TimelineLimits {
     pub min_ratio: f64,
     /// Fastest playback ratio of any warp segment.
     pub max_ratio: f64,
+    /// Most jump anchors one clip may hold (ADR 0025).
+    pub max_jumps: usize,
+    /// Least output time between a clip's start and its first jump, and between two jumps,
+    /// in milliseconds. At the slowest ratio it leaves room for the engine's jump crossfade
+    /// (at most 10 ms of source), so two crossfades never overlap.
+    pub min_jump_spacing_ms: f64,
 }
 
 impl Default for TimelineLimits {
@@ -465,6 +535,8 @@ impl Default for TimelineLimits {
             decks: 4,
             min_ratio: 0.5,
             max_ratio: 2.0,
+            max_jumps: 128,
+            min_jump_spacing_ms: 20.0,
         }
     }
 }
@@ -585,7 +657,7 @@ impl Timeline {
                     value: clip.trim_db,
                 });
             }
-            validate_warp(i, &clip.warp, limits)?;
+            validate_warp(i, &clip.warp, limits, self.sample_rate_hz)?;
         }
         let owned = self.ownership_intervals()?;
         for (i, clip) in self.clips.iter().enumerate() {
@@ -654,6 +726,7 @@ fn validate_warp(
     clip: usize,
     warp: &WarpMap,
     limits: &TimelineLimits,
+    sample_rate_hz: u32,
 ) -> Result<(), TimelineError> {
     let bad = |anchor: usize, reason: String| TimelineError::BadWarp {
         clip,
@@ -663,6 +736,10 @@ fn validate_warp(
     if warp.anchors.len() < 2 {
         return Err(bad(0, "a warp map needs at least two anchors".to_owned()));
     }
+    let last = warp.anchors.len() - 1;
+    let spacing = limits.min_jump_spacing_ms / 1e3 * f64::from(sample_rate_hz);
+    let mut jumps = 0usize;
+    let mut since = warp.anchors[0].output_sample;
     for (i, anchor) in warp.anchors.iter().enumerate() {
         if !anchor.source_frame.is_finite() || anchor.source_frame < 0.0 {
             return Err(bad(
@@ -670,16 +747,47 @@ fn validate_warp(
                 "source_frame must be finite and non-negative".to_owned(),
             ));
         }
+        let Some(to) = anchor.jump_to else {
+            continue;
+        };
+        if !to.is_finite() || to < 0.0 {
+            return Err(bad(i, "jump_to must be finite and non-negative".to_owned()));
+        }
+        if i == 0 || i == last {
+            return Err(bad(
+                i,
+                "the first and last anchors cannot be jumps".to_owned(),
+            ));
+        }
+        jumps += 1;
+        if jumps > limits.max_jumps {
+            return Err(bad(
+                i,
+                format!("more than {} jumps in one clip", limits.max_jumps),
+            ));
+        }
+        if (anchor.output_sample.saturating_sub(since) as f64) < spacing {
+            return Err(bad(
+                i,
+                format!(
+                    "a jump less than {} ms after the clip's start or the previous jump",
+                    limits.min_jump_spacing_ms
+                ),
+            ));
+        }
+        since = anchor.output_sample;
     }
     for (i, pair) in warp.anchors.windows(2).enumerate() {
         let (a, b) = (pair[0], pair[1]);
-        if b.output_sample <= a.output_sample || b.source_frame <= a.source_frame {
+        let from = a.leaves_from();
+        if b.output_sample <= a.output_sample || b.source_frame <= from {
             return Err(bad(
                 i + 1,
-                "anchors must strictly increase in output_sample and source_frame".to_owned(),
+                "anchors must strictly increase in output_sample and source_frame (between jumps)"
+                    .to_owned(),
             ));
         }
-        let ratio = (b.source_frame - a.source_frame) / (b.output_sample - a.output_sample) as f64;
+        let ratio = (b.source_frame - from) / (b.output_sample - a.output_sample) as f64;
         if !(limits.min_ratio..=limits.max_ratio).contains(&ratio) {
             return Err(bad(
                 i + 1,

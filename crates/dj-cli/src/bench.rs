@@ -735,9 +735,32 @@ fn engine_lane(points: &[(u64, f32, CurveShape)]) -> Option<AutomationLane> {
     })
 }
 
+/// A deck's warp map for one round from output sample `t0`: stretched by `rate` throughout,
+/// looping a passage of 0.4 s to 0.7 s (by deck) from the round's 20th second to its 40th
+/// (ADR 0025), on to the round's end.
+fn engine_anchors(sr: u32, t0: u64, round: u64, rate: f64, deck: usize) -> Vec<WarpAnchor> {
+    let s = u64::from(sr);
+    let out_of = |frames: f64| (frames / rate).round() as u64;
+    let from = 20.0 * f64::from(sr) * rate;
+    let len = (0.4 + 0.1 * deck as f64) * f64::from(sr);
+    let mut out = t0 + out_of(from);
+    let mut anchors = vec![WarpAnchor::new(t0, 0.0), WarpAnchor::new(out, from)];
+    while out + out_of(len) < t0 + 40 * s {
+        out += out_of(len);
+        anchors.push(WarpAnchor::jump(out, from + len, from));
+    }
+    out += out_of(len);
+    anchors.push(WarpAnchor::new(out, from + len));
+    // A clip ends before the next on its deck starts.
+    let end = t0 + round - 1;
+    anchors.push(WarpAnchor::new(end, from + len + (end - out) as f64 * rate));
+    anchors
+}
+
 /// Four decks for `rounds` rounds of `ENGINE_ROUND_S`: every deck plays a
 /// stretched clip with four stems under stem automation, EQ, both filters sweeping, echo and a
-/// pitch shift, all at once. Each round's clips start where the last round's ended.
+/// pitch shift, all at once, and loops a passage in the middle of each round. Each round's
+/// clips start where the last round's ended.
 fn engine_timeline(sr: u32, ids: &[TrackId], rounds: u64) -> Timeline {
     let s = u64::from(sr);
     let f = f64::from(sr);
@@ -761,17 +784,7 @@ fn engine_timeline(sr: u32, ids: &[TrackId], rounds: u64) -> Timeline {
                 },
                 trim_db: -6.0,
                 warp: WarpMap {
-                    anchors: vec![
-                        WarpAnchor {
-                            output_sample: t0,
-                            source_frame: 0.0,
-                        },
-                        WarpAnchor {
-                            // A clip ends before the next on its deck starts.
-                            output_sample: t0 + round - 1,
-                            source_frame: (round - 1) as f64 * rate,
-                        },
-                    ],
+                    anchors: engine_anchors(sr, t0, round, rate, deck),
                 },
                 lanes: DeckLanes {
                     gain: engine_lane(&[
@@ -913,7 +926,7 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         serde_json::json!({
             "decks": 4,
             "stems": 4,
-            "effects": ["eq", "hpf", "lpf", "echo", "pitch", "stem lanes", "stretch"],
+            "effects": ["eq", "hpf", "lpf", "echo", "pitch", "stem lanes", "stretch", "loops"],
             "minutes": rounds * ENGINE_ROUND_S / 60,
             "blocks": blocks,
             "block_budget_us": budget,
@@ -928,7 +941,7 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         }),
     );
     r.verdict(
-        "render block, worst (four decks, stems, effects)",
+        "render block, worst (four decks, stems, effects, loops)",
         "≤ 25 % of the block",
         format!(
             "{:.0} % ({worst:.0} of {budget:.0} µs; p99 {:.0} µs; {over} blocks over)",
@@ -1159,5 +1172,19 @@ mod tests {
         let mut v = vec![3.0, 1.0, 2.0];
         assert_eq!(percentile(&mut v, 0.5), 2.0);
         assert_eq!(percentile(&mut [], 0.5), 0.0);
+    }
+
+    #[test]
+    fn the_engine_bench_loops_on_every_deck_and_is_a_valid_timeline() {
+        let ids: Vec<TrackId> = (0..4u8)
+            .map(|d| TrackId(dj_core::ids::Digest::of_bytes(&[b'e', d])))
+            .collect();
+        let t = engine_timeline(48_000, &ids, 2);
+        t.validate(&dj_core::timeline::TimelineLimits::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        for c in &t.clips {
+            let jumps = c.warp.jumps().count();
+            assert!((25..=50).contains(&jumps), "{jumps}");
+        }
     }
 }

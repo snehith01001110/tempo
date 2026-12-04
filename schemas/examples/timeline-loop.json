@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "sample_rate_hz": 48000,
+  "revision": 1,
+  "start_sample": 0,
+  "clips": [
+    {
+      "deck": 0,
+      "media": {
+        "track_id": "0d87bd99d6b06a35ecb1ec5702a4c3a71b051d57f496e3c1be6c5f114db3fbbc",
+        "path": "fixtures/out/house_124_a_minor.wav"
+      },
+      "trim_db": -2.5,
+      "warp": {
+        "anchors": [
+          {
+            "output_sample": 0,
+            "source_frame": 0.0
+          },
+          {
+            "output_sample": 829440,
+            "source_frame": 829440.0,
+            "jump_to": 737280.0
+          },
+          {
+            "output_sample": 921600,
+            "source_frame": 829440.0,
+            "jump_to": 737280.0
+          },
+          {
+            "output_sample": 1013760,
+            "source_frame": 829440.0,
+            "jump_to": 737280.0
+          },
+          {
+            "output_sample": 1105920,
+            "source_frame": 829440.0,
+            "jump_to": 783360.0
+          },
+          {
+            "output_sample": 1152000,
+            "source_frame": 829440.0,
+            "jump_to": 806400.0
+          },
+          {
+            "output_sample": 1175040,
+            "source_frame": 829440.0,
+            "jump_to": 817920.0
+          },
+          {
+            "output_sample": 1555200,
+            "source_frame": 1198080.0
+          }
+        ]
+      },
+      "lanes": {}
+    }
+  ],
+  "master": {}
+}

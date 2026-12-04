@@ -157,6 +157,7 @@ impl ClipB {
             anchors: vec![WarpAnchor {
                 output_sample: out,
                 source_frame: (src_s * sr).max(0.0),
+                jump_to: None,
             }],
             lanes: Lanes::default(),
             sr,
@@ -212,6 +213,7 @@ impl ClipB {
             self.anchors.push(WarpAnchor {
                 output_sample: out,
                 source_frame: prev.source_frame + x * (next.source_frame - prev.source_frame),
+                jump_to: None,
             });
         }
     }
@@ -223,6 +225,7 @@ impl ClipB {
             self.anchors.push(WarpAnchor {
                 output_sample: out,
                 source_frame: last.source_frame + (out - last.output_sample) as f64,
+                jump_to: None,
             });
         }
     }
@@ -235,6 +238,7 @@ impl ClipB {
             self.anchors.push(WarpAnchor {
                 output_sample: out,
                 source_frame,
+                jump_to: None,
             });
         }
     }

@@ -21,6 +21,7 @@ pub(crate) fn anchor(output_sample: u64, source_frame: f64) -> WarpAnchor {
     WarpAnchor {
         output_sample,
         source_frame,
+        jump_to: None,
     }
 }
 
@@ -236,4 +237,42 @@ pub(crate) fn busy_clips(sr: u32) -> Vec<Clip> {
         },
     );
     vec![a, b]
+}
+
+/// Anchors at a constant `ratio` from `(0, 0)`: plays up to source frame `from`, loops
+/// `[from, from + len)` `passes` times (each pass but the last ends with a jump back to
+/// `from`), then plays on up to output sample `end` (ADR 0025).
+pub(crate) fn looping_anchors(
+    ratio: f64,
+    from: u64,
+    len: u64,
+    passes: usize,
+    end: u64,
+) -> Vec<WarpAnchor> {
+    let out_of = |frames: u64| (frames as f64 / ratio).round() as u64;
+    let mut anchors = vec![anchor(0, 0.0), anchor(out_of(from), from as f64)];
+    let mut out = out_of(from);
+    let tail = (from + len) as f64;
+    for k in 0..passes {
+        out += out_of(len);
+        if k + 1 < passes {
+            anchors.push(WarpAnchor::jump(out, tail, from as f64));
+        } else {
+            anchors.push(anchor(out, tail));
+        }
+    }
+    if end > out {
+        anchors.push(anchor(end, tail + (end - out) as f64 * ratio));
+    }
+    anchors
+}
+
+/// [`busy_clips`] with loops: deck A loops half a second 90 times, deck B (pitch-shifted)
+/// 0.375 s 120 times, then both play on. For 30 s tracks.
+pub(crate) fn busy_looping_clips(sr: u32) -> Vec<Clip> {
+    let s = u64::from(sr);
+    let mut clips = busy_clips(sr);
+    clips[0].warp.anchors = looping_anchors(1.02, s, s / 2, 90, 65 * s);
+    clips[1].warp.anchors = looping_anchors(0.98, 2 * s, 3 * s / 8, 120, 65 * s);
+    clips
 }

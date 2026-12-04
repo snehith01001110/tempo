@@ -5,7 +5,7 @@ use dj_core::timeline::{Timeline, TimelineLimits};
 use dj_dsp::{Limiter, Smoother};
 
 use crate::EngineError;
-use crate::deck::{Deck, ResolvedClip};
+use crate::deck::{Deck, ResolvedClip, jump_table};
 use crate::lanes::fill;
 use crate::media::MediaLibrary;
 
@@ -61,6 +61,7 @@ pub fn prepare(
         });
     }
     let mut schedule: Vec<Vec<ResolvedClip>> = vec![Vec::new(); usize::from(cfg.decks)];
+    let xfade = cfg.stretch.jump_crossfade_ms / 1e3 * f64::from(cfg.sample_rate_hz);
     for (index, clip) in timeline.clips.iter().enumerate() {
         let track = media
             .get(&clip.media.track_id)
@@ -73,6 +74,7 @@ pub fn prepare(
             track,
             owned_from: from,
             owned_to: u64::MAX,
+            jumps: jump_table(&clip.warp, xfade),
         });
     }
     for deck in &mut schedule {

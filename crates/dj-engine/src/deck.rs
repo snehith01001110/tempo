@@ -49,6 +49,52 @@ pub(crate) struct ResolvedClip {
     pub(crate) stems: Option<Arc<StemBuffers>>,
     pub(crate) owned_from: u64,
     pub(crate) owned_to: u64,
+    /// The clip's jumps, worked out off the real-time thread (ADR 0025).
+    pub(crate) jumps: Vec<Jump>,
+}
+
+/// A jump of a clip's warp map in the deck's continuous ("played") source coordinate: frames
+/// played since the clip's first anchor, counted through jumps, plus that anchor's source
+/// frame. The stretcher and the bypass path both follow this coordinate, so a jump is never a
+/// discontinuity for them; only the reader below turns it into source frames, crossfading
+/// from the old position to the new one just before the jump.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Jump {
+    /// Output sample of the jump anchor.
+    out: u64,
+    /// Played position at the jump.
+    at: f64,
+    /// Played minus source position before the jump.
+    before: f64,
+    /// Played minus source position after the jump.
+    after: f64,
+    /// Crossfade length, in played frames, ending at `at`.
+    xfade: f64,
+}
+
+/// The jumps of `warp` with crossfades of `xfade` source frames, each shortened if needed so it
+/// never reaches back past the previous jump (validation keeps them apart; this only degrades).
+pub(crate) fn jump_table(warp: &WarpMap, xfade: f64) -> Vec<Jump> {
+    let mut out = Vec::new();
+    let Some(first) = warp.anchors.first() else {
+        return out;
+    };
+    let (mut offset, mut since) = (0.0, first.source_frame);
+    for a in warp.jumps() {
+        let to = a.leaves_from();
+        let at = a.source_frame + offset;
+        let after = at - to;
+        out.push(Jump {
+            out: a.output_sample,
+            at,
+            before: offset,
+            after,
+            xfade: xfade.min(at - since).max(0.0),
+        });
+        offset = after;
+        since = at;
+    }
+    out
 }
 
 pub(crate) struct Deck {
@@ -208,27 +254,33 @@ impl Deck {
             }
         }
 
-        // Source: bypass path (direct, interpolated) for every sample in the warp span.
+        // Source: bypass path (direct, interpolated) for every sample in the warp span, in the
+        // played coordinate (continuous through jumps, ADR 0025).
         let warp = &clip.warp;
+        let jumps = resolved.jumps.as_slice();
         let (span_start, span_end) = warp.span().unwrap_or((0, 0));
         for i in 0..n {
             let t = t0 + i as u64;
-            let source = Source {
-                mix,
-                stems,
-                gains: std::array::from_fn(|k| self.params[P_STEMS + k][i]),
+            let source = Reader {
+                source: Source {
+                    mix,
+                    stems,
+                    gains: std::array::from_fn(|k| self.params[P_STEMS + k][i]),
+                },
+                jumps,
             };
-            let (l, r) = warp
-                .source_at(t)
-                .map_or((0.0, 0.0), |pos| source.sample(pos));
+            let (l, r) = played_at(warp, jumps, t).map_or((0.0, 0.0), |pos| source.sample(pos));
             self.dry_l[i] = l;
             self.dry_r[i] = r;
         }
         // The stretcher's input uses the stem gains at the block start.
-        let track = Source {
-            mix,
-            stems,
-            gains: std::array::from_fn(|k| self.params[P_STEMS + k][0]),
+        let track = Reader {
+            source: Source {
+                mix,
+                stems,
+                gains: std::array::from_fn(|k| self.params[P_STEMS + k][0]),
+            },
+            jumps,
         };
 
         // Path selection (ADR 0013). The bypass path above already follows the warp map
@@ -239,7 +291,7 @@ impl Deck {
         // could cancel (two copies of the same audio with arbitrary relative phase), so the
         // deck only returns to bypass where it is silent.
         let in_span = t0 + (n as u64) > span_start && t0 <= span_end;
-        let ratio = block_ratio(warp, t0, n);
+        let ratio = block_ratio(warp, jumps, t0, n);
         let pitch = self.params[P_PITCH][0];
         let need_now = in_span
             && ((ratio - 1.0).abs() > RATIO_EPSILON
@@ -250,7 +302,8 @@ impl Deck {
             let t = t0 + (n as u64) + k as u64 * PREENGAGE_STEP;
             let covered = t <= span_end && t + PREENGAGE_STEP > span_start;
             covered
-                && ((block_ratio(warp, t, PREENGAGE_STEP as usize) - 1.0).abs() > RATIO_EPSILON
+                && ((block_ratio(warp, jumps, t, PREENGAGE_STEP as usize) - 1.0).abs()
+                    > RATIO_EPSILON
                     || lanes
                         .pitch_semitones
                         .as_ref()
@@ -273,7 +326,8 @@ impl Deck {
         if self.engaged {
             // The input cursor normally sits on the warp target; a large error means the
             // timeline's source position jumped (a planner bug). Re-seek and count it.
-            let expected = warp_extrapolated(warp, t0 as f64 + self.latency_out) + self.latency_in;
+            let expected =
+                played_extrapolated(warp, jumps, t0 as f64 + self.latency_out) + self.latency_in;
             if (expected - self.cursor as f64).abs() > self.max_drift {
                 self.resyncs += 1;
                 self.engage(warp, &track, t0, ratio);
@@ -430,9 +484,10 @@ impl Deck {
     }
 
     /// Starts the stretcher so its output is aligned with the warp target from `t0` on.
-    fn engage(&mut self, warp: &WarpMap, track: &Source<'_>, t0: u64, ratio: f64) {
+    fn engage(&mut self, warp: &WarpMap, track: &Reader<'_>, t0: u64, ratio: f64) {
         self.stretcher.reset();
-        let lead = warp_extrapolated(warp, t0 as f64 + self.latency_out) + self.latency_in;
+        let lead =
+            played_extrapolated(warp, track.jumps, t0 as f64 + self.latency_out) + self.latency_in;
         self.cursor = lead.round() as i64;
         let pre = self.preroll as i64;
         for k in 0..self.preroll {
@@ -447,9 +502,10 @@ impl Deck {
 
     /// Produces `n` stretched frames into `st_l`/`st_r`. The input cursor is corrected every
     /// block towards the warp target (plus the stretcher's latency), so drift cannot accumulate.
-    fn run_stretcher(&mut self, warp: &WarpMap, track: &Source<'_>, t0: u64, n: usize) {
+    fn run_stretcher(&mut self, warp: &WarpMap, track: &Reader<'_>, t0: u64, n: usize) {
         let target =
-            warp_extrapolated(warp, (t0 + n as u64) as f64 + self.latency_out) + self.latency_in;
+            played_extrapolated(warp, track.jumps, (t0 + n as u64) as f64 + self.latency_out)
+                + self.latency_in;
         let max_in = self.st_in.len() / 2;
         let frames_in = ((target.round() as i64) - self.cursor).clamp(0, max_in as i64) as usize;
         for k in 0..frames_in {
@@ -468,13 +524,44 @@ impl Deck {
 }
 
 /// Playback ratio over a block (1.0 where the warp does not cover it).
-fn block_ratio(warp: &WarpMap, t0: u64, n: usize) -> f64 {
-    match (warp.source_at(t0), warp.source_at(t0 + n as u64)) {
+fn block_ratio(warp: &WarpMap, jumps: &[Jump], t0: u64, n: usize) -> f64 {
+    match (
+        played_at(warp, jumps, t0),
+        played_at(warp, jumps, t0 + n as u64),
+    ) {
         (Some(a), Some(b)) => (b - a) / n as f64,
         _ => warp
             .ratio_at(t0)
             .or_else(|| warp.ratio_at(t0 + n as u64 - 1))
             .unwrap_or(1.0),
+    }
+}
+
+/// Played minus source position at output time `t` (0 before the first jump).
+#[inline]
+fn offset_at(jumps: &[Jump], t: f64) -> f64 {
+    let k = jumps.partition_point(|j| j.out as f64 <= t);
+    if k == 0 { 0.0 } else { jumps[k - 1].after }
+}
+
+/// Played position at output sample `t`, or `None` outside the playing span.
+#[inline]
+fn played_at(warp: &WarpMap, jumps: &[Jump], t: u64) -> Option<f64> {
+    let source = warp.source_at(t)?;
+    Some(if jumps.is_empty() {
+        source
+    } else {
+        source + offset_at(jumps, t as f64)
+    })
+}
+
+/// Played position at (fractional) output time `t`, extrapolating linearly beyond the anchors.
+fn played_extrapolated(warp: &WarpMap, jumps: &[Jump], t: f64) -> f64 {
+    let source = warp_extrapolated(warp, t);
+    if jumps.is_empty() {
+        source
+    } else {
+        source + offset_at(jumps, t)
     }
 }
 
@@ -496,8 +583,9 @@ fn warp_extrapolated(warp: &WarpMap, t: f64) -> f64 {
     };
     let (a, b) = seg;
     let span = (b.output_sample as f64 - a.output_sample as f64).max(1.0);
-    let slope = (b.source_frame - a.source_frame) / span;
-    a.source_frame + slope * (t - a.output_sample as f64)
+    let from = a.leaves_from();
+    let slope = (b.source_frame - from) / span;
+    from + slope * (t - a.output_sample as f64)
 }
 
 /// The lane of stem `k` (in `Stem::ALL` order).
@@ -510,6 +598,39 @@ fn stem_lane(
         1 => s.bass.as_ref(),
         2 => s.vocals.as_ref(),
         _ => s.other.as_ref(),
+    }
+}
+
+/// What a deck reads at a played position: its source through the clip's jumps. Inside a
+/// jump's crossfade it reads both the position before the jump (running on to the frame the
+/// jump leaves) and the one after (running up to the frame it lands on), equal-power, so the
+/// signal stays continuous and the beat jumped to arrives whole at the jump.
+struct Reader<'a> {
+    source: Source<'a>,
+    jumps: &'a [Jump],
+}
+
+impl Reader<'_> {
+    #[inline]
+    fn sample(&self, pos: f64) -> (f32, f32) {
+        if self.jumps.is_empty() {
+            return self.source.sample(pos);
+        }
+        // The first jump not yet reached.
+        let k = self.jumps.partition_point(|j| j.at <= pos);
+        let offset = if k == 0 { 0.0 } else { self.jumps[k - 1].after };
+        if let Some(j) = self.jumps.get(k)
+            && j.xfade > 0.0
+            && pos >= j.at - j.xfade
+        {
+            let x = (pos - (j.at - j.xfade)) / j.xfade;
+            let quarter = std::f64::consts::FRAC_PI_2 * x;
+            let (g_old, g_new) = (quarter.cos() as f32, quarter.sin() as f32);
+            let (ol, or) = self.source.sample(pos - j.before);
+            let (nl, nr) = self.source.sample(pos - j.after);
+            return (ol * g_old + nl * g_new, or * g_old + nr * g_new);
+        }
+        self.source.sample(pos - offset)
     }
 }
 

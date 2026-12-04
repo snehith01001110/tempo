@@ -161,6 +161,7 @@
         "sample_rate_hz": 48000,
         "stretch": {
           "bypass_crossfade_ms": 20.0,
+          "jump_crossfade_ms": 8.0,
           "max_drift_ms": 1.0
         }
       }
@@ -851,6 +852,7 @@
           "$ref": "#/$defs/StretchConfig",
           "default": {
             "bypass_crossfade_ms": 20.0,
+            "jump_crossfade_ms": 8.0,
             "max_drift_ms": 1.0
           }
         }
@@ -1950,6 +1952,12 @@
           "type": "number",
           "format": "double",
           "default": 20.0
+        },
+        "jump_crossfade_ms": {
+          "description": "A jump inside a clip (a loop's wrap, a roll; ADR 0025) is played as one continuous\nsignal: the old source position fades out while the new one fades in, equal-power,\nover this long, ending on the jump so the beat jumped to lands whole. In milliseconds of\nsource; at most 10, which the timeline's spacing between jumps leaves room for.",
+          "type": "number",
+          "format": "double",
+          "default": 8.0
         },
         "max_drift_ms": {
           "description": "The warp-map follower corrects the stretcher's input position every block. A\ncorrection larger than this (a source jump in the timeline) re-seeks the stretcher\ninstead, in milliseconds.",
