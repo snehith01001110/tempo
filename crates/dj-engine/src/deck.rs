@@ -815,7 +815,7 @@ impl Reader<'_> {
     }
 }
 
-/// What a deck reads: the mix, or its stems weighted by their gains.
+/// What a deck reads: the mix, or, inside a stem window, its stems weighted by their gains.
 struct Source<'a> {
     mix: &'a TrackBuffer,
     stems: Option<&'a StemBuffers>,
@@ -825,13 +825,15 @@ struct Source<'a> {
 impl Source<'_> {
     #[inline]
     fn sample(&self, pos: f64) -> (f32, f32) {
-        let Some(stems) = self.stems else {
+        // Outside the stems' windows every stem gain is 1, and the stems sum to the mix.
+        let Some(window) = self.stems.and_then(|s| s.window_at(pos)) else {
             return self.mix.sample(pos);
         };
+        let local = pos - window.start as f64;
         let (mut l, mut r) = (0.0, 0.0);
-        for (stem, g) in stems.stems.iter().zip(self.gains) {
+        for (stem, g) in window.stems.iter().zip(self.gains) {
             if let Some(buf) = stem {
-                let (x, y) = buf.sample(pos);
+                let (x, y) = buf.sample(local);
                 l += x * g;
                 r += y * g;
             }

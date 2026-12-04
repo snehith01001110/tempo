@@ -29,7 +29,10 @@ pub use adapt::{
 pub use device::CpalOutput;
 pub use engine::{Engine, PreparedTimeline, prepare};
 pub use live::{Controller, LiveStatus, Renderer, RingSource, live};
-pub use media::{MediaLibrary, StemBuffers, TrackBuffer};
+pub use media::{
+    MediaLibrary, STEM_WINDOW_MARGIN_S, StemBuffers, StemSpan, StemWindow, TrackBuffer,
+    merge_spans, stem_windows,
+};
 pub use offline::{
     FrameSink, RenderRange, Rendered, Swap, TrackLoader, WavSink, render, render_range,
     render_range_metered, render_windowed, timeline_length, write_wav,

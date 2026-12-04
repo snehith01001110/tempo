@@ -8,6 +8,7 @@ use std::sync::Arc;
 use dj_core::decode::{DecodeError, DecodedAudio, Decoder};
 use dj_core::ids::TrackId;
 use dj_core::stems::{Stem, StemAudio};
+use dj_core::timeline::Clip;
 use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
 
@@ -27,6 +28,11 @@ impl TrackBuffer {
     /// Number of frames.
     pub fn frames(&self) -> usize {
         self.left.len()
+    }
+
+    /// Frames a track of `frames` frames at `rate` has once loaded at `engine_rate`.
+    pub fn frames_at(frames: u64, rate: u32, engine_rate: u32) -> u64 {
+        Converter::output_frames(frames, rate, engine_rate) as u64
     }
 
     /// Converts decoded audio (any rate, mono or stereo) to the engine rate.
@@ -426,18 +432,60 @@ impl Converter {
     }
 }
 
-/// A track's separated stems at the engine rate, in [`Stem::ALL`] order (`None` where the
-/// separator gave no such stem). Summed they reproduce the track.
+/// A track's separated stems at the engine rate over one span of the track: frames
+/// `[start, start + frames)`, in [`Stem::ALL`] order (`None` where the separator gave no such
+/// stem). Summed they reproduce the track's mix over that span (ADR 0017; `other` is derived as
+/// the mix minus the stored stems, ST-03).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct StemBuffers {
-    /// Drums, bass, vocals, other.
+pub struct StemWindow {
+    /// The track frame (engine rate) the window starts at.
+    pub start: u64,
+    /// Drums, bass, vocals, other, each `frames` long.
     pub stems: [Option<TrackBuffer>; 4],
 }
 
+impl StemWindow {
+    /// Frames the window holds.
+    pub fn frames(&self) -> u64 {
+        self.stems
+            .iter()
+            .flatten()
+            .map(|b| b.frames() as u64)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Bytes its buffers take.
+    pub fn bytes(&self) -> u64 {
+        self.stems
+            .iter()
+            .flatten()
+            .map(|t| (t.left.len() + t.right.len()) as u64 * 4)
+            .sum()
+    }
+}
+
+/// A track's separated stems at the engine rate, as windows over the spans of the track where
+/// the timeline moves a stem away from unity (ST-05, ADR 0047). Outside every window a deck
+/// plays the track's mix: the stems sum to it exactly, so the switch at a window's edge, where
+/// every stem gain is 1, changes nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StemBuffers {
+    /// The windows, in track order. Windows may overlap (they hold the same samples there);
+    /// a deck reads the first that holds its position. Shared, so a set of windows can be
+    /// kept while others are added or dropped without copying.
+    pub windows: Vec<Arc<StemWindow>>,
+}
+
+/// Frames at each edge of a window that a deck still reads from the mix: the interpolator
+/// reads one frame before a position and two after it.
+const WINDOW_GUARD: f64 = 2.0;
+
 impl StemBuffers {
-    /// Converts separated stems (any rate) to the engine rate.
+    /// Converts whole separated stems (any rate) to the engine rate: one window over the whole
+    /// track.
     pub fn from_audio(audio: &StemAudio, engine_rate: u32) -> Result<Self, EngineError> {
-        let mut out = Self::default();
+        let mut window = StemWindow::default();
         for (i, stem) in Stem::ALL.iter().enumerate() {
             if let Some(channels) = audio.get(*stem) {
                 let decoded = DecodedAudio {
@@ -446,11 +494,157 @@ impl StemBuffers {
                     gapless_trimmed: true,
                     codec: "stems".into(),
                 };
-                out.stems[i] = Some(TrackBuffer::from_decoded(&decoded, engine_rate)?);
+                window.stems[i] = Some(TrackBuffer::from_decoded(&decoded, engine_rate)?);
             }
         }
-        Ok(out)
+        Ok(Self {
+            windows: vec![Arc::new(window)],
+        })
     }
+
+    /// Stems over the given windows (put in track order).
+    pub fn from_windows(windows: Vec<StemWindow>) -> Self {
+        Self::from_shared(windows.into_iter().map(Arc::new).collect())
+    }
+
+    /// Stems over the given shared windows (put in track order).
+    pub fn from_shared(mut windows: Vec<Arc<StemWindow>>) -> Self {
+        windows.sort_by_key(|w| w.start);
+        Self { windows }
+    }
+
+    /// Whether one window holds all of track frames `[start, end)`.
+    pub fn covers(&self, start: u64, end: u64) -> bool {
+        self.windows
+            .iter()
+            .any(|w| w.start <= start && end <= w.start + w.frames())
+    }
+
+    /// Bytes the windows take.
+    pub fn bytes(&self) -> u64 {
+        self.windows.iter().map(|w| w.bytes()).sum()
+    }
+
+    /// The window a deck reads at track position `pos` (engine-rate frames), if any.
+    #[inline]
+    pub(crate) fn window_at(&self, pos: f64) -> Option<&StemWindow> {
+        self.windows.iter().map(|w| &**w).find(|w| {
+            let start = w.start as f64;
+            pos >= start + WINDOW_GUARD && pos + WINDOW_GUARD < start + w.frames() as f64
+        })
+    }
+}
+
+/// Margin on each side of a span where a stem moves, seconds of the track: a window holds it
+/// so that the stem gains are back at 1 well before the deck returns to the mix (ST-05).
+pub const STEM_WINDOW_MARGIN_S: f64 = 2.0;
+
+/// A stem gain this close to 1 is unity.
+const UNITY: f32 = 1e-6;
+
+/// A span of a track a clip needs as stems: [`stem_windows`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StemSpan {
+    /// First track frame (engine rate).
+    pub start: u64,
+    /// Track frame after the last.
+    pub end: u64,
+    /// The output sample from which a stem moves in it.
+    pub needed_from: u64,
+    /// The output sample after which the deck no longer reads it (the last move, plus the
+    /// margin at the track's rate).
+    pub needed_until: u64,
+}
+
+/// The spans of its track, in engine-rate frames, that `clip` needs as stems: where any of
+/// its stem lanes is away from 1, mapped through its warp map (loops and jumps included) to
+/// the track, with [`STEM_WINDOW_MARGIN_S`] each side, merged, within `[0, track_frames)`, in
+/// order. Empty for a clip without stem lanes or whose lanes stay at 1.
+pub fn stem_windows(clip: &Clip, sample_rate_hz: u32, track_frames: u64) -> Vec<StemSpan> {
+    let (Some(lanes), Some((first, last))) = (clip.lanes.stems.as_ref(), clip.warp.span()) else {
+        return Vec::new();
+    };
+    let away = |v: f32| (v - 1.0).abs() > UNITY;
+    // Output spans where a lane is away from unity (a segment counts if either end is).
+    let mut spans: Vec<(u64, u64)> = Vec::new();
+    for lane in [&lanes.drums, &lanes.bass, &lanes.vocals, &lanes.other]
+        .into_iter()
+        .flatten()
+    {
+        let (Some(p0), Some(pn)) = (lane.points.first(), lane.points.last()) else {
+            continue;
+        };
+        if away(p0.value) {
+            spans.push((first, p0.at));
+        }
+        for w in lane.points.windows(2) {
+            if away(w[0].value) || away(w[1].value) {
+                spans.push((w[0].at, w[1].at));
+            }
+        }
+        if away(pn.value) {
+            spans.push((pn.at, last));
+        }
+    }
+    let margin = (STEM_WINDOW_MARGIN_S * f64::from(sample_rate_hz)).ceil();
+    let mut windows: Vec<StemSpan> = spans
+        .into_iter()
+        .filter_map(|(a, b)| {
+            let (a, b) = (a.clamp(first, last), b.clamp(first, last));
+            if a > b {
+                return None;
+            }
+            // The track positions played over [a, b]: its ends and every anchor inside.
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            let mut see = |x: f64| {
+                lo = lo.min(x);
+                hi = hi.max(x);
+            };
+            for t in [a, b] {
+                if let Some(x) = clip.warp.source_at(t) {
+                    see(x);
+                }
+            }
+            for anchor in &clip.warp.anchors {
+                if (a..=b).contains(&anchor.output_sample) {
+                    see(anchor.source_frame);
+                    see(anchor.leaves_from());
+                }
+            }
+            if lo > hi {
+                return None;
+            }
+            let start = (lo - margin).floor().max(0.0) as u64;
+            let end = ((hi + margin).ceil().max(0.0) as u64).min(track_frames);
+            (start < end).then_some(StemSpan {
+                start,
+                end,
+                needed_from: a,
+                needed_until: (b + margin as u64).min(last),
+            })
+        })
+        .collect();
+    merge_spans(&mut windows);
+    windows
+}
+
+/// Sorts `spans` and merges those that overlap or touch (needed from the earliest, until the
+/// latest).
+pub fn merge_spans(spans: &mut Vec<StemSpan>) {
+    spans.sort_unstable_by_key(|s| (s.start, s.end));
+    let mut merged: Vec<StemSpan> = Vec::with_capacity(spans.len());
+    for s in spans.drain(..) {
+        match merged.last_mut() {
+            Some(last) if s.start <= last.end => {
+                last.end = last.end.max(s.end);
+                last.needed_from = last.needed_from.min(s.needed_from);
+                last.needed_until = last.needed_until.max(s.needed_until);
+            }
+            _ => merged.push(s),
+        }
+    }
+    *spans = merged;
 }
 
 /// Loaded tracks by identity, with their stems when available.
@@ -486,6 +680,16 @@ impl MediaLibrary {
         self.stems.insert(id, Arc::new(stems));
     }
 
+    /// The tracks whose stems are loaded.
+    pub fn with_stems(&self) -> Vec<TrackId> {
+        self.stems.keys().copied().collect()
+    }
+
+    /// Drops a track's stems (the track stays).
+    pub fn remove_stems(&mut self, id: &TrackId) {
+        self.stems.remove(id);
+    }
+
     /// A track's loaded stems.
     pub fn get_stems(&self, id: &TrackId) -> Option<Arc<StemBuffers>> {
         self.stems.get(id).cloned()
@@ -506,12 +710,7 @@ impl MediaLibrary {
     pub fn bytes(&self) -> (u64, u64) {
         let size = |t: &TrackBuffer| (t.left.len() + t.right.len()) as u64 * 4;
         let mixes = self.tracks.values().map(|t| size(t)).sum();
-        let stems = self
-            .stems
-            .values()
-            .flat_map(|s| s.stems.iter().flatten())
-            .map(size)
-            .sum();
+        let stems = self.stems.values().map(|s| s.bytes()).sum();
         (mixes, stems)
     }
 
