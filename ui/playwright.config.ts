@@ -16,7 +16,18 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "chromium", use: { browserName: "chromium" } },
+    // The console and the display draw the show's WebGL (SH-04). The browser on the DJ Mac
+    // draws it on the GPU; headless Chromium draws it in software (SwiftShader) unless told
+    // otherwise, which takes the CPU from the engine and the page: on CI's three cores the
+    // tests with the show missed moments a few seconds long. On a Mac, ask for the GPU
+    // through Metal, as the show's own budget test does (ADR 0031).
+    {
+      name: "chromium",
+      use: {
+        browserName: "chromium",
+        launchOptions: { args: process.platform === "darwin" ? ["--use-angle=metal"] : [] },
+      },
+    },
     // The app shows the console in a WKWebView (RL-06, ADR 0040): WebKit runs the console's
     // flow and the show's frozen frames too. Its screenshots go under `screens/webkit/`.
     {

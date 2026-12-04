@@ -13,10 +13,7 @@ import { metrics, startEngine, workspace } from "./engine.ts";
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
 const SECONDS = Number(process.env.AUDIO_CHECK_S ?? 60);
 
-// The browser on the DJ Mac draws the show's WebGL on the GPU; headless Chromium draws it in
-// software (SwiftShader) unless told otherwise, which loads the CPU the engine renders on.
-// On a Mac, ask for the GPU through Metal, as the show's own budget test does (ADR 0031).
-test.use({ launchOptions: { args: process.platform === "darwin" ? ["--use-angle=metal"] : [] } });
+// Chromium draws the show on the GPU through Metal on a Mac (playwright.config.ts).
 
 test(`an open console and display do not disturb the engine (${SECONDS} s each)`, async ({
   page,
