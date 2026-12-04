@@ -87,7 +87,12 @@ pub struct MashupConfig {
     /// Passage starts tried per song and pair at most (evenly over its phrase starts): bounds
     /// the work per pair.
     pub max_starts: u32,
-    /// A passage scoring under this is not offered: the notes do not fit.
+    /// A passage scoring under this is not offered: the notes do not fit. The score is a
+    /// correlation of pitch classes per beat: on the fixtures a fitting pair scores 0.88, the
+    /// same pair a semitone apart 0.87 after its shift, a pair a tritone apart 0.21; on a real
+    /// library of 107 songs the median entry scores 0.22 and one in a hundred 0.51; the odds
+    /// that an entry's keys are compatible (by the analysed keys, after its shift) are three
+    /// times those of all pairs from 0.4, seven times from 0.5 (ADR 0035).
     pub min_score: f64,
     /// A passage scoring this or more makes its pair partners: selection prefers them by
     /// `partner_bonus`, and the passage earns its family's wow. Between `min_score` and this
@@ -119,8 +124,8 @@ impl Default for MashupConfig {
             incoming_until_fraction: 0.5,
             incoming_remaining_s: 60.0,
             max_starts: 12,
-            min_score: 0.6,
-            partner_score: 0.7,
+            min_score: 0.4,
+            partner_score: 0.5,
             partners: 3,
             partner_bonus: 0.15,
             misfit_cost: 0.5,

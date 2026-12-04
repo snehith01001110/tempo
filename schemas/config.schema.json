@@ -260,11 +260,11 @@
           "max_shift_semitones": 2,
           "max_starts": 12,
           "max_stretch": 0.08,
-          "min_score": 0.6,
+          "min_score": 0.4,
           "misfit_cost": 0.5,
           "outgoing_from_fraction": 0.4,
           "partner_bonus": 0.15,
-          "partner_score": 0.7,
+          "partner_score": 0.5,
           "partners": 3,
           "passage_bars": [
             16,
@@ -1618,10 +1618,10 @@
           "default": 0.08
         },
         "min_score": {
-          "description": "A passage scoring under this is not offered: the notes do not fit.",
+          "description": "A passage scoring under this is not offered: the notes do not fit. The score is a\ncorrelation of pitch classes per beat: on the fixtures a fitting pair scores 0.88, the\nsame pair a semitone apart 0.87 after its shift, a pair a tritone apart 0.21; on a real\nlibrary of 107 songs the median entry scores 0.22 and one in a hundred 0.51; the odds\nthat an entry's keys are compatible (by the analysed keys, after its shift) are three\ntimes those of all pairs from 0.4, seven times from 0.5 (ADR 0035).",
           "type": "number",
           "format": "double",
-          "default": 0.6
+          "default": 0.4
         },
         "misfit_cost": {
           "description": "What each unit of score under 1 adds to a passage's cost.",
@@ -1645,7 +1645,7 @@
           "description": "A passage scoring this or more makes its pair partners: selection prefers them by\n`partner_bonus`, and the passage earns its family's wow. Between `min_score` and this\nit may play, without either.",
           "type": "number",
           "format": "double",
-          "default": 0.7
+          "default": 0.5
         },
         "partners": {
           "description": "Partners kept per song and role, best first.",
@@ -1950,11 +1950,11 @@
             "max_shift_semitones": 2,
             "max_starts": 12,
             "max_stretch": 0.08,
-            "min_score": 0.6,
+            "min_score": 0.4,
             "misfit_cost": 0.5,
             "outgoing_from_fraction": 0.4,
             "partner_bonus": 0.15,
-            "partner_score": 0.7,
+            "partner_score": 0.5,
             "partners": 3,
             "passage_bars": [
               16,

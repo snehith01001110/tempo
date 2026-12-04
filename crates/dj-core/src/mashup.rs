@@ -16,7 +16,7 @@ use crate::ids::TrackId;
 
 /// Version of how the map is computed. Bump it when the comparison changes: entries of
 /// another version are computed again.
-pub const MASHUP_MAP_VERSION: u32 = 1;
+pub const MASHUP_MAP_VERSION: u32 = 2;
 
 /// One passage where a song's vocal fits over another song's instrumental.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

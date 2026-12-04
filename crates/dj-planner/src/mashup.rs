@@ -6,7 +6,8 @@
 //!    S12): the vocal is never stretched more.
 //! 2. **Notes.** Over every passage of V that starts on a phrase and is mostly sung, against
 //!    every passage of I that starts on a phrase and is at body level, at every shift of I
-//!    within `max_shift_semitones`: the mean, over V's sung beats, of the cosine between V's
+//!    within `max_shift_semitones`: the mean, over V's sung beats, of the correlation (the
+//!    cosine of the notes less their mean over the pitch classes) between V's
 //!    vocal notes and I's shifted bass-and-music notes on the beat that plays with it. The
 //!    vocal keeps its key; the instrumental is what moves.
 //! 3. **Shape.** I's own vocal, muted by its stem, still bleeds: the share of its passage on
@@ -50,8 +51,13 @@ pub struct MashupSide {
     body: f32,
 }
 
+/// `n` less its mean over the twelve pitch classes, scaled to unit length (zero where flat):
+/// what a beat's notes say beyond a level spread over every pitch class (noise, a diffuse
+/// mix), so two diffuse beats do not look alike.
 fn unit(n: &[u8; 12]) -> [f32; 12] {
     let v = n.map(f32::from);
+    let mean = v.iter().sum::<f32>() / 12.0;
+    let v = v.map(|x| x - mean);
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm <= 1e-6 {
         [0.0; 12]
@@ -272,7 +278,14 @@ pub fn fits(v: &MashupSide, i: &MashupSide, cfg: &MashupConfig) -> Vec<MashupFit
                         let mut sum = 0f64;
                         for (&j, m) in sung.iter().zip(&music) {
                             let vn = &v.vocal[vs + j];
-                            let norm = m.iter().map(|x| x * x).sum::<f32>().sqrt();
+                            // The music's notes less their mean (the vocal's are centred, so
+                            // the dot product needs only the centred norm).
+                            let mean = m.iter().sum::<f32>() / 12.0;
+                            let norm = m
+                                .iter()
+                                .map(|x| (x - mean) * (x - mean))
+                                .sum::<f32>()
+                                .sqrt();
                             if norm <= 1e-6 {
                                 continue;
                             }
