@@ -67,4 +67,4 @@ What TR-14 left, decided:
   within 2 s, now with one repair round and three renders at most; no render starts after
   the deadline): the candidates and the repairs are the window's options, and the session
   looks the result up among them.
-- Planner version 10: what a skip plays changed.
+- Planner version 11 (10 is TX-08's): what a skip plays changed.
