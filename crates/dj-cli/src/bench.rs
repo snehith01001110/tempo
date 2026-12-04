@@ -759,15 +759,48 @@ fn engine_anchors(sr: u32, t0: u64, round: u64, rate: f64, deck: usize) -> Vec<W
 
 /// Four decks for `rounds` rounds of `ENGINE_ROUND_S`: every deck plays a
 /// stretched clip with four stems under stem automation, EQ, both filters sweeping, echo and a
-/// pitch shift, all at once, and loops a passage in the middle of each round. Each round's
-/// clips start where the last round's ended.
+/// pitch shift, all at once, and loops a passage in the middle of each round. Every deck sends
+/// to the reverb, holds its echo for five seconds and ends on a varispeed tail (a brake on
+/// two decks, a spin-back on the others); the riser sweeps over each round's last 20 seconds
+/// (ADR 0025). Each round's clips start where the last round's ended.
 fn engine_timeline(sr: u32, ids: &[TrackId], rounds: u64) -> Timeline {
     let s = u64::from(sr);
     let f = f64::from(sr);
     let round = ENGINE_ROUND_S * s;
     let mut clips = Vec::new();
+    let (mut riser_level, mut riser_hz) = (Vec::new(), Vec::new());
     for r in 0..rounds {
         let t0 = r * round;
+        riser_level.extend([
+            LanePoint {
+                at: t0 + 40 * s,
+                value: 0.0,
+                shape: CurveShape::Linear,
+            },
+            LanePoint {
+                at: t0 + 59 * s,
+                value: 0.05,
+                shape: CurveShape::Hold,
+            },
+            LanePoint {
+                at: t0 + 59 * s + s / 2,
+                value: 0.0,
+                shape: CurveShape::Hold,
+            },
+        ]);
+        riser_hz.extend([
+            LanePoint {
+                at: t0 + 40 * s,
+                value: 200.0,
+                shape: CurveShape::Exponential,
+            },
+            LanePoint {
+                at: t0 + 59 * s,
+                value: 8_000.0,
+                shape: CurveShape::Hold,
+            },
+        ]);
+        let end = t0 + round - 1;
         for (deck, id) in ids.iter().enumerate() {
             let rate = 0.96 + 0.025 * deck as f64;
             let stem = |v: f32| {
@@ -817,6 +850,31 @@ fn engine_timeline(sr: u32, ids: &[TrackId], rounds: u64) -> Timeline {
                         if deck % 2 == 0 { 0.0 } else { 1.0 },
                         CurveShape::Hold,
                     )]),
+                    echo_hold: engine_lane(&[
+                        (t0 + 45 * s, 0.0, CurveShape::Hold),
+                        (t0 + 46 * s, 1.0, CurveShape::Hold),
+                        (t0 + 51 * s, 0.0, CurveShape::Hold),
+                    ]),
+                    echo_return: engine_lane(&[
+                        (t0 + 51 * s, 1.0, CurveShape::Hold),
+                        (t0 + 51 * s + s / 100, 0.0, CurveShape::Hold),
+                        (t0 + 52 * s, 1.0, CurveShape::Hold),
+                    ]),
+                    reverb_send: engine_lane(&[
+                        (t0, 0.0, CurveShape::Linear),
+                        (end, 0.4, CurveShape::Hold),
+                    ]),
+                    varispeed: if deck % 2 == 0 {
+                        engine_lane(&[
+                            (end - 2 * s, rate as f32, CurveShape::Linear),
+                            (end - s / 2, 0.0, CurveShape::Hold),
+                        ])
+                    } else {
+                        engine_lane(&[
+                            (end - 2 * s, rate as f32, CurveShape::Linear),
+                            (end - 2 * s + s / 5, -3.0, CurveShape::Hold),
+                        ])
+                    },
                     stems: Some(StemLanes {
                         drums: stem(1.0),
                         bass: stem(0.8),
@@ -833,7 +891,13 @@ fn engine_timeline(sr: u32, ids: &[TrackId], rounds: u64) -> Timeline {
         revision: 1,
         start_sample: 0,
         clips,
-        master: MasterLanes::default(),
+        master: MasterLanes {
+            riser_level: Some(AutomationLane {
+                points: riser_level,
+            }),
+            riser_hz: Some(AutomationLane { points: riser_hz }),
+            ..MasterLanes::default()
+        },
     }
 }
 
@@ -926,7 +990,10 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         serde_json::json!({
             "decks": 4,
             "stems": 4,
-            "effects": ["eq", "hpf", "lpf", "echo", "pitch", "stem lanes", "stretch", "loops"],
+            "effects": [
+                "eq", "hpf", "lpf", "echo", "echo hold", "pitch", "stem lanes", "stretch",
+                "loops", "reverb", "varispeed", "riser"
+            ],
             "minutes": rounds * ENGINE_ROUND_S / 60,
             "blocks": blocks,
             "block_budget_us": budget,
