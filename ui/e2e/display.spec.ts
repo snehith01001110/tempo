@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { startEngine, workspace } from "./engine.ts";
+import { scenesSeen, watchScenes } from "./scenes.ts";
 
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
 const SHOTS = join(import.meta.dirname, "..", "test-results", "screens", "display");
@@ -36,13 +37,15 @@ test("the display opens from the control screen and follows the set", async ({ p
     await expect(page.getByRole("button", { name: "Identify" })).toBeVisible();
     await page.getByRole("button", { name: "Identify" }).click();
     await expect(display.getByText("DISPLAY", { exact: true })).toBeVisible();
-    // Skip, then sooner: a short reveal, then the mix.
+    // Skip, then sooner: a short reveal, then the mix. Each can last about two seconds (a
+    // one-bar echo-out), so the page records every scene it shows (scenes.ts).
+    await watchScenes(display);
     await page.getByRole("button", { name: "Skip" }).click();
     await page.getByRole("button", { name: "Skip" }).click();
-    await expect(scene).toHaveAttribute("data-scene", /reveal|mix/, { timeout: 30_000 });
+    const seen = (re: RegExp) => async () => (await scenesSeen(display)).some((s) => re.test(s));
+    await expect.poll(seen(/^(reveal|mix)$/), { timeout: 30_000 }).toBe(true);
     await shot(display, "2-reveal-or-mix");
-    await expect(scene).toHaveAttribute("data-scene", "mix", { timeout: 30_000 });
-    await display.waitForTimeout(500);
+    await expect.poll(seen(/^mix$/), { timeout: 30_000 }).toBe(true);
     await shot(display, "3-mix");
     await expect(scene).toHaveAttribute("data-scene", /settle|solo/, { timeout: 60_000 });
     await shot(display, "4-after");

@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect, test } from "@playwright/test";
 import { startEngine, workspace } from "./engine.ts";
+import { scenesSeen, watchScenes } from "./scenes.ts";
 
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
 const OUT = join(import.meta.dirname, "..", "test-results");
@@ -45,12 +46,15 @@ test("the display stays within its frame budget", async ({ page, context }) => {
       });
       for (let k = 0; k < 3; k++) {
         await page.waitForTimeout(4000);
+        // Every scene the display shows is recorded: the mix after "sooner" can be two
+        // seconds long (scenes.ts).
+        await watchScenes(display);
         await page.getByRole("button", { name: "Skip" }).click();
         await page.waitForTimeout(500);
         await page.getByRole("button", { name: "Skip" }).click();
-        await expect(display.locator("[data-scene]")).toHaveAttribute("data-scene", "mix", {
-          timeout: 30_000,
-        });
+        await expect
+          .poll(async () => (await scenesSeen(display)).includes("mix"), { timeout: 30_000 })
+          .toBe(true);
         await expect(display.locator("[data-scene]")).not.toHaveAttribute("data-scene", "mix", {
           timeout: 60_000,
         });
