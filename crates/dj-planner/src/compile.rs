@@ -1490,7 +1490,10 @@ fn unsynced_fade_out(
 
 /// Shortens a running transition (`skip` during a transition): from `cut.from_sample`, A fades
 /// from wherever it is to silence over `cut.over_s` and stops; B's fader, low band and filters
-/// return to neutral over the same time. Tempo is untouched, so beats stay aligned.
+/// return to neutral over the same time. Tempo is untouched, so beats stay aligned. A holds
+/// its level until B sounds (TX-12): when B enters after the skip (a tempo ramp's lead-in, a
+/// tease's gap before the real entry), a fade begun at the skip left A near silence for as
+/// long as B took to come in (a skip in a tease: a 38 s fade, a hole of 24 LU).
 fn cut_short(
     a_clip: &mut ClipB,
     b_clip: &mut ClipB,
@@ -1500,9 +1503,14 @@ fn cut_short(
 ) {
     let from = cut.from_sample;
     let to = from + smp(cut.over_s, sr).max(1);
+    let b_enters = b_clip.anchors.first().map_or(from, |a| a.output_sample);
+    let fade_from = b_enters.clamp(from, to - 1);
     let a = &mut a_clip.lanes;
     let ga = a.gain.cut(from).unwrap_or(1.0);
-    a.gain.at(from, ga, CurveShape::Linear);
+    if fade_from > from {
+        a.gain.at(from, ga, CurveShape::Hold);
+    }
+    a.gain.at(fade_from, ga, CurveShape::Linear);
     a.gain.at(to, 0.0, CurveShape::Hold);
     for lane in [
         &mut a.eq_low,
