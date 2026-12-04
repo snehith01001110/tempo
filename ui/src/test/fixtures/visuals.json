@@ -577,7 +577,7 @@
               "low_after_db": -40,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 5,
@@ -592,7 +592,7 @@
               "low_after_db": -38.507343,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 9,
@@ -607,7 +607,7 @@
               "low_after_db": -0.81288666,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 13,
@@ -622,7 +622,7 @@
               "low_after_db": -0.45354706,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 17,
@@ -637,7 +637,7 @@
               "low_after_db": -0.8021509,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 21,
@@ -652,7 +652,7 @@
               "low_after_db": -0.46705064,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 25,
@@ -667,7 +667,7 @@
               "low_after_db": -0.8019866,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 29,
@@ -682,7 +682,7 @@
               "low_after_db": -0.4664986,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 33,
@@ -697,7 +697,7 @@
               "low_after_db": -0.79404026,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 37,
@@ -712,7 +712,7 @@
               "low_after_db": -0.4596861,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 41,
@@ -727,7 +727,7 @@
               "low_after_db": -0.8003269,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 45,
@@ -742,7 +742,7 @@
               "low_after_db": -0.44551742,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             }
           ]
         },
@@ -1755,7 +1755,7 @@
               "low_after_db": -1.0259624,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 5,
@@ -1770,7 +1770,7 @@
               "low_after_db": -1.0261999,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 9,
@@ -1785,7 +1785,7 @@
               "low_after_db": -0.18230794,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 13,
@@ -1800,7 +1800,7 @@
               "low_after_db": -0.18016009,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 17,
@@ -1815,7 +1815,7 @@
               "low_after_db": -0.17990835,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 21,
@@ -1830,7 +1830,7 @@
               "low_after_db": -0.17959231,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 25,
@@ -1845,7 +1845,7 @@
               "low_after_db": 0.0580543,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 29,
@@ -1860,7 +1860,7 @@
               "low_after_db": 0.05577145,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 33,
@@ -1875,7 +1875,7 @@
               "low_after_db": 0.057398498,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 37,
@@ -1890,7 +1890,7 @@
               "low_after_db": 0.057119437,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 41,
@@ -1905,7 +1905,7 @@
               "low_after_db": -35.763866,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 45,
@@ -1920,7 +1920,7 @@
               "low_after_db": -38.61507,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 49,
@@ -1935,7 +1935,7 @@
               "low_after_db": 0.08715722,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 53,
@@ -1950,7 +1950,7 @@
               "low_after_db": 0.08845652,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 57,
@@ -1965,7 +1965,7 @@
               "low_after_db": 0.08905355,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 61,
@@ -1980,7 +1980,7 @@
               "low_after_db": 0.08910713,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 65,
@@ -1995,7 +1995,7 @@
               "low_after_db": -1.0263289,
               "in_fade_out": false,
               "half_phrase": false,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             },
             {
               "bar": 69,
@@ -2010,7 +2010,7 @@
               "low_after_db": -1.0312269,
               "in_fade_out": false,
               "half_phrase": true,
-              "vocal": null
+              "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
             }
           ]
         },
@@ -2114,8 +2114,8 @@
   },
   "transitions": {
     "planned": {
-      "1a23e9903dd-da0:1": {
-        "id": "1a23e9903dd-da0:1",
+      "1a23efb7ac6-16b81:1": {
+        "id": "1a23efb7ac6-16b81:1",
         "recipe": "890a5c7df8105ff6",
         "template": "echo_out",
         "from": "0791f99d506404c24f92d1255bcc13abfd578f0ea2ca450b0954f9a6dbdf0eb8",
@@ -2387,7 +2387,7 @@
           "low_after_db": -0.18230794,
           "in_fade_out": false,
           "half_phrase": false,
-          "vocal": null
+          "vocal": { "just_ended": false, "starts_within_beats": null, "inside_line": false }
         },
         "prediction": {
           "start_s": 136.31951324035427,
@@ -2442,8 +2442,8 @@
       }
     },
     "running": {
-      "1a23e9903dd-da0:1": {
-        "id": "1a23e9903dd-da0:1",
+      "1a23efb7ac6-16b81:1": {
+        "id": "1a23efb7ac6-16b81:1",
         "recipe": "4b2f2a0dc3d3e3f5",
         "template": "echo_out",
         "from": "0791f99d506404c24f92d1255bcc13abfd578f0ea2ca450b0954f9a6dbdf0eb8",
