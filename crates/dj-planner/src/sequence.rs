@@ -131,6 +131,30 @@ impl RecentTechnique {
     }
 }
 
+/// Whether `spec` after `recent` spends more than the moment budget (V4): a declared moment
+/// counts 1, a tease and recall or a loop-in half (TX-08, `TemplateKind::moment_weight`).
+fn over_budget(v: &VarietyConfig, recent: &[RecentTechnique], spec: &TransitionSpec) -> bool {
+    let this = spec.template.moment_weight();
+    if this <= 0.0 {
+        return false;
+    }
+    let window = v.moment_window as usize;
+    let budget = (v.moment_max_share * window as f64).floor();
+    let used: f64 = recent
+        .iter()
+        .rev()
+        .take(window.saturating_sub(1))
+        .map(|r| {
+            if r.moment {
+                1.0
+            } else {
+                r.family.moment_weight()
+            }
+        })
+        .sum();
+    used + this > budget + 1e-9
+}
+
 /// A set's seed from its opening track: near-equal choices are made by it (TX-03).
 pub fn seed_of(first: TrackId) -> u64 {
     u64::from_str_radix(&first.0.to_hex()[..16], 16).unwrap_or(0)
@@ -173,6 +197,8 @@ pub struct Planner {
     /// Every entry of the mashup map the planner was given (TX-07), by (vocal, music, the
     /// vocal's song leaves).
     mashups: std::collections::BTreeMap<(TrackId, TrackId, bool), MashupFit>,
+    /// The engine has a deck for a tease (four or more, TX-08).
+    teases: bool,
     /// The entries kept (the best `planner.mashup.partners` per song and role), by (outgoing,
     /// incoming) indices.
     pair_fits: HashMap<(usize, usize), Vec<MashupFit>>,
@@ -229,6 +255,7 @@ impl Planner {
             excluded: BTreeSet::new(),
             avoided: BTreeSet::new(),
             mashups: std::collections::BTreeMap::new(),
+            teases: config.engine.decks >= 4,
             pair_fits: HashMap::new(),
         }
     }
@@ -302,6 +329,11 @@ impl Planner {
             })
         };
         good(self.pair_fits.get(&(a, b))) || good(self.pair_fits.get(&(b, a)))
+    }
+
+    /// Whether the engine has a deck for a tease (TX-08).
+    pub(crate) fn teases(&self) -> bool {
+        self.teases
     }
 
     /// The kept entries for the song `a` leaving into `b`.
@@ -741,6 +773,7 @@ impl Planner {
                 express: false,
                 window: None,
                 mashups: self.pair_mashups(current, b),
+                teases: self.teases,
             },
             &self.cfg,
         );
@@ -820,6 +853,7 @@ impl Planner {
             express,
             window: None,
             mashups: self.pair_mashups(current, b),
+            teases: self.teases,
         };
         let position = state.history.len();
         let choice = if express {
@@ -893,6 +927,7 @@ impl Planner {
                     express: sooner,
                     window: Some(window),
                     mashups: &[],
+                    teases: self.teases,
                 },
                 &self.cfg,
             );
@@ -1203,6 +1238,7 @@ impl Planner {
                         express: false,
                         window: None,
                         mashups: self.pair_mashups(a, b),
+                        teases: self.teases,
                     },
                     &self.cfg,
                 );
@@ -1271,17 +1307,7 @@ impl Planner {
         let variant = recent.last().is_some_and(|r| r.variant == spec.variant());
         let last_two: Vec<&RecentTechnique> = recent.iter().rev().take(2).collect();
         let run = last_two.len() == 2 && last_two.iter().all(|r| r.family == spec.template);
-        let moment = spec.declarations().moment && {
-            let window = v.moment_window as usize;
-            let budget = (v.moment_max_share * window as f64).floor() as usize;
-            let used = recent
-                .iter()
-                .rev()
-                .take(window.saturating_sub(1))
-                .filter(|r| r.moment)
-                .count();
-            used + 1 > budget
-        };
+        let moment = over_budget(v, recent, spec);
         variant || run || moment
     }
 
@@ -1307,18 +1333,8 @@ impl Planner {
         if recent.last().is_some_and(|r| r.variant == spec.variant()) {
             cost += v.variant_margin;
         }
-        if spec.declarations().moment {
-            let window = v.moment_window as usize;
-            let budget = (v.moment_max_share * window as f64).floor() as usize;
-            let used = recent
-                .iter()
-                .rev()
-                .take(window.saturating_sub(1))
-                .filter(|r| r.moment)
-                .count();
-            if used + 1 > budget {
-                cost += v.moment_over_budget_cost;
-            }
+        if over_budget(v, recent, spec) {
+            cost += v.moment_over_budget_cost;
         }
         cost - v.wow_weight * 2.0 * v.style * self.wow(spec)
     }

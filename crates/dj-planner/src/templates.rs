@@ -21,6 +21,9 @@ use crate::predict::predict;
 use crate::tempo::{SyncClass, match_tempo};
 use crate::track::Prepared;
 
+mod tease;
+pub(crate) use tease::{LoopSpan, TeaseSpan};
+
 /// Tolerance when comparing times, in seconds.
 const EPS_S: f64 = 1e-6;
 /// Cue score given to a phrase start that is not one of the track's cues.
@@ -52,6 +55,8 @@ pub(crate) struct PairInput<'a> {
     /// The mashup map's entries for this pair (TX-07): A's vocal over B's music as A leaves,
     /// and B's vocal over A's music as B arrives.
     pub(crate) mashups: &'a [dj_core::mashup::MashupFit],
+    /// A deck is free for a tease (TX-08): the engine has four or more.
+    pub(crate) teases: bool,
 }
 
 /// A chosen transition.
@@ -316,6 +321,8 @@ fn run_into(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, B
         {
             synced(p, cfg, &exits, &entries, tm.beats_ratio, tm.gap, &mut out);
             mashup(p, cfg, tm.beats_ratio, &mut out);
+            tease::tease_recall(p, cfg, &exits, tm.beats_ratio, tm.gap, &mut out);
+            tease::loop_in(p, cfg, &exits, tm.beats_ratio, tm.gap, &mut out);
         }
         unsynced(p, cfg, &exits, &entries, &mut out);
     }

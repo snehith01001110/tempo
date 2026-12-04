@@ -180,6 +180,8 @@ struct ClipB {
     anchors: Vec<WarpAnchor>,
     lanes: Lanes,
     sr: f64,
+    /// The stems it plays (EN-02); `None` is the whole track.
+    sources: Option<Vec<Stem>>,
 }
 
 impl ClipB {
@@ -195,6 +197,7 @@ impl ClipB {
             }],
             lanes: Lanes::default(),
             sr,
+            sources: None,
         }
     }
 
@@ -246,7 +249,7 @@ impl ClipB {
                 / (next.output_sample - prev.output_sample) as f64;
             self.anchors.push(WarpAnchor {
                 output_sample: out,
-                source_frame: prev.source_frame + x * (next.source_frame - prev.source_frame),
+                source_frame: prev.leaves_from() + x * (next.source_frame - prev.leaves_from()),
                 jump_to: None,
             });
         }
@@ -321,9 +324,27 @@ impl ClipB {
                 },
                 ..DeckLanes::default()
             },
-            sources: None,
+            sources: self.sources,
         }
     }
+
+    /// Adds an anchor at `out` playing source second `src_s`, jumping on to `jump_to_s` from
+    /// it (a loop's wrap, ADR 0025) when given. The caller keeps the warp map valid.
+    fn push(&mut self, out: u64, src_s: f64, jump_to_s: Option<f64>) {
+        if out > self.last().output_sample {
+            self.anchors.push(WarpAnchor {
+                output_sample: out,
+                source_frame: src_s * self.sr,
+                jump_to: jump_to_s.map(|j| j * self.sr),
+            });
+        }
+    }
+}
+
+/// Output sample (fractional) at which a clip playing natively from `last` reaches source
+/// second `src_s`.
+fn native_from(last: WarpAnchor, src_s: f64, sr: f64) -> f64 {
+    last.output_sample as f64 + (src_s * sr - last.source_frame)
 }
 
 fn smp(seconds: f64, sr: f64) -> u64 {
@@ -347,21 +368,37 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
             .at(smp(plan.fade_in_s, sr), 1.0, CurveShape::Hold);
     }
     let mut placed_transitions = Vec::with_capacity(plan.steps.len());
+    // Clips transitions add (a tease, TX-08), appended after the play order's.
+    let mut added: Vec<(usize, ClipB, ClipRole)> = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
         let spec = &step.transition;
         let a = get(spec.outgoing)?;
         let b = get(spec.incoming)?;
         let deck = ((i + 1) % usize::from(decks)) as u8;
+        // A tease takes the deck two along (TX-08): with four decks, the one whose song left
+        // two transitions ago.
+        let tease_deck = (decks >= 4).then_some(((i + 2) % usize::from(decks)) as u8);
         let a_clip = clips.last_mut().ok_or(PlanError::NoTracks)?;
-        let (b_clip, placed) = match spec.tempo {
-            TempoPlan::Synced { beats_ratio, .. } => {
-                synced(a_clip, a, b, spec, beats_ratio, deck, cfg, sr)?
+        let (b_clip, placed, tease) = match spec.tempo {
+            TempoPlan::Synced { .. } if spec.template == TemplateKind::LoopIn => {
+                let (c, p) = loop_in(a_clip, a, b, spec, deck, cfg, sr)?;
+                (c, p, None)
             }
-            TempoPlan::Native => unsynced(a_clip, a, b, spec, deck, cfg, sr),
+            TempoPlan::Synced { beats_ratio, .. } => {
+                synced(a_clip, a, b, spec, beats_ratio, (deck, tease_deck), cfg, sr)?
+            }
+            TempoPlan::Native => {
+                let (c, p) = unsynced(a_clip, a, b, spec, deck, cfg, sr);
+                (c, p, None)
+            }
         };
-        let (mut b_clip, mut placed) = (b_clip, placed);
+        let (mut b_clip, mut placed, mut tease) = (b_clip, placed, tease);
         if let Some(cut) = step.cut_short {
             cut_short(a_clip, &mut b_clip, &mut placed, cut, sr);
+            tease = tease.and_then(|t| cut_tease(t, cut, sr));
+        }
+        if let Some(t) = tease {
+            added.push((i, t, ClipRole::Tease));
         }
         if step.cut_short.is_none() {
             let prediction = crate::predict::predict(a, b, spec, cfg);
@@ -391,6 +428,12 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
             start_s: start,
             end_s: c.end_s(),
         });
+    }
+    for (i, clip, role) in added {
+        if let Some(t) = placed_transitions.get_mut(i) {
+            t.clips.push((clips.len(), role));
+            clips.push(clip);
+        }
     }
     let mut timeline = Timeline {
         schema_version: TIMELINE_SCHEMA_VERSION,
@@ -425,10 +468,10 @@ fn synced(
     b: &Prepared,
     spec: &TransitionSpec,
     ratio: f64,
-    deck: u8,
+    (deck, tease_deck): (u8, Option<u8>),
     cfg: &dj_core::config::PlannerConfig,
     sr: f64,
-) -> Result<(ClipB, PlacedTransition), PlanError> {
+) -> Result<(ClipB, PlacedTransition, Option<ClipB>), PlanError> {
     let infeasible = || PlanError::Infeasible(spec.outgoing, spec.incoming);
     let a0 = spec
         .outgoing_bar
@@ -454,6 +497,17 @@ fn synced(
     // Output sample of master beat m.
     let tau = |m: f64| start_out + clock.time_of(0.0, m) * sr;
     let at = |m: f64| tau(m).round().max(0.0) as u64;
+    // A tease of B's hook under A, before the ramp (TX-08), while A still plays natively.
+    let tease = match (spec.template, tease_deck) {
+        (TemplateKind::TeaseRecall, Some(t_deck)) => {
+            let span = crate::templates::TeaseSpan::of(a, b, spec).ok_or_else(infeasible)?;
+            Some(
+                tease_clip(a_clip.last(), a, b, spec, &span, (a0, t_deck), cfg, sr)
+                    .ok_or_else(infeasible)?,
+            )
+        }
+        _ => None,
+    };
     // A: native up to the ramp, then one anchor per beat through the overlap.
     a_clip.native_to(at(-before));
     for k in (-(clock.before as i64) + 1)..=i64::from(clock.length) {
@@ -662,11 +716,246 @@ fn synced(
             }
         }
     }
+    // The transition starts changing what is heard with its tease, when it has one.
+    let start_s = tease.as_ref().map_or(tau(-before) / sr, |t| {
+        (t.anchors[0].output_sample as f64 / sr).min(tau(-before) / sr)
+    });
     let placed = PlacedTransition {
         template: spec.template,
         from: spec.outgoing,
         to: spec.incoming,
-        start_s: tau(-before) / sr,
+        start_s,
+        pivot_s: tau(0.0) / sr,
+        outgoing_end_s: tau(len) / sr,
+        end_s: tau(last_m) / sr,
+        predicted: None,
+        predicted_bass_clash_beats: None,
+        declares: spec.declarations(),
+        clips: Vec::new(),
+    };
+    Ok((b_clip, placed, tease))
+}
+
+/// The tease of a tease and recall (TX-08; the family's intent is on
+/// [`TemplateKind::TeaseRecall`]): B's hook bars on a deck of their own, beat for beat under
+/// A while A plays natively (`a_last` is A's clip's last anchor before the transition), A's
+/// master beats counted from A's beat `a0`. Without its low end, and without B's vocal when
+/// the spec says so; B's pitch shift applies as it will to B.
+#[allow(clippy::too_many_arguments)]
+fn tease_clip(
+    a_last: WarpAnchor,
+    a: &Prepared,
+    b: &Prepared,
+    spec: &TransitionSpec,
+    span: &crate::templates::TeaseSpan,
+    (a0, deck): (usize, u8),
+    cfg: &dj_core::config::PlannerConfig,
+    sr: f64,
+) -> Option<ClipB> {
+    let params = spec.params.tease?;
+    let out = |m: f64| -> Option<u64> {
+        let t = a.beat_time(a0 as f64 + m)?;
+        Some(native_from(a_last, t, sr).round().max(0.0) as u64)
+    };
+    let mut clip = ClipB::new(
+        deck,
+        b,
+        out(span.from)?,
+        b.beat_time(span.b_beat(span.from))?,
+        sr,
+    );
+    let beats = (span.to - span.from).round() as i64;
+    for k in 1..=beats {
+        let m = span.from + k as f64;
+        clip.anchor(out(m)?, b.beat_time(span.b_beat(m))?);
+    }
+    let te = &cfg.tease;
+    let fade = te.fade_beats.min((span.to - span.from) / 2.0);
+    let lanes = &mut clip.lanes;
+    lanes.gain.at(out(span.from)?, 0.0, CurveShape::EqualPower);
+    lanes
+        .gain
+        .at(out(span.from + fade)?, te.level, CurveShape::Hold);
+    lanes
+        .gain
+        .at(out(span.to - fade)?, te.level, CurveShape::EqualPower);
+    lanes.gain.at(out(span.to)?, 0.0, CurveShape::Hold);
+    lanes.eq_low.at(out(span.from)?, 0.0, CurveShape::Hold);
+    if spec.pitch_shift_semitones != 0 {
+        lanes.pitch.at(
+            out(span.from)?,
+            f32::from(spec.pitch_shift_semitones),
+            CurveShape::Hold,
+        );
+    }
+    if !params.vocal {
+        clip.sources = Some(vec![Stem::Drums, Stem::Bass, Stem::Other]);
+    }
+    Some(clip)
+}
+
+/// A tease cut short by a skip (TX-08): gone if it had not begun, else it leaves over a
+/// quarter of a second from where the skip takes effect.
+fn cut_tease(mut tease: ClipB, cut: crate::sequence::CutShort, sr: f64) -> Option<ClipB> {
+    let from = cut.from_sample;
+    let (start, end) = (tease.anchors[0].output_sample, tease.last().output_sample);
+    if from <= start {
+        return None;
+    }
+    if from >= end {
+        return Some(tease);
+    }
+    let to = (from + smp(0.25, sr)).min(end);
+    let g = tease.lanes.gain.cut(from).unwrap_or(0.0);
+    tease.lanes.gain.at(from, g, CurveShape::Linear);
+    tease.lanes.gain.at(to, 0.0, CurveShape::Hold);
+    tease.stop_at(to);
+    Some(tease)
+}
+
+/// The loop's fader (TX-08): `planner.loop_in.level` for the whole bar; with B's stems the
+/// loop is its drums alone, which come up to `stems_level`.
+pub(crate) fn loop_level(b: &Prepared, cfg: &dj_core::config::PlannerConfig) -> f32 {
+    if b.has_stems() {
+        cfg.loop_in.stems_level
+    } else {
+        cfg.loop_in.level
+    }
+}
+
+/// A loop-in (TX-08; its intent is on [`TemplateKind::LoopIn`]): B's entry bar loops under A
+/// from the pivot (one jump per wrap, ADR 0025), then runs on into its second bar as A leaves
+/// over the release. The release is a synced blend of its own: its clock starts at A's beat
+/// after the loop and B's second bar, so the tempo ramp (if any) is the release's.
+fn loop_in(
+    a_clip: &mut ClipB,
+    a: &Prepared,
+    b: &Prepared,
+    spec: &TransitionSpec,
+    deck: u8,
+    cfg: &dj_core::config::PlannerConfig,
+    sr: f64,
+) -> Result<(ClipB, PlacedTransition), PlanError> {
+    let infeasible = || PlanError::Infeasible(spec.outgoing, spec.incoming);
+    let span = crate::templates::LoopSpan::of(a, spec).ok_or_else(infeasible)?;
+    let a0 = spec
+        .outgoing_bar
+        .and_then(|bar| a.downbeat_index(bar))
+        .ok_or_else(infeasible)?;
+    let b0 = spec
+        .incoming_bar
+        .and_then(|bar| b.downbeat_index(bar))
+        .ok_or_else(infeasible)?;
+    let (looped, release, bar) = (span.looped, span.release, span.bar);
+    let a_rel = a0 + looped as usize;
+    let clock = SyncClock::new(
+        a,
+        a_rel,
+        b,
+        b0 + bar as usize,
+        1.0,
+        release as u32,
+        cfg.tempo.ramp_max_change_per_bar,
+    )
+    .ok_or_else(infeasible)?;
+    let before = f64::from(clock.before);
+    let after = f64::from(clock.after);
+    let a_last = a_clip.last();
+    let start_out = native_from(a_last, clock.a_ramp_start(a).ok_or_else(infeasible)?, sr);
+    // Output sample of master beat m (from the loop's first downbeat): through the release's
+    // clock from its ramp, A's native playback before it.
+    let beat_a = |m: f64| a.beat_time(a0 as f64 + m);
+    let tau = |m: f64| -> f64 {
+        let r = m - looped;
+        if r >= -before {
+            start_out + clock.time_of(0.0, r) * sr
+        } else {
+            beat_a(m).map_or(start_out + (r + before) * 0.5 * sr, |t| {
+                native_from(a_last, t, sr)
+            })
+        }
+    };
+    let at = |m: f64| tau(m).round().max(0.0) as u64;
+    let first = (looped - before).min(0.0);
+    // A: native up to the ramp, then one anchor per beat to the end of the release.
+    a_clip.native_to(at(looped - before));
+    for k in (-(clock.before as i64) + 1)..=(release as i64) {
+        let src = beat_a(looped + k as f64).ok_or_else(infeasible)?;
+        a_clip.anchor(at(looped + k as f64), src);
+    }
+    // B: its entry bar, wrapping at each bar line until the release, then on.
+    let b_beat = |off: f64| b.beat_time(b0 as f64 + off);
+    let mut b_clip = ClipB::new(deck, b, at(0.0), b_beat(0.0).ok_or_else(infeasible)?, sr);
+    let last_m = looped + release + after;
+    let beats = last_m.round() as i64;
+    for j in 1..=beats {
+        let m = j as f64;
+        let wrap = m < looped - 1e-9 && (m / bar).fract().abs() < 1e-9;
+        if wrap {
+            b_clip.push(
+                at(m),
+                b_beat(bar).ok_or_else(infeasible)?,
+                Some(b_beat(0.0).ok_or_else(infeasible)?),
+            );
+        } else {
+            b_clip.push(
+                at(m),
+                b_beat(span.b_offset(m)).ok_or_else(infeasible)?,
+                None,
+            );
+        }
+    }
+    if spec.pitch_shift_semitones != 0 {
+        b_clip.lanes.pitch.at(
+            at(0.0),
+            f32::from(spec.pitch_shift_semitones),
+            CurveShape::Hold,
+        );
+    }
+    let tr = &cfg.transitions;
+    // B rises over its first bar to the loop's level, without its low end (and with its stems,
+    // only its drums); on the release its low end and its other parts come in over a beat.
+    let rel = looped;
+    let level = loop_level(b, cfg);
+    {
+        let l = &mut b_clip.lanes;
+        l.gain.at(at(0.0), 0.0, CurveShape::EqualPower);
+        l.gain.at(at(bar), level, CurveShape::Hold);
+        step(&mut l.gain, &at, (rel - 1.0, rel), (level, 1.0));
+        // B's low end (its bassline, its kick) waits for the release: A's is the only one.
+        l.eq_low.at(at(0.0), 0.0, CurveShape::Hold);
+        step(&mut l.eq_low, &at, (rel - 1.0, rel), (0.0, 1.0));
+        if b.has_stems() {
+            for stem in [Stem::Bass, Stem::Other, Stem::Vocals] {
+                l.stem(stem).at(at(0.0), 0.0, CurveShape::Hold);
+                step(l.stem(stem), &at, (rel - 1.0, rel), (0.0, 1.0));
+            }
+        }
+    }
+    // A: its low end leaves over the beat before the release, its high-pass rises and its
+    // fader falls over the release (held up where B is too quiet to carry the mix).
+    {
+        let l = &mut a_clip.lanes;
+        step(&mut l.eq_low, &at, (rel - 1.0, rel), (1.0, 0.0));
+        l.hpf.at(at(rel), FILTER_OPEN_HZ, CurveShape::Exponential);
+        l.hpf
+            .at(at(rel + release), tr.quick_blend_hpf_hz, CurveShape::Hold);
+    }
+    let len = looped + release;
+    let levels = Levels {
+        a: |m: f64| beat_a(m).map_or(f64::NEG_INFINITY, |t| a.level_db(t)),
+        b: |m: f64| b_beat(span.b_offset(m)).map_or(f64::NEG_INFINITY, |t| b.level_db(t)),
+        before: beat_a(0.0).map_or(-14.0, |t| a.level_db(t - 1.5)),
+        after: b_beat(span.b_offset(len)).map_or(-14.0, |t| b.level_db(t + 3.0)),
+        len,
+    };
+    a_clip.lanes.gain.at(at(rel), 1.0, CurveShape::Linear);
+    synced_fade_out(a_clip, &levels, rel, len, |_| 1.0, &at);
+    let placed = PlacedTransition {
+        template: spec.template,
+        from: spec.outgoing,
+        to: spec.incoming,
+        start_s: tau(first) / sr,
         pivot_s: tau(0.0) / sr,
         outgoing_end_s: tau(len) / sr,
         end_s: tau(last_m) / sr,

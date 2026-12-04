@@ -562,6 +562,14 @@ export type LicenceView = {
   trial_days_left: number | null;
 };
 
+/** A loop-in's parameters (TX-08). */
+export type LoopInParams = {
+  /** Times B's entry bar plays before the song runs on (4 or 8). */
+  passes: number;
+  /** Master beats from the release over which A leaves (a quick blend). */
+  release_beats: number;
+};
+
 /** A mashup passage's parameters (TX-07, ADR 0035). */
 export type MashupParams = {
   /** Bars of the vocal's song over the other's instrumental. */
@@ -1045,6 +1053,21 @@ export type StemsView = {
 export type SwapPoint = "early" | "middle" | "late";
 
 /**
+ * A tease's parameters (TX-08): which of the incoming song's bars it plays, how many, and
+ * how long before the real transition.
+ */
+export type TeaseParams = {
+  /** Bars teased (4 or 8). */
+  bars: number;
+  /** Bars of A between the tease's end and the real transition's pivot (16 to 32). */
+  gap_bars: number;
+  /** B's first teased bar: the start of its hook's strongest bars (AN-04). */
+  hook_bar: number;
+  /** The tease plays B's vocal. False when A sings over it and B's stems let the vocal out. */
+  vocal: boolean;
+};
+
+/**
  * A family's parameters (ADR 0033). Each is set only for the families it belongs to; an
  * absent one means the value the family had fixed before TX-02, so old records replay as
  * they played.
@@ -1060,8 +1083,12 @@ export type TechniqueParams = {
   echo: EchoParams | null;
   /** Filter fade: the filter. */
   filter: FilterParams | null;
+  /** Loop-in: the loop (TX-08). */
+  loop_in?: LoopInParams | null;
   /** Mashup passage: its length and how well the map found the parts to fit (TX-07). */
   mashup?: MashupParams | null;
+  /** Tease and recall: the tease (TX-08). */
+  tease?: TeaseParams | null;
 };
 
 /** The best option of one technique for this pair. */
@@ -1090,7 +1117,7 @@ export type TechniqueView = {
  * quickly without a hard cut. The type keeps its M3 name, `TemplateKind`, so records written
  * before families had parameters still load.
  */
-export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade" | "vocal_safe_blend" | "part_swap" | "drums_bridge" | "acapella_bridge" | "half_double_time" | "mashup_passage";
+export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade" | "vocal_safe_blend" | "part_swap" | "drums_bridge" | "acapella_bridge" | "half_double_time" | "mashup_passage" | "tease_recall" | "loop_in";
 
 /** How tempo is handled during a transition. */
 export type TempoPlan = {

@@ -18,4 +18,6 @@ export const TEMPLATE_LABELS: Record<TemplateKind, string> = {
   acapella_bridge: "Acapella bridge",
   mashup_passage: "Mashup passage",
   half_double_time: "Half and double time",
+  tease_recall: "Tease and recall",
+  loop_in: "Loop-in",
 };

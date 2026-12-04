@@ -49,6 +49,8 @@ export const DECLARES_MOMENT: Record<TemplateKind, boolean> = {
   acapella_bridge: false,
   mashup_passage: false,
   half_double_time: false,
+  tease_recall: false,
+  loop_in: false,
 };
 
 /** What the moments are worked out from: one transition as the status and its detail say. */

@@ -266,6 +266,16 @@ base = 0.15
 tonal_overlap = 1.0
 wow = 0.5
 
+[planner.templates.tease_recall]
+base = 0.1
+tonal_overlap = 1.0
+wow = 0.35
+
+[planner.templates.loop_in]
+base = 0.1
+tonal_overlap = 0.6
+wow = 0.2
+
 [planner.selection]
 tempo_weight = 0.3
 key_weight = 0.6
@@ -396,6 +406,33 @@ partner_score = 0.5
 partners = 3
 partner_bonus = 0.15
 misfit_cost = 0.5
+
+[planner.tease]
+enabled = true
+bars = [
+    4,
+    8,
+]
+gap_bars = [
+    16,
+    32,
+]
+level = 0.5
+fade_beats = 0.5
+blend_beats = 32
+occurrences = 2
+remaining_s = 90.0
+
+[planner.loop_in]
+enabled = true
+passes = [
+    4,
+    8,
+]
+level = 0.6
+stems_level = 1.0
+release_beats = 8
+entries = 2
 
 [engine]
 sample_rate_hz = 48000

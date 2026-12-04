@@ -263,7 +263,8 @@ fn lane_value(
 }
 
 /// Whether a transition of `template` and `variant` is a stem technique (V7, TX-06): one of
-/// the families that move parts, or the vocal-only echo-out.
+/// the families that move parts, the vocal-only echo-out, a tease without its vocal or a
+/// loop-in (TX-08: its loop is the drums alone).
 pub fn uses_stems(template: TemplateKind, variant: &str) -> bool {
     matches!(
         template,
@@ -274,6 +275,8 @@ pub fn uses_stems(template: TemplateKind, variant: &str) -> bool {
             | TemplateKind::HalfDoubleTime
             | TemplateKind::MashupPassage
     ) || (template == TemplateKind::EchoOut && variant.contains("/vocal"))
+        || (template == TemplateKind::TeaseRecall && variant.contains("/no-vocal"))
+        || template == TemplateKind::LoopIn
 }
 
 fn is_synced(t: TemplateKind) -> bool {
@@ -327,24 +330,20 @@ pub fn audit_with_stems(
     let timeline: &Timeline = &compiled.timeline;
     let gates = Gates::default();
 
-    // Which clip plays which song of the set.
+    // Which clip plays which song of the set: clip `k` plays the `k`-th song (EN-02); the
+    // clips transitions add (a tease, TX-08) come after them.
     let mut clip_of = Vec::with_capacity(compiled.tracks.len());
-    for placed in &compiled.tracks {
-        let start = (placed.start_s * sr) as i64;
-        let k = timeline
+    for (k, placed) in compiled.tracks.iter().enumerate() {
+        if timeline
             .clips
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.media.track_id == placed.track)
-            .min_by_key(|(_, c)| {
-                c.warp
-                    .span()
-                    .map_or(i64::MAX, |(s, _)| (s as i64 - start).abs())
-            })
-            .map(|(k, _)| k)
-            .ok_or_else(|| {
-                AuditError::Inconsistent(format!("no clip plays track {}", placed.track))
-            })?;
+            .get(k)
+            .is_none_or(|c| c.media.track_id != placed.track)
+        {
+            return Err(AuditError::Inconsistent(format!(
+                "clip {k} does not play track {}",
+                placed.track
+            )));
+        }
         clip_of.push(k);
     }
 
@@ -360,7 +359,13 @@ pub fn audit_with_stems(
         })?;
         for (i, t) in compiled.transitions.iter().enumerate() {
             let from = (t.start_s - CLIP_MARGIN_S).max(0.0);
-            let to = (t.end_s + CLIP_MARGIN_S).min(from + CLIP_MAX_S);
+            // A tease and its recall are one transition (TX-08): the clip holds both.
+            let longest = if t.clips.iter().any(|(_, r)| *r == ClipRole::Tease) {
+                CLIP_MAX_S + (t.pivot_s - t.start_s).max(0.0)
+            } else {
+                CLIP_MAX_S
+            };
+            let to = (t.end_s + CLIP_MARGIN_S).min(from + longest);
             clips.push(ClipWriter {
                 from: (from * sr) as u64,
                 to: (to * sr) as u64,
@@ -526,15 +531,27 @@ pub fn audit_with_stems(
             )));
         }
         let (ca, cb) = (&timeline.clips[clip_of[ai]], &timeline.clips[clip_of[bi]]);
-        let seam_rises = seams.rises(
-            &[clip_of[ai], clip_of[bi]],
-            t.start_s,
-            t.end_s.max(t.outgoing_end_s),
-        );
+        // Its teases (TX-08), by role.
+        let teases: Vec<usize> = t
+            .clips
+            .iter()
+            .filter(|(_, r)| *r == ClipRole::Tease)
+            .map(|(k, _)| *k)
+            .collect();
+        let heard: Vec<usize> = [clip_of[ai], clip_of[bi]]
+            .into_iter()
+            .chain(teases.iter().copied())
+            .collect();
+        let seam_rises = seams.rises(&heard, t.start_s, t.end_s.max(t.outgoing_end_s));
+        let tease_clips: Vec<&Clip> = teases
+            .iter()
+            .filter_map(|&k| timeline.clips.get(k))
+            .collect();
         let scorecard = scorecard(
             config,
             t,
             (ca, cb),
+            &tease_clips,
             (analyses.get(&t.from), analyses.get(&t.to)),
             (
                 extras.vocal_lines.get(&t.from),
@@ -748,14 +765,34 @@ pub fn score_transition(
 ) -> Result<MeasuredTransition, AuditError> {
     let sr_u = config.engine.sample_rate_hz;
     let sr = f64::from(sr_u);
-    let find = |id: TrackId| {
+    // The transition's clips by role (EN-02): a tease is a second clip of the incoming song,
+    // so the song's first clip is not necessarily its entry. Roles whose index does not
+    // play the right song in `timeline` (an excerpt numbered otherwise) fall back to the
+    // first clip of the song.
+    let plays = |k: usize, id: TrackId| {
         timeline
             .clips
+            .get(k)
+            .is_some_and(|c| c.media.track_id == id)
+    };
+    let by_role = |role: ClipRole, id: TrackId| {
+        t.clips
             .iter()
-            .position(|c| c.media.track_id == id)
+            .find(|(k, r)| *r == role && plays(*k, id))
+            .map(|(k, _)| *k)
+            .or_else(|| timeline.clips.iter().position(|c| c.media.track_id == id))
             .ok_or_else(|| AuditError::Inconsistent(format!("no clip plays track {id}")))
     };
-    let (ka, kb) = (find(t.from)?, find(t.to)?);
+    let (ka, kb) = (
+        by_role(ClipRole::Outgoing, t.from)?,
+        by_role(ClipRole::Incoming, t.to)?,
+    );
+    let teases: Vec<usize> = t
+        .clips
+        .iter()
+        .filter(|(k, r)| *r == ClipRole::Tease && *k != kb && plays(*k, t.to))
+        .map(|(k, _)| *k)
+        .collect();
     let mut alone = |k: usize| -> Result<Curves, AuditError> {
         let clip = &timeline.clips[k];
         let (span_start, span_end) = clip
@@ -764,12 +801,22 @@ pub fn score_transition(
             .ok_or_else(|| AuditError::Inconsistent("a clip without anchors".into()))?;
         let from = span_start.saturating_sub(sr_u as u64);
         let to = span_end + (TAIL_S * sr) as u64;
+        // The incoming song alone is all its clips: its entry and its tease.
+        let mut own = vec![k];
+        if k == kb {
+            own.extend(&teases);
+        }
+        let from = own
+            .iter()
+            .filter_map(|&j| timeline.clips.get(j)?.warp.span())
+            .map(|(s, _)| s.saturating_sub(sr_u as u64))
+            .fold(from, u64::min);
         let mut meter = Meter::new(sr_u, from as f64 / sr, true).map_err(AuditError::Meter)?;
         let range = RenderRange {
             from,
             frames: (to - from) as usize,
             limiter: false,
-            clips: Some(vec![k]),
+            clips: Some(own),
         };
         let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
             meter.push(l, r);
@@ -779,6 +826,7 @@ pub fn score_transition(
         Ok(meter.finish())
     };
     let (curves_a, curves_b) = (alone(ka)?, alone(kb)?);
+    let heard: Vec<usize> = [ka, kb].into_iter().chain(teases.iter().copied()).collect();
     // On the whole set's meter grid (steps from time 0), so a hard edge falls in the same
     // momentary windows as in the audit of the whole set.
     let from_s =
@@ -790,12 +838,12 @@ pub fn score_transition(
         from,
         frames: ((to_s - from_s) * sr) as usize,
         limiter: true,
-        clips: Some(vec![ka, kb]),
+        clips: Some(heard.clone()),
     };
     let mut seams = SeamTaps::new(
         timeline,
         config.engine.stretch.jump_crossfade_ms,
-        Some(&[ka, kb]),
+        Some(&heard),
     );
     let mut position = from;
     let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
@@ -806,11 +854,16 @@ pub fn score_transition(
     };
     render_range(&config.engine, timeline, &range, load, &mut sink)?;
     let mix = meter.finish();
-    let seam_rises = seams.rises(&[ka, kb], t.start_s, t.end_s.max(t.outgoing_end_s));
+    let seam_rises = seams.rises(&heard, t.start_s, t.end_s.max(t.outgoing_end_s));
+    let tease_clips: Vec<&Clip> = teases
+        .iter()
+        .filter_map(|&k| timeline.clips.get(k))
+        .collect();
     let scorecard = scorecard(
         config,
         t,
         (&timeline.clips[ka], &timeline.clips[kb]),
+        &tease_clips,
         (analyses.get(&t.from), analyses.get(&t.to)),
         (None, None),
         &mix,
@@ -835,6 +888,7 @@ pub(crate) fn scorecard(
     config: &Config,
     t: &PlacedTransition,
     (ca, cb): (&Clip, &Clip),
+    teases: &[&Clip],
     (aa, ab): (Option<&Arc<TrackAnalysis>>, Option<&Arc<TrackAnalysis>>),
     (va, vb): (Option<&Lines>, Option<&Lines>),
     mix: &Curves,
@@ -898,7 +952,7 @@ pub(crate) fn scorecard(
     let mut max_pitch = 0.0f64;
     let mut s = t.start_s;
     while s <= t.outgoing_end_s {
-        for clip in [ca, cb] {
+        for clip in [ca, cb].into_iter().chain(teases.iter().copied()) {
             if clip.warp.span().is_some_and(|(a, b)| {
                 let x = (s * sr) as u64;
                 a <= x && x <= b
@@ -909,8 +963,20 @@ pub(crate) fn scorecard(
         }
         s += 0.25;
     }
+    // After a tease (TX-08) the real transition starts where B's own clip does (or its ramp,
+    // before the pivot).
+    let main_start_s = if teases.is_empty() {
+        t.start_s
+    } else {
+        cb.warp
+            .span()
+            .map_or(t.pivot_s, |(s, _)| s as f64 / sr)
+            .min(t.pivot_s)
+            .max(t.start_s)
+    };
     let measure = TransitionMeasure {
         start_s: t.start_s,
+        main_start_s,
         pivot_s: t.pivot_s,
         outgoing_end_s: t.outgoing_end_s.max(t.pivot_s),
         end_s: t.end_s.max(t.outgoing_end_s),
@@ -939,13 +1005,20 @@ pub(crate) fn scorecard(
                 lines
             }
         }),
+        // A tease's lines count too (TX-08): where it leaves B's vocal out and B's stems play,
+        // they are silent.
         b_vocal_lines: vb.map(|l| {
-            let lines = lines_out(&cb.warp, l, sr);
-            if stems.1 {
-                without(&lines, &silent_spans(cb, &[Stem::Vocals], sr))
-            } else {
-                lines
+            let mut all = Vec::new();
+            for clip in std::iter::once(cb).chain(teases.iter().copied()) {
+                let lines = lines_out(&clip.warp, l, sr);
+                all.extend(if stems.1 {
+                    without(&lines, &silent_spans(clip, &[Stem::Vocals], sr))
+                } else {
+                    lines
+                });
             }
+            all.sort_by(|x, y| x.0.total_cmp(&y.0));
+            all
         }),
         a_tonal_off: if stems.0 {
             silent_spans(ca, &TONAL, sr)

@@ -623,6 +623,105 @@ pub(crate) fn predict(
                 )
             }
             (
+                TemplateKind::LoopIn,
+                TempoPlan::Synced {
+                    ramp_after_beats, ..
+                },
+            ) => {
+                // The loop-in (TX-08) as compile writes it: B's entry bar again and again under
+                // A, rising over its first bar without its low end; on the release B runs on
+                // with its low end, A's goes, and A's fader falls over the release.
+                let span = crate::templates::LoopSpan::of(a, spec)?;
+                let a0 = spec.outgoing_bar.and_then(|bar| a.downbeat_index(bar))? as f64;
+                let b0 = spec.incoming_bar.and_then(|bar| b.downbeat_index(bar))? as f64;
+                let (looped, release, bar) = (span.looped, span.release, span.bar);
+                let len = looped + release;
+                let master = move |u: f64| a.beat_index_at(spec.outgoing_s + u).map(|j| j - a0);
+                let b_src = move |u: f64| {
+                    master(u)
+                        .filter(|m| *m >= 0.0)
+                        .and_then(|m| b.beat_time(b0 + span.b_offset(m)))
+                };
+                // With B's stems the loop is its drums alone: counted as a quarter of its
+                // power (as the part-trading families count a part).
+                let stems = b.has_stems();
+                let level =
+                    f64::from(crate::compile::loop_level(b, cfg)) * if stems { 0.5 } else { 1.0 };
+                let gb = move |m: f64| -> f64 {
+                    if m < 0.0 {
+                        0.0
+                    } else if m < bar {
+                        level * rise(m / bar)
+                    } else if m < looped - 1.0 {
+                        level
+                    } else if m < looped {
+                        level + (1.0 - level) * (m - (looped - 1.0))
+                    } else {
+                        1.0
+                    }
+                };
+                let before = a.level_db(spec.outgoing_s - 1.5);
+                let after = b
+                    .beat_time(b0 + span.b_offset(len))
+                    .map_or(before, |t| b.level_db(t + 3.0));
+                let quick_hpf = f64::from(tr.quick_blend_hpf_hz);
+                let bands_a = move |u: f64| {
+                    let Some(m) = master(u) else {
+                        return OPEN;
+                    };
+                    through(
+                        sweep(HPF_OPEN_HZ, quick_hpf, ((m - looped) / release).max(0.0)),
+                        LPF_OPEN_HZ,
+                        ramp(1.0, 0.0, looped - 1.0, looped, m),
+                    )
+                };
+                let bands_b = move |u: f64| {
+                    let m = master(u).unwrap_or(0.0);
+                    through(
+                        HPF_OPEN_HZ,
+                        LPF_OPEN_HZ,
+                        ramp(0.0, 1.0, looped - 1.0, looped, m),
+                    )
+                };
+                let end_u = a
+                    .beat_time(a0 + len + f64::from(ramp_after_beats))
+                    .map_or(len * period, |t| t - spec.outgoing_s);
+                (
+                    Part {
+                        track: a,
+                        src: Box::new(native_a),
+                        gain: Box::new(move |u| {
+                            let Some(m) = master(u) else {
+                                return 1.0;
+                            };
+                            if m < looped {
+                                return 1.0;
+                            }
+                            if m >= len {
+                                return 0.0;
+                            }
+                            let target = before + (after - before) * (m / len);
+                            let fill = fill_gain(
+                                a.level_db(spec.outgoing_s + u),
+                                b_src(u).map_or(f64::NEG_INFINITY, |t| b.level_db(t)),
+                                1.0,
+                                target,
+                            );
+                            fall((m - looped) / release).max(fill)
+                        }),
+                        bands: Box::new(bands_a),
+                    },
+                    Part {
+                        track: b,
+                        src: Box::new(b_src),
+                        gain: Box::new(move |u| master(u).map_or(0.0, gb)),
+                        bands: Box::new(bands_b),
+                    },
+                    None,
+                    (0.0, end_u),
+                )
+            }
+            (
                 _,
                 TempoPlan::Synced {
                     beats_ratio,
@@ -636,7 +735,17 @@ pub(crate) fn predict(
                 let b0 = spec.incoming_bar.and_then(|bar| b.downbeat_index(bar))? as f64;
                 let len = f64::from(spec.length_beats);
                 let master = move |u: f64| a.beat_index_at(spec.outgoing_s + u).map(|j| j - a0);
-                let b_src = move |u: f64| master(u).and_then(|m| b.beat_time(b0 + beats_ratio * m));
+                // A tease and recall's tease (TX-08): B's hook bars under A before the pivot.
+                let tease = crate::templates::TeaseSpan::of(a, b, spec)
+                    .filter(|_| spec.template == TemplateKind::TeaseRecall);
+                let teased = move |m: f64| tease.filter(|t| m >= t.from && m < t.to);
+                let b_src = move |u: f64| {
+                    master(u).and_then(|m| match teased(m) {
+                        Some(t) => b.beat_time(t.b_beat(m)),
+                        None => b.beat_time(b0 + beats_ratio * m),
+                    })
+                };
+                let (tease_level, tease_fade) = (f64::from(cfg.tease.level), cfg.tease.fade_beats);
                 let end_u = a
                     .beat_time(a0 + len)
                     .map_or(len * period, |t| t - spec.outgoing_s);
@@ -711,6 +820,9 @@ pub(crate) fn predict(
                 };
                 let bands_b = move |u: f64| {
                     let m = master(u).unwrap_or(0.0);
+                    if teased(m).is_some() {
+                        return through(HPF_OPEN_HZ, LPF_OPEN_HZ, 0.0);
+                    }
                     let low = if quick {
                         ramp(0.0, 1.0, mid - 1.0, mid, m)
                     } else {
@@ -747,14 +859,22 @@ pub(crate) fn predict(
                     Part {
                         track: b,
                         src: Box::new(b_src),
-                        gain: Box::new(move |u| master(u).map_or(0.0, gb)),
+                        gain: Box::new(move |u| {
+                            master(u).map_or(0.0, |m| match teased(m) {
+                                Some(t) => t.gain(m, tease_level, tease_fade),
+                                None => gb(m),
+                            })
+                        }),
                         bands: Box::new(bands_b),
                     },
                     None,
-                    // The transition runs from the tempo ramp's start to its end.
+                    // The transition runs from the tempo ramp's start (or its tease) to its
+                    // end.
                     (
-                        a.beat_time(a0 - f64::from(ramp_before_beats))
-                            .map_or(0.0, |t| t - spec.outgoing_s),
+                        a.beat_time(
+                            a0 - f64::from(ramp_before_beats).max(tease.map_or(0.0, |t| -t.from)),
+                        )
+                        .map_or(0.0, |t| t - spec.outgoing_s),
                         a.beat_time(a0 + len + f64::from(ramp_after_beats))
                             .map_or(end_u, |t| t - spec.outgoing_s),
                     ),
@@ -835,11 +955,30 @@ pub(crate) fn predict(
             .fold(f64::INFINITY, f64::min)
     };
     let levels: Vec<f64> = mix.iter().map(|(_, v)| *v).collect();
+    // A tease keeps the voices apart by construction (TX-08: B's vocal is out, or A or the
+    // teased bars are silent); S6 and S11 are judged from the real transition's start.
+    let vocal_window = match (spec.template, spec.tempo) {
+        (
+            TemplateKind::TeaseRecall,
+            TempoPlan::Synced {
+                ramp_before_beats, ..
+            },
+        ) => (
+            spec.outgoing_bar
+                .and_then(|bar| a.downbeat_index(bar))
+                .and_then(|a0| a.beat_time(a0 as f64 - f64::from(ramp_before_beats)))
+                .map_or(window.0, |t| t - spec.outgoing_s),
+            window.1,
+        ),
+        _ => window,
+    };
     // S2 counts the rise beyond what the songs do on their own next to the transition: A over
-    // an equally long stretch before it, B after it.
-    let span = to - from;
+    // an equally long stretch before it, B after it (a tease's stretch is the real
+    // transition's: before a long tease, as long again would reach back into A's own entry).
+    let span = to - (vocal_window.0 - JUMP_BEFORE_S - STEP_S);
+    let n_own = (span / STEP_S).round() as usize + 1;
     let own = |part: &Part<'_>, lo: f64| -> Vec<f64> {
-        (0..n)
+        (0..n_own)
             .map(|k| {
                 let u = lo + k as f64 * STEP_S + STEP_S;
                 (part.src)(u)
@@ -873,7 +1012,7 @@ pub(crate) fn predict(
         &part_b,
         (&curve_a, &curve_b),
         (body_a, body_b),
-        (from, window),
+        (from, vocal_window),
         period,
         // An outgoing mashup passage echoes A's vocal out at the end of its line (TX-07).
         spec.template == TemplateKind::EchoOut

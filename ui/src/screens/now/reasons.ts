@@ -134,6 +134,15 @@ const FIRST_DOWN: Record<TemplateKind, Reason[]> = {
     "level_dipped",
     "wrong_moment",
   ],
+  tease_recall: [
+    "wrong_moment",
+    "off_beat",
+    "keys_clash",
+    "vocals_clash",
+    "level_dipped",
+    "too_long",
+  ],
+  loop_in: ["off_beat", "too_plain", "level_dipped", "bass_muddy", "too_long", "wrong_moment"],
 };
 
 /** How many reasons are shown before "More". */

@@ -460,6 +460,7 @@ impl Planner {
             express,
             window: None,
             mashups: self.pair_mashups_of(a.id(), to),
+            teases: self.teases(),
         })
     }
 }

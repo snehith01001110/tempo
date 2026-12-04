@@ -251,6 +251,17 @@
           "max_pitch_shift_semitones": 1,
           "pitch_shift_penalty": 0.3
         },
+        "loop_in": {
+          "enabled": true,
+          "entries": 2,
+          "level": 0.6000000238418579,
+          "passes": [
+            4,
+            8
+          ],
+          "release_beats": 8,
+          "stems_level": 1.0
+        },
         "mashup": {
           "bleed_cost": 0.15,
           "body_tolerance_lu": 3.0,
@@ -355,6 +366,22 @@
           "step_s": 0.1,
           "unknown_lufs": -14.0
         },
+        "tease": {
+          "bars": [
+            4,
+            8
+          ],
+          "blend_beats": 32,
+          "enabled": true,
+          "fade_beats": 0.5,
+          "gap_bars": [
+            16,
+            32
+          ],
+          "level": 0.5,
+          "occurrences": 2,
+          "remaining_s": 90.0
+        },
         "templates": {
           "acapella_bridge": {
             "base": 0.15,
@@ -391,6 +418,11 @@
             "tonal_overlap": 1.0,
             "wow": 0.15
           },
+          "loop_in": {
+            "base": 0.1,
+            "tonal_overlap": 0.6,
+            "wow": 0.2
+          },
           "mashup_passage": {
             "base": 0.15,
             "tonal_overlap": 1.0,
@@ -410,6 +442,11 @@
             "base": 0.15,
             "tonal_overlap": 0.6,
             "wow": 0.05
+          },
+          "tease_recall": {
+            "base": 0.1,
+            "tonal_overlap": 1.0,
+            "wow": 0.35
           },
           "tempo_ramp_blend": {
             "base": 0.1,
@@ -1563,6 +1600,57 @@
       },
       "additionalProperties": false
     },
+    "LoopInConfig": {
+      "description": "Loop-in (TX-08, `TemplateKind::LoopIn`): a bar of B's beat looped under A, then released\ninto the song. Planner parameters.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Offer the family. Off, the planner plays as before TX-08.",
+          "type": "boolean",
+          "default": true
+        },
+        "entries": {
+          "description": "B's mix points tried as the looped bar, from its start: phrase starts with drums after.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "level": {
+          "description": "The loop's fader, linear, reached over its first bar (the whole bar, its low end cut).",
+          "type": "number",
+          "format": "float",
+          "default": 0.6000000238418579
+        },
+        "passes": {
+          "description": "Times the bar plays, tried in turn (4 to 8).",
+          "type": "array",
+          "default": [
+            4,
+            8
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "release_beats": {
+          "description": "Master beats from the release over which A leaves.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "stems_level": {
+          "description": "The same with the incoming song's stems, when the loop is its drums alone (quieter\nthan the whole bar, so they come up further).",
+          "type": "number",
+          "format": "float",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
     "MashupConfig": {
       "description": "The mashup map and the mashup passage (TX-07, ADR 0035). The map compares one song's vocal\nnotes per beat with another song's bass-and-music notes per beat (both from the stems),\nover passages that start on phrase boundaries, at every shift of the instrumental within\n`max_shift_semitones`; the passage plays the best of them. Planner parameters: they never\nkey the analysis cache, but they key the stored map (a changed value computes it again).",
       "type": "object",
@@ -1938,6 +2026,21 @@
             "pitch_shift_penalty": 0.3
           }
         },
+        "loop_in": {
+          "description": "Loop-in (TX-08).",
+          "$ref": "#/$defs/LoopInConfig",
+          "default": {
+            "enabled": true,
+            "entries": 2,
+            "level": 0.6000000238418579,
+            "passes": [
+              4,
+              8
+            ],
+            "release_beats": 8,
+            "stems_level": 1.0
+          }
+        },
         "mashup": {
           "description": "The mashup map and the mashup passage (TX-07).",
           "$ref": "#/$defs/MashupConfig",
@@ -2066,6 +2169,26 @@
             "unknown_lufs": -14.0
           }
         },
+        "tease": {
+          "description": "Tease and recall (TX-08).",
+          "$ref": "#/$defs/TeaseConfig",
+          "default": {
+            "bars": [
+              4,
+              8
+            ],
+            "blend_beats": 32,
+            "enabled": true,
+            "fade_beats": 0.5,
+            "gap_bars": [
+              16,
+              32
+            ],
+            "level": 0.5,
+            "occurrences": 2,
+            "remaining_s": 90.0
+          }
+        },
         "templates": {
           "description": "Base cost and tonal overlap of each template.",
           "$ref": "#/$defs/TemplateCosts",
@@ -2105,6 +2228,11 @@
               "tonal_overlap": 1.0,
               "wow": 0.15
             },
+            "loop_in": {
+              "base": 0.1,
+              "tonal_overlap": 0.6,
+              "wow": 0.2
+            },
             "mashup_passage": {
               "base": 0.15,
               "tonal_overlap": 1.0,
@@ -2124,6 +2252,11 @@
               "base": 0.15,
               "tonal_overlap": 0.6,
               "wow": 0.05
+            },
+            "tease_recall": {
+              "base": 0.1,
+              "tonal_overlap": 1.0,
+              "wow": 0.35
             },
             "tempo_ramp_blend": {
               "base": 0.1,
@@ -2891,6 +3024,76 @@
         }
       ]
     },
+    "TeaseConfig": {
+      "description": "Tease and recall (TX-08, `TemplateKind::TeaseRecall`): B's hook teased under A, then the\nreal transition onto it. Planner parameters.",
+      "type": "object",
+      "properties": {
+        "bars": {
+          "description": "Bars teased, tried in turn (each at most the hook's strongest bars, AN-04).",
+          "type": "array",
+          "default": [
+            4,
+            8
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "blend_beats": {
+          "description": "Length of the real transition, a blend with a bass swap, in beats.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 32,
+          "minimum": 0
+        },
+        "enabled": {
+          "description": "Offer the family. Off, the planner plays as before TX-08.",
+          "type": "boolean",
+          "default": true
+        },
+        "fade_beats": {
+          "description": "The tease comes in over this many beats from its first downbeat and leaves over the\nsame before its end.",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "gap_bars": {
+          "description": "Bars of A between the tease's end and the real transition, tried in turn (16 to 32:\nlong enough that the tease went away, short enough that it is remembered).",
+          "type": "array",
+          "default": [
+            16,
+            32
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "level": {
+          "description": "The tease's fader, linear (0.5 is −6 dB): under A, not instead of it.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "occurrences": {
+          "description": "Hook occurrences of B tried as the real entry, from the first.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "remaining_s": {
+          "description": "After the real entry, at least this much of B is left to play, seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 90.0
+        }
+      },
+      "additionalProperties": false
+    },
     "TemplateCost": {
       "description": "Cost terms of one template.",
       "type": "object",
@@ -2985,6 +3188,15 @@
             "wow": 0.15
           }
         },
+        "loop_in": {
+          "description": "`LoopIn` (TX-08): a bar of B's beat looped under A, then a quick blend.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.1,
+            "tonal_overlap": 0.6,
+            "wow": 0.2
+          }
+        },
         "mashup_passage": {
           "description": "`MashupPassage` (TX-07): a vocal over the other song's music, all tonal; the map's\nscore, not the key labels, prices the fit, and its wow is earned only by partners\n(`planner.mashup.partner_score`).",
           "$ref": "#/$defs/TemplateCost",
@@ -3019,6 +3231,15 @@
             "base": 0.15,
             "tonal_overlap": 0.6,
             "wow": 0.05
+          }
+        },
+        "tease_recall": {
+          "description": "`TeaseRecall` (TX-08): a blend onto the hook, with the hook teased before it.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.1,
+            "tonal_overlap": 1.0,
+            "wow": 0.35
           }
         },
         "tempo_ramp_blend": {

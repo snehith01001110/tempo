@@ -52,6 +52,9 @@ impl Default for SetGates {
     }
 }
 
+/// Families that count as half a moment in V4 (TX-08, as the planner's budget counts them).
+const HALF_MOMENTS: [&str; 2] = ["tease_recall", "loop_in"];
+
 /// V4's band at a style value: the share of transitions that declare a moment, lowest and
 /// highest (`plan.md` section 4).
 pub fn moments_band(style: f64) -> (f32, f32) {
@@ -93,7 +96,8 @@ pub struct SetScorecard {
     /// V3: the fewest distinct families in any `range_window` transitions in a row (all of
     /// them when the set is shorter).
     pub range: usize,
-    /// V4: transitions that declare a moment, and their share.
+    /// V4: transitions that declare a moment, and the share of moments (a tease and recall or
+    /// a loop-in counting half, TX-08).
     pub moments: (usize, f32),
     /// V5: median share of a song that is played (not applicable until TX-10).
     pub song_length: Option<f32>,
@@ -103,7 +107,7 @@ pub struct SetScorecard {
     /// V7: share of transitions using a stem technique (TX-06), when stems were ready.
     pub stems_used: Option<f32>,
     /// V8: the wow inventory, counts by move: the moves that exist so far (TX-07: mashup
-    /// passages). The plan's other moves join as their tickets land.
+    /// passages; TX-08: tease and recall). The plan's other moves join as their tickets land.
     pub wow: Option<Vec<(String, usize)>>,
     /// Set gates not met, in words (reported, not asserted, until TX-03).
     pub failures: Vec<String>,
@@ -155,7 +159,15 @@ pub fn score_set(
             .unwrap_or(0)
     };
     let moment_count = entries.iter().filter(|e| e.moment).count();
-    let moments = (moment_count, moment_count as f32 / n.max(1) as f32);
+    // A tease and recall and a loop-in count as half a moment against the budget (TX-08).
+    let halves = entries
+        .iter()
+        .filter(|e| !e.moment && HALF_MOMENTS.contains(&e.family.as_str()))
+        .count();
+    let moments = (
+        moment_count,
+        (moment_count as f32 + 0.5 * halves as f32) / n.max(1) as f32,
+    );
     let steps: Vec<f32> = body_lufs.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
     let level_steps = (
         steps.iter().copied().fold(0.0f32, f32::max),
@@ -234,13 +246,17 @@ pub fn score_set(
         song_length: None,
         level_steps,
         stems_used,
-        wow: Some(vec![(
-            "mashup_passage".to_owned(),
-            entries
-                .iter()
-                .filter(|e| e.family == "mashup_passage")
-                .count(),
-        )]),
+        wow: Some(
+            ["mashup_passage", "tease_recall"]
+                .into_iter()
+                .map(|f| {
+                    (
+                        f.to_owned(),
+                        entries.iter().filter(|e| e.family == f).count(),
+                    )
+                })
+                .collect(),
+        ),
         failures,
     }
 }

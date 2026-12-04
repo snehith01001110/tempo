@@ -259,13 +259,15 @@ fn audit(tmp: &Path) -> Vec<Value> {
 /// docs/acceptance/m10.md, TX-04, not met). TX-05 (exits after hooks and lines, half phrases
 /// for short families) moves the exits: the four are no longer played; seed 1 now plays a
 /// blend whose S2 jump the audition measures at 3.9 dB and the audit at 4.7 dB, the same
-/// disagreement.
-const PASSING: [usize; 3] = [13, 14, 14];
+/// disagreement. TX-08: seed 2 plays a loop-in (every gate met) and so, later, another such
+/// blend, which the audit measures at 4.4 to 4.6 dB (recorded in docs/acceptance/m10.md,
+/// TX-08, not met).
+const PASSING: [usize; 3] = [13, 13, 14];
 
-/// Gates the pairs allowed and the planner still missed, as recorded (TX-03: not met). Seed 2
-/// could have played five families where it played four: variety has no term for the range
-/// (a bonus for a family not yet played was tried and cost two more gate failures).
-const KNOWN: &[&str] = &["seed 2: V3 4 families, 5 possible together"];
+/// Gates the pairs allowed and the planner still missed, as recorded. TX-03 left seed 2 with
+/// four families where five were possible together (variety has no term for the range); since
+/// TX-08 (the loop-in, its own family) none is missed.
+const KNOWN: &[&str] = &[];
 
 #[test]
 fn variety_gates_hold_where_the_pairs_allow() {

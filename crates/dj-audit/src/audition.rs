@@ -606,10 +606,17 @@ impl<'a> Auditioner<'a> {
         let mix = mix_meter.finish();
         let (curves_a, curves_b) = (a_meter.finish(), b_meter.finish());
         let seam_rises = seams.rises(&clips, t.start_s, end);
+        let teases: Vec<&Clip> = t
+            .clips
+            .iter()
+            .filter(|(_, r)| *r == ClipRole::Tease)
+            .filter_map(|(k, _)| timeline.clips.get(*k))
+            .collect();
         let sc = scorecard(
             config,
             t,
             (ca, cb),
+            &teases,
             (self.analyses.get(&t.from), self.analyses.get(&t.to)),
             (self.vocal_lines.get(&t.from), self.vocal_lines.get(&t.to)),
             &mix,

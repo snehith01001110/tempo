@@ -114,11 +114,37 @@ pub enum TemplateKind {
     /// Needs: both songs' stems and vocal lines, an entry of the mashup map for the pair in
     /// this direction, and what the blend needs. Never chosen without stems.
     MashupPassage,
+    /// Tease and recall (TX-08): a few bars of the incoming song's hook play under the
+    /// outgoing song, go away, and the song arrives for real a while later on that hook. Bar
+    /// by bar: on a downbeat of A, 16 or 32 bars ([`TeaseParams::gap_bars`]) before the real
+    /// transition, B's strongest hook bars (AN-04) come in on a deck of their own, beat-matched
+    /// to A, without their low end (A keeps the bass) and, when A sings and B's stems are
+    /// there, without B's vocal; 4 or 8 bars later they leave over a beat. A plays on alone.
+    /// Then a blend with a bass swap enters B on that hook, or a phrase before it so the blend
+    /// leads into it: the listener hears the hook promised, then delivered.
+    ///
+    /// Needs: B's hook, a beat-matchable pair without a tempo ramp at the tease, a fourth deck,
+    /// and either B's stems, A silent over the tease, or teased bars without a voice. Counts
+    /// against the moment budget as half a moment.
+    TeaseRecall,
+    /// Loop-in (TX-08): for a song that starts at full band (no intro to blend over) but with
+    /// drums at its entry, one bar of its beat loops under the outgoing song to make the intro
+    /// it never had. Bar by bar: B's entry bar comes in under A on A's phrase start, rising
+    /// over the bar, without its low end (and with B's stems, its drums alone), and loops 4 or
+    /// 8 times ([`LoopInParams::passes`]); on the release B runs on into its second bar with
+    /// its low end and the rest of its parts, while A's low end leaves and A fades over the
+    /// release (a quick blend). Every wrap is a jump in B's warp map (ADR 0025), crossfaded so
+    /// the seam does not click (S17).
+    ///
+    /// Needs: a beat-matchable pair at 1 : 1, B's mix map saying it opens at full band or
+    /// with a voice, drums at the entry bar, and no voice in it unless B's stems mute it.
+    /// Counts against the moment budget as half a moment.
+    LoopIn,
 }
 
 impl TemplateKind {
     /// Every family, in a fixed order.
-    pub const ALL: [TemplateKind; 13] = [
+    pub const ALL: [TemplateKind; 15] = [
         TemplateKind::BlendBassSwap,
         TemplateKind::QuickBlend,
         TemplateKind::TempoRampBlend,
@@ -132,6 +158,8 @@ impl TemplateKind {
         TemplateKind::AcapellaBridge,
         TemplateKind::HalfDoubleTime,
         TemplateKind::MashupPassage,
+        TemplateKind::TeaseRecall,
+        TemplateKind::LoopIn,
     ];
 
     /// The family's name on the wire and in reports (`blend_bass_swap`, `echo_out`, ...).
@@ -150,6 +178,8 @@ impl TemplateKind {
             TemplateKind::AcapellaBridge => "acapella_bridge",
             TemplateKind::HalfDoubleTime => "half_double_time",
             TemplateKind::MashupPassage => "mashup_passage",
+            TemplateKind::TeaseRecall => "tease_recall",
+            TemplateKind::LoopIn => "loop_in",
         }
     }
 
@@ -172,6 +202,19 @@ impl TemplateKind {
         Declarations {
             build: false,
             moment: matches!(self, TemplateKind::CutOnOne),
+        }
+    }
+
+    /// How much the family counts against the moment budget (ADR 0033, TX-08): a declared
+    /// moment 1, a tease and recall or a loop-in half (each is felt, neither lands a drop),
+    /// anything else 0.
+    pub const fn moment_weight(self) -> f64 {
+        if self.declarations().moment {
+            1.0
+        } else if matches!(self, TemplateKind::TeaseRecall | TemplateKind::LoopIn) {
+            0.5
+        } else {
+            0.0
         }
     }
 
@@ -199,6 +242,8 @@ impl TemplateKind {
                 | TemplateKind::AcapellaBridge
                 | TemplateKind::HalfDoubleTime
                 | TemplateKind::MashupPassage
+                | TemplateKind::TeaseRecall
+                | TemplateKind::LoopIn
         )
     }
 }
@@ -293,6 +338,15 @@ impl TransitionSpec {
         }
         if let Some(m) = p.mashup {
             v.push_str(&format!("/{}bars", m.bars));
+        }
+        if let Some(t) = p.tease {
+            v.push_str(&format!("/tease-{}-{}", t.bars, t.gap_bars));
+            if !t.vocal {
+                v.push_str("/no-vocal");
+            }
+        }
+        if let Some(l) = p.loop_in {
+            v.push_str(&format!("/loop-{}", l.passes));
         }
         if let Some(f) = p.filter {
             v.push_str(&format!("/{}-q{}", f.swept.name(), f.resonance));
@@ -478,6 +532,35 @@ pub struct TechniqueParams {
     /// Mashup passage: its length and how well the map found the parts to fit (TX-07).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mashup: Option<MashupParams>,
+    /// Tease and recall: the tease (TX-08).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tease: Option<TeaseParams>,
+    /// Loop-in: the loop (TX-08).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_in: Option<LoopInParams>,
+}
+
+/// A tease's parameters (TX-08): which of the incoming song's bars it plays, how many, and
+/// how long before the real transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TeaseParams {
+    /// B's first teased bar: the start of its hook's strongest bars (AN-04).
+    pub hook_bar: i32,
+    /// Bars teased (4 or 8).
+    pub bars: u32,
+    /// Bars of A between the tease's end and the real transition's pivot (16 to 32).
+    pub gap_bars: u32,
+    /// The tease plays B's vocal. False when A sings over it and B's stems let the vocal out.
+    pub vocal: bool,
+}
+
+/// A loop-in's parameters (TX-08).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoopInParams {
+    /// Times B's entry bar plays before the song runs on (4 or 8).
+    pub passes: u32,
+    /// Master beats from the release over which A leaves (a quick blend).
+    pub release_beats: u32,
 }
 
 /// A mashup passage's parameters (TX-07, ADR 0035).

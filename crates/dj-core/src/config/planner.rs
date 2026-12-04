@@ -40,6 +40,83 @@ pub struct PlannerConfig {
     pub points: PointsConfig,
     /// The mashup map and the mashup passage (TX-07).
     pub mashup: MashupConfig,
+    /// Tease and recall (TX-08).
+    pub tease: TeaseConfig,
+    /// Loop-in (TX-08).
+    pub loop_in: LoopInConfig,
+}
+
+/// Tease and recall (TX-08, `TemplateKind::TeaseRecall`): B's hook teased under A, then the
+/// real transition onto it. Planner parameters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct TeaseConfig {
+    /// Offer the family. Off, the planner plays as before TX-08.
+    pub enabled: bool,
+    /// Bars teased, tried in turn (each at most the hook's strongest bars, AN-04).
+    pub bars: Vec<u32>,
+    /// Bars of A between the tease's end and the real transition, tried in turn (16 to 32:
+    /// long enough that the tease went away, short enough that it is remembered).
+    pub gap_bars: Vec<u32>,
+    /// The tease's fader, linear (0.5 is −6 dB): under A, not instead of it.
+    pub level: f32,
+    /// The tease comes in over this many beats from its first downbeat and leaves over the
+    /// same before its end.
+    pub fade_beats: f64,
+    /// Length of the real transition, a blend with a bass swap, in beats.
+    pub blend_beats: u32,
+    /// Hook occurrences of B tried as the real entry, from the first.
+    pub occurrences: u32,
+    /// After the real entry, at least this much of B is left to play, seconds.
+    pub remaining_s: f64,
+}
+
+impl Default for TeaseConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bars: vec![4, 8],
+            gap_bars: vec![16, 32],
+            level: 0.5,
+            fade_beats: 0.5,
+            blend_beats: 32,
+            occurrences: 2,
+            remaining_s: 90.0,
+        }
+    }
+}
+
+/// Loop-in (TX-08, `TemplateKind::LoopIn`): a bar of B's beat looped under A, then released
+/// into the song. Planner parameters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LoopInConfig {
+    /// Offer the family. Off, the planner plays as before TX-08.
+    pub enabled: bool,
+    /// Times the bar plays, tried in turn (4 to 8).
+    pub passes: Vec<u32>,
+    /// The loop's fader, linear, reached over its first bar (the whole bar, its low end cut).
+    pub level: f32,
+    /// The same with the incoming song's stems, when the loop is its drums alone (quieter
+    /// than the whole bar, so they come up further).
+    pub stems_level: f32,
+    /// Master beats from the release over which A leaves.
+    pub release_beats: u32,
+    /// B's mix points tried as the looped bar, from its start: phrase starts with drums after.
+    pub entries: u32,
+}
+
+impl Default for LoopInConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            passes: vec![4, 8],
+            level: 0.6,
+            stems_level: 1.0,
+            release_beats: 8,
+            entries: 2,
+        }
+    }
 }
 
 /// The mashup map and the mashup passage (TX-07, ADR 0035). The map compares one song's vocal
@@ -296,6 +373,46 @@ impl Default for GainStagingConfig {
 
 impl PlannerConfig {
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
+        let te = &self.tease;
+        for &b in &te.bars {
+            in_range(f64::from(b), 1.0, 16.0, "planner.tease.bars")?;
+        }
+        for &g in &te.gap_bars {
+            in_range(f64::from(g), 4.0, 64.0, "planner.tease.gap_bars")?;
+        }
+        in_range(f64::from(te.level), 0.0, 1.0, "planner.tease.level")?;
+        in_range(te.fade_beats, 0.0, 4.0, "planner.tease.fade_beats")?;
+        in_range(
+            f64::from(te.blend_beats),
+            8.0,
+            64.0,
+            "planner.tease.blend_beats",
+        )?;
+        in_range(
+            f64::from(te.occurrences),
+            1.0,
+            8.0,
+            "planner.tease.occurrences",
+        )?;
+        in_range(te.remaining_s, 0.0, 600.0, "planner.tease.remaining_s")?;
+        let li = &self.loop_in;
+        for &p in &li.passes {
+            in_range(f64::from(p), 2.0, 16.0, "planner.loop_in.passes")?;
+        }
+        in_range(f64::from(li.level), 0.0, 1.0, "planner.loop_in.level")?;
+        in_range(
+            f64::from(li.stems_level),
+            0.0,
+            1.0,
+            "planner.loop_in.stems_level",
+        )?;
+        in_range(
+            f64::from(li.release_beats),
+            4.0,
+            32.0,
+            "planner.loop_in.release_beats",
+        )?;
+        in_range(f64::from(li.entries), 1.0, 8.0, "planner.loop_in.entries")?;
         let mu = &self.mashup;
         in_range(mu.max_stretch, 0.0, 0.2, "planner.mashup.max_stretch")?;
         in_range(
@@ -1129,6 +1246,10 @@ pub struct TemplateCosts {
     /// score, not the key labels, prices the fit, and its wow is earned only by partners
     /// (`planner.mashup.partner_score`).
     pub mashup_passage: TemplateCost,
+    /// `TeaseRecall` (TX-08): a blend onto the hook, with the hook teased before it.
+    pub tease_recall: TemplateCost,
+    /// `LoopIn` (TX-08): a bar of B's beat looped under A, then a quick blend.
+    pub loop_in: TemplateCost,
 }
 
 impl Default for TemplateCosts {
@@ -1152,6 +1273,8 @@ impl Default for TemplateCosts {
             acapella_bridge: c(0.15, 1.0, 0.3),
             half_double_time: c(0.1, 1.0, 0.15),
             mashup_passage: c(0.15, 1.0, 0.5),
+            tease_recall: c(0.1, 1.0, 0.35),
+            loop_in: c(0.1, 0.6, 0.2),
         }
     }
 }
@@ -1174,10 +1297,12 @@ impl TemplateCosts {
             T::AcapellaBridge => self.acapella_bridge,
             T::HalfDoubleTime => self.half_double_time,
             T::MashupPassage => self.mashup_passage,
+            T::TeaseRecall => self.tease_recall,
+            T::LoopIn => self.loop_in,
         }
     }
 
-    fn iter(&self) -> [(TemplateCost, &'static str); 13] {
+    fn iter(&self) -> [(TemplateCost, &'static str); 15] {
         [
             (self.blend_bass_swap, "planner.templates.blend_bass_swap"),
             (self.quick_blend, "planner.templates.quick_blend"),
@@ -1192,6 +1317,8 @@ impl TemplateCosts {
             (self.acapella_bridge, "planner.templates.acapella_bridge"),
             (self.half_double_time, "planner.templates.half_double_time"),
             (self.mashup_passage, "planner.templates.mashup_passage"),
+            (self.tease_recall, "planner.templates.tease_recall"),
+            (self.loop_in, "planner.templates.loop_in"),
         ]
     }
 }

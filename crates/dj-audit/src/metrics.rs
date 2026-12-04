@@ -77,6 +77,11 @@ impl Default for Gates {
 pub struct TransitionMeasure {
     /// Output time the transition starts changing anything audible, seconds.
     pub start_s: f64,
+    /// Output time its main part starts: `start_s`, except after a tease (TX-08), where it is
+    /// the real entry's. S2 compares the mix with each song's own rises over a stretch as long
+    /// as the transition from here (as long as a tease and all would reach back into the
+    /// outgoing song's own entry).
+    pub main_start_s: f64,
     /// Output time of the pivot, seconds.
     pub pivot_s: f64,
     /// Output time the outgoing song is fully out, seconds.
@@ -640,7 +645,7 @@ pub fn score_with(
     // each song's largest rise over an equally long stretch just outside it (A before, B
     // after). Songs swing several dB from beat to beat; that is not the transition's doing.
     let (from, to) = (m.start_s - 1.0, m.end_s + 2.0);
-    let span = to - from;
+    let span = to - (m.main_start_s.max(m.start_s) - 1.0);
     // A rise that begins once the outgoing song (and its echo) has fallen silent, past the
     // meter's window, or ends before the incoming song entered, is one song's own: its own
     // stop and restart straddling the window's edge is not the transition's doing.
