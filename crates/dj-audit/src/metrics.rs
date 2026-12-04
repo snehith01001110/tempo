@@ -238,12 +238,28 @@ pub fn hole(mix: &Curves, body_a: f32, body_b: f32, from: f64, to: f64) -> f32 {
 
 /// The largest rise in momentary loudness over half a second within `from..=to`.
 pub fn jump(mix: &Curves, from: f64, to: f64) -> f32 {
+    jump_touching(mix, from, to, f64::NEG_INFINITY, f64::INFINITY)
+}
+
+/// The momentary meter's window, seconds: a song that stops still reads for this long.
+pub const METER_WINDOW_S: f64 = 0.4;
+
+/// The largest rise in momentary loudness over half a second within `from..=to` that
+/// touches `lo..=hi`: begins by `hi` and ends from `lo` on. Outside the span both songs
+/// sound in, a rise is one song's own (S2).
+pub fn jump_touching(mix: &Curves, from: f64, to: f64, lo: f64, hi: f64) -> f32 {
     let lag = (0.5 / STEP_S).round() as usize;
-    let m = span(&mix.momentary, mix, from, to);
+    let r = mix.range(from, to);
+    let first = r.start;
+    let Some(m) = mix.momentary.get(r) else {
+        return 0.0;
+    };
     if m.len() <= lag {
         return 0.0;
     }
+    let time = |i: usize| mix.start_s + (first + i) as f64 * STEP_S;
     (0..m.len() - lag)
+        .filter(|&i| time(i) <= hi + 1e-9 && time(i + lag) >= lo - 1e-9)
         .map(|i| m[i + lag] - m[i])
         .fold(0.0f32, f32::max)
 }
@@ -555,7 +571,11 @@ pub fn score(
     // after). Songs swing several dB from beat to beat; that is not the transition's doing.
     let (from, to) = (m.start_s - 1.0, m.end_s + 2.0);
     let span = to - from;
-    let mix_jump_db = jump(mix, from, to);
+    // A rise that begins once the outgoing song (and its echo) has fallen silent, past the
+    // meter's window, or ends before the incoming song entered, is one song's own: its own
+    // stop and restart straddling the window's edge is not the transition's doing.
+    let alone_from = m.end_s.max(m.outgoing_end_s) + METER_WINDOW_S;
+    let mix_jump_db = jump_touching(mix, from, to, m.start_s, alone_from);
     let own_jump_db = jump(a, from - span, from).max(jump(b, to, to + span));
     let jump_db = (mix_jump_db - own_jump_db).max(0.0);
     let exit_lu = below_body(a, body_a, m.start_s - 8.0, m.start_s);
@@ -778,6 +798,18 @@ mod tests {
             "{}",
             jump(&ramp, 20.0, 40.0)
         );
+    }
+
+    #[test]
+    fn a_rise_after_the_outgoing_song_has_gone_is_the_incoming_songs_own() {
+        // B alone restarts 1.5 s after the transition ended (a break, then its drop): inside
+        // S2's window, outside the span both songs sound in.
+        let mut mix = flat(0.0, 60.0, -14.0);
+        set(&mut mix, 30.0, 31.5, -31.0);
+        assert!((jump(&mix, 19.0, 32.0) - 17.0).abs() < 0.01);
+        assert!(jump_touching(&mix, 19.0, 32.0, 20.0, 30.0 + METER_WINDOW_S) < 0.01);
+        // The same slam while A still sounds counts.
+        assert!((jump_touching(&mix, 19.0, 32.0, 20.0, 31.2) - 17.0).abs() < 0.01);
     }
 
     #[test]

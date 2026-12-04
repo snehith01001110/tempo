@@ -243,6 +243,23 @@ fn power_mean(values: &[f64]) -> f64 {
     db(values.iter().map(|v| 10f64.powf(v / 10.0)).sum::<f64>() / values.len() as f64)
 }
 
+/// The audit's momentary meter window, seconds: a song that stops still reads this long.
+const METER_WINDOW_S: f64 = 0.4;
+
+/// The largest rise over `JUMP_LAG_S` in `mix` (`(time, level)` every `STEP_S`) that touches
+/// `lo..=hi`, as the audit counts S2: a rise wholly before B enters or after A (and its
+/// echo) has gone is one song's own.
+fn largest_rise_touching(mix: &[(f64, f64)], lo: f64, hi: f64) -> f64 {
+    let lag = (JUMP_LAG_S / STEP_S).round() as usize;
+    if mix.len() <= lag {
+        return 0.0;
+    }
+    (0..mix.len() - lag)
+        .filter(|&i| mix[i].0 <= hi + 1e-9 && mix[i + lag].0 >= lo - 1e-9)
+        .map(|i| mix[i + lag].1 - mix[i].1)
+        .fold(0.0f64, f64::max)
+}
+
 /// The largest rise over `JUMP_LAG_S` in a series sampled every `STEP_S`.
 fn largest_rise(levels: &[f64]) -> f64 {
     let lag = (JUMP_LAG_S / STEP_S).round() as usize;
@@ -297,21 +314,21 @@ pub(crate) fn predict(
                 // A stops `cut_gap_beats` before the pivot (ADR 0033).
                 let gap = f64::from(spec.params.cut_gap_beats) * period;
                 (
-                Part {
-                    track: a,
-                    src: Box::new(native_a),
-                    gain: Box::new(move |u| if u < -gap { 1.0 } else { 0.0 }),
-                    bands: Box::new(|_| OPEN),
-                },
-                Part {
-                    track: b,
-                    src: Box::new(native_b),
-                    gain: Box::new(|u| if u >= 0.0 { 1.0 } else { 0.0 }),
-                    bands: Box::new(|_| OPEN),
-                },
-                None,
-                (-gap - spec.length_s, 0.0),
-            )
+                    Part {
+                        track: a,
+                        src: Box::new(native_a),
+                        gain: Box::new(move |u| if u < -gap { 1.0 } else { 0.0 }),
+                        bands: Box::new(|_| OPEN),
+                    },
+                    Part {
+                        track: b,
+                        src: Box::new(native_b),
+                        gain: Box::new(|u| if u >= 0.0 { 1.0 } else { 0.0 }),
+                        bands: Box::new(|_| OPEN),
+                    },
+                    None,
+                    (-gap - spec.length_s, 0.0),
+                )
             }
             (TemplateKind::EchoOut, _) => {
                 let build = f64::from(spec.length_beats) * period;
@@ -641,7 +658,8 @@ pub(crate) fn predict(
             .collect()
     };
     let own_jump = largest_rise(&own(&part_a, from - span)).max(largest_rise(&own(&part_b, to)));
-    let jump_db = (largest_rise(&levels) - own_jump).max(0.0);
+    let rise = largest_rise_touching(&mix, window.0, window.1 + METER_WINDOW_S);
+    let jump_db = (rise - own_jump).max(0.0);
     // S5 over the transition, as the audit counts it: 0.1 s steps where both basses sound.
     let clash_steps = mix
         .iter()
