@@ -6,6 +6,7 @@
 
 pub mod activity;
 mod bands;
+pub mod character;
 mod chroma;
 pub mod decode;
 mod describe;

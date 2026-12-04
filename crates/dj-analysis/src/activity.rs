@@ -136,7 +136,8 @@ pub fn from_mix_map(map: &MixMap, cfg: &ActivityConfig) -> Activity {
 
 /// Fills what `activity` knows into a track's analysis: each section's `vocal_activity` (its
 /// beats' mean vocal activity) and `has_beat` (its mean drums activity reaches
-/// `section_beat_on`), and each mix point's [`PointVocal`]. What the source does not know is
+/// `section_beat_on`), the character's vocal share (AN-06), and each mix point's
+/// [`PointVocal`]. What the source does not know is
 /// left as the beat analysis made it.
 pub fn apply(analysis: &mut TrackAnalysis, activity: &Activity, cfg: &ActivityConfig) {
     let Some(grid) = &analysis.grid else {
@@ -160,6 +161,13 @@ pub fn apply(analysis: &mut TrackAnalysis, activity: &Activity, cfg: &ActivityCo
         }
         if let Some(d) = activity.stem(Stem::Drums).and_then(|v| mean(v, range)) {
             s.has_beat = d >= cfg.section_beat_on;
+        }
+    }
+    // The vocals known, the character's vocal share follows the sections' (AN-06).
+    if activity.stem(Stem::Vocals).is_some() {
+        let share = crate::character::vocal_share(analysis);
+        if let Some(c) = &mut analysis.character {
+            c.vocal_share = share;
         }
     }
     let (Some(lines), Some(map)) = (&activity.vocal_lines, &mut analysis.mix_map) else {

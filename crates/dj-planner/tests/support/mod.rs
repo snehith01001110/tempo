@@ -235,6 +235,8 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
         events: Vec::new(),
         hook: None,
         beat_notes: Vec::new(),
+        title_words: Vec::new(),
+        character: None,
     }
 }
 

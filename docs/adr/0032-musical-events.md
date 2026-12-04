@@ -77,3 +77,30 @@ Analyzer version 10.
   the fixtures; real music has no truth for it. Aggregate counts on the real set and items on
   the listening checklist stand in until the owner listens.
 - Old analyses load (the new fields default to empty) and are redone by the version bump.
+
+## Amendment (AN-06): who the song is by, and what it sounds like
+
+Analyzer version 11. Identity and planner inputs, not analysis parameters: nothing here keys
+the cache beyond the analyzer version.
+
+- **Tags** (ADR 0011's hints, widened): title, artist, album, album artist, year (the first
+  year a date tag names) and genre, besides the BPM and key hints; missing is unknown. A WAV's
+  INFO chunk is read by symphonia 0.6.1 and then dropped by its reader, so a WAV's tags are
+  unknown (a test notices when that changes).
+- **Title words** (`dj_core::words`, `TrackAnalysis::title_words`): lower case; bracketed
+  parts, a guest credit ("feat.", "ft.", "featuring") and a dash before a version word
+  ("remaster", "edit", "version", "mix", …) removed; apostrophes dropped; an English stop list.
+  From the title tag, or the file name (underscores as spaces) when there is none, and for
+  nothing else.
+- **Sound character** (`dj_core::character::SoundCharacter`, `TrackAnalysis::character`):
+  sixteen raw numbers from what the analysis already has: tempo folded to 80–160 BPM; the share
+  of energy below 250 Hz, to 4 kHz and above (the engine EQ's bands); the percussive share;
+  attacks per second; dynamic range (beats' loudness, 95th less 10th percentile); body level
+  before normalisation; vocal share (filled at a set's start when a source knows the vocals);
+  how fast the harmony changes (1 − cosine between consecutive bars' notes); swing (where the
+  strongest off-beat attack falls); intro length to the first drums; tonalness; the meter;
+  energy; energy spread across sections. `CharacterScale` scales them across the library being
+  chosen from (mean and spread of each) and gives a distance over the values two songs both
+  know. A spectral brightness was tried and dropped: on the key suite (one arrangement in
+  several keys) it moved with the key's register by up to 2.7 spreads, more than it separated
+  idioms. The planner's use of it (in place of the provisional energy number) is TX-10's.

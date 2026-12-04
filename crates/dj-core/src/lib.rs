@@ -12,6 +12,7 @@
 pub const PRODUCT_NAME: &str = "dj";
 
 pub mod analysis;
+pub mod character;
 pub mod config;
 pub mod decode;
 pub mod feedback;
@@ -21,6 +22,7 @@ pub mod stems;
 pub mod timeline;
 pub mod transition;
 pub mod visuals;
+pub mod words;
 
 #[cfg(test)]
 pub(crate) mod golden;

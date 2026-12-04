@@ -399,6 +399,28 @@ fn absorb_tag(tags: &mut TrackTags, tag: &Tag) {
         Some(StandardTag::Album(s)) if tags.album.is_none() => {
             tags.album = Some(s.as_str().to_owned());
         }
+        Some(StandardTag::AlbumArtist(s)) if tags.album_artist.is_none() => {
+            tags.album_artist = Some(s.as_str().to_owned());
+        }
+        Some(StandardTag::Genre(s)) if tags.genre.is_none() => {
+            tags.genre = Some(s.as_str().to_owned());
+        }
+        Some(
+            StandardTag::ReleaseYear(y)
+            | StandardTag::RecordingYear(y)
+            | StandardTag::OriginalReleaseYear(y)
+            | StandardTag::OriginalRecordingYear(y),
+        ) if tags.year.is_none() => {
+            tags.year = Some(i32::from(*y));
+        }
+        Some(
+            StandardTag::ReleaseDate(s)
+            | StandardTag::RecordingDate(s)
+            | StandardTag::OriginalReleaseDate(s)
+            | StandardTag::OriginalRecordingDate(s),
+        ) if tags.year.is_none() => {
+            tags.year = parse_year(s);
+        }
         _ => {}
     }
     let Some(text) = text else { return };
@@ -428,6 +450,20 @@ fn absorb_tag(tags: &mut TrackTags, tag: &Tag) {
             source,
         });
     }
+}
+
+/// The year a date tag starts with (`2019`, `2019-05-03`, `2019/05`); years outside
+/// 1000..=9999 are rejected.
+pub fn parse_year(text: &str) -> Option<i32> {
+    let digits: String = text
+        .trim()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    if digits.len() != 4 {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// Parses a BPM tag (`124`, `124.00`, `124,5`). Values outside 20..=400 are rejected.
@@ -481,6 +517,16 @@ mod tests {
 
     fn key(tonic: i32, mode: Mode) -> Key {
         Key::new(PitchClass::wrapping(tonic), mode)
+    }
+
+    #[test]
+    fn year_tags() {
+        assert_eq!(parse_year("2019"), Some(2019));
+        assert_eq!(parse_year(" 2019-05-03"), Some(2019));
+        assert_eq!(parse_year("2019/05"), Some(2019));
+        assert_eq!(parse_year("19"), None);
+        assert_eq!(parse_year("May 2019"), None);
+        assert_eq!(parse_year(""), None);
     }
 
     #[test]

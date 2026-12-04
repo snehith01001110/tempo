@@ -112,6 +112,14 @@ pub struct TrackAnalysis {
     /// without trusting a key name.
     #[serde(default)]
     pub beat_notes: Vec<[u8; 12]>,
+    /// The title's words (AN-06, [`crate::words::title_words`]): from the title tag, or the file
+    /// name when there is none. Empty in analyses made before it existed.
+    #[serde(default)]
+    pub title_words: Vec<String>,
+    /// What the song sounds like (AN-06), in raw units; the planner scales it across the
+    /// library. `None` in analyses made before it existed.
+    #[serde(default)]
+    pub character: Option<crate::character::SoundCharacter>,
 }
 
 /// Which bars repeat which (AN-01): the bar-to-bar similarity of instrumentation and rhythm
@@ -585,6 +593,15 @@ pub struct TrackTags {
     pub artist: Option<String>,
     /// Album.
     pub album: Option<String>,
+    /// Album artist (AN-06).
+    #[serde(default)]
+    pub album_artist: Option<String>,
+    /// Year of release or recording, the first one the file names (AN-06).
+    #[serde(default)]
+    pub year: Option<i32>,
+    /// Genre, as the tag says it (AN-06).
+    #[serde(default)]
+    pub genre: Option<String>,
     /// BPM hint.
     pub bpm: Option<TagValue<f64>>,
     /// Key hint.

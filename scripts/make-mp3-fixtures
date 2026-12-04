@@ -35,6 +35,13 @@ echo "89504e470d0a1a0a0000000d49484452000000080000000808020000004b6d29dc00000011
 lame "${common[@]}" -V 4 --tt "mp3_source_124 cover" --ti "$work/cover.png" \
   "$src" "$out/mp3_source_124.cover.mp3"
 
+# 5. CBR with every tag the library reads (AN-06): title words with a version and a guest,
+#    album, album artist, year and genre. Invented names.
+lame --quiet --noreplaygain -q 2 --id3v2-only -b 128 --cbr \
+  --tt "Night Drive (Radio Edit) feat. Somebody Else" --ta "dj-fixtures" --tl "Test Album" \
+  --tv TPE2="Various Fixtures" --ty 2019 --tg "House" \
+  "$src" "$out/mp3_source_124.tagged.mp3"
+
 cp "$work/mp3_source_124.truth.json" "$out/"
 lame --version | head -1 > "$out/ENCODER.txt"
 ls -l "$out"

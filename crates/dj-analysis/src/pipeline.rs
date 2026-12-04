@@ -16,7 +16,7 @@ use crate::traits::{AnalysisError, BeatTracker, RawBeats};
 use crate::{bands, describe, events, key, loudness, mixmap, signal, structure};
 
 /// Version of the analysis code. Bump when results change for the same inputs and config.
-pub const ANALYZER_VERSION: u32 = 10;
+pub const ANALYZER_VERSION: u32 = 11;
 
 /// Shortest track worth analyzing, in seconds.
 const MIN_DURATION_S: f64 = 4.0;
@@ -147,7 +147,13 @@ impl Analyzer {
         }
         decoded?;
         let tags = decoder.read_tags(path).unwrap_or_default();
-        self.analyze_front(front, tags, track_id, decoder.id())
+        let untitled = tags.title.is_none();
+        let mut out = self.analyze_front(front, tags, track_id, decoder.id())?;
+        // No title tag: the file name stands in for the title's words, and for nothing else.
+        if untitled && let Some(name) = path.file_stem().and_then(|n| n.to_str()) {
+            out.0.title_words = dj_core::words::title_words(&name.replace('_', " "));
+        }
+        Ok(out)
     }
 
     /// Uses `raw`, an earlier output of the beat model `tracker` (its provenance id) on the
@@ -324,11 +330,21 @@ impl Analyzer {
             events: found_events,
             hook: None,
             beat_notes,
+            title_words: Vec::new(),
+            character: None,
         };
         let mut analysis = analysis;
         // Section labels and the hook (AN-02, AN-04), without vocal activity: a set's start
         // makes them again when a source knows the vocals (AN-03).
         events::describe(&mut analysis, &self.cfg.events);
+        // Identity and what it sounds like (AN-06).
+        analysis.title_words = analysis
+            .tags
+            .title
+            .as_deref()
+            .map(dj_core::words::title_words)
+            .unwrap_or_default();
+        analysis.character = Some(crate::character::character(&analysis, &onset));
         Ok((
             analysis,
             Diagnostics {
