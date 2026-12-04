@@ -86,7 +86,10 @@ test("what was expected and what happened: predicted and measured against the li
   ).toEqual(["Number", "Predicted", "Measured", "Limit"]);
   expect(exp).toHaveTextContent("Not measured yet");
   const rows = scoreRows(d);
-  expect(rows[0]?.predicted).toMatch(/^\d+\.\d LU$/);
+  // A dip below the quieter song's body; negative when the mix never falls below it, as in
+  // the recorded plan since TX-03 (planner version 4).
+  expect(rows[0]?.predicted).toMatch(/^-?\d+\.\d LU$/);
+  expect(rows[0]?.predicted).toBe(`${d.prediction?.hole_lu.toFixed(1)} LU`);
   expect(rows[0]?.measured).toBe("—");
 });
 

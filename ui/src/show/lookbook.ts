@@ -233,6 +233,14 @@ export function makeTransition(
   t.cause = "planned";
   t.from = out;
   t.to = into;
+  // The recorded plan's shortlist with the story's song in the chosen place: the recorded
+  // plan may have chosen another song, which takes the story song's place, so the costs, the
+  // ranks and the choice keep the recorded plan's shape.
+  const picked = t.shortlist.find((c) => c.chosen)?.track;
+  if (picked && picked !== into)
+    t.shortlist = t.shortlist.map((c) =>
+      c.track === picked ? { ...c, track: into } : c.track === into ? { ...c, track: picked } : c,
+    );
   t.start_s = cut ? start - 0.01 : start;
   t.pivot_s = pivot;
   t.outgoing_end_s = end;
@@ -245,7 +253,7 @@ export function makeTransition(
     incoming: into,
     outgoing_bar: opts.fromBar,
     outgoing_s: start,
-    incoming_bar: 1,
+    incoming_bar: opts.entryBar ?? 1,
     incoming_s: entry,
     length_beats: cut ? 0 : beats,
     length_s: end - start,
