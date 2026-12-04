@@ -107,6 +107,24 @@ pub struct AuditTransition {
     /// rendered and the repairs that made it. Absent in audits before TX-04.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audition: Option<crate::audition::AuditionNote>,
+    /// Whether the outgoing song is left just after a hook (TX-05): its exit lies from half a
+    /// bar before the end of a hook occurrence to a phrase after it. Absent when the song's
+    /// hook or the transition's spec is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_hook: Option<bool>,
+}
+
+/// Whether a song left at `exit_s` of its audio is left just after a hook: from half a bar
+/// before the end of an occurrence to `phrase_bars` bars after it; `None` without a hook.
+fn follows_hook(a: &TrackAnalysis, exit_s: f64, phrase_bars: u32) -> Option<bool> {
+    let hook = a.hook.as_ref()?;
+    let bar_s = a
+        .grid
+        .as_ref()
+        .map_or(2.0, |g| 60.0 / g.tempo.bpm * f64::from(g.beats_per_bar));
+    Some(hook.occurrences.iter().any(|o| {
+        exit_s >= o.end_s - bar_s / 2.0 && exit_s <= o.end_s + f64::from(phrase_bars) * bar_s
+    }))
 }
 
 /// Vocal lines: (start, end) in seconds.
@@ -473,6 +491,17 @@ pub fn audit(
             declares: t.declares,
             alternatives: extras.alternatives.get(i).cloned().unwrap_or_default(),
             audition: extras.auditions.get(i).cloned(),
+            after_hook: extras
+                .specs
+                .get(i)
+                .filter(|s| s.template == t.template)
+                .and_then(|s| {
+                    follows_hook(
+                        analyses.get(&t.from)?,
+                        s.outgoing_s,
+                        config.planner.transitions.phrase_bars,
+                    )
+                }),
         });
     }
 
@@ -600,9 +629,12 @@ pub fn score_transition(
         Ok(meter.finish())
     };
     let (curves_a, curves_b) = (alone(ka)?, alone(kb)?);
-    let from_s = (t.start_s - ONE_MARGIN_S).max(0.0);
+    // On the whole set's meter grid (steps from time 0), so a hard edge falls in the same
+    // momentary windows as in the audit of the whole set.
+    let from_s =
+        ((t.start_s - ONE_MARGIN_S).max(0.0) / crate::meter::STEP_S).floor() * crate::meter::STEP_S;
     let to_s = t.end_s.max(t.outgoing_end_s) + ONE_MARGIN_S;
-    let from = (from_s * sr) as u64;
+    let from = (from_s * sr).round() as u64;
     let mut meter = Meter::new(sr_u, from as f64 / sr, false).map_err(AuditError::Meter)?;
     let range = RenderRange {
         from,
@@ -690,10 +722,16 @@ pub(crate) fn scorecard(
         60.0 / g.tempo.bpm / ratio_at(ca, t.pivot_s).max(1e-3)
     });
     let tol = (beat_s / 8.0).max(0.03);
+    // A short family may leave and enter on a half phrase (TX-05, ADR 0050; ADR 0022 amended).
+    let bars = if t.template.is_short() {
+        (phrase_bars / 2).max(1)
+    } else {
+        phrase_bars
+    };
     let on_phrase = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Option<bool> {
         let a = an?;
         let src = source_at(&clip.warp, t.pivot_s, sr)?;
-        Some(near(&phrase_starts(a, phrase_bars), src, tol))
+        Some(near(&phrase_starts(a, bars), src, tol))
     };
     let pitch = |clip: &Clip, at: f64| lane_value(clip.lanes.pitch_semitones.as_ref(), at, sr, 0.0);
     let keys_clash = match (aa.and_then(|a| a.key.key), ab.and_then(|b| b.key.key)) {

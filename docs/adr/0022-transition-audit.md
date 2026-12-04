@@ -113,3 +113,9 @@ Status: Accepted (2026-12-03). From `docs/m10/plan.md` section 4.
   as a step and what followed decided, or, when the pair did not allow it at all: not
   beat-matchable, tempo gap, tempos already match (a tempo ramp), no beatless passage (a
   filter fade), no phrase point. Per transition in the report; counts only in the summary.
+
+## Amendment (M10, TX-05): half phrases for short families
+
+S10 accepts a half-phrase point (every `phrase_bars / 2` bars from each section start) when
+the family is short: the quick blend, the echo-out and the cut on the one (ADR 0050). Longer
+families are still judged on the whole phrase.

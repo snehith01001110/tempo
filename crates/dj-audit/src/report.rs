@@ -52,6 +52,9 @@ pub struct Summary {
     /// Audition (TX-04), when the transitions were settled by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audition: Option<AuditionSummary>,
+    /// Exits that follow a hook (TX-05): (following one, with the outgoing song's hook known).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exits_after_hook: Option<(usize, usize)>,
 }
 
 /// What audition did over a set of transitions (TX-04).
@@ -294,6 +297,10 @@ pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
         sets: None,
         causes: count_causes(t),
         audition: summarize_auditions(t),
+        exits_after_hook: {
+            let known: Vec<bool> = t.iter().filter_map(|x| x.after_hook).collect();
+            (!known.is_empty()).then(|| (known.iter().filter(|&&b| b).count(), known.len()))
+        },
     }
 }
 
@@ -400,6 +407,12 @@ pub fn summary_text(s: &Summary) -> String {
             a.renders,
             pair(a.prediction_p90),
             pair(a.agreement_p90)
+        );
+    }
+    if let Some((after, known)) = s.exits_after_hook {
+        let _ = writeln!(
+            o,
+            "  exits after a hook: {after} of {known} with the outgoing song's hook known"
         );
     }
     if let Some(v) = &s.sets {

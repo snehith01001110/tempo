@@ -92,6 +92,17 @@ impl TemplateKind {
         }
     }
 
+    /// Whether the family is short enough to leave or enter on a half phrase (AN-01, TX-05):
+    /// four bars into an eight-bar phrase. A quick blend, an echo-out and a cut are over within
+    /// a bar or four, so they may land on the music's own four-bar lines; a long blend or a
+    /// fade keeps to phrase starts, and so does the scorecard's S10 for it (ADR 0050).
+    pub const fn is_short(self) -> bool {
+        matches!(
+            self,
+            TemplateKind::QuickBlend | TemplateKind::EchoOut | TemplateKind::CutOnOne
+        )
+    }
+
     /// Whether the template aligns beat grids (and therefore needs trusted grids and meter).
     pub const fn is_synced(self) -> bool {
         matches!(

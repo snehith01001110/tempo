@@ -56,7 +56,10 @@ side_by_side() {
       row("V2 family runs / variant repeats"; if .sets then "\(.sets.family_runs) / \(.sets.variant_repeats)" else null end),
       row("V3 range, poorest set"; .sets.range_min),
       row("V4 moments"; .sets.moments_share | pct),
-      row("V6 level steps over 3 LU"; .sets.level_steps_over)
+      row("V6 level steps over 3 LU"; .sets.level_steps_over),
+      row("audition: first picks rejected / repaired"; if .audition then "\(.audition.rejected) / \(.audition.repaired)" else null end),
+      row("audition: none passed / renders"; if .audition then "\(.audition.none_passed) / \(.audition.renders)" else null end),
+      row("exits after a hook (hook known)"; if .exits_after_hook then "\(.exits_after_hook[0]) / \(.exits_after_hook[1])" else null end)
     ]
     + [(($a[0].failing // []) + ($b[0].failing // []) | map(.[0]) | unique[]) as $g
         | row("failing: " + $g; (.failing // [] | map(select(.[0] == $g)) | .[0][1]) // 0)]
