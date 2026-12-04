@@ -401,3 +401,19 @@ Frames: `cd ui && npm run build:kit && npx playwright test e2e/engineparts.spec.
       read in the time a pass takes (about 2 s)?
 - [ ] The library's quiet line while songs are still analysed and stems separate: one line,
       or too much to take in?
+
+## M10: the licence in the app (RL-08)
+
+Build both: `scripts/app` and `scripts/app --licence-check --out target/app-licence`. Run each
+with `DJ_HOME` under `target/`.
+
+- [ ] The default app: no "Add Licence File…" in the app menu, nothing about a licence in About,
+      no Licence panel in Health.
+- [ ] The licence-check app: the app menu has "Add Licence File…" under Check for Updates;
+      About shows "Trial: 14 days left." under the build line.
+- [ ] Add Licence File… opens a file panel ("Add"); choosing any text file shows a sheet over
+      the console, "The licence file was not added", with the engine's reason and the trial's
+      line; Cancel in the panel shows nothing.
+- [ ] Health, in that app and in a browser: a "Licence" panel between Ratings and Licences with
+      the trial's line and "Add a licence file…", which opens the system panel; the answer
+      appears under the button.
