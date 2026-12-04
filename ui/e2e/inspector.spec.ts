@@ -133,7 +133,9 @@ test("live: I, the gate, the caption and the set log open it; the show never res
         ).__djShow?.frame?.gate;
         return f ? { x: (f.x0 + f.x1) / 2, y: f.y - 4 } : null;
       });
-    await expect.poll(gateAt, { timeout: 15_000 }).not.toBeNull();
+    // A skip leaves within a minute and the gate stands in the show from 28 s ahead
+    // (AHEAD_S): up to 32 s after the press (on CI one landed 43 s away), with room for load.
+    await expect.poll(gateAt, { timeout: 60_000 }).not.toBeNull();
     const gate = await gateAt();
     if (gate) await page.mouse.click(gate.x, gate.y);
     await expect(panel).toBeVisible();
