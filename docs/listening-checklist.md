@@ -214,3 +214,12 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   opens. Does the build sound like a deliberate acapella, or like a hole before the drop?
 - [ ] TX-06: a part swap: does trading drums, bass, music and vocal one at a time sound like
   one record turning into another, or like two records glued at four seams?
+- [ ] TX-07: a mashup passage on real music (personal build, htdemucs stems; the audit's
+  clips of `mashup_passage/.../acapella-out` and `acapella-in`): does the vocal sit in the
+  other song's key and groove, or does it sound off-key or off-beat against it? Where the
+  instrumental is shifted a semitone or two, is the shift heard as wrong (tone, artefacts)?
+  Does the instrumental's own vocal bleed through its muted stem? Over 16 or 32 bars, does
+  the passage hold interest, or is it too long?
+- [ ] TX-07: the map's ranking: listen to a song's best-scored partner and to a partner
+  scored just above `min_score` (0.4). Is the best one the better mashup, and is the barely
+  admitted one still acceptable?
