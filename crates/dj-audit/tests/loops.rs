@@ -340,6 +340,7 @@ fn the_audit_measures_s17_at_the_seams_of_a_transition() {
         end_s: (after + 2 * beat) as f64 / sr,
         predicted: None,
         predicted_bass_clash_beats: None,
+        declares: TemplateKind::CutOnOne.declarations(),
     };
     let media = &f.media;
     let mut load = |id: TrackId| -> Result<std::sync::Arc<TrackBuffer>, dj_engine::EngineError> {

@@ -208,7 +208,12 @@ fn audit(tmp: &Path) -> Vec<Value> {
         let _ = std::fs::remove_file(path.with_extension("truth.json"));
     }
     let config = tmp.join("config.toml");
-    std::fs::write(&config, "[analysis]\nbeat_tracker = \"dsp\"\n").unwrap();
+    // The system's vocal activity off, as acceptance_m8: recorded results stay comparable.
+    std::fs::write(
+        &config,
+        "[analysis]\nbeat_tracker = \"dsp\"\n[analysis.stems]\nsystem_activity = false\n",
+    )
+    .unwrap();
     let out = tmp.join("audit");
     let output = Command::new(env!("CARGO_BIN_EXE_dj"))
         .env("DJ_HOME", tmp.join("home"))
@@ -251,9 +256,8 @@ fn audit(tmp: &Path) -> Vec<Value> {
 const PASSING: [usize; 3] = [14, 12, 12];
 
 /// Gates the pairs allowed and the planner still missed, as recorded (TX-03: not met). Seed 2
-/// could have played five families: a filter fade was possible at one transition, where the
-/// quick blend chosen cost less; variety has no term for the range (a
-/// bonus for a family not yet played was tried and cost two more gate failures).
+/// could have played five families where it played four: variety has no term for the range
+/// (a bonus for a family not yet played was tried and cost two more gate failures).
 const KNOWN: &[&str] = &["seed 2: V3 4 families, 5 possible together"];
 
 #[test]
