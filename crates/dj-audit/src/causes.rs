@@ -191,6 +191,16 @@ fn absent(t: TemplateKind, facts: PairFacts, tempo: &TempoMatchConfig) -> Cause 
             }
         }
         TemplateKind::FilterFade => Cause::NoBeatlessPassage,
+        // The stem families are synced: past the ramp's reach the tempo is the cause.
+        TemplateKind::PartSwap
+        | TemplateKind::VocalSafeBlend
+        | TemplateKind::DrumsBridge
+        | TemplateKind::AcapellaBridge
+        | TemplateKind::HalfDoubleTime
+            if facts.both_full && facts.tempo_gap.is_none_or(|g| g > tempo.sync_with_ramp_max) =>
+        {
+            Cause::TempoGap
+        }
         TemplateKind::DrumsBridge | TemplateKind::AcapellaBridge if facts.both_full => {
             Cause::NoStems
         }
@@ -272,6 +282,10 @@ mod tests {
         );
         assert_eq!(
             absent(TemplateKind::TempoRampBlend, far, &tempo),
+            Cause::TempoGap
+        );
+        assert_eq!(
+            absent(TemplateKind::DrumsBridge, far, &tempo),
             Cause::TempoGap
         );
         let same = PairFacts {
