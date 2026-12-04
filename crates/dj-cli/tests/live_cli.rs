@@ -49,7 +49,7 @@ fn soak_runs_clean_on_a_small_library() {
 
 /// TX-12: skips at random moments (a third of the soak's commands) keep every invariant, and
 /// the set the soak played, rendered and measured afterwards, passes the scorecard's gates at
-/// every skip.
+/// every pressed skip; a "sooner" one fails at most the phrase gate.
 #[test]
 fn soak_with_skips_passes_the_gates() {
     let tmp = tempfile::tempdir().unwrap();
@@ -63,7 +63,7 @@ fn soak_with_skips_passes_the_gates() {
         .arg(tmp.path().join("lib.sqlite"))
         .arg("--models")
         .arg(tmp.path().join("no-models"))
-        .args(["--hours", "0.25", "--max-gap", "20"])
+        .args(["--hours", "0.15", "--max-gap", "20"])
         .arg("--audit")
         .arg(&audit)
         .output()
@@ -77,14 +77,33 @@ fn soak_with_skips_passes_the_gates() {
     );
     assert!(stdout.contains("PASS"));
     assert!(audit.join("report.html").exists());
+    // "skips: 9 of 10 transitions meet every gate (pressed 6 of 6, sooner 3 of 4, ...".
     let line = stdout
         .lines()
         .find(|l| l.starts_with("skips: "))
         .expect("the skips' line");
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let (passing, of): (usize, usize) = (words[1].parse().unwrap(), words[3].parse().unwrap());
-    assert!(of >= 3, "too few skips to judge: {line}");
-    assert_eq!(passing, of, "{line}");
+    let pressed: Vec<usize> = line
+        .split("pressed ")
+        .nth(1)
+        .unwrap()
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter_map(|w| w.parse().ok())
+        .take(2)
+        .collect();
+    assert!(pressed[1] >= 3, "too few skips to judge: {line}");
+    assert_eq!(pressed[0], pressed[1], "{line}");
+    // "Sooner" leaves within two bars: on a downbeat, not always on a phrase (ADR 0026). It
+    // fails nothing else.
+    for l in stdout.lines().filter(|l| l.starts_with("  Sooner ")) {
+        let failures = l.split("): ").nth(1).unwrap();
+        assert_eq!(failures, "exit or entry off the phrase", "{l}");
+    }
+    assert!(
+        !stdout
+            .lines()
+            .any(|l| l.starts_with("  Skip ") || l.starts_with("  DeadAir ")),
+        "{stdout}"
+    );
 }
 
 /// PF-03: a set that starts on two tracks while the others arrive, then loses tracks and gets

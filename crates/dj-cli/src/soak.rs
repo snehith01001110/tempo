@@ -42,6 +42,7 @@ pub(crate) struct SoakArgs {
     /// measure each transition against the scorecard, as `dj audit` does: `audit.json` and
     /// `report.html` in this folder (no clips; it names songs, keep it under `target/`).
     /// Prints the summary, and how many of the skips' transitions meet every gate (TX-12).
+    /// The whole set is rendered in memory (about 1.4 GB an hour): keep `--hours` short.
     #[arg(long)]
     pub(crate) audit: Option<PathBuf>,
 }
@@ -266,9 +267,10 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
         }
         if now >= next_report {
             println!(
-                "{:>5.2} h  {} commands  {} xruns  {} resyncs  revision {}",
+                "{:>5.2} h  {} commands  {} auditioned  {} xruns  {} resyncs  revision {}",
                 now as f64 / f64::from(sr) / 3600.0,
                 commands,
+                auditions,
                 status.xruns,
                 status.resyncs,
                 status.revision
@@ -417,22 +419,29 @@ fn audit_played(
     let mut summary = dj_audit::report::summarize_transitions(&audit.transitions);
     summary.sets = dj_audit::report::summarize_sets(std::slice::from_ref(&audit.set));
     print!("{}", dj_audit::report::summary_text(&summary));
-    // The skips' transitions on their own: pressed, pressed again, or the dead-air guard's.
-    let skip = |i: usize| {
-        matches!(
-            session.cause(i),
-            Cause::Skip | Cause::Sooner | Cause::DeadAir
-        )
+    // The skips' transitions on their own: pressed, pressed again ("sooner": within two bars,
+    // so not always on a phrase), or the dead-air guard's.
+    let of = |cause: Cause| -> Vec<&dj_audit::AuditTransition> {
+        audit
+            .transitions
+            .iter()
+            .filter(|t| session.cause(t.index) == cause)
+            .collect()
     };
-    let skips: Vec<&dj_audit::AuditTransition> =
-        audit.transitions.iter().filter(|t| skip(t.index)).collect();
-    let passing = skips
-        .iter()
-        .filter(|t| t.scorecard.failures.is_empty())
-        .count();
+    let (first, sooner, dead) = (of(Cause::Skip), of(Cause::Sooner), of(Cause::DeadAir));
+    let count = |v: &[&dj_audit::AuditTransition]| {
+        v.iter().filter(|t| t.scorecard.failures.is_empty()).count()
+    };
     println!(
-        "skips: {passing} of {} transitions meet every gate (all: {} of {})",
-        skips.len(),
+        "skips: {} of {} transitions meet every gate (pressed {} of {}, sooner {} of {}, dead air {} of {}; all: {} of {})",
+        count(&first) + count(&sooner) + count(&dead),
+        first.len() + sooner.len() + dead.len(),
+        count(&first),
+        first.len(),
+        count(&sooner),
+        sooner.len(),
+        count(&dead),
+        dead.len(),
         audit
             .transitions
             .iter()
@@ -440,9 +449,28 @@ fn audit_played(
             .count(),
         audit.transitions.len()
     );
-    for t in skips.iter().filter(|t| !t.scorecard.failures.is_empty()) {
+    for t in audit.transitions.iter().filter(|t| {
+        matches!(
+            session.cause(t.index),
+            Cause::Skip | Cause::Sooner | Cause::DeadAir
+        ) && !t.scorecard.failures.is_empty()
+    }) {
+        // What came next, when it began before the incoming song had a bar to itself: an
+        // entry is measured over the bar after the transition.
+        let next = audit
+            .transitions
+            .get(t.index + 1)
+            .filter(|n| n.start_s < t.end_s + 2.0)
+            .map_or_else(String::new, |n| {
+                format!(
+                    " (the next transition, {:?}, began {:.1} s after it)",
+                    session.cause(n.index),
+                    n.start_s - t.end_s
+                )
+            });
         println!(
-            "  skip {} ({:?}): {}",
+            "  {:?} {} ({:?}): {}{next}",
+            session.cause(t.index),
             t.index + 1,
             t.template,
             t.scorecard.failures.join("; ")
