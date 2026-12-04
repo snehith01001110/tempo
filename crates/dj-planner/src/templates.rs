@@ -486,7 +486,10 @@ fn predicted_cost(
     let fails = |margin: f64, share: f64| {
         usize::from(pr.bass_clash_beats > sel.bass_clash_max_beats * share)
             + usize::from(keys_clash && pr.both_audible_s > sel.key_clash_max_s * share)
-            + usize::from(spec.declarations().moment && !lands(p.b, spec.incoming_s, cfg, margin))
+            + usize::from(
+                spec.declarations().moment
+                    && !lands(p.b, spec.incoming_s, cfg, margin.max(sel.impact_margin)),
+            )
             + usize::from(pr.hole_lu > sel.hole_gate_lu - margin)
             + usize::from(pr.jump_db > jump_gate - margin)
     };
@@ -502,7 +505,7 @@ fn predicted_cost(
 }
 
 /// Whether a moment landing on B at `t` meets the scorecard's S16 by B's analysis: its first
-/// bar near its body level and its bass back within a beat. True when B lacks the levels.
+/// bar near its body level and its bass back within half a beat. True when B lacks the levels.
 fn lands(b: &Prepared, t: f64, cfg: &PlannerConfig, margin: f64) -> bool {
     let sel = &cfg.selection;
     let period = b.beat_period().unwrap_or(0.5);
@@ -526,7 +529,8 @@ fn lands(b: &Prepared, t: f64, cfg: &PlannerConfig, margin: f64) -> bool {
             body - 10.0 * (sum / n as f64).max(1e-12).log10() <= sel.impact_first_bar_lu - margin
         }
     };
-    let bass = [0.1, 0.5, 0.9]
+    // Back by half a beat: the scorecard allows one, measured in 0.1 s steps.
+    let bass = [0.1, 0.5]
         .iter()
         .filter_map(|x| b.bass_db_at(t + x * period))
         .collect::<Vec<_>>();

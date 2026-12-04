@@ -266,6 +266,7 @@ hole_gate_lu = 3.0
 jump_gate_db = 4.0
 drop_jump_gate_db = 8.0
 gate_margin = 0.3
+impact_margin = 0.7
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7

@@ -353,6 +353,7 @@ impl PlannerConfig {
             (sel.jump_gate_db, "planner.selection.jump_gate_db"),
             (sel.drop_jump_gate_db, "planner.selection.drop_jump_gate_db"),
             (sel.gate_margin, "planner.selection.gate_margin"),
+            (sel.impact_margin, "planner.selection.impact_margin"),
         ] {
             in_range(value, 0.0, 10.0, field)?;
         }
@@ -869,6 +870,9 @@ pub struct SelectionConfig {
     /// How near its gate a predicted hole or jump counts as failing it, LU or dB (about the
     /// prediction's typical error).
     pub gate_margin: f64,
+    /// How near its S16 limit a moment's predicted first bar counts as failing it, LU (TX-03:
+    /// on real music cuts predicted inside the limit landed 0.2 to 0.4 LU outside it).
+    pub impact_margin: f64,
 }
 
 impl Default for SelectionConfig {
@@ -903,6 +907,7 @@ impl Default for SelectionConfig {
             jump_gate_db: 4.0,
             drop_jump_gate_db: 8.0,
             gate_margin: 0.3,
+            impact_margin: 0.7,
         }
     }
 }

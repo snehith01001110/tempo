@@ -258,6 +258,7 @@
           "hole_weight": 0.2,
           "impact_bass_db": 6.0,
           "impact_first_bar_lu": 2.0,
+          "impact_margin": 0.7,
           "jump_gate_db": 4.0,
           "jump_tolerance_db": 3.5,
           "jump_weight": 0.15,
@@ -1650,6 +1651,7 @@
             "hole_weight": 0.2,
             "impact_bass_db": 6.0,
             "impact_first_bar_lu": 2.0,
+            "impact_margin": 0.7,
             "jump_gate_db": 4.0,
             "jump_tolerance_db": 3.5,
             "jump_weight": 0.15,
@@ -1990,6 +1992,12 @@
           "type": "number",
           "format": "double",
           "default": 2.0
+        },
+        "impact_margin": {
+          "description": "How near its S16 limit a moment's predicted first bar counts as failing it, LU (TX-03:\non real music cuts predicted inside the limit landed 0.2 to 0.4 LU outside it).",
+          "type": "number",
+          "format": "double",
+          "default": 0.7
         },
         "jump_gate_db": {
           "description": "The scorecard's jump gate (S2), dB, likewise.",
