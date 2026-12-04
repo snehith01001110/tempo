@@ -557,6 +557,38 @@ fn generate() -> String {
         let _ = writeln!(out, "  Licence text: {}\n", refs.join(", "));
     }
 
+    let _ = writeln!(
+        out,
+        "\n== 5. Inside the app bundle, beside the dj binary ==\n"
+    );
+    for b in hand
+        .get("bundled")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let s = |k: &str| b.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "{} {}\n  Licence: {}\n  Source: {}\n  {}",
+            s("name"),
+            s("version"),
+            s("license"),
+            s("source"),
+            s("note")
+        );
+        match std::fs::read_to_string(root().join(s("license_file"))) {
+            Ok(text) => {
+                for line in copyright_lines(&text) {
+                    let _ = writeln!(out, "  {line}");
+                }
+                let n = texts.add(&format!("{} {}, LICENSE", s("name"), s("version")), &text);
+                let _ = writeln!(out, "  Licence text: [{n}] (LICENSE)\n");
+            }
+            Err(e) => problems.push(format!("{}: {}: {e}", s("name"), s("license_file"))),
+        }
+    }
+
     assert!(
         problems.is_empty(),
         "THIRD-PARTY-NOTICES cannot be generated:\n  {}",
@@ -627,4 +659,31 @@ fn texts_are_recognised() {
         Some("Apache-2.0")
     );
     assert_eq!(classify("some other words"), None);
+}
+
+/// RL-07: the Sparkle the app bundles (`scripts/fetch-sparkle`) is the one the notices name.
+#[test]
+fn the_bundled_sparkle_is_the_one_in_the_notices() {
+    let script = std::fs::read_to_string(root().join("scripts/fetch-sparkle")).expect("script");
+    let pinned = script
+        .lines()
+        .find_map(|l| l.strip_prefix("version="))
+        .expect("scripts/fetch-sparkle pins a version");
+    let hand: toml::Table = toml::from_str(
+        &std::fs::read_to_string(root().join("notices/hand-kept.toml")).expect("hand-kept.toml"),
+    )
+    .expect("hand-kept.toml parses");
+    let sparkle = hand["bundled"]
+        .as_array()
+        .expect("[[bundled]]")
+        .iter()
+        .find(|b| b["name"].as_str() == Some("Sparkle"))
+        .expect("a Sparkle entry");
+    assert_eq!(sparkle["version"].as_str(), Some(pinned));
+    assert!(
+        sparkle["license_file"]
+            .as_str()
+            .is_some_and(|f| f.contains(pinned)),
+        "the licence file is the pinned version's"
+    );
 }

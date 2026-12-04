@@ -43,3 +43,15 @@ name = "BLAKE3 (C and assembly)"
 inside_crate = "blake3"
 license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
 note = "The SIMD implementations in C and assembly in the blake3 crate's c/ folder are covered by the crate's own licence, listed with the crate above."
+
+# Code the app bundle carries beside the dj binary (RL-07): not a crate, so named here with the
+# version scripts/fetch-sparkle pins and the licence file kept under notices/licenses/.
+# crates/dj-cli/tests/notices.rs checks that the versions agree.
+
+[[bundled]]
+name = "Sparkle"
+version = "2.10.1"
+license = "MIT; inside it bsdiff and SUSignatureVerifier (BSD-2-Clause), sais-lite (MIT), ed25519 by Orson Peters (Zlib)"
+note = "The software-update framework in the app bundle (Contents/Frameworks/Sparkle.framework), used unmodified (arm64 code only); off unless the build names an update feed."
+source = "https://github.com/sparkle-project/Sparkle/tree/2.10.1"
+license_file = "notices/licenses/Sparkle-2.10.1-LICENSE.txt"
