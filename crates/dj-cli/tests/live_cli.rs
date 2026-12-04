@@ -47,6 +47,46 @@ fn soak_runs_clean_on_a_small_library() {
     assert!(stdout.contains("PASS"));
 }
 
+/// TX-12: skips at random moments (a third of the soak's commands) keep every invariant, and
+/// the set the soak played, rendered and measured afterwards, passes the scorecard's gates at
+/// every skip.
+#[test]
+fn soak_with_skips_passes_the_gates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let music = tmp.path().join("music");
+    library(&music);
+    let audit = tmp.path().join("audit");
+    let out = Command::new(env!("CARGO_BIN_EXE_dj"))
+        .arg("soak")
+        .arg(&music)
+        .arg("--db")
+        .arg(tmp.path().join("lib.sqlite"))
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .args(["--hours", "0.25", "--max-gap", "20"])
+        .arg("--audit")
+        .arg(&audit)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    println!("{stdout}");
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("PASS"));
+    assert!(audit.join("report.html").exists());
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with("skips: "))
+        .expect("the skips' line");
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let (passing, of): (usize, usize) = (words[1].parse().unwrap(), words[3].parse().unwrap());
+    assert!(of >= 3, "too few skips to judge: {line}");
+    assert_eq!(passing, of, "{line}");
+}
+
 /// PF-03: a set that starts on two tracks while the others arrive, then loses tracks and gets
 /// them back, as a folder that changes while it plays.
 #[test]

@@ -38,6 +38,12 @@ pub(crate) struct SoakArgs {
     /// as a folder that changes while it plays (PF-03).
     #[arg(long)]
     pub(crate) arrivals: bool,
+    /// Afterwards, render the set the soak played (every transition that was over) and
+    /// measure each transition against the scorecard, as `dj audit` does: `audit.json` and
+    /// `report.html` in this folder (no clips; it names songs, keep it under `target/`).
+    /// Prints the summary, and how many of the skips' transitions meet every gate (TX-12).
+    #[arg(long)]
+    pub(crate) audit: Option<PathBuf>,
 }
 
 /// Device callback size of the simulated output.
@@ -326,6 +332,9 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     for v in violations.iter().take(10) {
         println!("  violation: {v}");
     }
+    if let Some(out) = &args.audit {
+        audit_played(&config, &session, &library, status.rendered, out)?;
+    }
     for (cause, n) in session.error_causes() {
         println!("  plan error \u{d7}{n}: {cause}");
     }
@@ -335,4 +344,110 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Renders the transitions the soak played to their end (up to output sample `now`) and
+/// measures each against the scorecard (TX-12: skips at random moments pass the gates).
+#[allow(clippy::print_stdout)] // the summary is the command's output
+fn audit_played(
+    config: &dj_core::config::Config,
+    session: &Session,
+    library: &crate::library::Tracks,
+    now: u64,
+    out: &std::path::Path,
+) -> anyhow::Result<()> {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use dj_server::record::Cause;
+
+    let sr = config.engine.sample_rate_hz;
+    let now_s = now as f64 / f64::from(sr);
+    let over = session
+        .compiled()
+        .transitions
+        .iter()
+        .take_while(|t| t.end_s <= now_s)
+        .count();
+    let mut plan = session.plan().clone();
+    plan.steps.truncate(over);
+    let compiled = dj_planner::compile(session.planner(), &plan, config)
+        .context("compiling the set the soak played")?;
+    let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
+        .plan
+        .iter()
+        .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+        .collect();
+    let names: HashMap<TrackId, String> = library
+        .plan
+        .iter()
+        .map(|t| (t.id, library.name(t.id)))
+        .collect();
+    let decoder = dj_analysis::decode::file_decoder().clone();
+    let mut load = |id: TrackId| -> Result<Arc<dj_engine::TrackBuffer>, dj_engine::EngineError> {
+        let path = library
+            .paths
+            .get(&id)
+            .ok_or_else(|| dj_engine::EngineError::Load(format!("no file for track {id}")))?;
+        dj_engine::TrackBuffer::load(&decoder, path, sr).map(Arc::new)
+    };
+    let notes: Vec<_> = (0..over)
+        .map(|i| session.audition_note(i).cloned())
+        .collect();
+    let extras = dj_audit::AuditExtras {
+        specs: plan.steps.iter().map(|s| s.transition.clone()).collect(),
+        vocal_lines: library.vocal_lines.clone(),
+        // Per transition or not at all: the extras are read by index.
+        auditions: if notes.iter().all(Option::is_some) {
+            notes.into_iter().flatten().collect()
+        } else {
+            Vec::new()
+        },
+        ..Default::default()
+    };
+    std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    let audit = dj_audit::audit(
+        config, &compiled, &analyses, &names, &mut load, None, &extras,
+    )?;
+    dj_audit::report::write(
+        &audit,
+        out,
+        &format!("Soak audit: {over} transitions, skips at random moments"),
+    )?;
+    let mut summary = dj_audit::report::summarize_transitions(&audit.transitions);
+    summary.sets = dj_audit::report::summarize_sets(std::slice::from_ref(&audit.set));
+    print!("{}", dj_audit::report::summary_text(&summary));
+    // The skips' transitions on their own: pressed, pressed again, or the dead-air guard's.
+    let skip = |i: usize| {
+        matches!(
+            session.cause(i),
+            Cause::Skip | Cause::Sooner | Cause::DeadAir
+        )
+    };
+    let skips: Vec<&dj_audit::AuditTransition> =
+        audit.transitions.iter().filter(|t| skip(t.index)).collect();
+    let passing = skips
+        .iter()
+        .filter(|t| t.scorecard.failures.is_empty())
+        .count();
+    println!(
+        "skips: {passing} of {} transitions meet every gate (all: {} of {})",
+        skips.len(),
+        audit
+            .transitions
+            .iter()
+            .filter(|t| t.scorecard.failures.is_empty())
+            .count(),
+        audit.transitions.len()
+    );
+    for t in skips.iter().filter(|t| !t.scorecard.failures.is_empty()) {
+        println!(
+            "  skip {} ({:?}): {}",
+            t.index + 1,
+            t.template,
+            t.scorecard.failures.join("; ")
+        );
+    }
+    println!("audit: {}", out.join("report.html").display());
+    Ok(())
 }
