@@ -1,6 +1,7 @@
 # ADR 0010: Timeline JSON format
 
-Status: Accepted (2026-11-30)
+Status: Accepted (2026-11-30); amended by ADR 0025 (a warp anchor may be a jump: the source
+may move at an anchor marked as one)
 
 ## Context
 

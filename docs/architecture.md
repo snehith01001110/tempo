@@ -23,7 +23,8 @@ The planner compiles musical decisions into a `Timeline` in **output sample time
 - **Clips:** one track on one deck slot, with a `WarpMap` of monotone anchors
   `(output_sample, source_frame)`. The slope between anchors is the playback ratio. During
   beat-synced passages there is one anchor per beat, which also locks variable-tempo tracks
-  to the master grid.
+  to the master grid. An anchor may be a jump (`jump_to`, ADR 0025): a loop or a roll inside
+  one clip, played as one continuous signal through the stretcher with a short crossfade.
 - **Automation lanes** per clip: fader, isolator EQ low/mid/high, HPF/LPF cutoff, resonance,
   echo send/feedback/delay, pitch, and (M6) per-stem gains. Piecewise segments: linear,
   equal-power, exponential, hold.

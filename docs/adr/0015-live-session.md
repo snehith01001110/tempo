@@ -1,6 +1,7 @@
 # ADR 0015: The live session and its threads
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by ADR 0025 (a revision keeps a playing clip's past
+jumps)
 
 ## Context
 

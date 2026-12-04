@@ -120,3 +120,9 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   outgoing one. The vocal lines come from Apple's activity analysis, which agreed with the
   vocal stem on 86 % of beats over only 7 real songs; note any song where a voice is
   ignored (spoken parts, choirs, vocal chops).
+- [ ] EN-01 (ADR 0025): `DJ_LOOP_WAV_DIR=target/loops cargo test --release -p dj-audit
+  --test loops` writes a fixture bar looped 16 times and a roll of 4, 2, 1 and ½ beat, each
+  native and stretched 4 %. Listen at every wrap: no click, no dip, no flam; the roll stays on
+  the grid; the stretched loop sounds as steady as the native one. Then the same on a real
+  song with a held note or a vocal across the wrap, once a technique writes loops (TX-08).
+  Measured: S17 −2.5 dB at worst (gate 6 dB), the beat after the loop within 1 ms.

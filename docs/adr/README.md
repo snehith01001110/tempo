@@ -15,12 +15,12 @@ Superseded records stay, with their status updated.
 | [0007](0007-beat-grid.md) | Beat-grid policy: downbeat vote, continuous grid, tempo octave, attack invariance | Accepted |
 | [0008](0008-structure-prior.md) | Phrase lengths are a prior, not a rule | Accepted |
 | [0009](0009-decoder.md) | Decoder trait; identical decoding for analysis and playback | Accepted; amended by 0039 |
-| [0010](0010-timeline-format.md) | Timeline JSON format | Accepted |
+| [0010](0010-timeline-format.md) | Timeline JSON format | Accepted; amended by 0025 |
 | [0011](0011-library-identity.md) | Track identity, cache key, tag hints, permanent failures | Accepted |
 | [0012](0012-analysis-evaluation.md) | How analysis is judged against fixtures (alternate octave, DSP abstention) | Accepted, needs review |
-| [0013](0013-stretch-path.md) | How a deck uses the time-stretcher: lead alignment, engage early, leave only while silent | Accepted |
+| [0013](0013-stretch-path.md) | How a deck uses the time-stretcher: lead alignment, engage early, leave only while silent | Accepted; amended by 0025 |
 | [0014](0014-planner.md) | Planner: beat clock and tempo ramps, pair cost, beam search, play_soon routes, loudness-aware fades | Accepted |
-| [0015](0015-live-session.md) | Live session: commit point, request conflicts, skip, long sets, dead air, thread rules | Accepted |
+| [0015](0015-live-session.md) | Live session: commit point, request conflicts, skip, long sets, dead air, thread rules | Accepted; amended by 0025 |
 | [0016](0016-api-and-persistence.md) | API off the audio path, command log, allocation-free metrics, snapshots and resume | Accepted |
 | [0017](0017-stems.md) | Stem interfaces: storage, vocal activity, stem playback, vocal handover | Accepted |
 | [0018](0018-ui.md) | The operator UI lives in this repository: scope, stack, serving, contract | Accepted |
@@ -30,7 +30,7 @@ Superseded records stay, with their status updated.
 | [0022](0022-transition-audit.md) | The transition audit and its scorecard | Accepted |
 | [0023](0023-mix-map.md) | The mix map | Accepted |
 | [0024](0024-stem-separators-and-two-builds.md) | Stem separators, research-only models and the two builds (amends 0002, 0003, 0005, 0006, 0017) | Accepted |
-| 0025 | Loops and jumps, stem-source clips, varispeed and effects (amends 0010, 0013, 0015) | Reserved: to be written in M10 (EN-01) |
+| [0025](0025-loops-jumps-stem-clips-effects.md) | Loops and jumps inside a clip: jump anchors, one continuous signal through the stretcher, a crossfade that ends on the jump; stem-source clips, varispeed and effects to follow (amends 0010, 0013, 0015) | Accepted (loops and jumps); EN-02, EN-03 to extend |
 | [0026](0026-skip-as-a-request.md) | Skip asks; the DJ answers | Accepted |
 | [0027](0027-transition-records-and-feedback.md) | Transition ids, records and feedback | Accepted |
 | [0028](0028-track-visuals.md) | Track visuals: waveform, detail, artwork | Accepted |

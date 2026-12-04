@@ -1,6 +1,7 @@
 # ADR 0013: How a deck uses the time-stretcher
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by ADR 0025 (a jump marked in the warp map is played
+through the stretcher without a re-seek)
 
 ## Context
 
