@@ -155,3 +155,15 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   thin stretch or doubled bass around the swap.
 - [ ] TX-03: a whole real set with variety: does it still feel samey, and do the cuts (about
   one in four) feel like too many?
+- [ ] EN-03 (ADR 0025): `DJ_EFFECTS_WAV_DIR=$PWD/target/effects cargo test --release -p dj-engine
+  --test effects` writes each effect on a synthetic signal: a reverb wash (a tone cluster cut
+  into a 2 s tail), a bar of clicks frozen in the echo for 8 passes and cut, a brake over one
+  beat (native and from a stretched deck), a spin-back at −1 and −3 (on a ramp: listen for
+  clicks at the start and end only), the riser at 1 kHz. Listen for: the reverb tail's
+  colour (metallic ringing, flutter, a grainy decay), the held loop's seam once a bar (no
+  click, no dulling pass after pass), the brake's last tenth (does it die like a platter, or
+  buzz?), the stretched brake's first 20 ms (the stretcher fading out under the direct read),
+  the riser's hiss (too bright, too narrow?). Then on real songs once TX-09 writes them: does a
+  reverb wash, a freeze into a drop, a brake or a spin-back feel earned or cheap; is the riser
+  well under the music (TX-09 keeps it at least 12 dB under). All start modest: reverb 2 s,
+  riser at most −10 dBFS.
