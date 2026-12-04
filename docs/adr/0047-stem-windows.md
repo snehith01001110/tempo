@@ -56,5 +56,6 @@ longer decode it again.
 - A track whose stems were given up plays without them until the set ends (or its stems are
   stored again). Audio first: a late stem window never holds a transition back by more than
   the second the margin allows.
-- Clips that name their stems as their source (EN-02) are not built; when they are, their
-  spans join `stem_windows`.
+- Clips that name their stems as their source (EN-02, ADR 0025) join `stem_windows` with
+  their whole played span; without their stems they play the mix if they name the drums,
+  nothing otherwise, so a split song never sounds twice.

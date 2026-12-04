@@ -25,6 +25,9 @@ The planner compiles musical decisions into a `Timeline` in **output sample time
   beat-synced passages there is one anchor per beat, which also locks variable-tempo tracks
   to the master grid. An anchor may be a jump (`jump_to`, ADR 0025): a loop or a roll inside
   one clip, played as one continuous signal through the stretcher with a short crossfade.
+  A clip may name the stems it plays (`sources`, EN-02): an acapella on one deck, its
+  instrumental on another. One track may sound on two decks at once only over disjoint stems
+  or disjoint spans of it, and a song split that way plays at its own tempo (ADR 0025).
 - **Automation lanes** per clip: fader, isolator EQ low/mid/high, HPF/LPF cutoff, resonance,
   echo send/feedback/delay, pitch, and (M6) per-stem gains. Piecewise segments: linear,
   equal-power, exponential, hold.

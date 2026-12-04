@@ -30,9 +30,9 @@ Superseded records stay, with their status updated.
 | [0022](0022-transition-audit.md) | The transition audit and its scorecard | Accepted |
 | [0023](0023-mix-map.md) | The mix map | Accepted |
 | [0024](0024-stem-separators-and-two-builds.md) | Stem separators, research-only models and the two builds (amends 0002, 0003, 0005, 0006, 0017) | Accepted |
-| [0025](0025-loops-jumps-stem-clips-effects.md) | Loops and jumps inside a clip: jump anchors, one continuous signal through the stretcher, a crossfade that ends on the jump; stem-source clips, varispeed and effects to follow (amends 0010, 0013, 0015) | Accepted (loops and jumps); EN-02, EN-03 to extend |
+| [0025](0025-loops-jumps-stem-clips-effects.md) | Loops and jumps inside a clip; effects (reverb, echo hold, varispeed, riser); clips that name their stems, a song on two decks (disjoint stems or spans; a split song at its own tempo), added clips with roles (tease, acapella, loop) (amends 0010, 0013, 0015, 0027) | Accepted |
 | [0026](0026-skip-as-a-request.md) | Skip asks; the DJ answers | Accepted |
-| [0027](0027-transition-records-and-feedback.md) | Transition ids, records and feedback | Accepted |
+| [0027](0027-transition-records-and-feedback.md) | Transition ids, records and feedback | Accepted; amended by 0025 |
 | [0028](0028-track-visuals.md) | Track visuals: waveform, detail, artwork | Accepted |
 | [0029](0029-steering.md) | Steering the DJ's choices: take, veto, technique | Accepted |
 | [0030](0030-host-ui.md) | The host UI: two surfaces, pure scenes, one encoding, drawing, time | Accepted; amended by 0031 |

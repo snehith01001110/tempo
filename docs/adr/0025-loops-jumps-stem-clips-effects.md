@@ -1,8 +1,9 @@
 # ADR 0025: Loops and jumps inside a clip; stem-source clips, varispeed and effects
 
-Status: Accepted (2026-12-03) for loops and jumps (EN-01) and effects (EN-03). Stem-source
-clips (EN-02) extend this record when they land. Amends ADR 0010 (the timeline format),
-ADR 0013 (the stretch path) and ADR 0015 (the live session).
+Status: Accepted (2026-12-03) for loops and jumps (EN-01), effects (EN-03), and stem-source
+clips, a song on two decks and a song twice in a set (EN-02). Amends ADR 0010 (the timeline
+format), ADR 0013 (the stretch path) and ADR 0015 (the live session); EN-02 builds on ADR
+0047 (stems played as windows) and amends ADR 0027 (transition records).
 
 ## Context
 
@@ -165,14 +166,73 @@ the set value in the 500 Hz octave, a held bar repeating within 0.001 dB over 8 
 brake falling in pitch without a rise from native and stretched decks, a spin-back reading at
 exactly its rate, and live renders equal to offline ones with every effect.
 
-## Not decided here yet
+## Decision: stem-source clips, a song on two decks, a song twice (EN-02)
 
-- **Stem-source clips; a song on two decks; a song twice in a set (EN-02).** Whether a split
-  song may be stretched rests on a residual EN-02 measures; the rule goes here.
+1. **A clip may name the stems it plays.** `Clip::sources` lists stems (`drums`, `bass`,
+   `vocals`, `other`); absent, the clip plays the whole track as before, so every timeline
+   written before means what it meant (`timeline-blend.json` and `timeline-loop.json` are
+   unchanged; `timeline-acapella.json` shows song A's vocal echoed out on deck 2 over its own
+   instrumental on deck 3). Validation: not empty, no stem twice. The format stays version 1:
+   the field is optional and skipped when absent.
+2. **The deck plays only what the clip names.** Each stem's gain is its lane times 1 or 0;
+   the stem lanes still shape the stems the clip names, and every effect of the deck (echo,
+   reverb send, filters, the stretcher) acts on what it plays only. So the vocal can have its
+   own echo while its instrumental stays dry on another deck: rendered, the instrumental deck
+   equals the instrumental played as a track of its own (−316 dB), the vocal deck equals the
+   vocal echoed as a track of its own (−330 dB), and before the echo opens the two decks are
+   the song (−143 dB).
+3. **Stems over the whole clip (ADR 0047).** A clip that names its stems and leaves some out
+   needs them wherever it plays: `stem_windows` gives its whole played span (mapped through
+   the warp map, 2 s each side), merged with the windows its stem lanes ask for, counted
+   against `engine.memory.stems_mb` and loaded by the ready-by time like any window. Naming all
+   four is the whole track and needs no stems.
+4. **Without its stems, a split song plays once.** Where the stems are not loaded (given up
+   with `stems_gone`, never stored, or a window late), a clip that names the drums plays the
+   mix and one that does not plays nothing: an acapella and its instrumental then sound as the
+   song, once (measured: the acapella's peak 0, the pair against the song −329 dB), and a tease
+   without its vocal falls back to the tease with it. Audio first: never the song twice, never
+   the beat gone. The planner's `stems_gone` replan (ADR 0047) then writes the stemless form.
+5. **The same track on two decks at once** (warp spans overlapping in output time, different
+   decks) is valid only when the clips name disjoint stems or play disjoint spans of the track
+   (`SameTrackTwice` otherwise). On one deck the deck rule decides, as before.
+6. **A split song plays at its own tempo and pitch.** Measured on `pop_hook_first_118` with its
+   exact stems (`crates/dj-audit/tests/stem_clips.rs`), its vocal on one deck and the rest on
+   another, both stretched by the same amount, against the song stretched whole on one deck:
+   residual +3.1 dB at ratio 1.02 and +2.4 dB at 1.04 (worst second +5.3 dB); at ratio 1 the
+   two decks are the song (−143 dB), and the whole song on another deck against the first is
+   −328 dB, so the difference is the stretcher fed two parts, not the decks. The gate was
+   −30 dB: each part through its own phase-locked stretcher takes its own phases, and the two
+   do not add up to the song. **Rule:** two clips of one track that name disjoint stems over
+   overlapping spans of it must both be native (every warp segment at ratio 1 within
+   `NATIVE_RATIO_TOLERANCE`, the engine's own bound, and no pitch lane away from 0), so neither
+   engages a stretcher; `SplitStretched` otherwise. The other song does the stretching (the
+   mashup passage, TX-07). A clip of named stems that plays alone (a vocal over another song,
+   its instrumental not playing) may be stretched.
+7. **A song twice in a set.** The play order's rule stays (a track may come back after half
+   the pool it was chosen from, PF-03). The compiled timeline's first clips are the play
+   order's, one per track (clip `k` plays `order[k]`). A transition may add clips of its two
+   songs after them (`Compiled::add_clip`), each with a role (`ClipRole`: `tease`, `acapella`,
+   `loop`; its own two clips are `outgoing` and `incoming`): a tease is of the incoming song
+   and ends before its real entry; the others are of either song. Any other clip of a track is
+   a repeat, and `Session::check` (the randomized test, the soak) refuses it through
+   `Compiled::check_clips`. The added clips' gain staging (EN-04) is the caller's.
+8. **A transition record holds its clips with their roles.** `TransitionRecord::timeline`
+   holds outgoing, incoming, then any added clip; `roles` names each. It is left out when the
+   transition is its two clips, so records of ordinary transitions are as before, and records
+   written before EN-02 load with `TransitionRecord::roles()` giving outgoing, incoming.
+
+### What EN-02 leaves to others
+
+- Writing teases, acapellas and mashup passages (TX-07, TX-08): the planner compiles none yet,
+  so what is played is unchanged (`PLANNER_VERSION` stays).
+- The audit's `score_transition` finds a transition's clips by track: a tease of the incoming
+  song is a second clip of it, which TX-08 must give the scorecard by role.
 
 ## Consequences
 
-- The planner can write loop-outs, rolls, loop-ins and teases as one clip (TX-08, TX-09).
+- The planner can write loop-outs, rolls, loop-ins and teases as one clip (TX-08, TX-09), and
+  teases, acapellas and mashup passages as clips of named stems on decks of their own (TX-07,
+  TX-08), a split song at its own tempo.
 - Readers of a warp map that assumed a monotone source must allow jumps: the audit's
   `output_of` gives the first time a position plays; the inspector's warp curve shows a jump
   as a vertical step. The planner's own clip builder still writes no jumps.

@@ -173,3 +173,12 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   the deck switches between the file and its stems (no click, no change of tone), on a
   stretched blend too. Measured: −136 dB against the file on the direct path, level within
   0.01 dB across the edges when stretched.
+- [ ] EN-02 (ADR 0025): clips that name their stems. Render `stem_clips` with a fixture and
+  then a real song once TX-07 or TX-08 writes them: an acapella echoed out on its own deck
+  while its instrumental plays dry on another (does the echo sit on the voice only; does the
+  instrumental stay as it was, with no thinning or phasing where the two decks meet); a hook
+  teased without its vocal under another song (does the hole where the voice was sound like a
+  part being left out, or like damage). And the rule a measurement made: a song split over two
+  decks plays at its own tempo, because two stretched halves differ from the song stretched
+  whole by +2 to +3 dB of residual. If a split, stretched passage is ever wanted, listen to
+  one against the whole song stretched before relaxing the rule.

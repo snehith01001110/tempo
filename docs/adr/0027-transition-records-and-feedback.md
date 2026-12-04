@@ -1,6 +1,7 @@
 # ADR 0027: Transition records and feedback
 
-Status: Accepted (2026-12-02). Plan: `docs/host/plan.md`, section 3, FB-01 to FB-08.
+Status: Accepted (2026-12-02). Plan: `docs/host/plan.md`, section 3, FB-01 to FB-08. Amended by
+ADR 0025 (EN-02): a record holds all of its transition's clips, with their roles.
 
 ## Context
 
@@ -49,3 +50,6 @@ against it. Before this, a transition was only "the one from A to B".
   heard. That is close enough for a record of what was planned; it says nothing about what
   was heard.
 - Records written before a field existed lack it; readers use defaults.
+- EN-02 (ADR 0025): `timeline` holds the transition's clips, outgoing, incoming, then any it
+  added (a tease, an acapella, a loop), and `roles` names each; `roles` is written only when
+  there are more than the two, so an ordinary record is unchanged and older ones still load.
