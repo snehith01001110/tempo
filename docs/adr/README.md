@@ -47,3 +47,4 @@ Superseded records stay, with their status updated.
 | [0043](0043-stems-in-the-background.md) | Stems in the background: one job under the scheduler, arrival as a logged input, the stems layer, stem waveforms (extends 0024, 0037; amends 0017, 0028) | Accepted |
 | [0044](0044-output-device-format.md) | The output device's own rate and channels, a converter in the callback, paced reopens (amends 0015, 0038) | Accepted |
 | [0045](0045-system-activity-analysis.md) | Apple's activity analysis as the sellable build's ears; the seat for a licensed splitter (extends 0024) | Accepted |
+| [0046](0046-headroom-and-staggered-stretchers.md) | Headroom for three and four decks (the limiter hold in the audit, gain staging at compile time), the stretchers' steps staggered across decks, helpers for every lane (extends 0013, 0022, 0038) | Accepted |

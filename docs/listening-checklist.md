@@ -135,3 +135,13 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   (`dj_core::character::CharacterScale` over the library) and the three it calls farthest:
   the near ones sound like the same kind of music (drums, density, how much they sing), the
   far ones do not. Note pairs where tempo or meter alone decided it.
+- [ ] EN-04 (ADR 0046): each deck's time-stretcher now starts up to 30 ms early so the four
+  decks' heavy steps fall in different blocks. Listen to a stretched blend (rate not 1) on
+  the fixtures and a real set: the incoming song's first beats sound as before (no flam, no
+  smear at the moment the stretcher takes over). Measured on the fixture set: the same gates
+  pass and fail; one transition's worst beat offset moved from 21 to 4 ms.
+- [ ] EN-04 gain staging: once a template plays three or four decks at once (TX tickets), the
+  master gain dips up to a few dB half a second before the third deck sounds and comes back
+  at 6 dB a second. Listen for the dip itself (pumping, a hole before a double drop), and
+  whether the passage still sounds squashed. The limiter measure: `limiter_hold_s` in the
+  audit.
