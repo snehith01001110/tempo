@@ -402,6 +402,33 @@ Frames: `cd ui && npm run build:kit && npx playwright test e2e/engineparts.spec.
 - [ ] The library's quiet line while songs are still analysed and stems separate: one line,
       or too much to take in?
 
+### Second half: audition, teases and mashups, brake and reverb
+
+Frames as above (`story=tease`, `mashup`, `brake`, `wash`); the inspector's with
+`npx playwright test e2e/inspector.spec.ts -g "frozen frames"` (`inspector-auditioned-*`,
+`inspector-repaired-*`), or `?story=echo&at=150&hold=1&moments=1&inspect=auditioned` (and
+`inspect=repaired`).
+
+- [ ] The inspector's four columns at 1280 × 720 (`inspector-repaired-1280x720-end`): can
+      Predicted, Auditioned and Measured be compared at a glance, or is it a wall of numbers?
+      Is the repair line ("Repaired: the first pick failed (vocal cut mid-line); leaving later
+      passed (2 renders).") understood by someone who has not read ADR 0034?
+- [ ] The tease (`sh10-tease-*`): does the second road to the right read as "a taste of the
+      next song", or as a glitch? It leaves after four bars: is its end clear? Its spine is
+      flat (no vocal): does that read as "without its vocal"?
+- [ ] The mashup (`sh10-mashup-passage-*`): does the golden spine over edm's terrain read as
+      one landscape with the voice of one song and the body of the other, or as two songs
+      fighting? The caption names both titles and the mix's titles beside it are cut short
+      ("pop_ho…") at 1440 × 900: is it still readable?
+- [ ] The mix panel over the mashup (`sh10-now-mashup-passage-*`): its curves name the voice's
+      fader "B voice fader": clear?
+- [ ] The brake (`sh10-brake-*`): the ridges spread out over the last two beats before the cut
+      and stop: does it read as the song slowing down, or is it too short (about 1 s) to see
+      at all?
+- [ ] The reverb wash (`sh10-wash-in-*`): the near ridges have wider, fainter edges than the
+      far ones: does it read as the song dissolving, or just as blur? Is the difference between
+      a washed and a dry ridge visible on a TV across the room?
+
 ## M10: the licence in the app (RL-08)
 
 Build both: `scripts/app` and `scripts/app --licence-check --out target/app-licence`. Run each

@@ -377,6 +377,41 @@ simplicity) and are constants in `ui/src/show/`:
   (`songs.json`), two runs in one state directory, so the first four songs' recording, and
   the tests on it, did not move.
 
+## Decisions made while building it (SH-10, second half: audition, added clips, effects)
+
+- **Three columns from now on.** TX-04 exists, so the inspector always shows Predicted,
+  Auditioned, Measured and Limit; "—" where a number is unknown (the audition keeps no beat
+  offset). The line under the table says how it was settled: passed as planned, repaired (what
+  the first pick failed and the repairs in words, oldest first), another candidate, none passed
+  (the best plays), or played from the prediction and why. A played transition whose measured
+  numbers equal its audition's says it was measured by its audition's render (TX-04 does not
+  measure it again live). The transition detail carries the note as the record keeps it.
+- **A clip a transition adds is a road of its own** (EN-02's tease, acapella, loop), with the
+  clip's role and stems in the detail's `decks` after the outgoing and incoming ones. It plays
+  only the stems it names; without stems, the mix if it names the drums, nothing otherwise, as
+  the engine does. Its share of the mix moves it sideways as any song: a tease of the incoming
+  song comes in from the right under the song that plays and leaves again. What it is ("tease",
+  "voice", "loop") is named at its start on the right edge, in place of a section's name there.
+- **A song's vocal alone takes no share.** A clip of only the vocals lies over the song it
+  sings over (the loudest other song there, its sideways place), never leads the words, the
+  song strip or the pulse, and is drawn as its spine alone: the mashup of section 2.3. The
+  caption says "Voice of A · music of B" while it sings, then mixing as before.
+- **A brake is drawn from the varispeed lane, to the stop.** From the lane's first point the
+  song is read at the lane's rate (song seconds per output second, the engine's sample rates
+  taken as equal) until the clip ends or the rate reaches 0; the level follows the rate below a
+  quarter speed (`engine.varispeed.fade_below_rate`'s default). The ridges spread out as the
+  song slows and end at the stop. A spin-back's backward part is not drawn (the road does not
+  run backwards); its level is 0 there anyway.
+- **A reverb wash softens the ridge.** Each ridge carries its deck's reverb send; the renderers
+  widen its soft edge by up to 8 px and fade its core by up to 60 % with it (WebGL: a ninth
+  float per vertex, the soft edge's width). No tail is drawn after the fader closes.
+- **A story's steady play ends where its transition starts,** as the live console bounds it
+  (`live.ts`): before, the look book's outgoing song ran on past a cut ahead of the now line.
+- Nothing the planner compiles yet writes a tease, an acapella, a brake or a reverb send
+  (TX-07 to TX-09), so the frames are built in the look book from the recorded songs, as the
+  loop was; the audition frame is the recorded one, its repair made in the look book (the
+  fixture songs passed at the first render).
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show

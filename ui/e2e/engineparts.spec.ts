@@ -124,6 +124,11 @@ test("SH-10 frames: the song with stems, its sung lines, events ahead, a loop; n
   for (const [k, share] of Object.entries(vocals)) {
     if (k.includes("edm-sung")) expect(share, k).toBeGreaterThan(0.0004);
     if (k.includes("-loop-")) expect(share, k).toBeLessThan(0.0001);
+    // A tease without its vocal has none; a mashup's voice is a golden spine (0.009 to 0.12 %
+    // of the window when recorded).
+    if (k.includes("-tease-")) expect(share, k).toBeLessThan(0.0001);
+    if (k.includes("-mashup-passage-") && !k.includes("-now-"))
+      expect(share, k).toBeGreaterThan(0.00005);
   }
   expect(errors).toEqual([]);
 });
