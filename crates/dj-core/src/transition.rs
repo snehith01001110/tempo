@@ -140,11 +140,69 @@ pub enum TemplateKind {
     /// with a voice, drums at the entry bar, and no voice in it unless B's stems mute it.
     /// Counts against the moment budget as half a moment.
     LoopIn,
+    /// Echo hold into a drop (TX-09): A's last bar is frozen in the echo and spins while the
+    /// floor waits, then B drops on its one. Bar by bar: a beat before the frozen bar A's low
+    /// end leaves; over that bar A plays on and fills the echo (a delay of one bar, no
+    /// feedback); then A's dry signal stops and the echo is held ([`MomentParams::beats`]: one
+    /// or two bars), repeating the bar at its level without its bass; on the pivot the echo
+    /// is cut and B lands on its downbeat with its own bass. A riser may swell under the hold
+    /// ([`MomentParams::riser`]). Works across any tempo or key gap: only A's frozen bar and
+    /// then B sound.
+    ///
+    /// Needs: A's bar under the echo's longest delay, trusted downbeats on both, and a strong
+    /// entry on B (a hook, a drop, or a downbeat with drums at body level). A moment.
+    EchoHold,
+    /// Reverb wash (TX-09): A dissolves into the reverb and B enters on the one. Bar by bar:
+    /// over the last 2 or 4 beats before the pivot ([`MomentParams::beats`]) A's send to the
+    /// reverb rises to full while its fader eases down so dry and wet together hold the
+    /// level; on the pivot A's fader closes, its reverb tail (the engine's decay, about 2 s,
+    /// high-passed so it carries no bass) rings on under B, which lands on its downbeat.
+    ///
+    /// Needs: trusted downbeats on B and a strong entry. Works across any gap. A moment.
+    ReverbWash,
+    /// Roll into a drop (TX-09): A's last bar loops shorter and shorter (4, 2, 1 and half a
+    /// beat) under a rising high-pass, optionally a beat of silence, then B lands. Bar by bar:
+    /// over the last 4 or 8 beats before the pivot ([`MomentParams::beats`]) A's playback
+    /// jumps back to the roll's first downbeat after each loop (EN-01 jumps, crossfaded so a
+    /// seam cannot click), the loops halving: with 8 beats, 4, 2, 1, ½ and ½; with 4, 2, 1, ½
+    /// and ½. A's high-pass climbs over the roll so the bass is gone before B's arrives. With
+    /// a gap ([`MomentParams::gap_beats`]) the last beat is silent. A riser may climb with it.
+    ///
+    /// Needs: trusted downbeats on both and a strong entry. Works across any gap. A moment.
+    RollDrop,
+    /// Drop swap (TX-09): A's build plays; where A's own drop would land, B's drop lands
+    /// instead. A clean cut on A's drop downbeat onto B's drop downbeat, joined by a short
+    /// crossfade so it cannot click; a riser may climb over A's build.
+    ///
+    /// Needs: a build in A ending on a drop (AN-02), a drop in B with enough of B after it,
+    /// trusted downbeats on both, and a tempo gap within `planner.moments.drop_swap_max_gap`
+    /// so the drop lands near the build's tempo. A moment.
+    DropSwap,
+    /// Double drop (TX-09): both songs' drops play together for 8 or 16 bars with one bass,
+    /// then A leaves. Bar by bar: B enters on its drop's downbeat, beat-matched, exactly where
+    /// A's drop lands; from that downbeat A's low end is out (B's bass is the only bass) and
+    /// both faders sit at `planner.moments.double_drop_level` so the two drops add up to about
+    /// one; over the bar before the end A fades out and B rises to full.
+    ///
+    /// Needs: a drop in each, a tempo gap within `planner.moments.double_drop_max_gap` (no
+    /// ramp), keys that fit (the same, adjacent or relative), and both downbeats trusted. A
+    /// moment.
+    DoubleDrop,
+    /// Reset (TX-09): a brake or a spin-back clears the floor, then B starts on its one. Bar
+    /// by bar: over the 1 or 2 beats before the pivot ([`MomentParams::beats`]) A slows to a
+    /// stop like a turntable whose motor is cut (its pitch falling with it) or, with
+    /// [`MomentParams::spin_back`], is pulled backwards and fades; on the pivot B lands on its
+    /// downbeat.
+    ///
+    /// Needs: a tempo gap over `planner.moments.reset_min_tempo_gap` (or B much calmer than A,
+    /// the bottom of a wave), a strong entry, trusted downbeats on B; at most one in
+    /// `planner.moments.reset_window` transitions. A moment.
+    Reset,
 }
 
 impl TemplateKind {
     /// Every family, in a fixed order.
-    pub const ALL: [TemplateKind; 15] = [
+    pub const ALL: [TemplateKind; 21] = [
         TemplateKind::BlendBassSwap,
         TemplateKind::QuickBlend,
         TemplateKind::TempoRampBlend,
@@ -160,6 +218,22 @@ impl TemplateKind {
         TemplateKind::MashupPassage,
         TemplateKind::TeaseRecall,
         TemplateKind::LoopIn,
+        TemplateKind::EchoHold,
+        TemplateKind::ReverbWash,
+        TemplateKind::RollDrop,
+        TemplateKind::DropSwap,
+        TemplateKind::DoubleDrop,
+        TemplateKind::Reset,
+    ];
+
+    /// The big moments of TX-09: each declares a moment at its pivot, where B lands.
+    pub const MOMENTS: [TemplateKind; 6] = [
+        TemplateKind::EchoHold,
+        TemplateKind::ReverbWash,
+        TemplateKind::RollDrop,
+        TemplateKind::DropSwap,
+        TemplateKind::DoubleDrop,
+        TemplateKind::Reset,
     ];
 
     /// The family's name on the wire and in reports (`blend_bass_swap`, `echo_out`, ...).
@@ -180,6 +254,12 @@ impl TemplateKind {
             TemplateKind::MashupPassage => "mashup_passage",
             TemplateKind::TeaseRecall => "tease_recall",
             TemplateKind::LoopIn => "loop_in",
+            TemplateKind::EchoHold => "echo_hold",
+            TemplateKind::ReverbWash => "reverb_wash",
+            TemplateKind::RollDrop => "roll_drop",
+            TemplateKind::DropSwap => "drop_swap",
+            TemplateKind::DoubleDrop => "double_drop",
+            TemplateKind::Reset => "reset",
         }
     }
 
@@ -195,13 +275,23 @@ impl TemplateKind {
         )
     }
 
-    /// What the family declares to the scorecard (ADR 0022, 0033): a cut contains a moment (B
-    /// lands on its one at the pivot, so S2 allows a drop's jump and S16 judges the landing);
-    /// no family of today contains a build.
+    /// What the family declares to the scorecard (ADR 0022, 0033): a cut and the big moments
+    /// of TX-09 contain a moment (B lands on its one at the pivot, so S2 allows a drop's jump
+    /// and S16 judges the landing); no family contains a build (none arrives quiet on
+    /// purpose).
     pub const fn declarations(self) -> Declarations {
         Declarations {
             build: false,
-            moment: matches!(self, TemplateKind::CutOnOne),
+            moment: matches!(
+                self,
+                TemplateKind::CutOnOne
+                    | TemplateKind::EchoHold
+                    | TemplateKind::ReverbWash
+                    | TemplateKind::RollDrop
+                    | TemplateKind::DropSwap
+                    | TemplateKind::DoubleDrop
+                    | TemplateKind::Reset
+            ),
         }
     }
 
@@ -244,6 +334,7 @@ impl TemplateKind {
                 | TemplateKind::MashupPassage
                 | TemplateKind::TeaseRecall
                 | TemplateKind::LoopIn
+                | TemplateKind::DoubleDrop
         )
     }
 }
@@ -347,6 +438,18 @@ impl TransitionSpec {
         }
         if let Some(l) = p.loop_in {
             v.push_str(&format!("/loop-{}", l.passes));
+        }
+        if let Some(m) = p.moment {
+            v.push_str(&format!("/moment-{}", m.beats));
+            if m.gap_beats > 0 {
+                v.push_str(&format!("/silence-{}", m.gap_beats));
+            }
+            if m.spin_back {
+                v.push_str("/spin");
+            }
+            if m.riser {
+                v.push_str("/riser");
+            }
         }
         if let Some(f) = p.filter {
             v.push_str(&format!("/{}-q{}", f.swept.name(), f.resonance));
@@ -538,6 +641,25 @@ pub struct TechniqueParams {
     /// Loop-in: the loop (TX-08).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_in: Option<LoopInParams>,
+    /// The big moments (TX-09): how long the move runs before B lands, and its options.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moment: Option<MomentParams>,
+}
+
+/// A big moment's parameters (TX-09).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct MomentParams {
+    /// Beats of A the move takes before B lands: an echo hold's held beats (one or two
+    /// bars), a reverb wash's rising send (2 or 4), a roll's (4 or 8), a reset's brake or
+    /// spin (1 or 2); for a double drop, the beats both drops play; 0 for a drop swap.
+    pub beats: u32,
+    /// Roll: beats of silence before B lands (0 or 1).
+    pub gap_beats: u32,
+    /// A riser swells over the beats before B lands (only from `planner.moments.riser_min_style`).
+    pub riser: bool,
+    /// Reset: a spin-back (A pulled backwards) instead of a brake.
+    pub spin_back: bool,
 }
 
 /// A tease's parameters (TX-08): which of the incoming song's bars it plays, how many, and

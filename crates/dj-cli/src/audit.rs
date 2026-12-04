@@ -133,7 +133,7 @@ fn alternatives(
                 .zip(bpm(b))
                 .map(|(x, y)| tempo_gap(x, y, &config.planner.tempo)),
         };
-        out.push(alternatives(step, &options, facts, &config.planner.tempo));
+        out.push(alternatives(step, &options, facts, &config.planner));
     }
     Ok(out)
 }

@@ -198,7 +198,8 @@ fn a_cut_enters_on_the_labelled_drop() {
         "the cut enters b at {:.2} s, its drop is at {drop:.2} s",
         cut.transition.incoming_s
     );
-    // Other families keep to b's first 40 %.
+    // Families that declare no moment keep to b's first 40 % (a cut and TX-09's moments may
+    // enter on the drop).
     let (start, end) = (
         planner
             .track(id("b"))
@@ -211,7 +212,7 @@ fn a_cut_enters_on_the_labelled_drop() {
         planner.track(id("b")).unwrap().audible_end_s(),
     );
     for s in options(&planner) {
-        if s.transition.template != TemplateKind::CutOnOne {
+        if !s.transition.declarations().moment {
             assert!(s.transition.incoming_s <= start + 0.4 * (end - start) + 1e-6);
         }
     }

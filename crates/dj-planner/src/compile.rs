@@ -153,6 +153,10 @@ struct Lanes {
     drums: LaneB,
     bass: LaneB,
     other: LaneB,
+    hold: LaneB,
+    ret: LaneB,
+    reverb: LaneB,
+    varispeed: LaneB,
 }
 
 impl Lanes {
@@ -309,6 +313,10 @@ impl ClipB {
                 pitch_semitones: l.pitch.build(start),
                 eq_mid: l.eq_mid.build(start),
                 eq_high: l.eq_high.build(start),
+                echo_hold: l.hold.build(start),
+                echo_return: l.ret.build(start),
+                reverb_send: l.reverb.build(start),
+                varispeed: l.varispeed.build(start),
                 stems: {
                     let lanes = dj_core::timeline::StemLanes {
                         drums: l.drums.build(start),
@@ -322,7 +330,6 @@ impl ClipB {
                         || lanes.other.is_some())
                     .then_some(lanes)
                 },
-                ..DeckLanes::default()
             },
             sources: self.sources,
         }
@@ -370,6 +377,8 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
     let mut placed_transitions = Vec::with_capacity(plan.steps.len());
     // Clips transitions add (a tease, TX-08), appended after the play order's.
     let mut added: Vec<(usize, ClipB, ClipRole)> = Vec::new();
+    // The riser before a big moment (TX-09), on the master bus.
+    let (mut riser_level, mut riser_hz) = (LaneB::default(), LaneB::default());
     for (i, step) in plan.steps.iter().enumerate() {
         let spec = &step.transition;
         let a = get(spec.outgoing)?;
@@ -399,6 +408,16 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
         }
         if let Some(t) = tease {
             added.push((i, t, ClipRole::Tease));
+        }
+        if spec.params.moment.is_some_and(|m| m.riser) {
+            riser(
+                (&mut riser_level, &mut riser_hz),
+                a,
+                placed.pivot_s,
+                step.cut_short,
+                cfg,
+                sr,
+            );
         }
         if step.cut_short.is_none() {
             let prediction = crate::predict::predict(a, b, spec, cfg);
@@ -441,7 +460,11 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
         revision: 1,
         start_sample: 0,
         clips: clips.into_iter().map(ClipB::build).collect(),
-        master: MasterLanes::default(),
+        master: MasterLanes {
+            riser_level: riser_level.build(0),
+            riser_hz: riser_hz.build(0),
+            ..MasterLanes::default()
+        },
     };
     // Three or four decks at once: the master comes down by what they add up to (EN-04).
     let level = |id: TrackId, t: f64| {
@@ -539,7 +562,8 @@ fn synced(
     let stems = a.has_stems() && b.has_stems();
     let own_vocals = matches!(
         spec.template,
-        TemplateKind::VocalSafeBlend
+        TemplateKind::DoubleDrop
+            | TemplateKind::VocalSafeBlend
             | TemplateKind::PartSwap
             | TemplateKind::DrumsBridge
             | TemplateKind::AcapellaBridge
@@ -601,6 +625,31 @@ fn synced(
             )
             .unwrap_or_default();
             parts(a_clip, &mut b_clip, spec, a, marks, len, cfg, sr, &at);
+        }
+        TemplateKind::DoubleDrop => {
+            // TX-09: B lands on its drop at full, A's drop goes on under it at
+            // `double_drop_level` without its low end (one bass: B's); over the last bar A
+            // fades out.
+            let level = cfg.moments.double_drop_level;
+            let bar = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1))).min(len);
+            let edge = smp(ECHO_DRY_STOP_S, sr);
+            let pivot = at(0.0);
+            b_clip.lanes.gain.at(pivot, 1.0, CurveShape::Hold);
+            a_clip
+                .lanes
+                .eq_low
+                .at(pivot.saturating_sub(edge), 1.0, CurveShape::Linear);
+            a_clip.lanes.eq_low.at(pivot, 0.0, CurveShape::Hold);
+            a_clip
+                .lanes
+                .gain
+                .at(pivot.saturating_sub(edge), 1.0, CurveShape::Linear);
+            a_clip.lanes.gain.at(pivot, level, CurveShape::Hold);
+            a_clip
+                .lanes
+                .gain
+                .at(at(len - bar), level, CurveShape::EqualPower);
+            a_clip.lanes.gain.at(at(len), 0.0, CurveShape::Hold);
         }
         TemplateKind::MashupPassage => {
             let marks = crate::templates::mashup_marks(a, b, &spec.params, (a0, b0, ratio))
@@ -1223,8 +1272,129 @@ fn unsynced(
                 pivot_s + echo.tail_s,
             )
         }
-        TemplateKind::CutOnOne => {
-            // A stops `cut_gap_beats` before B lands (ADR 0033); B lands on the pivot.
+        TemplateKind::EchoHold => {
+            // TX-09 (its intent is on the family): A's low end leaves over the beat before the
+            // filled bar; over that bar A fills the echo (one bar of delay, no feedback); then
+            // A's dry signal stops and the echo holds the bar until the pivot, where it is cut
+            // and B lands.
+            let period = a.beat_period().unwrap_or(0.5);
+            let bar_s = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1))) * period;
+            let hold_start = pivot_s - len_s;
+            let fill = hold_start - bar_s;
+            let eq_from = fill - period;
+            let lanes = &mut a_clip.lanes;
+            lanes
+                .delay
+                .at(at(eq_from), (bar_s * sr) as f32, CurveShape::Hold);
+            lanes.feedback.at(at(eq_from), 0.0, CurveShape::Hold);
+            lanes
+                .send
+                .at(at(fill).saturating_sub(1), 0.0, CurveShape::Linear);
+            lanes.send.at(at(fill), 1.0, CurveShape::Hold);
+            lanes
+                .hold
+                .at(at(hold_start).saturating_sub(1), 0.0, CurveShape::Linear);
+            lanes.hold.at(at(hold_start), 1.0, CurveShape::Hold);
+            lanes.hold.at(at(pivot_s), 0.0, CurveShape::Hold);
+            lanes
+                .ret
+                .at(at(pivot_s - ECHO_DRY_STOP_S), 1.0, CurveShape::Linear);
+            lanes.ret.at(at(pivot_s), 0.0, CurveShape::Hold);
+            lanes.eq_low.at(at(eq_from), 1.0, CurveShape::Linear);
+            lanes.eq_low.at(at(fill), 0.0, CurveShape::Hold);
+            lanes
+                .gain
+                .at(at(hold_start - ECHO_DRY_STOP_S), 1.0, CurveShape::Linear);
+            lanes.gain.at(at(hold_start), 0.0, CurveShape::Hold);
+            land(&mut b_clip, pivot_s, ECHO_DRY_STOP_S, sr);
+            // A's clip ends with its dry signal; the held echo plays on to the pivot.
+            (eq_from, hold_start + ECHO_DRY_STOP_S, pivot_s)
+        }
+        TemplateKind::ReverbWash => {
+            // TX-09: A's reverb send rises over the wash while its fader eases down; on the
+            // pivot the fader closes and the reverb's tail rings on under B.
+            let mo = &cfg.moments;
+            let wash = pivot_s - len_s;
+            let lanes = &mut a_clip.lanes;
+            lanes.reverb.at(at(wash), 0.0, CurveShape::Linear);
+            lanes.reverb.at(
+                at(pivot_s - ECHO_DRY_STOP_S),
+                mo.wash_send,
+                CurveShape::Hold,
+            );
+            lanes.gain.at(at(wash), 1.0, CurveShape::Linear);
+            lanes.gain.at(
+                at(pivot_s - ECHO_DRY_STOP_S),
+                mo.wash_dry,
+                CurveShape::Linear,
+            );
+            lanes.gain.at(at(pivot_s), 0.0, CurveShape::Hold);
+            land(&mut b_clip, pivot_s, ECHO_DRY_STOP_S, sr);
+            (wash, pivot_s, pivot_s + a.reverb_decay_s())
+        }
+        TemplateKind::RollDrop => {
+            // TX-09: from the roll's first downbeat A's playback jumps back after each loop,
+            // the loops halving, under a rising high-pass; a silent last beat when asked.
+            let m = spec.params.moment.unwrap_or_default();
+            let roll = roll_loops(m.beats);
+            let beats: f64 = roll.iter().sum();
+            let l_src = a
+                .beat_index_at(spec.outgoing_s)
+                .and_then(|j| a.beat_time(j.round() - beats))
+                .unwrap_or(spec.outgoing_s - len_s);
+            let p_local = (spec.outgoing_s - l_src) / beats.max(1.0);
+            let start = a_clip.out_at(l_src) / sr;
+            a_clip.native_to(at(start));
+            let mut t = start;
+            for (k, seg) in roll.iter().enumerate() {
+                t += seg * p_local;
+                let last = k + 1 == roll.len();
+                a_clip.push(at(t), l_src + seg * p_local, (!last).then_some(l_src));
+            }
+            let lanes = &mut a_clip.lanes;
+            lanes
+                .hpf
+                .at(at(start), FILTER_OPEN_HZ, CurveShape::Exponential);
+            lanes
+                .hpf
+                .at(at(pivot_s), cfg.moments.roll_highpass_hz, CurveShape::Hold);
+            let silent_from = pivot_s - f64::from(m.gap_beats) * p_local;
+            lanes
+                .gain
+                .at(at(silent_from - ECHO_DRY_STOP_S), 1.0, CurveShape::Linear);
+            lanes.gain.at(at(silent_from), 0.0, CurveShape::Hold);
+            land(&mut b_clip, pivot_s, ECHO_DRY_STOP_S, sr);
+            (start, pivot_s, pivot_s)
+        }
+        TemplateKind::Reset => {
+            // TX-09: a brake (the rate falls to 0 over the reset's beats) or a spin-back (the
+            // rate is pulled to `spin_back_rate` over a quarter beat while the fader closes);
+            // A's clip ends on the pivot, where B lands.
+            let m = spec.params.moment.unwrap_or_default();
+            let period = a.beat_period().unwrap_or(0.5);
+            let from = pivot_s - len_s;
+            let lanes = &mut a_clip.lanes;
+            lanes.varispeed.at(at(from), 1.0, CurveShape::Linear);
+            if m.spin_back {
+                let pulled = from + period / 4.0;
+                lanes
+                    .varispeed
+                    .at(at(pulled), cfg.moments.spin_back_rate, CurveShape::Hold);
+                lanes.gain.at(at(pulled), 1.0, CurveShape::EqualPower);
+                lanes.gain.at(at(pivot_s), 0.0, CurveShape::Hold);
+            } else {
+                lanes.varispeed.at(at(pivot_s), 0.0, CurveShape::Hold);
+                lanes
+                    .gain
+                    .at(at(pivot_s - ECHO_DRY_STOP_S), 1.0, CurveShape::Linear);
+                lanes.gain.at(at(pivot_s), 0.0, CurveShape::Hold);
+            }
+            land(&mut b_clip, pivot_s, ECHO_DRY_STOP_S, sr);
+            (from, pivot_s, pivot_s)
+        }
+        TemplateKind::CutOnOne | TemplateKind::DropSwap => {
+            // A stops `cut_gap_beats` before B lands (ADR 0033); B lands on the pivot. A drop
+            // swap (TX-09) is a cut without a gap from A's drop downbeat onto B's.
             let xf = len_s.max(1.0 / sr);
             let stop =
                 pivot_s - f64::from(spec.params.cut_gap_beats) * a.beat_period().unwrap_or(0.5);
@@ -1341,6 +1511,62 @@ fn unsynced(
 
 /// Filter Q without a peak (Butterworth).
 pub(crate) const DEFAULT_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// The riser before a moment landing at `pivot_s` (TX-09): band-passed noise on the master
+/// bus swelling over `planner.moments.riser_beats` of A to `riser_under_db` under A's body
+/// while its band climbs, stopping on the one. A skip that cuts the transition short fades it
+/// over the cut.
+fn riser(
+    (level, hz): (&mut LaneB, &mut LaneB),
+    a: &Prepared,
+    pivot_s: f64,
+    cut: Option<crate::sequence::CutShort>,
+    cfg: &dj_core::config::PlannerConfig,
+    sr: f64,
+) {
+    let mo = &cfg.moments;
+    let period = a.beat_period().unwrap_or(0.5);
+    let start = (pivot_s - f64::from(mo.riser_beats) * period).max(0.0);
+    let body = a
+        .scorecard_body_db()
+        .or_else(|| a.body_db())
+        .unwrap_or(-14.0);
+    let top = 10f64.powf((body - mo.riser_under_db) / 20.0) as f32;
+    level.at(smp(start, sr), 0.0, CurveShape::Linear);
+    level.at(smp(pivot_s - ECHO_DRY_STOP_S, sr), top, CurveShape::Linear);
+    level.at(smp(pivot_s, sr), 0.0, CurveShape::Hold);
+    hz.at(smp(start, sr), mo.riser_from_hz, CurveShape::Exponential);
+    hz.at(smp(pivot_s, sr), mo.riser_to_hz, CurveShape::Hold);
+    if let Some(c) = cut {
+        let to = c.from_sample + smp(c.over_s, sr).max(1);
+        if let Some(v) = level.cut(c.from_sample) {
+            level.at(c.from_sample, v, CurveShape::Linear);
+            level.at(to, 0.0, CurveShape::Hold);
+        }
+    }
+}
+
+/// B lands on the pivot: its fader opens over the `over_s` before it (TX-09's moments).
+fn land(b_clip: &mut ClipB, pivot_s: f64, over_s: f64, sr: f64) {
+    b_clip
+        .lanes
+        .gain
+        .at(smp(pivot_s - over_s, sr), 0.0, CurveShape::EqualPower);
+    b_clip
+        .lanes
+        .gain
+        .at(smp(pivot_s, sr), 1.0, CurveShape::Hold);
+}
+
+/// A roll's loops, in beats, in the order they play (TX-09): over 8 beats a bar, then 2, 1, ½
+/// and ½; over 4 beats 2, 1, ½ and ½. Each loop starts on the roll's first downbeat.
+pub(crate) fn roll_loops(beats: u32) -> Vec<f64> {
+    if beats >= 8 {
+        vec![4.0, 2.0, 1.0, 0.5, 0.5]
+    } else {
+        vec![2.0, 1.0, 0.5, 0.5]
+    }
+}
 
 /// Master beat from which a blend looks for its bass swap (ADR 0033): its swap point's share
 /// of the overlap, down to a bar line, at least one bar (the middle when the spec names none).
@@ -1489,11 +1715,12 @@ fn unsynced_fade_out(
 }
 
 /// Shortens a running transition (`skip` during a transition): from `cut.from_sample`, A fades
-/// from wherever it is to silence over `cut.over_s` and stops; B's fader, low band and filters
-/// return to neutral over the same time. Tempo is untouched, so beats stay aligned. A holds
-/// its level until B sounds (TX-12): when B enters after the skip (a tempo ramp's lead-in, a
-/// tease's gap before the real entry), a fade begun at the skip left A near silence for as
-/// long as B took to come in (a skip in a tease: a 38 s fade, a hole of 24 LU).
+/// from wherever it is to silence over `cut.over_s` and stops (a held echo's return with it);
+/// B's fader, low band and filters return to neutral over the same time. Tempo is untouched,
+/// so beats stay aligned. A holds its level until B sounds (TX-12): when B enters after the
+/// skip (a tempo ramp's lead-in, a tease's gap before the real entry), a fade begun at the
+/// skip left A near silence for as long as B took to come in (a skip in a tease: a 38 s fade,
+/// a hole of 24 LU).
 fn cut_short(
     a_clip: &mut ClipB,
     b_clip: &mut ClipB,
@@ -1519,9 +1746,21 @@ fn cut_short(
         &mut a.send,
         &mut a.feedback,
         &mut a.delay,
+        &mut a.reverb,
+        &mut a.varispeed,
     ] {
         if let Some(v) = lane.cut(from) {
             lane.at(from, v, CurveShape::Hold);
+        }
+    }
+    // A held echo (TX-09) fades with A and lets go.
+    for lane in [&mut a.ret, &mut a.hold] {
+        if let Some(v) = lane.cut(from) {
+            if fade_from > from {
+                lane.at(from, v, CurveShape::Hold);
+            }
+            lane.at(fade_from, v, CurveShape::Linear);
+            lane.at(to, 0.0, CurveShape::Hold);
         }
     }
     a_clip.stop_at(to);

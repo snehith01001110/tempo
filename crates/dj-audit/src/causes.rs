@@ -5,14 +5,14 @@
 use serde::{Deserialize, Serialize};
 
 use dj_core::analysis::MixCapability;
-use dj_core::config::TempoMatchConfig;
+use dj_core::config::{PlannerConfig, TempoMatchConfig};
 use dj_core::transition::TemplateKind;
 use dj_planner::{CostParts, Step};
 
 use crate::set::family;
 
 /// Every family the planner can choose between (the fail-safe crossfade is not a choice).
-pub const FAMILIES: [TemplateKind; 12] = [
+pub const FAMILIES: [TemplateKind; 18] = [
     TemplateKind::BlendBassSwap,
     TemplateKind::QuickBlend,
     TemplateKind::TempoRampBlend,
@@ -25,6 +25,12 @@ pub const FAMILIES: [TemplateKind; 12] = [
     TemplateKind::AcapellaBridge,
     TemplateKind::HalfDoubleTime,
     TemplateKind::MashupPassage,
+    TemplateKind::EchoHold,
+    TemplateKind::ReverbWash,
+    TemplateKind::RollDrop,
+    TemplateKind::DropSwap,
+    TemplateKind::DoubleDrop,
+    TemplateKind::Reset,
 ];
 
 /// Why a family lost.
@@ -71,6 +77,14 @@ pub enum Cause {
     NoMashupFit,
     /// A song's vocal lines are unknown, or the vocals cannot be kept apart here (TX-06).
     NoVocalLines,
+    /// No entry of the incoming song strong enough for a moment to land on (a hook, a drop,
+    /// or a downbeat with drums at body level), or a downbeat is not trusted (TX-09).
+    NoStrongEntry,
+    /// No drop (a drop swap: no build into a drop in the outgoing song, or no drop in the
+    /// incoming one; a double drop: no drop in one of them) (TX-09).
+    NoDrop,
+    /// The tempos are too close and the energy too even for a reset (TX-09).
+    NoGapToReset,
 }
 
 impl Cause {
@@ -87,6 +101,9 @@ impl Cause {
             Cause::NoMashupFit => "no stems, or no mashup passage fits",
             Cause::NotFolded => "not at double or half time",
             Cause::NoVocalLines => "vocals unknown or not kept apart",
+            Cause::NoStrongEntry => "no strong entry",
+            Cause::NoDrop => "no drop (or no build into one)",
+            Cause::NoGapToReset => "no tempo gap or change of mood",
             Cause::PredictedHole => "predicted hole",
             Cause::PredictedJump => "predicted jump",
             Cause::PredictedGate => "predicted gate failure",
@@ -173,7 +190,8 @@ fn worst_part(alt: &CostParts, chosen: &CostParts) -> Cause {
 }
 
 /// Why a family the pair did not allow at all was not available.
-fn absent(t: TemplateKind, facts: PairFacts, tempo: &TempoMatchConfig) -> Cause {
+fn absent(t: TemplateKind, facts: PairFacts, cfg: &PlannerConfig) -> Cause {
+    let (tempo, mo) = (&cfg.tempo, &cfg.moments);
     match t {
         TemplateKind::BlendBassSwap | TemplateKind::QuickBlend => {
             if !facts.both_full {
@@ -196,6 +214,22 @@ fn absent(t: TemplateKind, facts: PairFacts, tempo: &TempoMatchConfig) -> Cause 
             }
         }
         TemplateKind::FilterFade => Cause::NoBeatlessPassage,
+        // The big moments (TX-09).
+        TemplateKind::DoubleDrop if !facts.both_full => Cause::NotBeatMatchable,
+        TemplateKind::DoubleDrop if facts.tempo_gap.is_none_or(|g| g > mo.double_drop_max_gap) => {
+            Cause::TempoGap
+        }
+        TemplateKind::DropSwap if facts.tempo_gap.is_none_or(|g| g > mo.drop_swap_max_gap) => {
+            Cause::TempoGap
+        }
+        TemplateKind::DropSwap | TemplateKind::DoubleDrop => Cause::NoDrop,
+        TemplateKind::Reset if facts.tempo_gap.is_some_and(|g| g <= mo.reset_min_tempo_gap) => {
+            Cause::NoGapToReset
+        }
+        TemplateKind::EchoHold
+        | TemplateKind::ReverbWash
+        | TemplateKind::RollDrop
+        | TemplateKind::Reset => Cause::NoStrongEntry,
         // The stem families are synced: past the ramp's reach the tempo is the cause.
         TemplateKind::PartSwap
         | TemplateKind::VocalSafeBlend
@@ -229,7 +263,7 @@ pub fn alternatives(
     chosen: &Step,
     options: &[Step],
     facts: PairFacts,
-    tempo: &TempoMatchConfig,
+    cfg: &PlannerConfig,
 ) -> Vec<Alternative> {
     let mine = chosen.transition.template;
     FAMILIES
@@ -250,7 +284,7 @@ pub fn alternatives(
                 None => Alternative {
                     family: family(t),
                     cost: None,
-                    cause: absent(t, facts, tempo),
+                    cause: absent(t, facts, cfg),
                 },
             },
         )
@@ -279,7 +313,7 @@ mod tests {
 
     #[test]
     fn families_the_pair_does_not_allow_say_why() {
-        let tempo = TempoMatchConfig::default();
+        let tempo = PlannerConfig::default();
         let far = PairFacts {
             both_full: true,
             tempo_gap: Some(0.5),
@@ -320,6 +354,28 @@ mod tests {
             absent(TemplateKind::FilterFade, same, &tempo),
             Cause::NoBeatlessPassage
         );
+    }
+
+    #[test]
+    fn the_moments_say_what_the_pair_lacks() {
+        let cfg = PlannerConfig::default();
+        let near = PairFacts {
+            both_full: true,
+            tempo_gap: Some(0.02),
+        };
+        assert_eq!(absent(TemplateKind::DropSwap, near, &cfg), Cause::NoDrop);
+        assert_eq!(absent(TemplateKind::DoubleDrop, near, &cfg), Cause::NoDrop);
+        assert_eq!(absent(TemplateKind::Reset, near, &cfg), Cause::NoGapToReset);
+        assert_eq!(
+            absent(TemplateKind::EchoHold, near, &cfg),
+            Cause::NoStrongEntry
+        );
+        let far = PairFacts {
+            both_full: true,
+            tempo_gap: Some(0.3),
+        };
+        assert_eq!(absent(TemplateKind::DoubleDrop, far, &cfg), Cause::TempoGap);
+        assert_eq!(absent(TemplateKind::Reset, far, &cfg), Cause::NoStrongEntry);
     }
 
     #[test]

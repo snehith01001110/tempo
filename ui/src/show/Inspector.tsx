@@ -57,6 +57,18 @@ export const INTENT: Record<TemplateKind, string> = {
     "A few bars of the new song's hook play under the old song and go away; the new song arrives for real later, on that hook.",
   loop_in:
     "A bar of the new song's beat loops under the old song to make the intro it never had, then runs on into the song.",
+  echo_hold:
+    "The old song's last bar freezes in the echo and spins without its bass, then the new song drops on its one.",
+  reverb_wash:
+    "The old song dissolves into a reverb tail over a few beats while the new song enters on its one.",
+  roll_drop:
+    "The old song's last bar loops shorter and shorter under a rising filter, then the new song lands.",
+  drop_swap:
+    "The old song's build plays, and where its own drop would land, the new song's drop lands instead.",
+  double_drop:
+    "Both songs' drops play together for 8 or 16 bars with one bass, then the old song leaves.",
+  reset:
+    "The old song slows to a stop like a turntable (or spins back), clearing the floor before a very different song.",
 };
 
 const CAUSE: Record<Cause, string> = {

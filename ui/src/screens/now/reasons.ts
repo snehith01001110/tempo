@@ -143,6 +143,40 @@ const FIRST_DOWN: Record<TemplateKind, Reason[]> = {
     "too_long",
   ],
   loop_in: ["off_beat", "too_plain", "level_dipped", "bass_muddy", "too_long", "wrong_moment"],
+  echo_hold: [
+    "too_abrupt",
+    "level_jumped",
+    "wrong_moment",
+    "cut_good_part",
+    "too_long",
+    "too_busy",
+  ],
+  reverb_wash: [
+    "too_abrupt",
+    "level_jumped",
+    "wrong_moment",
+    "cut_good_part",
+    "too_busy",
+    "too_plain",
+  ],
+  roll_drop: [
+    "too_abrupt",
+    "level_jumped",
+    "off_beat",
+    "wrong_moment",
+    "cut_good_part",
+    "too_busy",
+  ],
+  drop_swap: [
+    "too_abrupt",
+    "level_jumped",
+    "wrong_moment",
+    "cut_good_part",
+    "off_beat",
+    "wrong_song",
+  ],
+  double_drop: ["too_busy", "keys_clash", "off_beat", "bass_muddy", "level_jumped", "too_long"],
+  reset: ["too_abrupt", "level_dipped", "wrong_moment", "cut_good_part", "too_busy", "wrong_song"],
 };
 
 /** How many reasons are shown before "More". */

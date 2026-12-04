@@ -222,12 +222,6 @@ pub fn output_of(warp: &WarpMap, source_s: f64, sr: f64) -> Option<f64> {
     })
 }
 
-/// Source position (seconds) playing at output time `t`.
-fn source_at(warp: &WarpMap, t: f64, sr: f64) -> Option<f64> {
-    warp.source_at((t * sr).round().max(0.0) as u64)
-        .map(|f| f / sr)
-}
-
 /// Phrase starts of a song, in its own time: every section start and every `phrase_bars`
 /// bars inside a section.
 fn phrase_starts(a: &TrackAnalysis, phrase_bars: u32) -> Vec<f64> {
@@ -934,9 +928,17 @@ pub(crate) fn scorecard(
     } else {
         phrase_bars
     };
-    let on_phrase = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip| -> Option<bool> {
+    // Where each song is at the pivot in its own time: what it has played, counted through
+    // its jumps (a roll into a drop, TX-09, loops A's last bar; A is still left where the
+    // unrolled song would be).
+    let on_phrase = |an: Option<&Arc<TrackAnalysis>>, clip: &Clip, played: bool| -> Option<bool> {
         let a = an?;
-        let src = source_at(&clip.warp, t.pivot_s, sr)?;
+        let at = (t.pivot_s * sr).round().max(0.0) as u64;
+        let src = if played {
+            clip.warp.played_at(at)
+        } else {
+            clip.warp.source_at(at)
+        }? / sr;
         Some(near(&phrase_starts(a, bars), src, tol))
     };
     let pitch = |clip: &Clip, at: f64| lane_value(clip.lanes.pitch_semitones.as_ref(), at, sr, 0.0);
@@ -974,9 +976,17 @@ pub(crate) fn scorecard(
             .min(t.pivot_s)
             .max(t.start_s)
     };
+    // A double drop (TX-09) leaves A over its last bar.
+    let exit_s = (t.template == TemplateKind::DoubleDrop).then(|| {
+        let bpb = aa
+            .and_then(|a| a.grid.as_ref())
+            .map_or(4, |g| g.beats_per_bar.max(1));
+        t.outgoing_end_s - f64::from(bpb) * beat_s
+    });
     let measure = TransitionMeasure {
         start_s: t.start_s,
         main_start_s,
+        exit_s,
         pivot_s: t.pivot_s,
         outgoing_end_s: t.outgoing_end_s.max(t.pivot_s),
         end_s: t.end_s.max(t.outgoing_end_s),
@@ -987,8 +997,8 @@ pub(crate) fn scorecard(
         a_beats_s: beats(aa, ca),
         a_downbeats_s: downbeats(aa, ca),
         b_downbeats_s: downbeats(ab, cb),
-        exit_on_phrase: on_phrase(aa, ca),
-        entry_on_phrase: on_phrase(ab, cb),
+        exit_on_phrase: on_phrase(aa, ca, true),
+        entry_on_phrase: on_phrase(ab, cb, false),
         keys_clash,
         max_stretch,
         max_pitch,

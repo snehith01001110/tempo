@@ -21,6 +21,7 @@ use crate::predict::predict;
 use crate::tempo::{SyncClass, match_tempo};
 use crate::track::Prepared;
 
+mod moments;
 mod tease;
 pub(crate) use tease::{LoopSpan, TeaseSpan};
 
@@ -323,8 +324,10 @@ fn run_into(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, B
             mashup(p, cfg, tm.beats_ratio, &mut out);
             tease::tease_recall(p, cfg, &exits, tm.beats_ratio, tm.gap, &mut out);
             tease::loop_in(p, cfg, &exits, tm.beats_ratio, tm.gap, &mut out);
+            moments::double_drop(p, cfg, tm.beats_ratio, tm.gap, &mut out);
         }
         unsynced(p, cfg, &exits, &entries, &mut out);
+        moments::unsynced_moments(p, cfg, &exits, &entries, &mut out);
     }
     plain(p, cfg, &exits, &entries, &mut out);
     let gap = tempo.map(|t| t.gap);
@@ -984,7 +987,7 @@ fn misfit(
 ) -> f64 {
     let pt = &cfg.points;
     let blend = template.is_synced();
-    let lands = blend || matches!(template, TemplateKind::EchoOut | TemplateKind::CutOnOne);
+    let lands = blend || template == TemplateKind::EchoOut || template.declarations().moment;
     let mut cost = 0.0;
     if let Some(f) = entry.facts {
         if lands && !f.drums_after {

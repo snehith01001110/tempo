@@ -82,6 +82,12 @@ pub struct TransitionMeasure {
     /// as the transition from here (as long as a tease and all would reach back into the
     /// outgoing song's own entry).
     pub main_start_s: f64,
+    /// Where the outgoing song starts to leave, when not `start_s`: a double drop (TX-09)
+    /// plays A's drop, without its low end and under B's, until A fades over the last bar.
+    /// S3 then reads the mix over the 8 s before that fade (both drops: what A is left in),
+    /// not A's breakdown before both drops start, nor A alone, which the double drop holds
+    /// down by design.
+    pub exit_s: Option<f64>,
     /// Output time of the pivot, seconds.
     pub pivot_s: f64,
     /// Output time the outgoing song is fully out, seconds.
@@ -653,7 +659,10 @@ pub fn score_with(
     let mix_jump_db = jump_touching(mix, from, to, m.start_s, alone_from);
     let own_jump_db = jump(a, from - span, from).max(jump(b, to, to + span));
     let jump_db = (mix_jump_db - own_jump_db).max(0.0);
-    let exit_lu = below_body(a, body_a, m.start_s - 8.0, m.start_s);
+    let exit_lu = match m.exit_s {
+        Some(at) => below_body(mix, body_a, at - 8.0, at),
+        None => below_body(a, body_a, m.start_s - 8.0, m.start_s),
+    };
     let entry_lu = below_body(b, body_b, m.end_s, m.end_s + 8.0);
     let beat = m.beat_s.max(1e-3);
     let bass_clash_beats =

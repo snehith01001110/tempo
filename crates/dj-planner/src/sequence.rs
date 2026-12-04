@@ -133,13 +133,17 @@ impl RecentTechnique {
 
 /// Whether `spec` after `recent` spends more than the moment budget (V4): a declared moment
 /// counts 1, a tease and recall or a loop-in half (TX-08, `TemplateKind::moment_weight`).
+/// Until a window's worth has played, the budget is the share of those played (with this
+/// one): a set does not open on two moments, which would put a short set over its share
+/// (TX-09).
 fn over_budget(v: &VarietyConfig, recent: &[RecentTechnique], spec: &TransitionSpec) -> bool {
     let this = spec.template.moment_weight();
     if this <= 0.0 {
         return false;
     }
     let window = v.moment_window as usize;
-    let budget = (v.moment_max_share * window as f64).floor();
+    let span = window.min(recent.len() + 1);
+    let budget = (v.moment_max_share * span as f64).floor();
     let used: f64 = recent
         .iter()
         .rev()
@@ -153,6 +157,17 @@ fn over_budget(v: &VarietyConfig, recent: &[RecentTechnique], spec: &TransitionS
         })
         .sum();
     used + this > budget + 1e-9
+}
+
+/// Whether `spec` is a reset (TX-09) while another played in the last `reset_window − 1`
+/// transitions: at most one in `variety.reset_window`.
+fn reset_too_soon(v: &VarietyConfig, recent: &[RecentTechnique], spec: &TransitionSpec) -> bool {
+    spec.template == TemplateKind::Reset
+        && recent
+            .iter()
+            .rev()
+            .take(v.reset_window.saturating_sub(1) as usize)
+            .any(|r| r.family == TemplateKind::Reset)
 }
 
 /// A set's seed from its opening track: near-equal choices are made by it (TX-03).
@@ -1285,6 +1300,16 @@ impl Planner {
         seed: u64,
         position: usize,
     ) -> Choice {
+        // A reset too soon after another is refused while anything else is offered (TX-09).
+        let v = &self.cfg.variety;
+        let options: Vec<Choice> = if options.iter().any(|c| !reset_too_soon(v, recent, &c.spec)) {
+            options
+                .into_iter()
+                .filter(|c| !reset_too_soon(v, recent, &c.spec))
+                .collect()
+        } else {
+            options
+        };
         // Variety only chooses among the cheapest option before variety and options the
         // prediction puts safely inside every gate; the plain crossfade is the last resort,
         // never chosen over another family that is cheaper without variety.
@@ -1324,20 +1349,21 @@ impl Planner {
     }
 
     /// Whether `spec` after `recent` breaks a variety rule outright (TX-03): the same variant
-    /// as the last transition, a family a third time in a row (V2), or a moment over the
-    /// budget (V4).
+    /// as the last transition, a family a third time in a row (V2), a moment over the
+    /// budget (V4), or a reset too soon after another (TX-09).
     pub(crate) fn breaks_variety(&self, recent: &[RecentTechnique], spec: &TransitionSpec) -> bool {
         let v = &self.cfg.variety;
         let variant = recent.last().is_some_and(|r| r.variant == spec.variant());
         let last_two: Vec<&RecentTechnique> = recent.iter().rev().take(2).collect();
         let run = last_two.len() == 2 && last_two.iter().all(|r| r.family == spec.template);
         let moment = over_budget(v, recent, spec);
-        variant || run || moment
+        variant || run || moment || reset_too_soon(v, recent, spec)
     }
 
     /// The variety part of a transition's cost after `recent` (TX-03): its family again, more
-    /// the more recent; a third of a family in a row; the same variant as the last; a moment
-    /// over the budget; less its family's wow at the style.
+    /// the more recent (a big moment within the moment window, in full); a third of a family
+    /// in a row; the same variant as the last; a moment over the budget; less its family's wow
+    /// at the style.
     fn variety_cost(&self, recent: &[RecentTechnique], spec: &TransitionSpec) -> f64 {
         let v = &self.cfg.variety;
         let family = spec.template;
@@ -1350,6 +1376,17 @@ impl Planner {
             }
             weight *= v.recency_decay;
         }
+        // The same big moment again within the moment window (TX-09): a trick the room heard.
+        if TemplateKind::MOMENTS.contains(&family)
+            && recent
+                .iter()
+                .rev()
+                .take(v.moment_window as usize)
+                .skip(window)
+                .any(|r| r.family == family)
+        {
+            cost += v.family_penalty;
+        }
         let last_two: Vec<&RecentTechnique> = recent.iter().rev().take(2).collect();
         if last_two.len() == 2 && last_two.iter().all(|r| r.family == family) {
             cost += v.run_penalty;
@@ -1358,6 +1395,9 @@ impl Planner {
             cost += v.variant_margin;
         }
         if over_budget(v, recent, spec) {
+            cost += v.moment_over_budget_cost;
+        }
+        if reset_too_soon(v, recent, spec) {
             cost += v.moment_over_budget_cost;
         }
         cost - v.wow_weight * 2.0 * v.style * self.wow(spec)

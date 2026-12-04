@@ -234,6 +234,10 @@ impl Echo<'_> {
     }
 }
 
+/// What sounds beside the two songs' parts (an echo's repeats, a held loop, a reverb tail):
+/// its power in the momentary sample at `u`.
+type Extra<'a> = Box<dyn Fn(f64) -> f64 + 'a>;
+
 /// Most repeats of an echo counted (each `feedback` quieter; counting stops at −60 dB).
 const MAX_REPEATS: u32 = 64;
 
@@ -384,9 +388,186 @@ pub(crate) fn predict(
         );
         template.max(fill)
     };
-    let (part_a, part_b, extra, window): (Part<'_>, Part<'_>, Option<Echo<'_>>, (f64, f64)) =
+    // B landing on the pivot (a cut and TX-09's unsynced moments).
+    let lands = move || Part {
+        track: b,
+        src: Box::new(native_b),
+        gain: Box::new(|u| if u >= 0.0 { 1.0 } else { 0.0 }),
+        bands: Box::new(|_| OPEN),
+    };
+    let bar = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1))) * period;
+    let moment = spec.params.moment.unwrap_or_default();
+    let (part_a, part_b, extra, window): (Part<'_>, Part<'_>, Option<Extra<'_>>, (f64, f64)) =
         match (spec.template, spec.tempo) {
-            (TemplateKind::CutOnOne, _) => {
+            (TemplateKind::EchoHold, _) => {
+                // A's last bar fills the echo without its low end, then the held echo repeats
+                // it until the pivot (TX-09).
+                let hold = spec.length_s;
+                let fill = -hold - bar;
+                let eq_from = fill - period;
+                let looped = Part {
+                    track: a,
+                    src: Box::new(move |u: f64| {
+                        (u >= -hold && u < 0.0)
+                            .then(|| spec.outgoing_s + fill + (u + hold).rem_euclid(bar))
+                    }),
+                    gain: Box::new(move |u| if u >= -hold && u < 0.0 { 1.0 } else { 0.0 }),
+                    bands: Box::new(|_| through(HPF_OPEN_HZ, LPF_OPEN_HZ, 0.0)),
+                };
+                (
+                    Part {
+                        track: a,
+                        src: Box::new(native_a),
+                        gain: Box::new(move |u| ramp(1.0, 0.0, -hold - ECHO_DRY_STOP_S, -hold, u)),
+                        bands: Box::new(move |u| {
+                            through(HPF_OPEN_HZ, LPF_OPEN_HZ, ramp(1.0, 0.0, eq_from, fill, u))
+                        }),
+                    },
+                    lands(),
+                    Some(Box::new(move |u| looped.power(u))),
+                    (eq_from, 0.0),
+                )
+            }
+            (TemplateKind::ReverbWash, _) => {
+                // A's send rises over the wash as its fader eases to `wash_dry`; from the pivot
+                // the reverb's tail (its input high-passed: A without its low band) falls by
+                // 60 dB over the engine's decay (TX-09).
+                let wash = spec.length_s;
+                let (send, dry) = (
+                    f64::from(cfg.moments.wash_send),
+                    f64::from(cfg.moments.wash_dry),
+                );
+                let decay = a.reverb_decay_s().max(0.1);
+                let gain = move |u: f64| {
+                    if u >= 0.0 {
+                        0.0
+                    } else {
+                        ramp(1.0, dry, -wash, -ECHO_DRY_STOP_S, u)
+                    }
+                };
+                let fed = move |u: f64| -> f64 {
+                    let s = send * ((u + wash) / wash.max(1e-3)).clamp(0.0, 1.0);
+                    let src = spec.outgoing_s + u;
+                    let above_bass = a.band_shares_at(src).map_or(1.0, |b| 1.0 - b[0]);
+                    a.momentary_db(src).map_or(0.0, |l| {
+                        (s * gain(u)).powi(2) * above_bass * 10f64.powf(l / 10.0)
+                    })
+                };
+                let wet = move |u: f64| -> f64 {
+                    if u < -wash {
+                        0.0
+                    } else if u < 0.0 {
+                        fed(u)
+                    } else {
+                        fed(-STEP_S) * 10f64.powf(-6.0 * u / decay)
+                    }
+                };
+                (
+                    Part {
+                        track: a,
+                        src: Box::new(native_a),
+                        gain: Box::new(gain),
+                        bands: Box::new(|_| OPEN),
+                    },
+                    lands(),
+                    Some(Box::new(wet)),
+                    (-wash, decay),
+                )
+            }
+            (TemplateKind::RollDrop, _) => {
+                // A's roll: each loop from the roll's first downbeat, the loops halving, under
+                // a high-pass rising over the roll; silent over the gap (TX-09).
+                let loops = crate::compile::roll_loops(moment.beats);
+                let beats: f64 = loops.iter().sum();
+                let len = beats * period;
+                let gap = f64::from(moment.gap_beats) * period;
+                let top = f64::from(cfg.moments.roll_highpass_hz);
+                let src = move |u: f64| -> Option<f64> {
+                    if u < -len {
+                        return Some(spec.outgoing_s + u);
+                    }
+                    let mut x = u + len;
+                    for seg in &loops {
+                        let d = seg * period;
+                        if x < d {
+                            return Some(spec.outgoing_s - len + x);
+                        }
+                        x -= d;
+                    }
+                    None
+                };
+                (
+                    Part {
+                        track: a,
+                        src: Box::new(src),
+                        gain: Box::new(move |u| {
+                            if u >= 0.0 {
+                                0.0
+                            } else {
+                                ramp(1.0, 0.0, -gap - ECHO_DRY_STOP_S, -gap, u)
+                            }
+                        }),
+                        bands: Box::new(move |u| {
+                            through(
+                                sweep(HPF_OPEN_HZ, top, (u + len) / len.max(1e-3)),
+                                LPF_OPEN_HZ,
+                                1.0,
+                            )
+                        }),
+                    },
+                    lands(),
+                    None,
+                    (-len, 0.0),
+                )
+            }
+            (TemplateKind::Reset, _) => {
+                // A brake: the rate falls linearly to 0 over the reset, the level following the
+                // rate below a quarter; a spin-back: the rate pulled to `spin_back_rate` over a
+                // quarter beat while the fader falls (TX-09). Pitch is not modelled.
+                let len = spec.length_s;
+                let q = period / 4.0;
+                let rate_back = f64::from(cfg.moments.spin_back_rate);
+                let spin = moment.spin_back;
+                let pos = move |x: f64| -> f64 {
+                    if spin {
+                        if x < q {
+                            x + (rate_back - 1.0) * x * x / (2.0 * q)
+                        } else {
+                            q + (rate_back - 1.0) * q / 2.0 + rate_back * (x - q)
+                        }
+                    } else {
+                        x - x * x / (2.0 * len.max(1e-3))
+                    }
+                };
+                (
+                    Part {
+                        track: a,
+                        src: Box::new(move |u: f64| {
+                            if u < -len {
+                                Some(spec.outgoing_s + u)
+                            } else {
+                                Some(spec.outgoing_s - len + pos(u + len))
+                            }
+                        }),
+                        gain: Box::new(move |u| {
+                            if u < -len {
+                                1.0
+                            } else if u >= 0.0 {
+                                0.0
+                            } else if spin {
+                                fall((u + len - q).max(0.0) / (len - q).max(1e-3))
+                            } else {
+                                (-u / len.max(1e-3) / 0.25).min(1.0)
+                            }
+                        }),
+                        bands: Box::new(|_| OPEN),
+                    },
+                    lands(),
+                    None,
+                    (-len, 0.0),
+                )
+            }
+            (TemplateKind::CutOnOne | TemplateKind::DropSwap, _) => {
                 // A stops `cut_gap_beats` before the pivot (ADR 0033).
                 let gap = f64::from(spec.params.cut_gap_beats) * period;
                 (
@@ -446,7 +627,7 @@ pub(crate) fn predict(
                         gain: Box::new(|u| if u >= 0.0 { 1.0 } else { 0.0 }),
                         bands: Box::new(|_| OPEN),
                     },
-                    Some(echo),
+                    Some(Box::new(move |u| echo.power(u))),
                     (-build, played.tail_s),
                 )
             }
@@ -722,6 +903,60 @@ pub(crate) fn predict(
                 )
             }
             (
+                TemplateKind::DoubleDrop,
+                TempoPlan::Synced {
+                    beats_ratio,
+                    ramp_before_beats,
+                    ramp_after_beats,
+                },
+            ) => {
+                // Both drops from the pivot (TX-09): B at full with its bass, A at
+                // `double_drop_level` without its low end, fading out over the last bar.
+                let a0 = spec.outgoing_bar.and_then(|bar| a.downbeat_index(bar))? as f64;
+                let b0 = spec.incoming_bar.and_then(|bar| b.downbeat_index(bar))? as f64;
+                let len = f64::from(spec.length_beats);
+                let bpb = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1))).min(len);
+                let level = f64::from(cfg.moments.double_drop_level);
+                let master = move |u: f64| a.beat_index_at(spec.outgoing_s + u).map(|j| j - a0);
+                let b_src = move |u: f64| master(u).and_then(|m| b.beat_time(b0 + beats_ratio * m));
+                (
+                    Part {
+                        track: a,
+                        src: Box::new(native_a),
+                        gain: Box::new(move |u| match master(u) {
+                            None => 1.0,
+                            Some(m) if m < 0.0 => 1.0,
+                            Some(m) if m >= len => 0.0,
+                            Some(m) => level * fall((m - (len - bpb)).max(0.0) / bpb.max(1e-3)),
+                        }),
+                        bands: Box::new(move |u| {
+                            let low = if master(u).is_some_and(|m| m >= 0.0) {
+                                0.0
+                            } else {
+                                1.0
+                            };
+                            through(HPF_OPEN_HZ, LPF_OPEN_HZ, low)
+                        }),
+                    },
+                    Part {
+                        track: b,
+                        src: Box::new(b_src),
+                        gain: Box::new(move |u| match master(u) {
+                            Some(m) if m >= 0.0 => 1.0,
+                            _ => 0.0,
+                        }),
+                        bands: Box::new(|_| OPEN),
+                    },
+                    None,
+                    (
+                        a.beat_time(a0 - f64::from(ramp_before_beats))
+                            .map_or(0.0, |t| t - spec.outgoing_s),
+                        a.beat_time(a0 + len + f64::from(ramp_after_beats))
+                            .map_or(len * period, |t| t - spec.outgoing_s),
+                    ),
+                )
+            }
+            (
                 _,
                 TempoPlan::Synced {
                     beats_ratio,
@@ -934,7 +1169,7 @@ pub(crate) fn predict(
         .map(|k| {
             let u = from + k as f64 * STEP_S;
             let (pa, pb) = (part_a.power(u), part_b.power(u));
-            let echo = extra.as_ref().map_or(0.0, |e| e.power(u));
+            let echo = extra.as_ref().map_or(0.0, |e| e(u));
             curve_a.push(db(pa + echo));
             curve_b.push(db(pb));
             (u, db(pa + pb + echo))

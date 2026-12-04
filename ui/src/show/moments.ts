@@ -33,8 +33,8 @@ export const CHIP_S = 6;
 export const HOLE_LU_MAX = 3;
 export const BEAT_MS_MAX = 12;
 
-/** Techniques that declare a moment (a drop, a cut, a reset): their landing is shown. TX-02
- * makes the declaration part of every technique; until then the cut is the one. */
+/** Techniques that declare a moment (a drop, a cut, a reset): their landing is shown. The cut
+ * and TX-09's big moments declare one. */
 export const DECLARES_MOMENT: Record<TemplateKind, boolean> = {
   blend_bass_swap: false,
   quick_blend: false,
@@ -51,6 +51,12 @@ export const DECLARES_MOMENT: Record<TemplateKind, boolean> = {
   half_double_time: false,
   tease_recall: false,
   loop_in: false,
+  echo_hold: true,
+  reverb_wash: true,
+  roll_drop: true,
+  drop_swap: true,
+  double_drop: true,
+  reset: true,
 };
 
 /** What the moments are worked out from: one transition as the status and its detail say. */

@@ -44,6 +44,100 @@ pub struct PlannerConfig {
     pub tease: TeaseConfig,
     /// Loop-in (TX-08).
     pub loop_in: LoopInConfig,
+    /// The big moments (TX-09): echo hold, reverb wash, roll, drop swap, double drop, reset.
+    pub moments: MomentsConfig,
+}
+
+/// The big moments (TX-09, ADR 0053): the across-the-gap alternatives to an echo-out, each
+/// landing B on its downbeat. Planner parameters; what each family does is on its
+/// `TemplateKind`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MomentsConfig {
+    /// Offer the families. Off, the planner plays as before TX-09.
+    pub enabled: bool,
+    /// Echo hold: beats the frozen bar is held before B lands, tried in turn (one or two bars).
+    pub hold_beats: Vec<u32>,
+    /// Reverb wash: beats over which A's reverb send rises before B lands, tried in turn
+    /// (2 to 4: the tail itself lasts the engine's decay).
+    pub wash_beats: Vec<u32>,
+    /// Reverb wash: A's send to the reverb at the pivot, 0..1.
+    pub wash_send: f32,
+    /// Reverb wash: A's fader at the pivot, eased down over the wash so dry and wet together
+    /// hold the level, 0..1.
+    pub wash_dry: f32,
+    /// Roll: beats rolled before B lands, tried in turn (4: loops of 2, 1, ½, ½ beats; 8: 4,
+    /// 2, 1, ½, ½).
+    pub roll_beats: Vec<u32>,
+    /// Roll: beats of silence before B lands, tried in turn (0 or 1). Only 0 by default: B
+    /// rising out of a silent beat is a 30 dB or more rise, beyond S2's moment allowance
+    /// (8 dB), so the prediction refuses the silent form wherever it is offered.
+    pub roll_gap_beats: Vec<u32>,
+    /// Roll: A's high-pass at the end of the roll, Hz (it rises from open over the roll).
+    pub roll_highpass_hz: f32,
+    /// Reset: beats the brake or spin-back takes, tried in turn (1 or 2).
+    pub reset_beats: Vec<u32>,
+    /// Reset: offered across a tempo gap larger than this (after half and double matching).
+    /// At most one in `planner.variety.reset_window` transitions.
+    pub reset_min_tempo_gap: f64,
+    /// Reset: offered too where B's energy is at least this much under A's (0..1): the
+    /// bottom of a wave.
+    pub reset_min_energy_drop: f64,
+    /// Reset: the spin-back's rate, source frames per output sample (negative: backwards).
+    pub spin_back_rate: f32,
+    /// Drop swap: the largest tempo gap (after half and double matching) between A's build
+    /// and B's drop.
+    pub drop_swap_max_gap: f64,
+    /// Double drop: bars both drops play together, tried in turn (8 to 16).
+    pub double_drop_bars: Vec<u32>,
+    /// Double drop: the largest tempo gap; the two play beat-matched without a ramp.
+    pub double_drop_max_gap: f64,
+    /// Double drop: A's fader while the drops play together, linear (0.5 is −6 dB): B's drop
+    /// lands at full and leads, A's sits under it without its bass.
+    pub double_drop_level: f32,
+    /// A strong entry without a hook or a drop: B's level over the 8 s from its entry within
+    /// this of its body, LU (with drums after it).
+    pub strong_entry_lu: f64,
+    /// The riser plays only from this style on (the ticket: off below 0.5).
+    pub riser_min_style: f64,
+    /// The riser swells over this many beats of A before B lands.
+    pub riser_beats: u32,
+    /// The riser's top, dB under the outgoing song's body (normalized): at least 12 below the
+    /// mix.
+    pub riser_under_db: f64,
+    /// The riser's band-pass centre at its start, Hz.
+    pub riser_from_hz: f32,
+    /// The riser's band-pass centre on the pivot, Hz.
+    pub riser_to_hz: f32,
+}
+
+impl Default for MomentsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hold_beats: vec![4, 8],
+            wash_beats: vec![2, 4],
+            wash_send: 1.0,
+            wash_dry: 0.7,
+            roll_beats: vec![4, 8],
+            roll_gap_beats: vec![0],
+            roll_highpass_hz: 400.0,
+            reset_beats: vec![1, 2],
+            reset_min_tempo_gap: 0.15,
+            reset_min_energy_drop: 0.35,
+            spin_back_rate: -3.0,
+            drop_swap_max_gap: 0.08,
+            double_drop_bars: vec![8, 16],
+            double_drop_max_gap: 0.03,
+            double_drop_level: 0.5,
+            strong_entry_lu: 2.0,
+            riser_min_style: 0.5,
+            riser_beats: 16,
+            riser_under_db: 15.0,
+            riser_from_hz: 300.0,
+            riser_to_hz: 8_000.0,
+        }
+    }
 }
 
 /// Tease and recall (TX-08, `TemplateKind::TeaseRecall`): B's hook teased under A, then the
@@ -413,6 +507,116 @@ impl PlannerConfig {
             "planner.loop_in.release_beats",
         )?;
         in_range(f64::from(li.entries), 1.0, 8.0, "planner.loop_in.entries")?;
+        in_range(
+            f64::from(self.variety.reset_window),
+            1.0,
+            32.0,
+            "planner.variety.reset_window",
+        )?;
+        let mo = &self.moments;
+        for &b in &mo.hold_beats {
+            in_range(f64::from(b), 1.0, 16.0, "planner.moments.hold_beats")?;
+        }
+        for &b in &mo.wash_beats {
+            in_range(f64::from(b), 1.0, 16.0, "planner.moments.wash_beats")?;
+        }
+        in_range(
+            f64::from(mo.wash_send),
+            0.0,
+            1.0,
+            "planner.moments.wash_send",
+        )?;
+        in_range(f64::from(mo.wash_dry), 0.0, 1.0, "planner.moments.wash_dry")?;
+        for &b in &mo.roll_beats {
+            ensure(b == 4 || b == 8, "planner.moments.roll_beats", "4 or 8")?;
+        }
+        for &b in &mo.roll_gap_beats {
+            in_range(f64::from(b), 0.0, 1.0, "planner.moments.roll_gap_beats")?;
+        }
+        in_range(
+            f64::from(mo.roll_highpass_hz),
+            20.0,
+            2_000.0,
+            "planner.moments.roll_highpass_hz",
+        )?;
+        for &b in &mo.reset_beats {
+            in_range(f64::from(b), 1.0, 4.0, "planner.moments.reset_beats")?;
+        }
+        in_range(
+            mo.reset_min_tempo_gap,
+            0.0,
+            1.0,
+            "planner.moments.reset_min_tempo_gap",
+        )?;
+        in_range(
+            mo.reset_min_energy_drop,
+            0.0,
+            1.0,
+            "planner.moments.reset_min_energy_drop",
+        )?;
+        in_range(
+            f64::from(mo.spin_back_rate),
+            -4.0,
+            -1.0,
+            "planner.moments.spin_back_rate",
+        )?;
+        in_range(
+            mo.drop_swap_max_gap,
+            0.0,
+            0.2,
+            "planner.moments.drop_swap_max_gap",
+        )?;
+        for &b in &mo.double_drop_bars {
+            in_range(f64::from(b), 4.0, 32.0, "planner.moments.double_drop_bars")?;
+        }
+        in_range(
+            mo.double_drop_max_gap,
+            0.0,
+            0.1,
+            "planner.moments.double_drop_max_gap",
+        )?;
+        in_range(
+            f64::from(mo.double_drop_level),
+            0.3,
+            1.0,
+            "planner.moments.double_drop_level",
+        )?;
+        in_range(
+            mo.strong_entry_lu,
+            0.0,
+            10.0,
+            "planner.moments.strong_entry_lu",
+        )?;
+        in_range(
+            mo.riser_min_style,
+            0.0,
+            1.0,
+            "planner.moments.riser_min_style",
+        )?;
+        in_range(
+            f64::from(mo.riser_beats),
+            4.0,
+            64.0,
+            "planner.moments.riser_beats",
+        )?;
+        in_range(
+            mo.riser_under_db,
+            12.0,
+            60.0,
+            "planner.moments.riser_under_db",
+        )?;
+        in_range(
+            f64::from(mo.riser_from_hz),
+            20.0,
+            20_000.0,
+            "planner.moments.riser_from_hz",
+        )?;
+        in_range(
+            f64::from(mo.riser_to_hz),
+            f64::from(mo.riser_from_hz),
+            20_000.0,
+            "planner.moments.riser_to_hz",
+        )?;
         let mu = &self.mashup;
         in_range(mu.max_stretch, 0.0, 0.2, "planner.mashup.max_stretch")?;
         in_range(
@@ -1250,6 +1454,18 @@ pub struct TemplateCosts {
     pub tease_recall: TemplateCost,
     /// `LoopIn` (TX-08): a bar of B's beat looped under A, then a quick blend.
     pub loop_in: TemplateCost,
+    /// `EchoHold` (TX-09): A's frozen bar, then B: almost no tonal overlap.
+    pub echo_hold: TemplateCost,
+    /// `ReverbWash` (TX-09): A's tail (above the bass) rings a second or two under B.
+    pub reverb_wash: TemplateCost,
+    /// `RollDrop` (TX-09): A's roll, then B: no tonal overlap.
+    pub roll_drop: TemplateCost,
+    /// `DropSwap` (TX-09): a cut from A's build onto B's drop.
+    pub drop_swap: TemplateCost,
+    /// `DoubleDrop` (TX-09): both drops for 8 or 16 bars, all tonal.
+    pub double_drop: TemplateCost,
+    /// `Reset` (TX-09): a brake or spin-back, then B.
+    pub reset: TemplateCost,
 }
 
 impl Default for TemplateCosts {
@@ -1275,6 +1491,12 @@ impl Default for TemplateCosts {
             mashup_passage: c(0.15, 1.0, 0.5),
             tease_recall: c(0.1, 1.0, 0.35),
             loop_in: c(0.1, 0.6, 0.2),
+            echo_hold: c(0.35, 0.05, 0.25),
+            reverb_wash: c(0.35, 0.1, 0.2),
+            roll_drop: c(0.35, 0.05, 0.3),
+            drop_swap: c(0.25, 0.05, 0.4),
+            double_drop: c(0.15, 1.0, 0.45),
+            reset: c(0.45, 0.0, 0.2),
         }
     }
 }
@@ -1299,10 +1521,16 @@ impl TemplateCosts {
             T::MashupPassage => self.mashup_passage,
             T::TeaseRecall => self.tease_recall,
             T::LoopIn => self.loop_in,
+            T::EchoHold => self.echo_hold,
+            T::ReverbWash => self.reverb_wash,
+            T::RollDrop => self.roll_drop,
+            T::DropSwap => self.drop_swap,
+            T::DoubleDrop => self.double_drop,
+            T::Reset => self.reset,
         }
     }
 
-    fn iter(&self) -> [(TemplateCost, &'static str); 15] {
+    fn iter(&self) -> [(TemplateCost, &'static str); 21] {
         [
             (self.blend_bass_swap, "planner.templates.blend_bass_swap"),
             (self.quick_blend, "planner.templates.quick_blend"),
@@ -1319,6 +1547,12 @@ impl TemplateCosts {
             (self.mashup_passage, "planner.templates.mashup_passage"),
             (self.tease_recall, "planner.templates.tease_recall"),
             (self.loop_in, "planner.templates.loop_in"),
+            (self.echo_hold, "planner.templates.echo_hold"),
+            (self.reverb_wash, "planner.templates.reverb_wash"),
+            (self.roll_drop, "planner.templates.roll_drop"),
+            (self.drop_swap, "planner.templates.drop_swap"),
+            (self.double_drop, "planner.templates.double_drop"),
+            (self.reset, "planner.templates.reset"),
         ]
     }
 }
@@ -1575,7 +1809,9 @@ pub struct VarietyConfig {
     /// How many of the last transitions the repetition term remembers.
     pub window: u32,
     /// What using the family of the last transition again costs; earlier ones cost this times
-    /// `recency_decay` per step back. Listeners notice a repeated technique.
+    /// `recency_decay` per step back. Listeners notice a repeated technique. A big moment
+    /// (TX-09) is remembered longer: the same one again within `moment_window` costs this in
+    /// full.
     pub family_penalty: f64,
     /// Each step back multiplies the family penalty by this.
     pub recency_decay: f64,
@@ -1589,7 +1825,9 @@ pub struct VarietyConfig {
     /// The moment budget's window, transitions.
     pub moment_window: u32,
     /// The most moments in any `moment_window` transitions, as a share, at style 0.5 (the set
-    /// scorecard's V4 band for style 0.5 is 1 in 6 to 1 in 3).
+    /// scorecard's V4 band for style 0.5 is 1 in 6 to 1 in 3). Before a window's worth of
+    /// transitions has played, the share counts over those played (TX-09: no two moments
+    /// open a set).
     pub moment_max_share: f64,
     /// What a moment costs when the budget is spent.
     pub moment_over_budget_cost: f64,
@@ -1604,12 +1842,17 @@ pub struct VarietyConfig {
     /// time gate (bass clash, key clash): variety never trades a predicted near miss for a
     /// change of technique (about twice the prediction's p90 error).
     pub safety_margin: f64,
+    /// A reset (TX-09, `TemplateKind::Reset`) is refused while one was played in the last
+    /// `reset_window − 1` transitions: at most one in this many.
+    pub reset_window: u32,
 }
 
 impl VarietyConfig {
     /// How many of the last transitions variety reads: the longest of its windows.
     pub fn history(&self) -> usize {
-        self.window.max(self.moment_window) as usize
+        self.window
+            .max(self.moment_window)
+            .max(self.reset_window.saturating_sub(1)) as usize
     }
 }
 
@@ -1628,6 +1871,7 @@ impl Default for VarietyConfig {
             wow_weight: 1.0,
             choice_margin: 0.02,
             safety_margin: 1.0,
+            reset_window: 10,
         }
     }
 }

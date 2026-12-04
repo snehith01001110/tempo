@@ -276,6 +276,36 @@ base = 0.1
 tonal_overlap = 0.6
 wow = 0.2
 
+[planner.templates.echo_hold]
+base = 0.35
+tonal_overlap = 0.05
+wow = 0.25
+
+[planner.templates.reverb_wash]
+base = 0.35
+tonal_overlap = 0.1
+wow = 0.2
+
+[planner.templates.roll_drop]
+base = 0.35
+tonal_overlap = 0.05
+wow = 0.3
+
+[planner.templates.drop_swap]
+base = 0.25
+tonal_overlap = 0.05
+wow = 0.4
+
+[planner.templates.double_drop]
+base = 0.15
+tonal_overlap = 1.0
+wow = 0.45
+
+[planner.templates.reset]
+base = 0.45
+tonal_overlap = 0.0
+wow = 0.2
+
 [planner.selection]
 tempo_weight = 0.3
 key_weight = 0.6
@@ -353,6 +383,7 @@ moment_over_budget_cost = 1.0
 wow_weight = 1.0
 choice_margin = 0.02
 safety_margin = 1.0
+reset_window = 10
 
 [planner.audition]
 enabled = true
@@ -433,6 +464,45 @@ level = 0.6
 stems_level = 1.0
 release_beats = 8
 entries = 2
+
+[planner.moments]
+enabled = true
+hold_beats = [
+    4,
+    8,
+]
+wash_beats = [
+    2,
+    4,
+]
+wash_send = 1.0
+wash_dry = 0.7
+roll_beats = [
+    4,
+    8,
+]
+roll_gap_beats = [0]
+roll_highpass_hz = 400.0
+reset_beats = [
+    1,
+    2,
+]
+reset_min_tempo_gap = 0.15
+reset_min_energy_drop = 0.35
+spin_back_rate = -3.0
+drop_swap_max_gap = 0.08
+double_drop_bars = [
+    8,
+    16,
+]
+double_drop_max_gap = 0.03
+double_drop_level = 0.5
+strong_entry_lu = 2.0
+riser_min_style = 0.5
+riser_beats = 16
+riser_under_db = 15.0
+riser_from_hz = 300.0
+riser_to_hz = 8000.0
 
 [engine]
 sample_rate_hz = 48000

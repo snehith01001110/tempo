@@ -729,6 +729,22 @@ export type MixPoint = {
 /** How a transition's plan was settled. */
 export type Mode = "auditioned" | "predicted";
 
+/** A big moment's parameters (TX-09). */
+export type MomentParams = {
+  /**
+   * Beats of A the move takes before B lands: an echo hold's held beats (one or two
+   * bars), a reverb wash's rising send (2 or 4), a roll's (4 or 8), a reset's brake or
+   * spin (1 or 2); for a double drop, the beats both drops play; 0 for a drop swap.
+   */
+  beats: number;
+  /** Roll: beats of silence before B lands (0 or 1). */
+  gap_beats: number;
+  /** A riser swells over the beats before B lands (only from `planner.moments.riser_min_style`). */
+  riser: boolean;
+  /** Reset: a spin-back (A pulled backwards) instead of a brake. */
+  spin_back: boolean;
+};
+
 /** A musical event found in the signal (AN-02, ADR 0032). */
 export type MusicalEvent = {
   /** Its length in bars (0 for a drop, which is a downbeat). */
@@ -1087,6 +1103,8 @@ export type TechniqueParams = {
   loop_in?: LoopInParams | null;
   /** Mashup passage: its length and how well the map found the parts to fit (TX-07). */
   mashup?: MashupParams | null;
+  /** The big moments (TX-09): how long the move runs before B lands, and its options. */
+  moment?: MomentParams | null;
   /** Tease and recall: the tease (TX-08). */
   tease?: TeaseParams | null;
 };
@@ -1117,7 +1135,7 @@ export type TechniqueView = {
  * quickly without a hard cut. The type keeps its M3 name, `TemplateKind`, so records written
  * before families had parameters still load.
  */
-export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade" | "vocal_safe_blend" | "part_swap" | "drums_bridge" | "acapella_bridge" | "half_double_time" | "mashup_passage" | "tease_recall" | "loop_in";
+export type TemplateKind = "blend_bass_swap" | "quick_blend" | "tempo_ramp_blend" | "echo_out" | "filter_fade" | "cut_on_one" | "plain_crossfade" | "vocal_safe_blend" | "part_swap" | "drums_bridge" | "acapella_bridge" | "half_double_time" | "mashup_passage" | "tease_recall" | "loop_in" | "echo_hold" | "reverb_wash" | "roll_drop" | "drop_swap" | "double_drop" | "reset";
 
 /** How tempo is handled during a transition. */
 export type TempoPlan = {

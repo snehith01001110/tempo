@@ -6,7 +6,10 @@ mod support;
 use std::collections::BTreeSet;
 
 use dj_core::config::Config;
-use dj_planner::{Planner, SetPlan};
+use dj_core::transition::TemplateKind;
+use std::sync::Arc;
+
+use dj_planner::{PlanTrack, Planner, SetPlan};
 use support::*;
 
 /// Eight songs 10 % or more apart in tempo: nothing blends, every pair can echo out or cut,
@@ -92,4 +95,51 @@ fn moments_keep_to_their_budget() {
         assert!(w.iter().filter(|m| **m).count() <= budget, "{moments:?}");
     }
     assert!(moments.iter().any(|m| *m), "{moments:?}");
+}
+
+/// A reset (TX-09) plays at most once in `variety.reset_window` transitions, even where it is
+/// the cheapest move: across these tempo gaps it is allowed on most pairs.
+#[test]
+fn a_reset_plays_at_most_once_in_its_window() {
+    // With mix maps: a moment lands only where B's level is known to be at its body.
+    let tracks: Vec<PlanTrack> = library()
+        .iter()
+        .map(|s| {
+            let mut a = analysis(s);
+            with_mix_map(&mut a);
+            PlanTrack {
+                id: a.track_id,
+                duration_s: a.duration_s,
+                analysis: Some(Arc::new(a)),
+                has_stems: false,
+                vocal_lines: None,
+            }
+        })
+        .collect();
+    let plan = |cfg: &Config| {
+        Planner::new(tracks.clone(), cfg)
+            .plan_set(None, &[])
+            .unwrap()
+    };
+    let resets = |cfg: &Config| -> usize {
+        plan(cfg)
+            .steps
+            .iter()
+            .filter(|s| s.transition.template == TemplateKind::Reset)
+            .count()
+    };
+    let mut cfg = config();
+    // Resets cheap enough to win every time, and the moment budget out of the way.
+    cfg.planner.templates.reset.base = -1.0;
+    cfg.planner.variety.moment_over_budget_cost = 0.0;
+    cfg.planner.variety.moment_max_share = 1.0;
+    let mut free = cfg.clone();
+    free.planner.variety.reset_window = 1;
+    assert!(
+        resets(&free) > 1,
+        "without the rule more than one reset plays: {:?}",
+        families(&plan(&free))
+    );
+    // Seven transitions: one window of ten.
+    assert_eq!(resets(&cfg), 1);
 }

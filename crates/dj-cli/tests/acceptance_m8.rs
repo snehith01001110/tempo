@@ -58,8 +58,9 @@ fn expected_dsp(set: &str) -> Record {
         // fades out into one 40 BPM faster) has every option predicted to fail a gate; the
         // cut taken now lands 2.4 LU under the incoming body (S16, gate 2). TX-04: audition
         // rejects the cut that does not land and one hole for candidates that pass; one hole
-        // is left where no candidate within eight renders passed.
-        "songs" => record(7, 6, &[("hole", 1)]),
+        // is left where no candidate within eight renders passed. TX-09: a roll into a drop
+        // where the hole was, and every gate met.
+        "songs" => record(7, 7, &[]),
         _ => unreachable!(),
     }
 }
@@ -72,8 +73,9 @@ fn expected_small_model(set: &str) -> Record {
         // TX-03: variety changes the songs' order and techniques; one more hole. TX-04: the
         // same count; audition found no passing candidate for those two. TX-05 (c3a6a56,
         // leaving and entering like a DJ): one hole gone; audition finds no passing
-        // candidate for the last one. Unchanged by TX-06 and TX-07.
-        "songs" => record(7, 6, &[("hole", 1)]),
+        // candidate for the last one. Unchanged by TX-06 and TX-07. TX-09: the big moments
+        // (an echo hold, a reset, a roll) leave no hole: every gate met.
+        "songs" => record(7, 7, &[]),
         _ => unreachable!(),
     }
 }

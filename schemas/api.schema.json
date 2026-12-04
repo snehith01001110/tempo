@@ -1996,6 +1996,42 @@
         }
       ]
     },
+    "MomentParams": {
+      "description": "A big moment's parameters (TX-09).",
+      "properties": {
+        "beats": {
+          "default": 0,
+          "description": "Beats of A the move takes before B lands: an echo hold's held beats (one or two\nbars), a reverb wash's rising send (2 or 4), a roll's (4 or 8), a reset's brake or\nspin (1 or 2); for a double drop, the beats both drops play; 0 for a drop swap.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gap_beats": {
+          "default": 0,
+          "description": "Roll: beats of silence before B lands (0 or 1).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "riser": {
+          "default": false,
+          "description": "A riser swells over the beats before B lands (only from `planner.moments.riser_min_style`).",
+          "type": "boolean"
+        },
+        "spin_back": {
+          "default": false,
+          "description": "Reset: a spin-back (A pulled backwards) instead of a brake.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "beats",
+        "gap_beats",
+        "riser",
+        "spin_back"
+      ],
+      "type": "object"
+    },
     "MusicalEvent": {
       "description": "A musical event found in the signal (AN-02, ADR 0032).",
       "properties": {
@@ -3169,6 +3205,17 @@
           ],
           "description": "Mashup passage: its length and how well the map found the parts to fit (TX-07)."
         },
+        "moment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MomentParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The big moments (TX-09): how long the move runs before B lands, and its options."
+        },
         "tease": {
           "anyOf": [
             {
@@ -3309,6 +3356,36 @@
         {
           "const": "loop_in",
           "description": "Loop-in (TX-08): for a song that starts at full band (no intro to blend over) but with\ndrums at its entry, one bar of its beat loops under the outgoing song to make the intro\nit never had. Bar by bar: B's entry bar comes in under A on A's phrase start, rising\nover the bar, without its low end (and with B's stems, its drums alone), and loops 4 or\n8 times ([`LoopInParams::passes`]); on the release B runs on into its second bar with\nits low end and the rest of its parts, while A's low end leaves and A fades over the\nrelease (a quick blend). Every wrap is a jump in B's warp map (ADR 0025), crossfaded so\nthe seam does not click (S17).\n\nNeeds: a beat-matchable pair at 1 : 1, B's mix map saying it opens at full band or\nwith a voice, drums at the entry bar, and no voice in it unless B's stems mute it.\nCounts against the moment budget as half a moment.",
+          "type": "string"
+        },
+        {
+          "const": "echo_hold",
+          "description": "Echo hold into a drop (TX-09): A's last bar is frozen in the echo and spins while the\nfloor waits, then B drops on its one. Bar by bar: a beat before the frozen bar A's low\nend leaves; over that bar A plays on and fills the echo (a delay of one bar, no\nfeedback); then A's dry signal stops and the echo is held ([`MomentParams::beats`]: one\nor two bars), repeating the bar at its level without its bass; on the pivot the echo\nis cut and B lands on its downbeat with its own bass. A riser may swell under the hold\n([`MomentParams::riser`]). Works across any tempo or key gap: only A's frozen bar and\nthen B sound.\n\nNeeds: A's bar under the echo's longest delay, trusted downbeats on both, and a strong\nentry on B (a hook, a drop, or a downbeat with drums at body level). A moment.",
+          "type": "string"
+        },
+        {
+          "const": "reverb_wash",
+          "description": "Reverb wash (TX-09): A dissolves into the reverb and B enters on the one. Bar by bar:\nover the last 2 or 4 beats before the pivot ([`MomentParams::beats`]) A's send to the\nreverb rises to full while its fader eases down so dry and wet together hold the\nlevel; on the pivot A's fader closes, its reverb tail (the engine's decay, about 2 s,\nhigh-passed so it carries no bass) rings on under B, which lands on its downbeat.\n\nNeeds: trusted downbeats on B and a strong entry. Works across any gap. A moment.",
+          "type": "string"
+        },
+        {
+          "const": "roll_drop",
+          "description": "Roll into a drop (TX-09): A's last bar loops shorter and shorter (4, 2, 1 and half a\nbeat) under a rising high-pass, optionally a beat of silence, then B lands. Bar by bar:\nover the last 4 or 8 beats before the pivot ([`MomentParams::beats`]) A's playback\njumps back to the roll's first downbeat after each loop (EN-01 jumps, crossfaded so a\nseam cannot click), the loops halving: with 8 beats, 4, 2, 1, ½ and ½; with 4, 2, 1, ½\nand ½. A's high-pass climbs over the roll so the bass is gone before B's arrives. With\na gap ([`MomentParams::gap_beats`]) the last beat is silent. A riser may climb with it.\n\nNeeds: trusted downbeats on both and a strong entry. Works across any gap. A moment.",
+          "type": "string"
+        },
+        {
+          "const": "drop_swap",
+          "description": "Drop swap (TX-09): A's build plays; where A's own drop would land, B's drop lands\ninstead. A clean cut on A's drop downbeat onto B's drop downbeat, joined by a short\ncrossfade so it cannot click; a riser may climb over A's build.\n\nNeeds: a build in A ending on a drop (AN-02), a drop in B with enough of B after it,\ntrusted downbeats on both, and a tempo gap within `planner.moments.drop_swap_max_gap`\nso the drop lands near the build's tempo. A moment.",
+          "type": "string"
+        },
+        {
+          "const": "double_drop",
+          "description": "Double drop (TX-09): both songs' drops play together for 8 or 16 bars with one bass,\nthen A leaves. Bar by bar: B enters on its drop's downbeat, beat-matched, exactly where\nA's drop lands; from that downbeat A's low end is out (B's bass is the only bass) and\nboth faders sit at `planner.moments.double_drop_level` so the two drops add up to about\none; over the bar before the end A fades out and B rises to full.\n\nNeeds: a drop in each, a tempo gap within `planner.moments.double_drop_max_gap` (no\nramp), keys that fit (the same, adjacent or relative), and both downbeats trusted. A\nmoment.",
+          "type": "string"
+        },
+        {
+          "const": "reset",
+          "description": "Reset (TX-09): a brake or a spin-back clears the floor, then B starts on its one. Bar\nby bar: over the 1 or 2 beats before the pivot ([`MomentParams::beats`]) A slows to a\nstop like a turntable whose motor is cut (its pitch falling with it) or, with\n[`MomentParams::spin_back`], is pulled backwards and fades; on the pivot B lands on its\ndownbeat.\n\nNeeds: a tempo gap over `planner.moments.reset_min_tempo_gap` (or B much calmer than A,\nthe bottom of a wave), a strong entry, trusted downbeats on B; at most one in\n`planner.moments.reset_window` transitions. A moment.",
           "type": "string"
         }
       ]

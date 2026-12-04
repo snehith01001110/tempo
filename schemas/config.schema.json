@@ -286,6 +286,47 @@
           "stretch_score_cost": 0.05,
           "sung_share": 0.6
         },
+        "moments": {
+          "double_drop_bars": [
+            8,
+            16
+          ],
+          "double_drop_level": 0.5,
+          "double_drop_max_gap": 0.03,
+          "drop_swap_max_gap": 0.08,
+          "enabled": true,
+          "hold_beats": [
+            4,
+            8
+          ],
+          "reset_beats": [
+            1,
+            2
+          ],
+          "reset_min_energy_drop": 0.35,
+          "reset_min_tempo_gap": 0.15,
+          "riser_beats": 16,
+          "riser_from_hz": 300.0,
+          "riser_min_style": 0.5,
+          "riser_to_hz": 8000.0,
+          "riser_under_db": 15.0,
+          "roll_beats": [
+            4,
+            8
+          ],
+          "roll_gap_beats": [
+            0
+          ],
+          "roll_highpass_hz": 400.0,
+          "spin_back_rate": -3.0,
+          "strong_entry_lu": 2.0,
+          "wash_beats": [
+            2,
+            4
+          ],
+          "wash_dry": 0.699999988079071,
+          "wash_send": 1.0
+        },
         "points": {
           "after_hook": 1.0,
           "before_breakdown": 0.6,
@@ -398,10 +439,25 @@
             "tonal_overlap": 0.05,
             "wow": 0.07
           },
+          "double_drop": {
+            "base": 0.15,
+            "tonal_overlap": 1.0,
+            "wow": 0.45
+          },
+          "drop_swap": {
+            "base": 0.25,
+            "tonal_overlap": 0.05,
+            "wow": 0.4
+          },
           "drums_bridge": {
             "base": 0.15,
             "tonal_overlap": 0.0,
             "wow": 0.2
+          },
+          "echo_hold": {
+            "base": 0.35,
+            "tonal_overlap": 0.05,
+            "wow": 0.25
           },
           "echo_out": {
             "base": 0.3,
@@ -442,6 +498,21 @@
             "base": 0.15,
             "tonal_overlap": 0.6,
             "wow": 0.05
+          },
+          "reset": {
+            "base": 0.45,
+            "tonal_overlap": 0.0,
+            "wow": 0.2
+          },
+          "reverb_wash": {
+            "base": 0.35,
+            "tonal_overlap": 0.1,
+            "wow": 0.2
+          },
+          "roll_drop": {
+            "base": 0.35,
+            "tonal_overlap": 0.05,
+            "wow": 0.3
           },
           "tease_recall": {
             "base": 0.1,
@@ -531,6 +602,7 @@
           "moment_over_budget_cost": 1.0,
           "moment_window": 6,
           "recency_decay": 0.6,
+          "reset_window": 10,
           "run_penalty": 1.0,
           "safety_margin": 1.0,
           "style": 0.5,
@@ -1910,6 +1982,186 @@
       },
       "additionalProperties": false
     },
+    "MomentsConfig": {
+      "description": "The big moments (TX-09, ADR 0053): the across-the-gap alternatives to an echo-out, each\nlanding B on its downbeat. Planner parameters; what each family does is on its\n`TemplateKind`.",
+      "type": "object",
+      "properties": {
+        "double_drop_bars": {
+          "description": "Double drop: bars both drops play together, tried in turn (8 to 16).",
+          "type": "array",
+          "default": [
+            8,
+            16
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "double_drop_level": {
+          "description": "Double drop: A's fader while the drops play together, linear (0.5 is −6 dB): B's drop\nlands at full and leads, A's sits under it without its bass.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "double_drop_max_gap": {
+          "description": "Double drop: the largest tempo gap; the two play beat-matched without a ramp.",
+          "type": "number",
+          "format": "double",
+          "default": 0.03
+        },
+        "drop_swap_max_gap": {
+          "description": "Drop swap: the largest tempo gap (after half and double matching) between A's build\nand B's drop.",
+          "type": "number",
+          "format": "double",
+          "default": 0.08
+        },
+        "enabled": {
+          "description": "Offer the families. Off, the planner plays as before TX-09.",
+          "type": "boolean",
+          "default": true
+        },
+        "hold_beats": {
+          "description": "Echo hold: beats the frozen bar is held before B lands, tried in turn (one or two bars).",
+          "type": "array",
+          "default": [
+            4,
+            8
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "reset_beats": {
+          "description": "Reset: beats the brake or spin-back takes, tried in turn (1 or 2).",
+          "type": "array",
+          "default": [
+            1,
+            2
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "reset_min_energy_drop": {
+          "description": "Reset: offered too where B's energy is at least this much under A's (0..1): the\nbottom of a wave.",
+          "type": "number",
+          "format": "double",
+          "default": 0.35
+        },
+        "reset_min_tempo_gap": {
+          "description": "Reset: offered across a tempo gap larger than this (after half and double matching).\nAt most one in `planner.variety.reset_window` transitions.",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "riser_beats": {
+          "description": "The riser swells over this many beats of A before B lands.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 16,
+          "minimum": 0
+        },
+        "riser_from_hz": {
+          "description": "The riser's band-pass centre at its start, Hz.",
+          "type": "number",
+          "format": "float",
+          "default": 300.0
+        },
+        "riser_min_style": {
+          "description": "The riser plays only from this style on (the ticket: off below 0.5).",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "riser_to_hz": {
+          "description": "The riser's band-pass centre on the pivot, Hz.",
+          "type": "number",
+          "format": "float",
+          "default": 8000.0
+        },
+        "riser_under_db": {
+          "description": "The riser's top, dB under the outgoing song's body (normalized): at least 12 below the\nmix.",
+          "type": "number",
+          "format": "double",
+          "default": 15.0
+        },
+        "roll_beats": {
+          "description": "Roll: beats rolled before B lands, tried in turn (4: loops of 2, 1, ½, ½ beats; 8: 4,\n2, 1, ½, ½).",
+          "type": "array",
+          "default": [
+            4,
+            8
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "roll_gap_beats": {
+          "description": "Roll: beats of silence before B lands, tried in turn (0 or 1). Only 0 by default: B\nrising out of a silent beat is a 30 dB or more rise, beyond S2's moment allowance\n(8 dB), so the prediction refuses the silent form wherever it is offered.",
+          "type": "array",
+          "default": [
+            0
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "roll_highpass_hz": {
+          "description": "Roll: A's high-pass at the end of the roll, Hz (it rises from open over the roll).",
+          "type": "number",
+          "format": "float",
+          "default": 400.0
+        },
+        "spin_back_rate": {
+          "description": "Reset: the spin-back's rate, source frames per output sample (negative: backwards).",
+          "type": "number",
+          "format": "float",
+          "default": -3.0
+        },
+        "strong_entry_lu": {
+          "description": "A strong entry without a hook or a drop: B's level over the 8 s from its entry within\nthis of its body, LU (with drums after it).",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        },
+        "wash_beats": {
+          "description": "Reverb wash: beats over which A's reverb send rises before B lands, tried in turn\n(2 to 4: the tail itself lasts the engine's decay).",
+          "type": "array",
+          "default": [
+            2,
+            4
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "wash_dry": {
+          "description": "Reverb wash: A's fader at the pivot, eased down over the wash so dry and wet together\nhold the level, 0..1.",
+          "type": "number",
+          "format": "float",
+          "default": 0.699999988079071
+        },
+        "wash_send": {
+          "description": "Reverb wash: A's send to the reverb at the pivot, 0..1.",
+          "type": "number",
+          "format": "float",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
     "OutputConfig": {
       "description": "Output device handling and fail-safes.",
       "type": "object",
@@ -2069,6 +2321,51 @@
             "sung_share": 0.6
           }
         },
+        "moments": {
+          "description": "The big moments (TX-09): echo hold, reverb wash, roll, drop swap, double drop, reset.",
+          "$ref": "#/$defs/MomentsConfig",
+          "default": {
+            "double_drop_bars": [
+              8,
+              16
+            ],
+            "double_drop_level": 0.5,
+            "double_drop_max_gap": 0.03,
+            "drop_swap_max_gap": 0.08,
+            "enabled": true,
+            "hold_beats": [
+              4,
+              8
+            ],
+            "reset_beats": [
+              1,
+              2
+            ],
+            "reset_min_energy_drop": 0.35,
+            "reset_min_tempo_gap": 0.15,
+            "riser_beats": 16,
+            "riser_from_hz": 300.0,
+            "riser_min_style": 0.5,
+            "riser_to_hz": 8000.0,
+            "riser_under_db": 15.0,
+            "roll_beats": [
+              4,
+              8
+            ],
+            "roll_gap_beats": [
+              0
+            ],
+            "roll_highpass_hz": 400.0,
+            "spin_back_rate": -3.0,
+            "strong_entry_lu": 2.0,
+            "wash_beats": [
+              2,
+              4
+            ],
+            "wash_dry": 0.699999988079071,
+            "wash_send": 1.0
+          }
+        },
         "points": {
           "description": "Where a song is left and the next one entered (TX-05).",
           "$ref": "#/$defs/PointsConfig",
@@ -2208,10 +2505,25 @@
               "tonal_overlap": 0.05,
               "wow": 0.07
             },
+            "double_drop": {
+              "base": 0.15,
+              "tonal_overlap": 1.0,
+              "wow": 0.45
+            },
+            "drop_swap": {
+              "base": 0.25,
+              "tonal_overlap": 0.05,
+              "wow": 0.4
+            },
             "drums_bridge": {
               "base": 0.15,
               "tonal_overlap": 0.0,
               "wow": 0.2
+            },
+            "echo_hold": {
+              "base": 0.35,
+              "tonal_overlap": 0.05,
+              "wow": 0.25
             },
             "echo_out": {
               "base": 0.3,
@@ -2252,6 +2564,21 @@
               "base": 0.15,
               "tonal_overlap": 0.6,
               "wow": 0.05
+            },
+            "reset": {
+              "base": 0.45,
+              "tonal_overlap": 0.0,
+              "wow": 0.2
+            },
+            "reverb_wash": {
+              "base": 0.35,
+              "tonal_overlap": 0.1,
+              "wow": 0.2
+            },
+            "roll_drop": {
+              "base": 0.35,
+              "tonal_overlap": 0.05,
+              "wow": 0.3
             },
             "tease_recall": {
               "base": 0.1,
@@ -2353,6 +2680,7 @@
             "moment_over_budget_cost": 1.0,
             "moment_window": 6,
             "recency_decay": 0.6,
+            "reset_window": 10,
             "run_penalty": 1.0,
             "safety_margin": 1.0,
             "style": 0.5,
@@ -3152,6 +3480,24 @@
             "wow": 0.07
           }
         },
+        "double_drop": {
+          "description": "`DoubleDrop` (TX-09): both drops for 8 or 16 bars, all tonal.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.15,
+            "tonal_overlap": 1.0,
+            "wow": 0.45
+          }
+        },
+        "drop_swap": {
+          "description": "`DropSwap` (TX-09): a cut from A's build onto B's drop.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.25,
+            "tonal_overlap": 0.05,
+            "wow": 0.4
+          }
+        },
         "drums_bridge": {
           "description": "`DrumsBridge` (TX-06): no pitched part of A plays with B's, so no tonal overlap.",
           "$ref": "#/$defs/TemplateCost",
@@ -3159,6 +3505,15 @@
             "base": 0.15,
             "tonal_overlap": 0.0,
             "wow": 0.2
+          }
+        },
+        "echo_hold": {
+          "description": "`EchoHold` (TX-09): A's frozen bar, then B: almost no tonal overlap.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.35,
+            "tonal_overlap": 0.05,
+            "wow": 0.25
           }
         },
         "echo_out": {
@@ -3231,6 +3586,33 @@
             "base": 0.15,
             "tonal_overlap": 0.6,
             "wow": 0.05
+          }
+        },
+        "reset": {
+          "description": "`Reset` (TX-09): a brake or spin-back, then B.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.45,
+            "tonal_overlap": 0.0,
+            "wow": 0.2
+          }
+        },
+        "reverb_wash": {
+          "description": "`ReverbWash` (TX-09): A's tail (above the bass) rings a second or two under B.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.35,
+            "tonal_overlap": 0.1,
+            "wow": 0.2
+          }
+        },
+        "roll_drop": {
+          "description": "`RollDrop` (TX-09): A's roll, then B: no tonal overlap.",
+          "$ref": "#/$defs/TemplateCost",
+          "default": {
+            "base": 0.35,
+            "tonal_overlap": 0.05,
+            "wow": 0.3
           }
         },
         "tease_recall": {
@@ -3597,13 +3979,13 @@
           "default": 0.02
         },
         "family_penalty": {
-          "description": "What using the family of the last transition again costs; earlier ones cost this times\n`recency_decay` per step back. Listeners notice a repeated technique.",
+          "description": "What using the family of the last transition again costs; earlier ones cost this times\n`recency_decay` per step back. Listeners notice a repeated technique. A big moment\n(TX-09) is remembered longer: the same one again within `moment_window` costs this in\nfull.",
           "type": "number",
           "format": "double",
           "default": 0.4
         },
         "moment_max_share": {
-          "description": "The most moments in any `moment_window` transitions, as a share, at style 0.5 (the set\nscorecard's V4 band for style 0.5 is 1 in 6 to 1 in 3).",
+          "description": "The most moments in any `moment_window` transitions, as a share, at style 0.5 (the set\nscorecard's V4 band for style 0.5 is 1 in 6 to 1 in 3). Before a window's worth of\ntransitions has played, the share counts over those played (TX-09: no two moments\nopen a set).",
           "type": "number",
           "format": "double",
           "default": 0.3333333333333333
@@ -3626,6 +4008,13 @@
           "type": "number",
           "format": "double",
           "default": 0.6
+        },
+        "reset_window": {
+          "description": "A reset (TX-09, `TemplateKind::Reset`) is refused while one was played in the last\n`reset_window − 1` transitions: at most one in this many.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 10,
+          "minimum": 0
         },
         "run_penalty": {
           "description": "Extra cost of a family that both of the last two transitions used: a third in a row (the\nset scorecard's V2). Below `predicted_gate_cost`, so a run still beats a predicted\ngate failure.",

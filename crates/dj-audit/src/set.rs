@@ -107,7 +107,9 @@ pub struct SetScorecard {
     /// V7: share of transitions using a stem technique (TX-06), when stems were ready.
     pub stems_used: Option<f32>,
     /// V8: the wow inventory, counts by move: the moves that exist so far (TX-07: mashup
-    /// passages; TX-08: tease and recall). The plan's other moves join as their tickets land.
+    /// passages; TX-08: tease and recall; TX-09: drop swap, double drop, roll into a drop and
+    /// echo hold into a drop, the plan's "roll or freeze"). Links and key lifts join with
+    /// their tickets.
     pub wow: Option<Vec<(String, usize)>>,
     /// Set gates not met, in words (reported, not asserted, until TX-03).
     pub failures: Vec<String>,
@@ -247,15 +249,22 @@ pub fn score_set(
         level_steps,
         stems_used,
         wow: Some(
-            ["mashup_passage", "tease_recall"]
-                .into_iter()
-                .map(|f| {
-                    (
-                        f.to_owned(),
-                        entries.iter().filter(|e| e.family == f).count(),
-                    )
-                })
-                .collect(),
+            [
+                "mashup_passage",
+                "tease_recall",
+                "drop_swap",
+                "double_drop",
+                "roll_drop",
+                "echo_hold",
+            ]
+            .into_iter()
+            .map(|f| {
+                (
+                    f.to_owned(),
+                    entries.iter().filter(|e| e.family == f).count(),
+                )
+            })
+            .collect(),
         ),
         failures,
     }

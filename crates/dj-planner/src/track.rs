@@ -58,6 +58,8 @@ pub(crate) struct Prepared {
     /// The 70th percentile of its short-term loudness before normalization, LUFS: the body
     /// level as the scorecard measures it (S3, S4, S16).
     short_term_body: Option<f64>,
+    /// The engine's reverb decay, seconds: how long a reverb wash's tail rings (TX-09).
+    reverb_decay_s: f64,
 }
 
 impl Prepared {
@@ -107,7 +109,13 @@ impl Prepared {
             trim_db,
             target_lufs: engine.gain.target_loudness_lufs,
             short_term_body,
+            reverb_decay_s: engine.reverb.decay_s,
         }
+    }
+
+    /// The engine's reverb decay, seconds (a reverb wash's tail, TX-09).
+    pub(crate) fn reverb_decay_s(&self) -> f64 {
+        self.reverb_decay_s
     }
 
     pub(crate) fn id(&self) -> TrackId {
