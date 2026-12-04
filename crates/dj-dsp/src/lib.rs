@@ -7,9 +7,9 @@
 
 pub mod dynamics;
 pub mod effects;
-pub mod filters;
 #[allow(unsafe_code)]
 mod ffi;
+pub mod filters;
 pub mod loudness;
 pub mod stretch;
 

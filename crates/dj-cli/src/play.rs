@@ -1954,7 +1954,7 @@ fn log_device_format(info: &dj_engine::OutputInfo, engine_hz: u32, what: &str) {
 
 /// Drives a mock device's callbacks at the real-time rate on its own thread.
 /// Frames per callback of the silent virtual device.
-const MOCK_BUFFER_FRAMES: u32 = 512;
+pub(crate) const MOCK_BUFFER_FRAMES: u32 = 512;
 
 /// The render thread's time-constraint policy asks for this share of each block's period
 /// (one block) as processor time (ADR 0038). A block takes p99 128 µs of its 2,666 (PF-01).
@@ -1969,7 +1969,7 @@ struct RealTime {
     in_workgroup: AtomicBool,
 }
 
-fn spawn_mock(source: Box<dyn FrameSource>, sample_rate_hz: u32, stop: Arc<AtomicBool>) {
+pub(crate) fn spawn_mock(source: Box<dyn FrameSource>, sample_rate_hz: u32, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let mut device = MockOutput::new(sample_rate_hz, MOCK_BUFFER_FRAMES);
         if device.start(source).is_err() {

@@ -96,6 +96,10 @@ pub(crate) struct BenchArgs {
     /// Minutes of output the `engine` part renders (the budget's protocol is 30).
     #[arg(long, default_value_t = 30.0)]
     pub(crate) engine_minutes: f64,
+    /// Minutes the `engine` part also plays its four decks through the live renderer's ring,
+    /// for the ring's low-water mark (before the timed blocks).
+    #[arg(long, default_value_t = 5.0)]
+    pub(crate) engine_ring_minutes: f64,
 }
 
 /// One budget's verdict.
@@ -1181,11 +1185,19 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         media.insert_stems(id, dj_engine::StemBuffers::from_audio(&audio, sr)?);
         ids.push(id);
     }
+    let ring = engine_ring(&cfg, engine_timeline(sr, &ids, rounds), &media, args)?;
     let mut engine = dj_engine::Engine::new(&cfg);
     engine.install(engine_timeline(sr, &ids, rounds), &media)?;
     let block = engine.block_frames();
     let blocks = (rounds * ENGINE_ROUND_S * u64::from(sr)) as usize / block;
     let period = Duration::from_secs_f64(block as f64 / f64::from(sr));
+    let budget = block as f64 / f64::from(sr) * 1e6;
+    // The live process fills its ring before the device starts pulling (`Renderer::pump`):
+    // those blocks have no deadline (the first runs the render code for the first time and
+    // takes several times a warm block). The bench renders the same first ring untimed and
+    // times every block after it (ADR 0038, amended in M10).
+    let prefill = ((cfg.lookahead_ms / 1e3 * f64::from(sr)) as usize).max(4 * block) / block;
+    let blocks = blocks.saturating_sub(prefill);
     // On its own thread, under the render thread's real-time policy and paced as it is: each
     // block is rendered when its time comes (the live renderer keeps a ring full instead; the
     // work per block is the same).
@@ -1199,6 +1211,12 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
             );
             let (mut left, mut right) = (vec![0.0f32; block], vec![0.0f32; block]);
             let mut us = Vec::with_capacity(blocks);
+            // Blocks over the share, with where their time went (room reserved up front, so
+            // recording one does not allocate between blocks).
+            let mut slow: Vec<SlowBlock> = Vec::with_capacity(blocks / 8);
+            for _ in 0..prefill {
+                engine.render_block(&mut left, &mut right);
+            }
             let started = Instant::now();
             for i in 0..blocks {
                 let due = started + period.mul_f64(i as f64);
@@ -1207,15 +1225,26 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
                 }
                 let t = Instant::now();
                 engine.render_block(&mut left, &mut right);
-                us.push(t.elapsed().as_secs_f64() * 1e6);
+                let took = t.elapsed().as_secs_f64() * 1e6;
+                us.push(took);
+                if took > budget * RENDER_WORST_SHARE && slow.len() < slow.capacity() {
+                    let mut decks = [dj_engine::DeckTiming::default(); 4];
+                    for (d, timing) in decks.iter_mut().zip(engine.deck_timings()) {
+                        *d = timing;
+                    }
+                    slow.push(SlowBlock {
+                        index: prefill + i,
+                        us: took,
+                        decks,
+                    });
+                }
             }
-            (us, realtime, started.elapsed().as_secs_f64())
+            (us, slow, realtime, started.elapsed().as_secs_f64())
         })
         .context("starting the bench's render thread")?;
-    let (mut us, realtime, wall) = thread
+    let (mut us, slow, realtime, wall) = thread
         .join()
         .map_err(|_| anyhow::anyhow!("the bench's render thread panicked"))?;
-    let budget = block as f64 / f64::from(sr) * 1e6;
     us.sort_by(f64::total_cmp);
     let at = |q: f64| us[((us.len() - 1) as f64 * q) as usize];
     let worst = us.last().copied().unwrap_or(0.0);
@@ -1243,7 +1272,20 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
             "wall_s": wall,
             "paced": true,
             "realtime_policy": realtime,
+            "prefill_blocks": prefill,
+            "slow_blocks": slow_blocks(&slow, budget),
+            "ring": ring,
         }),
+    );
+    let xruns = ring["xruns"].as_u64().unwrap_or(u64::MAX);
+    r.verdict(
+        "live ring, four decks: never drained",
+        "0 underruns",
+        format!(
+            "{xruns} underruns; fewest frames left {} of {} over {} min",
+            ring["low_frames"], ring["capacity_frames"], ring["minutes"]
+        ),
+        Some(xruns == 0),
     );
     r.verdict(
         "render block, worst (four decks, stems, effects, loops)",
@@ -1256,6 +1298,132 @@ fn engine(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         Some(worst / budget <= RENDER_WORST_SHARE),
     );
     Ok(())
+}
+
+/// The bench's four decks through the live renderer and its ring (ADR 0015), on a thread
+/// under the render thread's real-time policy, drained by a silent device in 512-frame
+/// callbacks in real time for `--engine-ring-minutes`: the fewest frames the ring held when
+/// the device asked for more, and the underruns. A slow block costs the ring its time; audio
+/// stops only if the ring drains.
+fn engine_ring(
+    cfg: &dj_core::config::EngineConfig,
+    timeline: Timeline,
+    media: &dj_engine::MediaLibrary,
+    args: &BenchArgs,
+) -> anyhow::Result<serde_json::Value> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let sr = cfg.sample_rate_hz;
+    let (mut ctl, mut renderer, source) = dj_engine::live(cfg);
+    ctl.send(dj_engine::prepare(cfg, timeline, media)?)
+        .map_err(|_| anyhow::anyhow!("timeline queue full"))?;
+    renderer.pump();
+    let stop = Arc::new(AtomicBool::new(false));
+    let render_stop = Arc::clone(&stop);
+    let block = Duration::from_secs_f64(f64::from(cfg.block_frames) / f64::from(sr));
+    let render = std::thread::Builder::new()
+        .name("dj-bench-ring".into())
+        .spawn(move || {
+            let realtime = crate::ffi::realtime::enter_time_constraint(
+                block,
+                block.mul_f64(crate::play::REALTIME_COMPUTATION),
+                block,
+            );
+            renderer.run(&render_stop);
+            realtime
+        })
+        .context("starting the bench's ring render thread")?;
+    crate::play::spawn_mock(Box::new(source), sr, Arc::clone(&stop));
+    let started = Instant::now();
+    let length = Duration::from_secs_f64(args.engine_ring_minutes * 60.0);
+    let mut low = u64::MAX;
+    while started.elapsed() < length {
+        std::thread::sleep(Duration::from_millis(250));
+        ctl.collect();
+        let st = ctl.status();
+        // The low-water mark is published once a second; the first second has none yet.
+        if st.played > 2 * u64::from(sr) {
+            low = low.min(st.ring_low_frames);
+        }
+    }
+    let st = ctl.status();
+    stop.store(true, Ordering::Release);
+    let realtime = render
+        .join()
+        .map_err(|_| anyhow::anyhow!("the bench's ring render thread panicked"))?;
+    Ok(serde_json::json!({
+        "minutes": args.engine_ring_minutes,
+        "capacity_frames": st.ring_capacity_frames,
+        "device_buffer_frames": crate::play::MOCK_BUFFER_FRAMES,
+        "low_frames": if low == u64::MAX { None } else { Some(low) },
+        "xruns": st.xruns,
+        "render_max_us": st.render_max_us,
+        "render_p99_us": st.render_p99_us,
+        "realtime_policy": realtime,
+    }))
+}
+
+/// A block of the engine bench over the share, and where its time went.
+struct SlowBlock {
+    index: usize,
+    us: f64,
+    decks: [dj_engine::DeckTiming; 4],
+}
+
+/// What the blocks over the share contain: how many had a stretcher engaging, how many were
+/// mostly one stretcher's step, and the ten slowest in detail (µs per deck and stage; `rest`
+/// is everything outside the decks: reverb, riser, master, limiter).
+fn slow_blocks(slow: &[SlowBlock], budget: f64) -> serde_json::Value {
+    let us = |ns: u32| f64::from(ns) / 1e3;
+    let engaging = slow
+        .iter()
+        .filter(|b| b.decks.iter().any(|d| d.engage_ns > 0))
+        .count();
+    let one_step = slow
+        .iter()
+        .filter(|b| b.decks.iter().map(|d| us(d.stretch_ns)).fold(0.0, f64::max) > 0.5 * b.us)
+        .count();
+    let stretch_share = if slow.is_empty() {
+        0.0
+    } else {
+        slow.iter()
+            .map(|b| {
+                b.decks
+                    .iter()
+                    .map(|d| us(d.stretch_ns + d.engage_ns))
+                    .sum::<f64>()
+                    / b.us
+            })
+            .sum::<f64>()
+            / slow.len() as f64
+    };
+    let mut worst: Vec<&SlowBlock> = slow.iter().collect();
+    worst.sort_by(|a, b| b.us.total_cmp(&a.us));
+    let detail: Vec<serde_json::Value> = worst
+        .iter()
+        .take(10)
+        .map(|b| {
+            let decks_us: f64 = b.decks.iter().map(|d| us(d.total_ns)).sum();
+            serde_json::json!({
+                "block": b.index,
+                "us": b.us,
+                "share": b.us / budget,
+                "decks": b.decks.iter().map(|d| serde_json::json!({
+                    "total_us": us(d.total_ns),
+                    "stretch_us": us(d.stretch_ns),
+                    "engage_us": us(d.engage_ns),
+                })).collect::<Vec<_>>(),
+                "rest_us": (b.us - decks_us).max(0.0),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "count": slow.len(),
+        "with_an_engagement": engaging,
+        "mostly_one_stretcher_step": one_step,
+        "stretcher_share_mean": stretch_share,
+        "slowest": detail,
+    })
 }
 
 /// Library sizes the scale part measures; the first is the reference the others add to.
