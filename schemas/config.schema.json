@@ -275,6 +275,13 @@
           "min_track_max_s": 60.0,
           "shortlist": 6
         },
+        "staging": {
+          "allowance_db": 3.0,
+          "attack_s": 0.5,
+          "release_db_per_s": 6.0,
+          "step_s": 0.1,
+          "unknown_lufs": -14.0
+        },
         "templates": {
           "blend_bass_swap": {
             "base": 0.0,
@@ -1050,6 +1057,43 @@
       },
       "additionalProperties": false
     },
+    "GainStagingConfig": {
+      "description": "Compile-time gain staging (M10 EN-04): where more than two decks sound at once (a tease, a\ndouble drop), the master gain comes down by what their predicted levels add up to, so the\nlimiter is not left holding the mix down. Two-deck transitions are never staged.",
+      "type": "object",
+      "properties": {
+        "allowance_db": {
+          "description": "How far the decks' predicted sum may exceed the loudest of them before the master comes\ndown, dB. Two equal decks add 3 dB, which a two-deck blend already plays at.",
+          "type": "number",
+          "format": "float",
+          "default": 3.0
+        },
+        "attack_s": {
+          "description": "How long before it is needed the gain is down, seconds (the predicted levels are 3 s\naverages; a hit can come before them).",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "release_db_per_s": {
+          "description": "How fast the gain comes back up once fewer decks sound, dB per second.",
+          "type": "number",
+          "format": "float",
+          "default": 6.0
+        },
+        "step_s": {
+          "description": "How often the levels are predicted, seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 0.1
+        },
+        "unknown_lufs": {
+          "description": "The level counted for a track without a loudness curve, LUFS.",
+          "type": "number",
+          "format": "float",
+          "default": -14.0
+        }
+      },
+      "additionalProperties": false
+    },
     "GridConfig": {
       "description": "Beat-grid refinement.\n\nRaw beats (from a model at 50 frames per second, or from the DSP tracker) are snapped to a\nhigh-resolution onset envelope and then fitted with straight lines where the tempo is stable.\nThe grid is continuous: beats without an onset (breakdowns, beatless intros) are kept, get\nzero weight in the fit, and are interpolated.",
       "type": "object",
@@ -1551,6 +1595,17 @@
             "min_track_fraction": 0.35,
             "min_track_max_s": 60.0,
             "shortlist": 6
+          }
+        },
+        "staging": {
+          "description": "Master gain where more than two decks sound at once (M10 EN-04).",
+          "$ref": "#/$defs/GainStagingConfig",
+          "default": {
+            "allowance_db": 3.0,
+            "attack_s": 0.5,
+            "release_db_per_s": 6.0,
+            "step_s": 0.1,
+            "unknown_lufs": -14.0
           }
         },
         "templates": {

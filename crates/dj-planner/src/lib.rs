@@ -11,6 +11,7 @@
 mod clock;
 mod compile;
 mod harmony;
+pub mod lanes;
 mod predict;
 mod sequence;
 mod templates;

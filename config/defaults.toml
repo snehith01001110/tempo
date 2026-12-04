@@ -250,6 +250,13 @@ skip_compress_min_beats = 4
 skip_compress_max_beats = 8
 veto_songs = 8
 
+[planner.staging]
+allowance_db = 3.0
+attack_s = 0.5
+release_db_per_s = 6.0
+step_s = 0.1
+unknown_lufs = -14.0
+
 [engine]
 sample_rate_hz = 48000
 block_frames = 128

@@ -30,10 +30,65 @@ pub struct PlannerConfig {
     pub sequencing: SequencingConfig,
     /// `play_next`, `play_soon` and `skip`.
     pub requests: RequestConfig,
+    /// Master gain where more than two decks sound at once (M10 EN-04).
+    pub staging: GainStagingConfig,
+}
+
+/// Compile-time gain staging (M10 EN-04): where more than two decks sound at once (a tease, a
+/// double drop), the master gain comes down by what their predicted levels add up to, so the
+/// limiter is not left holding the mix down. Two-deck transitions are never staged.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct GainStagingConfig {
+    /// How far the decks' predicted sum may exceed the loudest of them before the master comes
+    /// down, dB. Two equal decks add 3 dB, which a two-deck blend already plays at.
+    pub allowance_db: f32,
+    /// How long before it is needed the gain is down, seconds (the predicted levels are 3 s
+    /// averages; a hit can come before them).
+    pub attack_s: f64,
+    /// How fast the gain comes back up once fewer decks sound, dB per second.
+    pub release_db_per_s: f32,
+    /// How often the levels are predicted, seconds.
+    pub step_s: f64,
+    /// The level counted for a track without a loudness curve, LUFS.
+    pub unknown_lufs: f32,
+}
+
+impl Default for GainStagingConfig {
+    fn default() -> Self {
+        Self {
+            allowance_db: 3.0,
+            attack_s: 0.5,
+            release_db_per_s: 6.0,
+            step_s: 0.1,
+            unknown_lufs: -14.0,
+        }
+    }
 }
 
 impl PlannerConfig {
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
+        let g = &self.staging;
+        in_range(
+            f64::from(g.allowance_db),
+            0.0,
+            12.0,
+            "planner.staging.allowance_db",
+        )?;
+        in_range(g.attack_s, 0.0, 5.0, "planner.staging.attack_s")?;
+        in_range(
+            f64::from(g.release_db_per_s),
+            0.5,
+            60.0,
+            "planner.staging.release_db_per_s",
+        )?;
+        in_range(g.step_s, 0.01, 1.0, "planner.staging.step_s")?;
+        in_range(
+            f64::from(g.unknown_lufs),
+            -40.0,
+            0.0,
+            "planner.staging.unknown_lufs",
+        )?;
         let t = &self.tempo;
         in_range(t.sync_freely_max, 0.0, 0.5, "planner.tempo.sync_freely_max")?;
         in_range(

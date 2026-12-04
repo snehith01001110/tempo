@@ -343,7 +343,7 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
             end_s: c.end_s(),
         });
     }
-    let timeline = Timeline {
+    let mut timeline = Timeline {
         schema_version: TIMELINE_SCHEMA_VERSION,
         sample_rate_hz: sr_hz,
         revision: 1,
@@ -351,6 +351,12 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
         clips: clips.into_iter().map(ClipB::build).collect(),
         master: MasterLanes::default(),
     };
+    // Three or four decks at once: the master comes down by what they add up to (EN-04).
+    let level = |id: TrackId, t: f64| {
+        let loudness = &planner.prepared(id)?.analysis()?.loudness;
+        crate::lanes::short_term_lufs(loudness, t)
+    };
+    crate::lanes::stage_gain(&mut timeline, &level, &cfg.staging);
     let limits = TimelineLimits {
         decks,
         ..TimelineLimits::default()
