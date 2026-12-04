@@ -161,6 +161,74 @@ fn skip_during_a_tempo_ramps_lead_in_never_leaves_a_gap() {
 }
 
 #[test]
+fn skip_in_an_echo_tail_keeps_the_song_that_has_just_arrived() {
+    // TX-12: an echo-out's repeats ring after the outgoing song is out. A skip pressed then is
+    // about the song that is leaving, not the one that has just arrived; it used to fall
+    // through to the new song and leave it after its minimum stay.
+    let mut rig = Rig::new();
+    rig.run(2.0);
+    assert!(rig.command(CommandKind::PlayNext(id("b"))).accepted);
+    let ack = rig.command(CommandKind::Technique(TemplateKind::EchoOut));
+    assert!(ack.accepted, "{ack:?}");
+    let echo = rig
+        .session
+        .compiled()
+        .transitions
+        .iter()
+        .find(|t| t.to == id("b"))
+        .unwrap()
+        .clone();
+    assert_eq!(echo.template, TemplateKind::EchoOut);
+    assert!(
+        echo.end_s > echo.outgoing_end_s + 1.0,
+        "no tail to skip in: out at {:.2} s, over at {:.2} s",
+        echo.outgoing_end_s,
+        echo.end_s
+    );
+    // Into the tail: the outgoing song is out, its repeats still ring.
+    let now_s = rig.now() as f64 / f64::from(SR);
+    let press = (echo.outgoing_end_s + echo.end_s) / 2.0;
+    rig.run(press - now_s);
+    let now = rig.now();
+    assert!(rig.session.status(now).transition.is_none());
+    let after_b = |rig: &Rig| {
+        rig.session
+            .compiled()
+            .transitions
+            .iter()
+            .find(|t| t.from == id("b"))
+            .map(|t| (t.to, t.start_s))
+    };
+    let before = after_b(&rig);
+    let ack = rig.command(CommandKind::Skip);
+    println!(
+        "echo-out {:.2} to {:.2} s, out at {:.2} s; skip at {:.2} s: {}",
+        echo.start_s,
+        echo.end_s,
+        echo.outgoing_end_s,
+        rig.now() as f64 / f64::from(SR),
+        ack.message
+    );
+    assert!(ack.accepted, "{ack:?}");
+    assert!(
+        ack.message.starts_with("transition already finishing"),
+        "{}",
+        ack.message
+    );
+    assert!(rig.session.status(rig.now()).pending_skip.is_none());
+    assert_eq!(rig.session.status(rig.now()).current, id("b"));
+    assert_eq!(after_b(&rig), before, "the song that arrived was skipped");
+    // Once the tail is over, a skip is about the new song again.
+    rig.run(echo.end_s - press + 1.0);
+    let ack = rig.command(CommandKind::Skip);
+    assert!(ack.message.starts_with("skipping: "), "{}", ack.message);
+    rig.run(5.0);
+    assert_eq!(rig.ctl.status().xruns, 0);
+    assert_eq!(rig.session.status(rig.now()).errors, 0);
+    rig.session.check().unwrap();
+}
+
+#[test]
 fn skipping_again_means_sooner_and_a_third_time_nothing_new() {
     let mut rig = Rig::new();
     rig.run(40.0);

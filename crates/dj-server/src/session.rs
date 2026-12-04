@@ -1367,8 +1367,34 @@ impl Session {
             .find(|&i| self.compiled.transitions[i].outgoing_end_s > horizon)
     }
 
+    /// Index of the transition whose outgoing song is out but whose tail still rings at `now`
+    /// (an echo-out's repeats; any technique whose end is after its outgoing song's).
+    fn ringing(&self, now: u64) -> Option<usize> {
+        let heard = self.s(now);
+        let fixed = self.committed(now);
+        (0..fixed).rev().find(|&i| {
+            let t = &self.compiled.transitions[i];
+            t.start_s <= heard && t.end_s > heard
+        })
+    }
+
     fn skip(&mut self, now: u64, id: &str) -> Ack {
         let req = self.config.planner.requests.clone();
+        if self.running(now).is_none()
+            && let Some(i) = self.ringing(now)
+        {
+            // The outgoing song is leaving and only its tail rings: the press is about that
+            // song, which is already going, not about the one that has just arrived (TX-12).
+            // Before, the skip fell through to the song that had just arrived and left it
+            // after its minimum stay.
+            return Ack {
+                request_id: id.to_owned(),
+                accepted: true,
+                effective_at_s: Some(self.compiled.transitions[i].outgoing_end_s),
+                message: "transition already finishing: its tail rings, the new song stays"
+                    .into(),
+            };
+        }
         if let Some(i) = self.running(now) {
             // A transition is running: finish it early.
             let t = &self.compiled.transitions[i];
