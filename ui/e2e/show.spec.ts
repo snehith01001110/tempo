@@ -19,6 +19,13 @@ const SIZES = [
 ] as const;
 const RENDERERS = ["webgl", "canvas"] as const;
 
+// Frozen frames compared pixel for pixel (the pulse check) need a rasterizer that draws the
+// same frame the same way twice: Chromium's software one, not the GPU the other specs use
+// (playwright.config.ts). On CI's paravirtual GPU two loads of one frozen frame once differed
+// in 404 pixels with nothing changed. No engine plays here, so the CPU it costs takes nothing
+// from the audio.
+test.use({ launchOptions: { args: [] } });
+
 type Frames = { frames: { name: string; story: string; at: number }[]; bar: number };
 
 /**
