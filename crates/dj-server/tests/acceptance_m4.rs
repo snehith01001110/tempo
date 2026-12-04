@@ -3,6 +3,7 @@
 
 mod support;
 
+use dj_core::ids::TrackId;
 use dj_core::transition::TemplateKind;
 use dj_server::{CommandKind, Session};
 use support::*;
@@ -226,6 +227,53 @@ fn skip_in_an_echo_tail_keeps_the_song_that_has_just_arrived() {
     assert_eq!(rig.ctl.status().xruns, 0);
     assert_eq!(rig.session.status(rig.now()).errors, 0);
     rig.session.check().unwrap();
+}
+
+#[test]
+fn a_play_next_during_a_skip_keeps_the_song_the_skip_was_going_to() {
+    // TX-12: the soak with skips on real music lost a request. A skip takes its song from the
+    // head of the queue; a play_next pressed while the skip was pending moved the skip to the
+    // new song and dropped the old one, which a play_soon had asked for.
+    for within in [0, 1] {
+        let mut rig = Rig::new();
+        rig.run(40.0);
+        // `within` 0: play_next, no deadline; 1: play_soon, due as the next song.
+        let ack = rig.command(if within == 0 {
+            CommandKind::PlayNext(id("c"))
+        } else {
+            CommandKind::PlaySoon {
+                track: id("c"),
+                within: Some(within),
+            }
+        });
+        assert!(ack.accepted, "{ack:?}");
+        let ack = rig.command(CommandKind::Skip);
+        assert!(ack.message.starts_with("skipping: "), "{}", ack.message);
+        assert_eq!(
+            rig.session.status(rig.now()).pending_skip.map(|p| p.1),
+            Some(id("c"))
+        );
+        let ack = rig.command(CommandKind::PlayNext(id("d")));
+        assert!(ack.accepted, "{ack:?}");
+        rig.session.check().unwrap();
+        let order = rig.session.plan().order();
+        let at = |t: TrackId| order.iter().position(|x| *x == t).unwrap();
+        println!(
+            "within {within}: {}; d at {}, c at {}",
+            ack.message,
+            at(id("d")),
+            at(id("c"))
+        );
+        if within == 1 {
+            // Its deadline is the next song: the skip keeps it, d follows.
+            assert!(at(id("c")) < at(id("d")));
+        } else {
+            assert!(at(id("d")) < at(id("c")));
+        }
+        rig.run(200.0);
+        rig.session.check().unwrap();
+        assert!(rig.session.plan().order().contains(&id("c")));
+    }
 }
 
 #[test]

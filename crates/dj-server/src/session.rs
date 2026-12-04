@@ -385,6 +385,16 @@ impl Session {
             && (steps.iter().any(|s| s.transition == p.transition)
                 || p.transition.outgoing != current)
         {
+            // A stale skip's song, when it was asked for, goes back to the head of the queue
+            // (the skip took it from there): the request outlives the skip (TX-12).
+            let back = p.track;
+            if !done.contains(&back)
+                && self.requested.contains(&back)
+                && !self.queue.contains(&back)
+            {
+                self.queue.insert(0, back);
+                queue.insert(0, back);
+            }
             self.pinned = None;
             self.skip_sooner = false;
         }
@@ -1279,16 +1289,30 @@ impl Session {
             })
             .unwrap_or(self.queue.len());
         self.queue.insert(at, t);
-        // A pending skip now goes to this track.
+        // A pending skip now goes to this track. The song it was going to, when that was asked
+        // for too, goes back to the head of the queue, unless that would miss its play_soon
+        // deadline: then the skip keeps it and this track follows (TX-12: the soak with skips
+        // on real music lost such a request).
         if at == 0
-            && let Some((_, window)) = self.pinned.clone()
+            && let Some((old, window)) = self.pinned.clone()
         {
-            let sooner = self.skip_sooner;
-            self.pinned = None;
-            self.skip_sooner = false;
-            self.queue.remove(0);
-            if !self.skip_into(now, t, window, sooner) {
-                self.queue.insert(0, t);
+            let back = (old.track != t
+                && self.requested.contains(&old.track)
+                && !self.queue.contains(&old.track))
+            .then_some(old.track);
+            let keeps =
+                back.is_none_or(|x| self.deadlines.iter().all(|(d_t, d)| *d_t != x || base < *d));
+            if keeps {
+                let sooner = self.skip_sooner;
+                self.pinned = None;
+                self.skip_sooner = false;
+                self.queue.remove(0);
+                if let Some(x) = back {
+                    self.queue.insert(0, x);
+                }
+                if !self.skip_into(now, t, window, sooner) {
+                    self.queue.insert(0, t);
+                }
             }
         }
         self.request(t);
