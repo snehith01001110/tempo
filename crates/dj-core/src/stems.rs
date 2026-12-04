@@ -225,3 +225,45 @@ pub struct VocalLine {
     /// When it ends (where its last beat ends), seconds.
     pub end_s: f64,
 }
+
+/// The id of Apple's Music Understanding framework as an activity source (ST-06), with the
+/// version of how its answer is stored. Bump the number when [`ActivityFrames`] changes.
+pub const SYSTEM_ACTIVITY_SOURCE: &str = "apple-music-understanding:1";
+
+/// Instrument activity over time, as a system analysis reports it (ST-06: Apple's Music
+/// Understanding framework, macOS 27 and later), before it is read per beat. Stored once per
+/// track and source and not made again when the OS changes, so a library's analysis stays
+/// stable; the OS build it came from is kept as provenance. It gives no audio.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ActivityFrames {
+    /// [`SYSTEM_ACTIVITY_SOURCE`] when it was made.
+    pub source: String,
+    /// The operating system's build it was made on (`kern.osversion`, e.g. `26A434`).
+    pub os_build: String,
+    /// Seconds between frames (the framework reports every 50 ms).
+    pub hop_s: f64,
+    /// Per stem the framework reports, in [`Stem::ALL`] order, its activity on each frame
+    /// from 0 (absent) to 255 (fully active); frame `i` starts at `i * hop_s`.
+    pub frames: Vec<(Stem, Vec<u8>)>,
+    /// Per stem, in [`Stem::ALL`] order, the spans (start, end, seconds) in which the
+    /// framework detected it.
+    pub ranges: Vec<(Stem, Vec<(f64, f64)>)>,
+}
+
+impl ActivityFrames {
+    /// The frames of `stem`, if reported.
+    pub fn frames(&self, stem: Stem) -> Option<&[u8]> {
+        self.frames
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, v)| v.as_slice())
+    }
+
+    /// The detected spans of `stem`, if reported.
+    pub fn ranges(&self, stem: Stem) -> Option<&[(f64, f64)]> {
+        self.ranges
+            .iter()
+            .find(|(s, _)| *s == stem)
+            .map(|(_, v)| v.as_slice())
+    }
+}

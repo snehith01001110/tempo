@@ -2,13 +2,14 @@
 //! (0 to 1), with the source's id and grade, and the vocal lines that follow from it.
 //!
 //! Sources: the stored stems (the stems layer, ST-04: each stem's level against its own body
-//! level); Apple's analysis (ST-06, not built yet); our own harmonic-percussive split of the
+//! level); Apple's analysis (ST-06: the framework's activity frames read per beat); our own
+//! harmonic-percussive split of the
 //! mix (drums and the low band only, never vocals). A source that does not know a stem leaves
 //! it out: vocal fields are then unknown, never guessed.
 
 use dj_core::analysis::{MixMap, PointVocal, TrackAnalysis};
 use dj_core::config::ActivityConfig;
-use dj_core::stems::{Activity, SeparatorGrade, Stem, StemLayer, VocalLine};
+use dj_core::stems::{Activity, ActivityFrames, SeparatorGrade, Stem, StemLayer, VocalLine};
 
 /// The id of our own split's source (source 3).
 pub const OWN_SPLIT_SOURCE: &str = "mix:low-band:1";
@@ -46,6 +47,69 @@ pub fn from_stem_layer(
         .share(Stem::Vocals)
         .map(|v| vocal_lines(v, beats, cfg));
     a
+}
+
+/// Activity from a system analysis (ST-06, source 2): each beat's mean of the frames that
+/// start inside it (the nearest frame when none does), for every stem the framework reports.
+/// Vocal lines are runs of beats whose vocal activity reaches `line_on`, as for the stems.
+/// The source id is the frames' source and OS build; the grade is `analysis` (no audio).
+pub fn from_frames(frames: &ActivityFrames, beats: &[f64], cfg: &ActivityConfig) -> Activity {
+    let spans = beat_spans(beats);
+    let hop = frames.hop_s.max(1e-3);
+    let stems: Vec<(Stem, Vec<f32>)> = Stem::ALL
+        .iter()
+        .filter_map(|&stem| {
+            let f = frames.frames(stem)?;
+            let values = spans
+                .iter()
+                .map(|&(a, b)| {
+                    if f.is_empty() {
+                        return 0.0;
+                    }
+                    let first = ((a / hop).ceil().max(0.0) as usize).min(f.len());
+                    let end = ((b / hop).ceil().max(0.0) as usize).min(f.len());
+                    let sum: u32 = f[first..end.max(first)].iter().map(|&v| u32::from(v)).sum();
+                    let n = end.saturating_sub(first);
+                    let v = if n > 0 {
+                        sum as f32 / n as f32
+                    } else {
+                        let near = ((a / hop).round().max(0.0) as usize).min(f.len() - 1);
+                        f32::from(f[near])
+                    };
+                    v / 255.0
+                })
+                .collect();
+            Some((stem, values))
+        })
+        .collect();
+    // Lines from the voice's activity per beat, read like a vocal stem's sounding share:
+    // on the real set this put line edges nearer the vocal stem's than the framework's
+    // detected spans did (ST-06).
+    let vocal_lines = stems
+        .iter()
+        .find(|(s, _)| *s == Stem::Vocals)
+        .map(|(_, v)| vocal_lines(v, beats, cfg));
+    Activity {
+        source: format!("{}@{}", frames.source, frames.os_build),
+        grade: SeparatorGrade::Analysis,
+        stems,
+        vocal_lines,
+    }
+}
+
+/// Each beat's span (start, end, seconds): to the next beat, the last one as long as the one
+/// before it.
+fn beat_spans(beats: &[f64]) -> Vec<(f64, f64)> {
+    (0..beats.len())
+        .map(|i| {
+            let end = match beats.get(i + 1) {
+                Some(&e) => e,
+                None if i > 0 => beats[i] + (beats[i] - beats[i - 1]),
+                None => beats[i] + 0.5,
+            };
+            (beats[i], end)
+        })
+        .collect()
 }
 
 /// Our own split (source 3), from the mix map the beat analysis already made: the low band's
@@ -167,6 +231,45 @@ pub fn vocal_lines(vocals: &[f32], beats: &[f64], cfg: &ActivityConfig) -> Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_are_read_per_beat_and_ranges_give_lines() {
+        let cfg = ActivityConfig::default();
+        // Beats every half second; frames every 50 ms, ten to a beat.
+        let beats: Vec<f64> = (0..8).map(|i| 0.5 * f64::from(i)).collect();
+        let mut vocal = vec![0u8; 80];
+        vocal[10..40].fill(255);
+        let frames = ActivityFrames {
+            source: "sys:1".to_owned(),
+            os_build: "26A434".to_owned(),
+            hop_s: 0.05,
+            frames: vec![(Stem::Drums, vec![51; 80]), (Stem::Vocals, vocal)],
+            ranges: vec![(Stem::Vocals, vec![(0.5, 2.0), (3.0, 3.2)])],
+        };
+        let a = from_frames(&frames, &beats, &cfg);
+        assert_eq!(a.source, "sys:1@26A434");
+        assert_eq!(a.grade, SeparatorGrade::Analysis);
+        let v = a.stem(Stem::Vocals).unwrap();
+        assert_eq!(v.len(), 8);
+        assert_eq!(&v[..5], &[0.0, 1.0, 1.0, 1.0, 0.0]);
+        assert!((a.stem(Stem::Drums).unwrap()[3] - 0.2).abs() < 1e-6);
+        assert_eq!(a.stem(Stem::Bass), None, "a stem not reported is unknown");
+        // One line over beats 1 to 3: the ranges are kept, the lines follow the activity.
+        let lines = a.vocal_lines.unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!((lines[0].start_beat, lines[0].end_beat), (1, 4));
+        // The voice reported silent: no line. Not reported at all: unknown.
+        let silent = ActivityFrames {
+            frames: vec![(Stem::Vocals, vec![0; 80])],
+            ..frames.clone()
+        };
+        assert_eq!(from_frames(&silent, &beats, &cfg).vocal_lines, Some(vec![]));
+        let unknown = ActivityFrames {
+            frames: vec![(Stem::Drums, vec![51; 80])],
+            ..frames
+        };
+        assert_eq!(from_frames(&unknown, &beats, &cfg).vocal_lines, None);
+    }
 
     #[test]
     fn levels_map_to_activity_and_runs_to_lines() {

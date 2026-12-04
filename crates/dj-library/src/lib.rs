@@ -272,7 +272,12 @@ impl Library {
                  separator TEXT NOT NULL,
                  version INTEGER NOT NULL,
                  layer TEXT NOT NULL,
-                 PRIMARY KEY (track_id, separator));",
+                 PRIMARY KEY (track_id, separator));
+             CREATE TABLE IF NOT EXISTS system_activity (
+                 track_id TEXT NOT NULL REFERENCES tracks(track_id),
+                 source TEXT NOT NULL,
+                 frames TEXT NOT NULL,
+                 PRIMARY KEY (track_id, source));",
         )?;
         Self::add_outcome_kind(&conn)?;
         let stored: Option<String> = conn
@@ -538,6 +543,53 @@ impl Library {
             )?
             .collect::<std::result::Result<_, _>>()?;
         ids.iter().map(|s| parse_id(s)).collect()
+    }
+
+    /// Stores a track's activity frames from a system analysis (ST-06), replacing those of
+    /// the same source. Made once per track and source: not again when the OS changes.
+    pub fn store_system_activity(
+        &mut self,
+        track: TrackId,
+        frames: &dj_core::stems::ActivityFrames,
+    ) -> Result<()> {
+        let json = serde_json::to_string(frames)?;
+        self.conn.execute(
+            "INSERT INTO system_activity (track_id, source, frames) VALUES (?1, ?2, ?3)
+             ON CONFLICT(track_id, source) DO UPDATE SET frames = ?3",
+            params![track.to_string(), frames.source, json],
+        )?;
+        Ok(())
+    }
+
+    /// A track's activity frames from the system analysis `source`, if stored.
+    pub fn system_activity(
+        &self,
+        track: TrackId,
+        source: &str,
+    ) -> Result<Option<dj_core::stems::ActivityFrames>> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT frames FROM system_activity WHERE track_id = ?1 AND source = ?2",
+                params![track.to_string(), source],
+                |r| r.get(0),
+            )
+            .optional()?;
+        json.map(|j| serde_json::from_str(&j).map_err(LibraryError::from))
+            .transpose()
+    }
+
+    /// Whether a track has activity frames from the system analysis `source`.
+    pub fn has_system_activity(&self, track: TrackId, source: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM system_activity WHERE track_id = ?1 AND source = ?2",
+                params![track.to_string(), source],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
     /// Claims the next queued job for `worker`, in path order: a folder's tracks are analysed

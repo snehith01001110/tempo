@@ -114,3 +114,9 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   headset in hands-free mode (16 or 24 kHz, mono): it plays, duller. Listen for any
   graininess or aliasing in cymbals on the converted outputs (measured: aliases at −137 dB or
   lower, flat to 20 kHz).
+- [ ] ST-06 (ADR 0045): in the sellable build (default features, macOS 27), play a set of songs
+  without stems and listen at each transition between two sung songs: no line is cut off
+  mid-word by the outgoing song's exit, and the incoming voice does not start over the
+  outgoing one. The vocal lines come from Apple's activity analysis, which agreed with the
+  vocal stem on 86 % of beats over only 7 real songs; note any song where a voice is
+  ignored (spoken parts, choirs, vocal chops).

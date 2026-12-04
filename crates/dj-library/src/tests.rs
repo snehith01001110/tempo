@@ -247,6 +247,29 @@ fn waveforms_are_kept_per_track_and_key() {
 }
 
 #[test]
+fn system_activity_is_kept_per_track_and_source() {
+    use dj_core::stems::{ActivityFrames, Stem};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(dir.path(), &audio).unwrap();
+    let id = lib.tracks().unwrap()[0].track_id;
+    let frames = ActivityFrames {
+        source: "sys:1".to_owned(),
+        os_build: "26A434".to_owned(),
+        hop_s: 0.05,
+        frames: vec![(Stem::Vocals, vec![0, 128, 255])],
+        ranges: vec![(Stem::Vocals, vec![(0.05, 0.15)])],
+    };
+    assert_eq!(lib.system_activity(id, "sys:1").unwrap(), None);
+    assert!(!lib.has_system_activity(id, "sys:1").unwrap());
+    lib.store_system_activity(id, &frames).unwrap();
+    assert_eq!(lib.system_activity(id, "sys:1").unwrap(), Some(frames));
+    assert!(lib.has_system_activity(id, "sys:1").unwrap());
+    assert_eq!(lib.system_activity(id, "sys:2").unwrap(), None);
+}
+
+#[test]
 fn stem_layers_are_kept_per_track_and_separator_and_version() {
     use dj_core::stems::{STEM_LAYER_VERSION, Stem, StemLayer};
     let dir = tempfile::tempdir().unwrap();

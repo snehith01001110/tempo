@@ -64,6 +64,13 @@ pub(crate) fn separator_id(config: &Config, models: &Path) -> Result<String, Str
     match cfg.separator.as_str() {
         "none" => Err("stems are off (analysis.stems.separator = none)".to_owned()),
         "folder" => Ok(FOLDER_SEPARATOR.to_owned()),
+        // The seat for a licensed on-device splitter (ST-06): a vendor's library would go
+        // behind `StemSeparator` here, with an id `licensed:<vendor>:<sdk version>:<model
+        // hash>` and the declaration `playback`, may ship. None is signed for; what one must
+        // offer is in docs/release/stem-vendors.md.
+        "licensed" => {
+            Err("no licensed separator in this build (docs/release/stem-vendors.md)".to_owned())
+        }
         _ => htdemucs_id(config, models),
     }
 }
@@ -447,9 +454,10 @@ impl Separation {
 
     /// Fills each track's activity into its analysis when a set starts (AN-03): from the
     /// stems layer for tracks in `ready` whose layer was measured on the analysis's grid,
+    /// else from Apple's analysis where it is stored (ST-06, `analysis.stems.system_activity`),
     /// else from our own split (which knows no vocals, so vocal fields stay unknown). With
     /// the vocals known, the hook and section labels are made again (AN-04). Returns
-    /// the vocal lines (start, end in seconds) of the tracks that took activity from stems.
+    /// the vocal lines (start, end in seconds) of the tracks whose source knows the vocals.
     pub(crate) fn fill_activity(
         config: &Config,
         models: &Path,
@@ -457,7 +465,8 @@ impl Separation {
         plan: &mut [dj_planner::PlanTrack],
         ready: &HashSet<TrackId>,
     ) -> std::collections::HashMap<TrackId, Vec<(f64, f64)>> {
-        use dj_analysis::activity::{apply, from_mix_map, from_stem_layer};
+        use dj_analysis::activity::{apply, from_frames, from_mix_map, from_stem_layer};
+        use dj_core::stems::SYSTEM_ACTIVITY_SOURCE;
         let cfg = &config.analysis.stems.activity;
         let separator = separator_id(config, models).ok();
         let library = dj_library::Library::open(db).ok();
@@ -478,19 +487,29 @@ impl Separation {
                     .filter(|l| l.beats == beats_digest(&beats)),
                 _ => None,
             };
-            let activity = match &layer {
-                Some(l) => from_stem_layer(l, SeparatorGrade::Playback, &beats, cfg),
-                None => match &analysis.mix_map {
+            // Without stems, Apple's analysis where it was stored (ST-06), else our own split.
+            let system = match (&layer, &library) {
+                (None, Some(lib)) if config.analysis.stems.system_activity => lib
+                    .system_activity(t.id, SYSTEM_ACTIVITY_SOURCE)
+                    .ok()
+                    .flatten(),
+                _ => None,
+            };
+            let activity = match (&layer, &system) {
+                (Some(l), _) => from_stem_layer(l, SeparatorGrade::Playback, &beats, cfg),
+                (None, Some(f)) => from_frames(f, &beats, cfg),
+                (None, None) => match &analysis.mix_map {
                     Some(m) => from_mix_map(m, cfg),
                     None => continue,
                 },
             };
-            if let (Some(_), Some(found)) = (&layer, &activity.vocal_lines) {
+            if let Some(found) = &activity.vocal_lines {
                 lines.insert(t.id, found.iter().map(|l| (l.start_s, l.end_s)).collect());
             }
+            let vocals_known = activity.vocal_lines.is_some();
             let analysis = Arc::make_mut(analysis);
             apply(analysis, &activity, cfg);
-            if layer.is_some() {
+            if vocals_known {
                 // The vocals are known now: the hook and the section labels are chosen again
                 // with them (AN-04).
                 dj_analysis::events::describe(analysis, &config.analysis.events);

@@ -90,7 +90,8 @@ fn audit(tmp: &Path, set: &str, names: &[String], models: Option<&Path>) -> Reco
     let out = tmp.join(format!("{set}-audit"));
     let summary = tmp.join(format!("{set}-summary.json"));
     // Pin the beat tracker: with model files present the default would pick the full model,
-    // which CI does not have.
+    // which CI does not have. Apple's activity source is off: it exists on macOS 27 only, so
+    // the record would differ between Macs (ADR 0045).
     let config = tmp.join("config.toml");
     let tracker = if models.is_some() {
         "beat_this_small"
@@ -99,7 +100,9 @@ fn audit(tmp: &Path, set: &str, names: &[String], models: Option<&Path>) -> Reco
     };
     std::fs::write(
         &config,
-        format!("[analysis]\nbeat_tracker = \"{tracker}\"\n"),
+        format!(
+            "[analysis]\nbeat_tracker = \"{tracker}\"\n[analysis.stems]\nsystem_activity = false\n"
+        ),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_dj"))

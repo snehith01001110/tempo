@@ -45,3 +45,4 @@ Superseded records stay, with their status updated.
 | [0041](0041-key-notation-and-product-vocabulary.md) | Key notation (Open Key and names; letter codes off in the sellable build), and one place for the product's name (amends 0016, 0022) | Accepted |
 | [0043](0043-stems-in-the-background.md) | Stems in the background: one job under the scheduler, arrival as a logged input, the stems layer, stem waveforms (extends 0024, 0037; amends 0017, 0028) | Accepted |
 | [0044](0044-output-device-format.md) | The output device's own rate and channels, a converter in the callback, paced reopens (amends 0015, 0038) | Accepted |
+| [0045](0045-system-activity-analysis.md) | Apple's activity analysis as the sellable build's ears; the seat for a licensed splitter (extends 0024) | Accepted |

@@ -79,6 +79,10 @@ pub(crate) struct WorkerArgs {
     /// Background priority (a set is playing) instead of utility.
     #[arg(long)]
     pub(crate) background: bool,
+    /// Instead of claiming jobs: ask Apple's analysis (ST-06) for every track of this folder
+    /// that has an analysis under the current setup and no answer stored yet, then leave.
+    #[arg(long)]
+    pub(crate) system_activity_for: Option<PathBuf>,
 }
 
 /// Loads the configuration file, or the defaults.
@@ -211,6 +215,8 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
             &key,
         )?;
     }
+
+    backfill_system_activity(&args, &db, &mut lib, &key)?;
 
     let counts = lib.job_counts()?;
     // Counted in the database: the caller (`dj play`, `dj serve`) reads the analyses it needs
@@ -488,6 +494,12 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
     let mut analyzer = Analyzer::new(config.analysis.clone(), Some(&models));
     let key = cache_key(&analyzer, &decoder)?;
     let mut lib = Library::open(&db)?;
+    if let Some(dir) = &args.system_activity_for {
+        for (track, path) in lacking_system_activity(&lib, dir, &key.key())? {
+            system_activity(&mut lib, &config, track, &path)?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     while let Some(job) = lib.claim_job(args.worker_id)? {
         if job.cache_key != key.key() {
             // Queued under a different setup (another run changed config or models).
@@ -519,6 +531,7 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
                     )?;
                 }
                 lib.complete_job(&job, &AnalysisOutcome::Complete(Box::new(analysis)))?;
+                system_activity(&mut lib, &config, job.track_id, &job.path)?;
             }
             Ok(Err(e)) => {
                 tracing::warn!("{}: {e}", job.path.display());
@@ -552,4 +565,107 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Asks Apple's Music Understanding framework for a track's instrument activity and stores it
+/// (ST-06), once per track: a library keeps the answer it first got, whatever the OS does
+/// later. Where the framework is absent, or the setting is off, nothing happens; a file the
+/// framework refuses is logged and keeps our own split.
+fn system_activity(
+    lib: &mut Library,
+    config: &Config,
+    track: dj_core::ids::TrackId,
+    path: &Path,
+) -> anyhow::Result<()> {
+    use dj_core::stems::SYSTEM_ACTIVITY_SOURCE;
+    if !config.analysis.stems.system_activity
+        || !crate::ffi::music_understanding::available()
+        || lib.has_system_activity(track, SYSTEM_ACTIVITY_SOURCE)?
+    {
+        return Ok(());
+    }
+    match crate::ffi::music_understanding::instrument_activity(path) {
+        Ok(frames) => lib.store_system_activity(track, &frames)?,
+        Err(e) => tracing::info!("{}: Apple's music analysis {e}", path.display()),
+    }
+    Ok(())
+}
+
+/// The tracks of `dir` analysed under `key`, with no job pending, that have no answer from
+/// Apple's analysis stored yet (path order).
+fn lacking_system_activity(
+    lib: &Library,
+    dir: &Path,
+    key: &str,
+) -> anyhow::Result<Vec<(dj_core::ids::TrackId, PathBuf)>> {
+    let mut out = Vec::new();
+    for t in lib.folder_tracks(dir)? {
+        if t.job.is_none()
+            && t.cache_key.as_deref() == Some(key)
+            && !lib.has_system_activity(t.track_id, dj_core::stems::SYSTEM_ACTIVITY_SOURCE)?
+        {
+            out.push((t.track_id, t.path));
+        }
+    }
+    Ok(out)
+}
+
+/// After the jobs: tracks analysed earlier (cache hits) that have no answer from Apple's
+/// analysis get one, from one worker process (a fault in the framework cannot reach the
+/// caller, which may be playing a set). Nothing happens where the framework is absent or the
+/// setting is off.
+fn backfill_system_activity(
+    args: &AnalyzeArgs,
+    db: &Path,
+    lib: &mut Library,
+    key: &CacheKeyParts,
+) -> anyhow::Result<()> {
+    let config = load_config(args.common.config.as_deref())?;
+    if !config.analysis.stems.system_activity
+        || !crate::ffi::music_understanding::available()
+        || lacking_system_activity(lib, &args.dir, &key.key())?.is_empty()
+    {
+        return Ok(());
+    }
+    let background = args
+        .jobs
+        .as_ref()
+        .map_or(args.background, crate::jobs::Scheduler::is_playing);
+    let mut cmd = Command::new(std::env::current_exe().context("locating the dj executable")?);
+    cmd.arg("analyze-worker")
+        .arg("--worker-id")
+        .arg("0")
+        .arg("--db")
+        .arg(db)
+        .arg("--system-activity-for")
+        .arg(&args.dir)
+        .stdin(Stdio::null());
+    if background {
+        cmd.arg("--background");
+    }
+    if let Some(c) = &args.common.config {
+        cmd.arg("--config").arg(c);
+    }
+    if let Some(m) = &args.common.models {
+        cmd.arg("--models").arg(m);
+    }
+    let mut child = cmd.spawn().context("starting Apple's music analysis")?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                tracing::warn!("Apple's music analysis exited with {status}");
+            }
+            return Ok(());
+        }
+        if args
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

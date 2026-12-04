@@ -12,6 +12,11 @@ name = "dj"
 path = "src/main.rs"
 
 [features]
+default = ["system-analysis"]
+# Apple's Music Understanding framework (macOS 27 and later) as an activity source (ST-06):
+# which of vocals, drums, bass and other play when. Built only where the SDK has the
+# framework; checked at run time. It gives no audio and needs no model file.
+system-analysis = []
 # The personal build (ADR 0024): research-only models such as the htdemucs splitter. Never
 # distributed; the release scripts refuse it. `scripts/console --research` builds with it.
 research-models = ["dj-analysis/research-models"]

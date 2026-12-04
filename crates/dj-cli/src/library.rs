@@ -23,7 +23,8 @@ pub(crate) struct Tracks {
     pub(crate) paths: HashMap<TrackId, PathBuf>,
     /// Tags and length, for display.
     pub(crate) meta: HashMap<TrackId, TrackMeta>,
-    /// Each track's vocal lines (start, end in seconds), where its stems tell (AN-03).
+    /// Each track's vocal lines (start, end in seconds), where its stems or Apple's analysis
+    /// tell (AN-03, ST-06).
     pub(crate) vocal_lines: HashMap<TrackId, Vec<(f64, f64)>>,
 }
 

@@ -836,8 +836,10 @@ pub struct StemsConfig {
     pub threads: u32,
     /// Which separator the live process runs in the background (ST-04): `htdemucs`
     /// (research-only: personal build, with [`StemsConfig::allow_research_models`]), `folder`
-    /// (stems another program made, read from [`StemsConfig::folder`]), or `none`. A separator
-    /// this build or this setting does not allow means no stems; a set never waits for them.
+    /// (stems another program made, read from [`StemsConfig::folder`]), `licensed` (the seat
+    /// for a vendor's on-device splitter, empty until one is signed for: ST-06), or `none`. A
+    /// separator this build or this setting does not allow means no stems; a set never waits
+    /// for them.
     pub separator: String,
     /// For the `folder` separator: a directory holding, for each audio file, a directory named
     /// after the file without its extension with `vocals.wav`, `drums.wav` and `bass.wav` at
@@ -845,6 +847,12 @@ pub struct StemsConfig {
     pub folder: Option<String>,
     /// How activity is read from stems (AN-03).
     pub activity: ActivityConfig,
+    /// Use Apple's Music Understanding framework (macOS 27 and later, in a build with the
+    /// `system-analysis` feature) as the activity source of tracks without stems (ST-06): the
+    /// analysis worker asks it once per track and stores the answer, and a set reads vocals,
+    /// drums, bass and other per beat from it. It gives no audio. On by default; where the
+    /// framework is absent nothing changes.
+    pub system_activity: bool,
 }
 
 /// How a stem's activity per beat is read from its level (AN-03), and vocal lines from the
@@ -896,6 +904,7 @@ impl Default for StemsConfig {
             separator: "htdemucs".to_owned(),
             folder: None,
             activity: ActivityConfig::default(),
+            system_activity: true,
         }
     }
 }

@@ -96,6 +96,7 @@ hook_strongest_bars = 8
 allow_research_models = false
 threads = 6
 separator = "htdemucs"
+system_activity = true
 
 [analysis.stems.activity]
 full_below_body_db = 6.0
