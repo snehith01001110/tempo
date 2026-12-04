@@ -1128,6 +1128,28 @@ impl Planner {
         scored.swap_remove(pick.min(scored.len().saturating_sub(1)))
     }
 
+    /// Whether `spec` after `recent` breaks a variety rule outright (TX-03): the same variant
+    /// as the last transition, a family a third time in a row (V2), or a moment over the
+    /// budget (V4).
+    pub(crate) fn breaks_variety(&self, recent: &[RecentTechnique], spec: &TransitionSpec) -> bool {
+        let v = &self.cfg.variety;
+        let variant = recent.last().is_some_and(|r| r.variant == spec.variant());
+        let last_two: Vec<&RecentTechnique> = recent.iter().rev().take(2).collect();
+        let run = last_two.len() == 2 && last_two.iter().all(|r| r.family == spec.template);
+        let moment = spec.declarations().moment && {
+            let window = v.moment_window as usize;
+            let budget = (v.moment_max_share * window as f64).floor() as usize;
+            let used = recent
+                .iter()
+                .rev()
+                .take(window.saturating_sub(1))
+                .filter(|r| r.moment)
+                .count();
+            used + 1 > budget
+        };
+        variant || run || moment
+    }
+
     /// The variety part of a transition's cost after `recent` (TX-03): its family again, more
     /// the more recent; a third of a family in a row; the same variant as the last; a moment
     /// over the budget; less its family's wow at the style.

@@ -290,8 +290,11 @@ impl Planner {
 
     /// The repairs of `candidate` for what its render failed (`faults`, in the order measured
     /// is fine: the table's order decides): each a pure change, another of the planner's own
-    /// options for the same pair, the cheapest that makes the change. At most one per kind of
-    /// repair, in the table's order, never `candidate` itself nor anything in `tried`.
+    /// options for the same pair, the cheapest that makes the change with its variety part
+    /// after what was just played (TX-03), the plain crossfade last. At most one per kind of
+    /// repair, in the table's order except that a repair breaking a variety rule (the last
+    /// variant again, a family a third time, a moment over the budget) goes last; never
+    /// `candidate` itself nor anything in `tried`.
     ///
     /// # Errors
     ///
@@ -309,7 +312,16 @@ impl Planner {
         if faults.is_empty() {
             return Ok(Vec::new());
         }
-        let options = self.all_steps(state, candidate.track, candidate.transition.express)?;
+        let mut options = self.all_steps(state, candidate.track, candidate.transition.express)?;
+        // Cheapest with the variety part after what was just played (TX-03's terms, as the
+        // first choice has them); the plain crossfade stays the last resort.
+        let plain = |s: &Step| s.transition.template == TemplateKind::PlainCrossfade;
+        options.sort_by(|x, y| {
+            plain(x)
+                .cmp(&plain(y))
+                .then(x.cost.total_cmp(&y.cost))
+                .then_with(|| x.transition.variant().cmp(&y.transition.variant()))
+        });
         let b = self
             .prepared(candidate.track)
             .ok_or(PlanError::UnknownTrack(candidate.track))?;
@@ -332,6 +344,10 @@ impl Planner {
                 }
             }
         }
+        // A repair that breaks a variety rule (V2: the same variant twice, a family three times
+        // in a row; V4: a moment over the budget) goes after the others, so the table's next
+        // repair is tried first.
+        out.sort_by_key(|(_, s)| self.breaks_variety(&state.recent, &s.transition));
         Ok(out)
     }
 

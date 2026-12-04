@@ -43,7 +43,7 @@ const VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (commit ",
     env!("DJ_BUILD_COMMIT"),
-    ", planner 6)"
+    ", planner 7)"
 );
 
 /// Automatic DJ engine.
