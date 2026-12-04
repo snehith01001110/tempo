@@ -112,9 +112,12 @@ fn stems_separated_behind_a_playing_set_are_stored_announced_and_used() {
         .arg(&config)
         .arg("--state-dir")
         .arg(&state)
-        .args(["--mock", "--first", "house_124_am", "--seconds", "25"])
+        // It runs until the test is done and types `quit`: a fixed length of set (it was 25 s)
+        // ran out on a loaded CI machine before the stems were in, and the API went away.
+        .args(["--mock", "--first", "house_124_am", "--console"])
         .args(["--listen", "127.0.0.1:0"])
         .env("DJ_API_TOKEN", TOKEN)
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -197,6 +200,9 @@ fn stems_separated_behind_a_playing_set_are_stored_announced_and_used() {
     println!("next transition {template}: {stem_lanes} vocal stem lanes");
     assert_eq!(template, "blend_bass_swap");
     assert_eq!(stem_lanes, 2, "both decks hand the vocals over");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"quit\n").unwrap();
+    stdin.flush().unwrap();
     assert!(child.wait().unwrap().success());
 
     // The arrival is in the command log, so the set can be replayed.
