@@ -8,6 +8,7 @@
 //! - Templates (`TemplateKind`) turn a pair into a [`TransitionSpec`] in beats and bars.
 //! - [`compile`] turns a [`SetPlan`] into warp maps and automation lanes in output samples.
 
+pub mod audition;
 mod clips;
 mod clock;
 mod compile;
@@ -19,12 +20,13 @@ mod templates;
 mod tempo;
 mod track;
 
+pub use audition::{AuditionNote, AuditionResult, Fault, Repair, Verdict};
 pub use compile::{Compiled, PlacedTrack, PlacedTransition, compile};
 pub use dj_core::transition::TransitionSpec;
 pub use predict::Prediction;
 pub use sequence::{
     CutShort, Planner, RecentTechnique, Request, SetPlan, SetState, Shortlist, ShortlistEntry,
-    Step, seed_of,
+    Step, remember, seed_of,
 };
 pub use templates::CostParts;
 pub use track::PlanTrack;
@@ -35,7 +37,7 @@ use dj_core::timeline::TimelineError;
 /// Version of what the planner plays. Bump it whenever planning, templates, prediction or
 /// compilation change what is played for the same inputs, so feedback records (ADR 0027) say
 /// which planner made each transition.
-pub const PLANNER_VERSION: u32 = 4;
+pub const PLANNER_VERSION: u32 = 5;
 
 /// Planning errors.
 #[derive(Debug, thiserror::Error)]

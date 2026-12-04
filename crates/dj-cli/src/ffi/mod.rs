@@ -223,6 +223,18 @@ pub(crate) fn process_usage(pid: u32) -> Option<ProcessUsage> {
     }
 }
 
+/// CPU time the calling thread has used, seconds (`CLOCK_THREAD_CPUTIME_ID`); `None` when the
+/// clock cannot be read.
+pub(crate) fn thread_cpu_s() -> Option<f64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a writable timespec; the call writes only into it.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut ts) };
+    (rc == 0).then_some(ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9)
+}
+
 /// What [`process_usage`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProcessUsage {

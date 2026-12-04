@@ -215,6 +215,11 @@ pub struct TransitionRecord {
     /// ([`TransitionRecord::roles`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<ClipRole>,
+    /// How it was settled before it played (TX-04): auditioned (the candidates rendered, their
+    /// measured numbers, the repairs that made it) or, when absent, predicted. Absent in
+    /// records before TX-04.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audition: Option<dj_planner::AuditionNote>,
 }
 
 impl TransitionRecord {

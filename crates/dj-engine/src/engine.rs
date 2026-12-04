@@ -218,6 +218,31 @@ impl Engine {
 
     /// Renders the next block into `out_l`/`out_r` (each `block_frames` long).
     pub fn render_block(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        self.render_block_with(out_l, out_r, None);
+    }
+
+    /// [`Engine::render_block`], also writing each deck's own post-fader signal (with its echo
+    /// return; without the shared reverb bus and the riser, which only the mix has) into
+    /// `taps[deck]` before the decks are summed: the song a deck plays, alone, as the mix hears
+    /// it (TX-04's audition measures a candidate in one pass this way).
+    /// Offline use: `taps` holds a `(left, right)` pair of at least `block_frames` per deck.
+    /// The mix is then summed deck by deck from the taps, so it may differ from
+    /// [`Engine::render_block`]'s in the last bit; it is the same every time.
+    pub fn render_block_tapped(
+        &mut self,
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+        taps: &mut [(Vec<f32>, Vec<f32>)],
+    ) {
+        self.render_block_with(out_l, out_r, Some(taps));
+    }
+
+    fn render_block_with(
+        &mut self,
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+        mut taps: Option<&mut [(Vec<f32>, Vec<f32>)]>,
+    ) {
         let n = self.block.min(out_l.len()).min(out_r.len());
         let t0 = self.position;
         for deck in &mut self.decks {
@@ -227,12 +252,22 @@ impl Engine {
         self.bus_r[..n].fill(0.0);
         self.send_l[..n].fill(0.0);
         self.send_r[..n].fill(0.0);
+        if let Some(t) = taps.as_deref_mut() {
+            for (l, r) in t.iter_mut() {
+                l[..n].fill(0.0);
+                r[..n].fill(0.0);
+            }
+        }
         if let Some(current) = &self.current {
             let timeline = &current.timeline;
             // One deck engages its stretcher per block (see `Deck::set_may_engage`).
             let mut engaged = false;
-            for (deck, clips) in self.decks.iter_mut().zip(&current.schedule) {
+            for (k, (deck, clips)) in self.decks.iter_mut().zip(&current.schedule).enumerate() {
                 deck.set_may_engage(!engaged);
+                let (out_dl, out_dr) = match taps.as_deref_mut().and_then(|t| t.get_mut(k)) {
+                    Some((l, r)) => (&mut l[..n], &mut r[..n]),
+                    None => (&mut self.bus_l[..n], &mut self.bus_r[..n]),
+                };
                 // Split the block where clip ownership changes, so clips start sample-accurately.
                 let mut start = 0usize;
                 while start < n {
@@ -252,8 +287,8 @@ impl Engine {
                         t,
                         len,
                         (
-                            &mut self.bus_l[start..start + len],
-                            &mut self.bus_r[start..start + len],
+                            &mut out_dl[start..start + len],
+                            &mut out_dr[start..start + len],
                         ),
                         (
                             &mut self.send_l[start..start + len],
@@ -263,6 +298,14 @@ impl Engine {
                     start = next_change;
                 }
                 engaged |= deck.engaged_this_block();
+            }
+            if let Some(t) = taps.as_deref() {
+                for (l, r) in t.iter() {
+                    for i in 0..n {
+                        self.bus_l[i] += l[i];
+                        self.bus_r[i] += r[i];
+                    }
+                }
             }
             // The riser (ADR 0025): band-passed noise, before the master gain.
             if let (Some(level), Some(hz)) =

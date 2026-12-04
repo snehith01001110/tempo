@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 
 mod analyze;
 mod audit;
+mod audition;
 mod bench;
 mod config_cmd;
 mod feedback;
@@ -42,7 +43,7 @@ const VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (commit ",
     env!("DJ_BUILD_COMMIT"),
-    ", planner 4)"
+    ", planner 5)"
 );
 
 /// Automatic DJ engine.

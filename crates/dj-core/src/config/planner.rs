@@ -34,6 +34,49 @@ pub struct PlannerConfig {
     pub staging: GainStagingConfig,
     /// Variety and pacing: what was just played, and the budget for moments (TX-03).
     pub variety: VarietyConfig,
+    /// Audition: candidates rendered and measured before they play (TX-04).
+    pub audition: AuditionConfig,
+}
+
+/// Audition (TX-04, ADR 0034): before a transition plays, its best candidates are rendered
+/// through the offline engine and measured with the audit's own scorecard; a candidate that
+/// fails a gate is repaired (a fixed list of changes, each another of the planner's own
+/// options for the pair) or rejected. The planner stays pure: the measurements come back to
+/// it as inputs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuditionConfig {
+    /// Audition at all. Off, every transition plays as predicted (as before TX-04).
+    pub enabled: bool,
+    /// Candidates per transition: the planner's choice first, then its next options into the
+    /// same song.
+    pub candidates: u32,
+    /// Rounds of repair per candidate that fails a gate.
+    pub repair_rounds: u32,
+    /// Renders per transition at most (candidates and repairs together); the work is bounded
+    /// by count, so an offline set is the same every time.
+    pub max_renders: u32,
+    /// CPU budget per transition in the live process, seconds: past it, the candidates not
+    /// yet rendered are left and the best so far (or the prediction) plays.
+    pub budget_s: f64,
+    /// Candidates a skip auditions.
+    pub skip_candidates: u32,
+    /// How long a skip may wait for its audition, seconds; then it plays as predicted.
+    pub skip_deadline_s: f64,
+}
+
+impl Default for AuditionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            candidates: 4,
+            repair_rounds: 2,
+            max_renders: 8,
+            budget_s: 6.0,
+            skip_candidates: 2,
+            skip_deadline_s: 2.0,
+        }
+    }
 }
 
 /// Compile-time gain staging (M10 EN-04): where more than two decks sound at once (a tease, a
@@ -70,6 +113,38 @@ impl Default for GainStagingConfig {
 
 impl PlannerConfig {
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
+        let au = &self.audition;
+        in_range(
+            f64::from(au.candidates),
+            1.0,
+            16.0,
+            "planner.audition.candidates",
+        )?;
+        in_range(
+            f64::from(au.repair_rounds),
+            0.0,
+            4.0,
+            "planner.audition.repair_rounds",
+        )?;
+        in_range(
+            f64::from(au.max_renders),
+            1.0,
+            64.0,
+            "planner.audition.max_renders",
+        )?;
+        in_range(au.budget_s, 0.1, 120.0, "planner.audition.budget_s")?;
+        in_range(
+            f64::from(au.skip_candidates),
+            1.0,
+            16.0,
+            "planner.audition.skip_candidates",
+        )?;
+        in_range(
+            au.skip_deadline_s,
+            0.1,
+            30.0,
+            "planner.audition.skip_deadline_s",
+        )?;
         let g = &self.staging;
         in_range(
             f64::from(g.allowance_db),

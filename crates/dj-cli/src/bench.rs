@@ -48,6 +48,8 @@ pub(crate) const RENDER_WORST_SHARE: f64 = 0.25;
 pub(crate) const EVERYTHING_PLAYING_MB: f64 = 2_700.0;
 /// Longest a second folder is watched being analysed behind the playing set (PF-07).
 const QUEUED_ANALYSIS_S: f64 = 420.0;
+/// Auditioning four candidates of one transition, CPU seconds (TX-04).
+pub(crate) const AUDITION_FOUR_CPU_S: f64 = 6.0;
 /// Separating a 4-minute song into stems on the dev Mac, seconds (ST-02).
 pub(crate) const SEPARATION_S: f64 = 60.0;
 /// Separating a 4-minute song: peak memory of the process, MB (ST-02).
@@ -69,6 +71,8 @@ pub(crate) enum Part {
     Engine,
     /// Separating one 4-minute song into stems (personal build only, ADR 0024).
     Separation,
+    /// Auditioning four candidates of each transition of a set (TX-04).
+    Audition,
     /// Every part.
     All,
 }
@@ -1596,6 +1600,9 @@ pub(crate) fn run(args: BenchArgs) -> anyhow::Result<ExitCode> {
     if all || args.what == Part::Separation {
         separation(&args, &mut r)?;
     }
+    if all || args.what == Part::Audition {
+        audition(&args, &mut r)?;
+    }
     r.load_after = load();
     let path = args.out.join("bench.json");
     std::fs::write(&path, serde_json::to_string_pretty(&r)?)
@@ -1619,6 +1626,105 @@ pub(crate) fn run(args: BenchArgs) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Auditions four candidates of each transition of a set through the four-minute tracks (all
+/// four rendered: no early stop, no repairs), on this thread, and reports CPU seconds per four
+/// (TX-04). Analysis uses the shared library, as `startup` does.
+fn audition(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
+    use dj_audit::audition::Auditioner;
+    use std::sync::Arc;
+    let files: Vec<PathBuf> = tracks_in(&args.set)?
+        .into_iter()
+        .filter(|p| plain_four_minutes(p))
+        .collect();
+    let music = shared_music(args, &files)?;
+    let common = crate::analyze::Common {
+        db: Some(args.out.join("shared.sqlite")),
+        config: None,
+        models: Some(args.models.clone()),
+    };
+    let config = dj_core::config::Config::default();
+    let library = crate::library::tracks(&music, &common, None, &config, false, None)?;
+    let planner = dj_planner::Planner::new(library.plan.clone(), &config);
+    let analyses: std::collections::HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> =
+        library
+            .plan
+            .iter()
+            .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+            .collect();
+    let decoder = dj_analysis::decode::file_decoder().clone();
+    let sr = config.engine.sample_rate_hz;
+    let paths = library.paths.clone();
+    let load = |id: TrackId| -> Result<Arc<dj_engine::TrackBuffer>, dj_engine::EngineError> {
+        let path = paths
+            .get(&id)
+            .ok_or_else(|| dj_engine::EngineError::Load(format!("no file for track {id}")))?;
+        dj_engine::TrackBuffer::load(&decoder, path, sr).map(Arc::new)
+    };
+    // The live process audits with the player's buffers: decoding is not auditioning.
+    let mut decoded: std::collections::HashMap<TrackId, Arc<dj_engine::TrackBuffer>> =
+        std::collections::HashMap::new();
+    for t in &library.plan {
+        decoded.insert(t.id, load(t.id)?);
+    }
+    let mut shared = |id: TrackId| -> Result<Arc<dj_engine::TrackBuffer>, dj_engine::EngineError> {
+        decoded
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| dj_engine::EngineError::Load(format!("track {id} is not loaded")))
+    };
+    let mut plan = planner.begin(None)?;
+    let mut state = dj_planner::SetState {
+        history: vec![plan.first],
+        current_pitch: 0,
+        current_free_from_s: plan.first_start_s,
+        set_length: planner.len(),
+        recent: Vec::new(),
+        seed: dj_planner::seed_of(plan.first),
+    };
+    let mut per_four = Vec::new();
+    while state.history.len() < planner.len() {
+        let Some(step) = planner.next(&state) else {
+            break;
+        };
+        let candidates = planner.audition_candidates(&state, &step, 4)?;
+        // A new auditioner each transition, as live: each song's body is measured again.
+        let mut auditioner = Auditioner::new(&config, &analyses, &library.vocal_lines);
+        let before = crate::ffi::thread_cpu_s().unwrap_or(0.0);
+        let mut renders = 0;
+        for c in &candidates {
+            renders += usize::from(
+                auditioner
+                    .render(&planner, &plan, c, &mut shared)?
+                    .is_some(),
+            );
+        }
+        let cpu = crate::ffi::thread_cpu_s().unwrap_or(0.0) - before;
+        if renders > 0 {
+            per_four.push(cpu * 4.0 / renders as f64);
+        }
+        state.history.push(step.track);
+        state.current_pitch = step.transition.pitch_shift_semitones;
+        state.current_free_from_s = step.free_from_s;
+        dj_planner::remember(&mut state.recent, &step.transition, &config.planner.variety);
+        plan.steps.push(step);
+    }
+    let n = per_four.len();
+    let median = percentile(&mut per_four.clone(), 0.5);
+    let worst = per_four.iter().copied().fold(0.0f64, f64::max);
+    r.parts.insert(
+        "audition".into(),
+        serde_json::json!({"transitions": n, "cpu_s_per_four_median": median,
+            "cpu_s_per_four_worst": worst}),
+    );
+    r.verdict(
+        "audition: four candidates of a transition",
+        "≤ 6 CPU-s",
+        format!("{median:.2} CPU-s median, {worst:.2} worst ({n} transitions)"),
+        Some(n > 0 && worst <= AUDITION_FOUR_CPU_S),
+    );
+    Ok(())
 }
 
 /// The four-minute tracks in one folder under `--out`, shared by `startup` and `playback` (one

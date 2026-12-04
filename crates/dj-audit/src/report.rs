@@ -49,6 +49,83 @@ pub struct Summary {
     /// Why other families lost, counted over every transition: (family, cause, count).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<(String, String, usize)>,
+    /// Audition (TX-04), when the transitions were settled by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audition: Option<AuditionSummary>,
+}
+
+/// What audition did over a set of transitions (TX-04).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AuditionSummary {
+    /// Transitions rendered and measured before they played.
+    pub auditioned: usize,
+    /// Transitions planned from the prediction alone.
+    pub predicted: usize,
+    /// Auditioned transitions whose candidate was a repair.
+    pub repaired: usize,
+    /// Auditioned transitions where the planner's first pick failed a gate and another
+    /// candidate (or a repair) played.
+    pub rejected: usize,
+    /// Auditioned transitions where no candidate met every gate.
+    pub none_passed: usize,
+    /// Renders made.
+    pub renders: usize,
+    /// S15 against the audition: the 90th percentile of |predicted − auditioned| for the hole
+    /// (LU) and the jump (dB).
+    pub prediction_p90: Option<(f32, f32)>,
+    /// How well the audition agrees with the whole-set audit: the 90th percentile of
+    /// |auditioned − audited| for the hole (LU) and the jump (dB).
+    pub agreement_p90: Option<(f32, f32)>,
+}
+
+/// The audition summary of `t`, when any was settled by audition.
+fn summarize_auditions(t: &[AuditTransition]) -> Option<AuditionSummary> {
+    let notes: Vec<(&AuditTransition, &crate::audition::AuditionNote)> = t
+        .iter()
+        .filter_map(|x| x.audition.as_ref().map(|n| (x, n)))
+        .collect();
+    if notes.is_empty() {
+        return None;
+    }
+    let mut s = AuditionSummary::default();
+    let (mut ph, mut pj, mut ah, mut aj) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (tr, n) in notes {
+        s.renders += n.renders as usize;
+        if n.mode == crate::audition::Mode::Predicted {
+            s.predicted += 1;
+            continue;
+        }
+        s.auditioned += 1;
+        if !n.repairs.is_empty() {
+            s.repaired += 1;
+        }
+        if n.chosen.is_some_and(|c| c > 0) {
+            s.rejected += 1;
+        }
+        let Some(c) = n.chosen.and_then(|c| n.candidates.get(c)) else {
+            continue;
+        };
+        if !c.failures.is_empty() {
+            s.none_passed += 1;
+        }
+        if let (Some(h), Some(j)) = (c.hole_lu, c.jump_db) {
+            let sc = &tr.scorecard;
+            if let (Some(p), Some(q)) = (sc.predicted_hole_lu, sc.predicted_jump_db) {
+                ph.push((p.max(0.0) - h.max(0.0)).abs());
+                pj.push((q - j).abs());
+            }
+            ah.push((h.max(0.0) - sc.hole_lu.max(0.0)).abs());
+            aj.push((j - sc.jump_db).abs());
+        }
+    }
+    let p90 = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v.get(((v.len().max(1) - 1) as f64 * 0.9).round() as usize)
+            .copied()
+    };
+    s.prediction_p90 = p90(ph).zip(p90(pj));
+    s.agreement_p90 = p90(ah).zip(p90(aj));
+    Some(s)
 }
 
 /// The set scorecard over several sets: each V at its worst, and how many sets meet the gates.
@@ -216,6 +293,7 @@ pub fn summarize_transitions(t: &[AuditTransition]) -> Summary {
         analysis: None,
         sets: None,
         causes: count_causes(t),
+        audition: summarize_auditions(t),
     }
 }
 
@@ -303,6 +381,26 @@ pub fn summary_text(s: &Summary) -> String {
     }
     if let Some(b) = s.prediction_bass_p90 {
         let _ = writeln!(o, "  prediction error (S15, p90): bass clash {b:.2} beats");
+    }
+    if let Some(a) = &s.audition {
+        let pair = |p: Option<(f32, f32)>| {
+            p.map_or_else(
+                || "—".to_owned(),
+                |(h, j)| format!("hole {h:.1} LU, jump {j:.1} dB"),
+            )
+        };
+        let _ = writeln!(
+            o,
+            "  audition: {} auditioned, {} predicted, {} rejected the first pick, {} repaired, {} with no passing candidate, {} renders; prediction against audition (p90): {}; audition against the audit (p90): {}",
+            a.auditioned,
+            a.predicted,
+            a.rejected,
+            a.repaired,
+            a.none_passed,
+            a.renders,
+            pair(a.prediction_p90),
+            pair(a.agreement_p90)
+        );
     }
     if let Some(v) = &s.sets {
         let _ = writeln!(

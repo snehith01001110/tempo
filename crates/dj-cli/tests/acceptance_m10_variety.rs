@@ -252,8 +252,9 @@ fn audit(tmp: &Path) -> Vec<Value> {
 /// did not before, all S2 jumps it put under the gate: a blend whose outgoing song stops as
 /// the incoming one's body enters (predicted 0.0 dB, measured 4.4 and 4.7; the prediction
 /// has the two 0.3 s closer than the render), and an echo-out into a 3/4 song (predicted
-/// 2.8 dB, measured 4.2). With variety off all 42 pass.
-const PASSING: [usize; 3] = [14, 12, 12];
+/// 2.8 dB, measured 4.2). With variety off all 42 pass. TX-04: audition hears those four and
+/// plays a candidate that passes instead: all 42 pass with variety.
+const PASSING: [usize; 3] = [14, 14, 14];
 
 /// Gates the pairs allowed and the planner still missed, as recorded (TX-03: not met). Seed 2
 /// could have played five families where it played four: variety has no term for the range

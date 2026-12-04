@@ -188,3 +188,9 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   decks whose clips start together engage up to 8 ms apart. On a set with stretched entries
   (`render --auto` on real music), listen to the first quarter second of each stretched clip:
   any pitch wobble or flam where the stretcher takes over.
+- [ ] TX-04: the transitions audition repaired (`audition.repairs` in a record, or the
+  audit's "repaired" count): does the repair (a later entry, an echo-out, another family)
+  sound better than the first pick did, or only measure better? Render both from the audit's
+  clips.
+- [ ] TX-04: a transition auditioned in the short form after a skip: no audible difference
+  from an unauditioned skip (the audition only chooses; it never delays the cut).

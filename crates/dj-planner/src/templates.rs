@@ -171,6 +171,36 @@ pub(crate) fn options(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Choice> {
     all
 }
 
+/// Every feasible option from A to B, none pruned, cheapest first (TX-04: the repairs an
+/// audition may make are among them). Slower than [`options`]: every option is predicted.
+pub(crate) fn all_options(p: &PairInput<'_>, cfg: &PlannerConfig) -> Vec<Choice> {
+    let out = Best {
+        all: Some(Vec::new()),
+        ..Best::default()
+    };
+    let gap = match (p.a.bpm(), p.b.bpm()) {
+        (Some(a), Some(b)) => Some(match_tempo(a, b, &cfg.tempo).gap),
+        _ => None,
+    };
+    let mut all = run_all(p, cfg, out);
+    for c in &mut all {
+        c.tempo_gap = gap;
+    }
+    all.sort_by(|x, y| {
+        x.cost
+            .total_cmp(&y.cost)
+            .then_with(|| x.spec.variant().cmp(&y.spec.variant()))
+            .then_with(|| x.spec.outgoing_s.total_cmp(&y.spec.outgoing_s))
+            .then_with(|| x.spec.incoming_s.total_cmp(&y.spec.incoming_s))
+            .then_with(|| {
+                x.spec
+                    .pitch_shift_semitones
+                    .cmp(&y.spec.pitch_shift_semitones)
+            })
+    });
+    all
+}
+
 fn search(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Choice {
     let (choice, _, _) = run(p, cfg, out);
     choice
@@ -188,7 +218,32 @@ fn search_all(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Vec<Choice> 
 /// The cheapest option, and the per-technique and alternate-variant lists when asked for.
 type Found = (Choice, Option<Vec<Choice>>, Option<Vec<Choice>>);
 
-fn run(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> Found {
+fn run(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Found {
+    let (choice, out) = run_into(p, cfg, out);
+    let gap = choice.tempo_gap;
+    let with_gap = |v: Option<Vec<Choice>>| {
+        v.map(|mut v| {
+            for c in &mut v {
+                c.tempo_gap = gap;
+            }
+            v
+        })
+    };
+    (
+        choice,
+        with_gap(out.per_technique),
+        with_gap(out.alternates),
+    )
+}
+
+/// Every option `run` saw, with the fallback when there was none.
+fn run_all(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Vec<Choice> {
+    let (choice, out) = run_into(p, cfg, out);
+    let all = out.all.unwrap_or_default();
+    if all.is_empty() { vec![choice] } else { all }
+}
+
+fn run_into(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, Best) {
     let exits = exits(p, cfg);
     let entries = entries(p.b, cfg);
     let plain_only = p.a.capability == MixCapability::PlainCrossfadeOnly
@@ -208,21 +263,12 @@ fn run(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> Found {
     }
     plain(p, cfg, &exits, &entries, &mut out);
     let gap = tempo.map(|t| t.gap);
-    let mut choice = out.choice.unwrap_or_else(|| fallback(p, cfg, &entries));
+    let mut choice = out
+        .choice
+        .take()
+        .unwrap_or_else(|| fallback(p, cfg, &entries));
     choice.tempo_gap = gap;
-    let with_gap = |v: Option<Vec<Choice>>| {
-        v.map(|mut v| {
-            for c in &mut v {
-                c.tempo_gap = gap;
-            }
-            v
-        })
-    };
-    (
-        choice,
-        with_gap(out.per_technique),
-        with_gap(out.alternates),
-    )
+    (choice, out)
 }
 
 #[derive(Default)]
@@ -233,10 +279,15 @@ struct Best {
     /// When set (with `per_technique`), also each technique's cheapest option whose variant
     /// differs from that technique's cheapest (TX-03).
     alternates: Option<Vec<Choice>>,
+    /// When set, every option offered, none pruned (TX-04).
+    all: Option<Vec<Choice>>,
 }
 
 impl Best {
     fn offer(&mut self, choice: Choice) {
+        if let Some(all) = self.all.as_mut() {
+            all.push(choice.clone());
+        }
         let template = choice.spec.template;
         if let Some(per) = self.per_technique.as_mut() {
             let variant = || choice.spec.variant();
@@ -276,6 +327,9 @@ impl Best {
 
     /// What an option must beat to matter.
     fn bound(&self, spec: &TransitionSpec) -> Option<f64> {
+        if self.all.is_some() {
+            return None;
+        }
         let template = spec.template;
         match &self.per_technique {
             Some(per) => {

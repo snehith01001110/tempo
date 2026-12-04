@@ -6,6 +6,7 @@
 //! planner decided. Its metric definitions are the ones the planner's predictions are judged
 //! against.
 
+pub mod audition;
 pub mod causes;
 pub mod library;
 pub mod meter;

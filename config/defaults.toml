@@ -313,6 +313,15 @@ wow_weight = 1.0
 choice_margin = 0.02
 safety_margin = 1.0
 
+[planner.audition]
+enabled = true
+candidates = 4
+repair_rounds = 2
+max_renders = 8
+budget_s = 6.0
+skip_candidates = 2
+skip_deadline_s = 2.0
+
 [engine]
 sample_rate_hz = 48000
 block_frames = 128

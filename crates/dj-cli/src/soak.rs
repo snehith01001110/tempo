@@ -101,6 +101,7 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
     let mut next_report = 0u64;
     let started = Instant::now();
     let mut seq = 0u64;
+    let (mut auditions, mut repaired, mut audition_s) = (0u64, 0u64, 0.0f64);
     while device.status().frames_played < total {
         let status = ctl.status();
         let now = status.rendered;
@@ -166,6 +167,61 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
             let gap = 2.0 + (rng.next() % 1_000) as f64 / 1_000.0 * (args.max_gap - 2.0).max(0.0);
             next_command = now + (gap * f64::from(sr)) as u64;
         }
+        // Each next transition auditioned as live does (TX-04), on the virtual clock: set
+        // time waits for it, so every one is settled before its commit point.
+        if config.planner.audition.enabled
+            && let Some((_, plan, state, chosen, skip)) = session.audition_job(now)
+        {
+            let mut ids: Vec<TrackId> = plan.order().iter().rev().take(2).copied().collect();
+            ids.push(chosen.track);
+            if let Some((_, why)) = cache.ensure(&ids).into_iter().next() {
+                anyhow::bail!("loading a track: {why}");
+            }
+            let job = crate::audition::Job {
+                media: ids
+                    .iter()
+                    .filter_map(|id| cache.media().get(id).map(|b| (*id, b)))
+                    .collect(),
+                tracks: ids
+                    .iter()
+                    .filter_map(|id| session.planner().track(*id).cloned())
+                    .collect(),
+                vocal_lines: ids
+                    .iter()
+                    .filter_map(|id| library.vocal_lines.get(id).map(|v| (*id, v.clone())))
+                    .collect(),
+                deadline: Instant::now() + std::time::Duration::from_secs(3600),
+                plan,
+                state,
+                chosen,
+                skip,
+            };
+            let started = Instant::now();
+            match crate::audition::audition(&config, &job) {
+                Ok(done) => {
+                    auditions += 1;
+                    audition_s += started.elapsed().as_secs_f64();
+                    repaired += u64::from(done.outcome.repaired());
+                    seq += 1;
+                    let ack = session.command(
+                        Command {
+                            caller: "audition".into(),
+                            request_id: format!("audition-{seq}"),
+                            idempotency_key: None,
+                            kind: CommandKind::Auditioned(Box::new(done.result)),
+                        },
+                        now,
+                    );
+                    if !ack.accepted {
+                        violations.push(format!("audition refused: {}", ack.message));
+                    }
+                    if let Err(e) = session.check() {
+                        violations.push(format!("{:.1} s: {e}", now as f64 / f64::from(sr)));
+                    }
+                }
+                Err(e) => violations.push(format!("audition: {e}")),
+            }
+        }
         if let Some(t) = session.update(now, status.quiet_samples) {
             // The soak's library never changes: any unreadable track is a fault.
             if let Some((_, why)) = cache.ensure(&session.wanted(now)).into_iter().next() {
@@ -218,6 +274,9 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
         errors,
         max_quiet as f64 / f64::from(sr)
     );
+    if auditions > 0 {
+        println!("  auditioned {auditions} transitions ({repaired} repaired) in {audition_s:.0} s");
+    }
     let ok = violations.is_empty()
         && status.xruns == 0
         && status.resyncs == 0

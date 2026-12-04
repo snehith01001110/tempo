@@ -186,13 +186,31 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     let mut all = Vec::new();
     let mut sets = Vec::new();
     let mut set_s = 0.0;
+    let (mut audition_s, mut audition_renders) = (0.0f64, 0usize);
     for seed in &seeds {
         let first = if *seed == 0 {
             None
         } else {
             ids.get((*seed as usize - 1) % ids.len().max(1)).copied()
         };
-        let plan = planner.plan_set(first, &[])?;
+        // Each transition auditioned before the next is planned (TX-04), as live.
+        let (plan, auditions) = if config.planner.audition.enabled {
+            let mut auditioner = dj_audit::audition::Auditioner::new(&config, &analyses, &vocals);
+            let (plan, outcomes) =
+                dj_audit::audition::plan_set(&planner, first, &mut auditioner, &mut load)?;
+            audition_s += outcomes.iter().map(|o| o.seconds).sum::<f64>();
+            audition_renders += outcomes
+                .iter()
+                .map(|o| o.tried.iter().filter(|t| t.rendered.is_some()).count())
+                .sum::<usize>();
+            let notes = outcomes
+                .iter()
+                .map(dj_audit::audition::Outcome::note)
+                .collect();
+            (plan, notes)
+        } else {
+            (planner.plan_set(first, &[])?, Vec::new())
+        };
         let compiled = compile(&planner, &plan, &config)?;
         let out = if nested {
             args.out.join(format!("seed-{seed}"))
@@ -210,6 +228,7 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
             style: args.style,
             stems: false,
             alternatives: alternatives(&planner, &plan, &config)?,
+            auditions,
         };
         let audit = dj_audit::audit(
             &config, &compiled, &analyses, &names, &mut load, clips, &extras,
@@ -269,6 +288,12 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
             .with_context(|| format!("writing {}", path.display()))?;
     }
     print!("{}", dj_audit::report::summary_text(&summary));
+    if audition_renders > 0 {
+        println!(
+            "audition: {audition_renders} renders in {audition_s:.1} s ({:.2} s a render)",
+            audition_s / audition_renders as f64
+        );
+    }
     println!(
         "audited {:.0} min of set in {:.1} s{}",
         set_s / 60.0,

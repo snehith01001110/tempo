@@ -1,0 +1,135 @@
+//! TX-04: an audition's result arrives as a command. It changes the next transition only while
+//! that transition is still the next one and not committed; what it chose plays; and replaying
+//! the command log gives the same set whatever the timing was.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
+
+mod support;
+
+use dj_core::config::Config;
+use dj_planner::audition::Mode;
+use dj_planner::{AuditionNote, AuditionResult, PlanTrack, Planner};
+use dj_server::{Command, CommandKind, LogEntry, Session};
+use support::{SR, track};
+
+fn pool() -> Vec<PlanTrack> {
+    (0..12)
+        .map(|k| {
+            let bpm = 120.0 + f64::from(k % 7);
+            let tonic = (k * 7) % 12;
+            track(&format!("a{k:02}"), bpm, tonic, 0.3 + 0.04 * k as f32).0
+        })
+        .collect()
+}
+
+fn run(session: &mut Session, now: &mut u64, until: u64) {
+    while *now < until {
+        session.update(*now, 0);
+        *now += 512;
+    }
+}
+
+fn sample(at_s: f64) -> u64 {
+    (at_s * f64::from(SR)).round() as u64
+}
+
+fn command(kind: CommandKind, n: u32) -> Command {
+    Command {
+        caller: "audition".into(),
+        request_id: format!("audition-{n}"),
+        idempotency_key: None,
+        kind,
+    }
+}
+
+/// Settles each next transition with the planner's second candidate (as an audition that
+/// rejected the first would), and returns how many were changed.
+fn settle(session: &mut Session, now: u64, n: &mut u32) -> usize {
+    let Some((_, _, state, chosen, _)) = session.audition_job(now) else {
+        return 0;
+    };
+    let candidates = session
+        .planner()
+        .audition_candidates(&state, &chosen, 4)
+        .unwrap();
+    let plays = candidates.get(1).unwrap_or(&chosen).clone();
+    *n += 1;
+    let ack = session.command(
+        command(
+            CommandKind::Auditioned(Box::new(AuditionResult {
+                predicted: chosen.transition.clone(),
+                plays: plays.transition.clone(),
+                note: AuditionNote {
+                    mode: Mode::Auditioned,
+                    renders: 2,
+                    repairs: Vec::new(),
+                    chosen: Some(1),
+                    ..AuditionNote::default()
+                },
+            })),
+            *n,
+        ),
+        now,
+    );
+    assert!(ack.accepted, "{ack:?}");
+    session.check().unwrap();
+    let i = session
+        .plan()
+        .steps
+        .iter()
+        .position(|s| s.transition == plays.transition)
+        .expect("what the audition chose is planned");
+    assert!(session.audition_note(i).is_some());
+    usize::from(plays.transition != chosen.transition)
+}
+
+#[test]
+fn an_audition_settles_the_next_transition_and_the_log_replays_it() {
+    let cfg = Config::default();
+    let all = pool();
+    let mut session = Session::new(Planner::new(all.clone(), &cfg), &cfg, None).unwrap();
+    let mut now = 0u64;
+    let (mut n, mut changed) = (0u32, 0usize);
+    while now < sample(30.0 * 60.0) {
+        changed += settle(&mut session, now, &mut n);
+        let until = now + sample(5.0);
+        run(&mut session, &mut now, until);
+    }
+    session.check().unwrap();
+    assert_eq!(session.status(now).errors, 0);
+    assert!(
+        changed >= 3,
+        "only {changed} auditions changed a transition"
+    );
+
+    // A result for a transition that is not the next one any more is refused.
+    let stale = session
+        .log()
+        .iter()
+        .find_map(|e| match &e.command.kind {
+            CommandKind::Auditioned(r) => Some(r.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let ack = session.command(command(CommandKind::Auditioned(stale), 999), now);
+    assert!(!ack.accepted, "{ack:?}");
+
+    // Replay: the log read back, each audition applied at the time it was logged.
+    let log: Vec<LogEntry> = session
+        .log()
+        .iter()
+        .map(|e| serde_json::from_str(&serde_json::to_string(e).unwrap()).unwrap())
+        .collect();
+    let mut replay = Session::new(Planner::new(all, &cfg), &cfg, None).unwrap();
+    let mut at = 0u64;
+    for entry in &log {
+        run(&mut replay, &mut at, sample(entry.at_s));
+        let ack = replay.command(entry.command.clone(), at);
+        assert_eq!(ack, entry.ack);
+    }
+    run(&mut replay, &mut at, now);
+    assert_eq!(replay.plan().order(), session.plan().order());
+    assert_eq!(
+        replay.compiled().timeline.clips,
+        session.compiled().timeline.clips
+    );
+}

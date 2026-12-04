@@ -100,7 +100,7 @@ pub enum Request {
 }
 
 /// Adds `spec` to `recent`, keeping only as many as variety reads.
-fn remember(recent: &mut Vec<RecentTechnique>, spec: &TransitionSpec, v: &VarietyConfig) {
+pub fn remember(recent: &mut Vec<RecentTechnique>, spec: &TransitionSpec, v: &VarietyConfig) {
     recent.push(RecentTechnique::of(spec));
     let extra = recent.len().saturating_sub(v.history());
     recent.drain(..extra);
@@ -632,6 +632,36 @@ impl Planner {
                 self.step(b, c, cost, current, position, state.set_length)
             })
             .collect())
+    }
+
+    /// `choices` from the current track into `to` as steps, each with its variety part after
+    /// what was just played and its tempo and energy parts (TX-04).
+    pub(crate) fn as_steps(
+        &self,
+        state: &SetState,
+        to: TrackId,
+        choices: Vec<Choice>,
+    ) -> Vec<Step> {
+        let (Some(current), Some(&b)) = (
+            state
+                .history
+                .last()
+                .and_then(|id| self.index.get(id).copied()),
+            self.index.get(&to),
+        ) else {
+            return Vec::new();
+        };
+        let position = state.history.len();
+        choices
+            .into_iter()
+            .map(|mut c| {
+                let v = self.variety_cost(&state.recent, &c.spec);
+                c.cost += v;
+                c.parts.variety = v;
+                let cost = c.cost + self.context_cost(current, b, &c, position, state.set_length);
+                self.step(b, &c, cost, current, position, state.set_length)
+            })
+            .collect()
     }
 
     /// The best option of technique `template` from the current track into `to`, if the pair

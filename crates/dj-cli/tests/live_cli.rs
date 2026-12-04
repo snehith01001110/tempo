@@ -494,6 +494,12 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     assert!(body.contains("dj_xruns_total 0"), "{body}");
     assert!(child.wait().unwrap().success());
     let log = std::fs::read_to_string(state.join("commands.jsonl")).unwrap();
+    // Auditions settle transitions as commands too (TX-04); they are the engine's own.
+    let log: String = log
+        .lines()
+        .filter(|l| !l.contains(r#""caller":"audition""#))
+        .map(|l| format!("{l}\n"))
+        .collect();
     // The pool the set started with comes first (PF-03), then the two commands that reached
     // the session (the skip is answered by the engine).
     assert_eq!(log.lines().count(), 3, "{log}");

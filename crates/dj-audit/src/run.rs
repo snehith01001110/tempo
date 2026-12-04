@@ -103,6 +103,10 @@ pub struct AuditTransition {
     /// The cheapest option of every other family into the same song, and why it lost.
     #[serde(default)]
     pub alternatives: Vec<Alternative>,
+    /// How it was settled before it played (TX-04): auditioned or predicted, the candidates
+    /// rendered and the repairs that made it. Absent in audits before TX-04.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audition: Option<crate::audition::AuditionNote>,
 }
 
 /// Vocal lines: (start, end) in seconds.
@@ -122,6 +126,8 @@ pub struct AuditExtras {
     pub stems: bool,
     /// Per transition, the other families and why they lost, from the planner's trace.
     pub alternatives: Vec<Vec<Alternative>>,
+    /// Per transition, how it was settled (TX-04); empty when unknown.
+    pub auditions: Vec<crate::audition::AuditionNote>,
 }
 
 /// A transition's variant: its family, its length in beats, its parameters (ADR 0033), and
@@ -442,6 +448,7 @@ pub fn audit(
             &mix,
             (&tracks[ai].curves, &tracks[bi].curves),
             seam_rises,
+            None,
             &gates,
         );
         let clip_start_s = (t.start_s - CLIP_MARGIN_S).max(0.0);
@@ -465,6 +472,7 @@ pub fn audit(
             variant,
             declares: t.declares,
             alternatives: extras.alternatives.get(i).cloned().unwrap_or_default(),
+            audition: extras.auditions.get(i).cloned(),
         });
     }
 
@@ -626,6 +634,7 @@ pub fn score_transition(
         &mix,
         (&curves_a, &curves_b),
         seam_rises,
+        None,
         &Gates::default(),
     );
     Ok(MeasuredTransition {
@@ -636,10 +645,10 @@ pub fn score_transition(
 }
 
 /// The scorecard of one transition `t`, played by clips `ca` (outgoing) and `cb` (incoming),
-/// from the mix and each song alone. The one definition: [`audit`] and [`score_transition`]
-/// both use it.
+/// from the mix and each song alone (against `bodies` when given, else each song's curves).
+/// The one definition: [`audit`], [`score_transition`] and the audition all use it.
 #[allow(clippy::too_many_arguments)]
-fn scorecard(
+pub(crate) fn scorecard(
     config: &Config,
     t: &PlacedTransition,
     (ca, cb): (&Clip, &Clip),
@@ -648,6 +657,7 @@ fn scorecard(
     mix: &Curves,
     (curves_a, curves_b): (&Curves, &Curves),
     seam_rises_db: Vec<f32>,
+    bodies: Option<metrics::Bodies>,
     gates: &Gates,
 ) -> Scorecard {
     let sr = f64::from(config.engine.sample_rate_hz);
@@ -734,5 +744,6 @@ fn scorecard(
         b_vocal_lines: vb.map(|l| lines_out(&cb.warp, l, sr)),
         seam_rises_db,
     };
-    metrics::score(&measure, mix, curves_a, curves_b, gates)
+    let bodies = bodies.unwrap_or_else(|| metrics::Bodies::of(curves_a, curves_b));
+    metrics::score_with(&measure, mix, curves_a, curves_b, bodies, gates)
 }

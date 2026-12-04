@@ -554,6 +554,32 @@ impl Failures {
     }
 }
 
+/// The two songs' body levels a scorecard is measured against: what each sounds like when it
+/// is going, alone, over the whole of what it plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bodies {
+    /// The outgoing song's body level, LUFS.
+    pub a: f32,
+    /// The incoming song's body level, LUFS.
+    pub b: f32,
+    /// The outgoing song's body bass level, dB.
+    pub bass_a: f32,
+    /// The incoming song's body bass level, dB.
+    pub bass_b: f32,
+}
+
+impl Bodies {
+    /// From each song's curves over the whole of what it plays.
+    pub fn of(a: &Curves, b: &Curves) -> Self {
+        Self {
+            a: body_level(a),
+            b: body_level(b),
+            bass_a: body_bass(a),
+            bass_b: body_bass(b),
+        }
+    }
+}
+
 /// Measures a transition from the mix, each song alone, and what the timeline says.
 pub fn score(
     m: &TransitionMeasure,
@@ -562,9 +588,22 @@ pub fn score(
     b: &Curves,
     gates: &Gates,
 ) -> Scorecard {
-    let body_a = body_level(a);
-    let body_b = body_level(b);
-    let (bass_a, bass_b) = (body_bass(a), body_bass(b));
+    score_with(m, mix, a, b, Bodies::of(a, b), gates)
+}
+
+/// [`score`] with the body levels given: an audition renders each song only around the
+/// transition, so its body comes from elsewhere (TX-04). Every other number is measured the
+/// same way.
+pub fn score_with(
+    m: &TransitionMeasure,
+    mix: &Curves,
+    a: &Curves,
+    b: &Curves,
+    bodies: Bodies,
+    gates: &Gates,
+) -> Scorecard {
+    let (body_a, body_b) = (bodies.a, bodies.b);
+    let (bass_a, bass_b) = (bodies.bass_a, bodies.bass_b);
     let hole_lu = hole(mix, body_a, body_b, m.start_s, m.end_s);
     // S2: the mix's largest rise around the transition beyond what the songs do on their own:
     // each song's largest rise over an equally long stretch just outside it (A before, B

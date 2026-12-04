@@ -15,8 +15,10 @@ use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::Timeline;
 use dj_core::transition::TemplateKind;
+use dj_core::transition::TransitionSpec;
 use dj_planner::{
-    Compiled, CutShort, PlanError, PlanTrack, Planner, SetPlan, SetState, Shortlist, Step, compile,
+    AuditionNote, Compiled, CutShort, PlanError, PlanTrack, Planner, SetPlan, SetState, Shortlist,
+    Step, compile,
 };
 
 use crate::record::{
@@ -27,6 +29,10 @@ use crate::record::{
 /// How far ahead of the rendered position changes may take effect, in seconds. Covers the
 /// render look-ahead and the control loop's own latency.
 const LEAD_S: f64 = 0.5;
+
+/// Audition notes kept for transitions that have not been recorded yet (TX-04): more than the
+/// plan ever holds ahead.
+const SETTLED_KEPT: usize = 32;
 /// Planned transitions kept beyond the committed ones; one fewer when the songs would not fit
 /// the memory budget for decoded audio (`engine.memory.mixes_mb`, PF-04).
 const PLAN_AHEAD: usize = 2;
@@ -110,6 +116,12 @@ pub enum CommandKind {
     /// These tracks' stems were deleted to keep the stem store under its cap (ST-04): the
     /// planner stops using them from the next replan.
     StemsGone(Vec<TrackId>),
+    /// An audition settled the next transition (TX-04, ADR 0034): what the prediction chose,
+    /// what plays instead, and what the audition did. Sent by the engine, never by a client,
+    /// and logged like any command, so a replay of the log plays what was auditioned whatever
+    /// the timing was. Applied only while the transition it settles is still the next one
+    /// and not committed.
+    Auditioned(Box<dj_planner::AuditionResult>),
     /// The set's pool of tracks changed (PF-03): `added` finished analysis (or came back),
     /// `removed` left the folder. Sent by the engine, never by a client, and logged like any
     /// command, so a replay of the log sees the pool grow at the same moments. The first such
@@ -246,6 +258,12 @@ pub struct Session {
     /// The last replan planned one song ahead instead of [`PLAN_AHEAD`]: the songs would not
     /// have fit `engine.memory.mixes_mb` (PF-04).
     short_of_memory: bool,
+    /// Auditions that settled a transition (TX-04): the prediction's pick, what plays instead,
+    /// and the note. A replan that chooses the same pick plays what was auditioned.
+    auditions: Vec<(TransitionSpec, Step)>,
+    /// What plays after each audition, and its note, newest last (at most
+    /// [`SETTLED_KEPT`]): a step whose transition is here was settled by audition.
+    settled: Vec<(TransitionSpec, AuditionNote)>,
 }
 
 impl Session {
@@ -290,6 +308,8 @@ impl Session {
             pool_sizes: Vec::new(),
             pool_changes: 0,
             short_of_memory: false,
+            auditions: Vec::new(),
+            settled: Vec::new(),
         };
         session.pool_sizes.push((0, session.pool_len()));
         session.replan(0);
@@ -434,6 +454,14 @@ impl Session {
                 }
                 (step, _) => (step, cause),
             };
+            // What an audition settled for this pick plays instead (TX-04).
+            let step =
+                step.map(
+                    |s| match self.auditions.iter().find(|(p, _)| *p == s.transition) {
+                        Some((_, plays)) => plays.clone(),
+                        None => s,
+                    },
+                );
             match step {
                 // Past the first song ahead, a song is planned only if the songs the engine
                 // then holds fit the budget: never fewer than one, and audio is never dropped.
@@ -468,6 +496,10 @@ impl Session {
                 self.causes = causes;
                 self.shortlists = shortlists;
                 self.windows = windows;
+                // Auditions of transitions now committed are history.
+                let done = &self.plan.steps[..self.committed(now).min(self.plan.steps.len())];
+                self.auditions
+                    .retain(|(_, plays)| !done.iter().any(|d| d.transition == plays.transition));
             }
             Err(e) => self.error(&format!("the plan did not compile: {e}")),
         }
@@ -565,6 +597,7 @@ impl Session {
             CommandKind::Technique(template) => self.technique(*template, now, &command.request_id),
             CommandKind::StemsReady(ids) => self.stems(ids, true, now, &command.request_id),
             CommandKind::StemsGone(ids) => self.stems(ids, false, now, &command.request_id),
+            CommandKind::Auditioned(r) => self.auditioned(r, now, &command.request_id),
             CommandKind::Library { .. } => Self::reject(
                 &command.request_id,
                 "the pool of tracks changes with the folder, not by command",
@@ -718,6 +751,8 @@ impl Session {
             pool_sizes: Vec::new(),
             pool_changes: 0,
             short_of_memory: false,
+            auditions: Vec::new(),
+            settled: Vec::new(),
         };
         session.pool_sizes.push((0, session.pool_len()));
         let base = snapshot.history.len();
@@ -939,6 +974,92 @@ impl Session {
     /// take or veto (for the signal log).
     pub fn last_steer(&self) -> Option<(TrackId, Option<usize>)> {
         self.last_steer
+    }
+
+    /// Takes an audition's result (TX-04): when the transition it settles is still the next one
+    /// and not committed, what it chose plays from the next replan.
+    fn auditioned(&mut self, r: &dj_planner::AuditionResult, now: u64, request_id: &str) -> Ack {
+        let fixed = self.committed(now);
+        let Some(next) = self.plan.steps.get(fixed) else {
+            return Self::reject(request_id, "no transition is planned");
+        };
+        if next.transition != r.predicted {
+            return Self::reject(
+                request_id,
+                "the transition it settles is no longer the next one (late or replanned)",
+            );
+        }
+        let plays = if r.plays == r.predicted {
+            next.clone()
+        } else {
+            let mut so_far = self.plan.clone();
+            so_far.steps.truncate(fixed);
+            let state = self.state_from(&so_far);
+            match self.planner.step_with(&state, &r.plays) {
+                Some(s) => Step {
+                    cut_short: next.cut_short,
+                    ..s
+                },
+                None => {
+                    return Self::reject(request_id, "what it chose is not an option of the pair");
+                }
+            }
+        };
+        let message = format!(
+            "auditioned: {} plays{}",
+            plays.transition.variant(),
+            if r.note.repairs.is_empty() {
+                String::new()
+            } else {
+                format!(" (repaired: {})", r.note.repairs.join(", "))
+            }
+        );
+        self.settled
+            .push((plays.transition.clone(), r.note.clone()));
+        if self.settled.len() > SETTLED_KEPT {
+            self.settled.remove(0);
+        }
+        self.auditions.retain(|(p, _)| *p != r.predicted);
+        self.auditions.push((r.predicted.clone(), plays));
+        self.replan(now);
+        self.accept(request_id, None, &message)
+    }
+
+    /// The next transition an audition should settle (TX-04), when it has not been: its index,
+    /// the set before it (its last step the transition into the outgoing song), the planner's
+    /// state there, the step the prediction chose, and whether it is a skip.
+    pub fn audition_job(&self, now: u64) -> Option<(usize, SetPlan, SetState, Step, bool)> {
+        let fixed = self.committed(now);
+        let step = self.plan.steps.get(fixed)?;
+        if self.settled.iter().any(|(t, _)| *t == step.transition)
+            || self.auditions.iter().any(|(p, _)| *p == step.transition)
+        {
+            return None;
+        }
+        let mut so_far = self.plan.clone();
+        so_far.steps.truncate(fixed);
+        let state = self.state_from(&so_far);
+        let skip = self
+            .pinned
+            .as_ref()
+            .is_some_and(|(p, _)| p.transition == step.transition);
+        Some((fixed, so_far, state, step.clone(), skip))
+    }
+
+    /// Output time the plan's `i`-th transition is committed (it can no longer change), seconds:
+    /// an audition's result must be in before it.
+    pub fn commit_at_s(&self, i: usize) -> Option<f64> {
+        self.compiled.transitions.get(i).map(|t| t.start_s - LEAD_S)
+    }
+
+    /// How the plan's `i`-th transition was settled, when an audition settled it (TX-04).
+    pub fn audition_note(&self, i: usize) -> Option<&AuditionNote> {
+        let t = &self.plan.steps.get(i)?.transition;
+        self.settled
+            .iter()
+            .rev()
+            .find(|(s, _)| s == t)
+            .map(|(_, n)| n)
     }
 
     /// The first planned (not committed) step's index, and the step.
@@ -1546,6 +1667,7 @@ impl Session {
             },
             timeline,
             roles,
+            audition: self.audition_note(i).cloned(),
         })
     }
 

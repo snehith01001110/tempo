@@ -164,8 +164,29 @@ fn auto(
     config: &Config,
 ) -> anyhow::Result<(Compiled, HashMap<TrackId, PathBuf>)> {
     let library = crate::library::tracks(dir, &args.common, args.workers, config, false, None)?;
-    let planner = Planner::new(library.plan, config);
-    let plan = planner.plan_set(None, &[])?;
+    let planner = Planner::new(library.plan.clone(), config);
+    // Each transition auditioned before the next is planned (TX-04), as live and as an audit.
+    let plan = if config.planner.audition.enabled {
+        let analyses: HashMap<TrackId, std::sync::Arc<dj_core::analysis::TrackAnalysis>> = library
+            .plan
+            .iter()
+            .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+            .collect();
+        let decoder = file_decoder().clone();
+        let sr = config.engine.sample_rate_hz;
+        let mut load = |id: TrackId| -> Result<std::sync::Arc<TrackBuffer>, EngineError> {
+            let path = library
+                .paths
+                .get(&id)
+                .ok_or_else(|| EngineError::Load(format!("no file for track {id}")))?;
+            TrackBuffer::load(&decoder, path, sr).map(std::sync::Arc::new)
+        };
+        let mut auditioner =
+            dj_audit::audition::Auditioner::new(config, &analyses, &library.vocal_lines);
+        dj_audit::audition::plan_set(&planner, None, &mut auditioner, &mut load)?.0
+    } else {
+        planner.plan_set(None, &[])?
+    };
     let compiled = compile(&planner, &plan, config)?;
     Ok((compiled, library.paths))
 }

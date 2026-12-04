@@ -23,7 +23,7 @@ budgets on the dev Mac are set at half of what the base Mac may take.
 | Separation | ≤ 60 s and ≤ 1.5 GB a song on the dev Mac; ≤ 100 MB a song on disk | spike: 35 s, 0.92 GB; 339 to 369 MB on disk |
 | Render block (2,667 µs allowed) | worst ≤ 25 % on the dev Mac over 30 minutes with stems, four decks and effects | 27 % with two decks |
 | Replan on the control thread | ≤ 100 ms p99 | 9.5 ms mean at 107 tracks |
-| Audition of one transition (TX-04) | ≤ 6 s of CPU for four candidates on the dev Mac | not built |
+| Audition of one transition (TX-04) | ≤ 6 s of CPU for four candidates on the dev Mac | 3.2 CPU-s median, 5.6 worst (`dj bench audition`, load 31 to 35) |
 | Show: draw time p95 / frame interval p95 at 3456 × 2234 | ≤ 6 ms / ≤ 17.5 ms | not built |
 
 ## A. Groundwork

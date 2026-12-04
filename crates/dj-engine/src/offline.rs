@@ -148,6 +148,46 @@ pub fn render_range_metered(
     sink: &mut FrameSink<'_>,
     limiter_gain: &mut dyn FnMut(f32),
 ) -> Result<(), EngineError> {
+    render_range_inner(cfg, timeline, range, load, sink, limiter_gain, None)
+}
+
+/// Receives one deck's own signal from [`render_range_tapped`]: the deck, then its frames.
+pub type DeckSink<'a> = dyn FnMut(u8, &[f32], &[f32]) -> Result<(), EngineError> + 'a;
+
+/// Like [`render_range`], also handing `deck_sink` every deck's own post-fader signal (the
+/// song it plays alone, with its automation and echo, before the decks are summed), frame
+/// for frame with the mix, without the limiter's look-ahead delay: one pass gives the mix and
+/// each song alone (TX-04). The mix is summed from the decks' signals
+/// ([`Engine::render_block_tapped`]).
+pub fn render_range_tapped(
+    cfg: &EngineConfig,
+    timeline: &Timeline,
+    range: &RenderRange,
+    load: &mut TrackLoader<'_>,
+    sink: &mut FrameSink<'_>,
+    deck_sink: &mut DeckSink<'_>,
+) -> Result<(), EngineError> {
+    render_range_inner(
+        cfg,
+        timeline,
+        range,
+        load,
+        sink,
+        &mut |_| {},
+        Some(deck_sink),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_range_inner(
+    cfg: &EngineConfig,
+    timeline: &Timeline,
+    range: &RenderRange,
+    load: &mut TrackLoader<'_>,
+    sink: &mut FrameSink<'_>,
+    limiter_gain: &mut dyn FnMut(f32),
+    mut deck_sink: Option<&mut DeckSink<'_>>,
+) -> Result<(), EngineError> {
     let sr = f64::from(cfg.sample_rate_hz);
     let ahead = (WINDOW_AHEAD_S * sr) as u64;
     let behind = (WINDOW_BEHIND_S * sr) as u64;
@@ -185,6 +225,13 @@ pub fn render_range_metered(
     let mut next_window = 0u64;
     let mut retired = Vec::new();
     let (mut bl, mut br) = (vec![0.0f32; block], vec![0.0f32; block]);
+    let mut taps: Vec<(Vec<f32>, Vec<f32>)> = match deck_sink {
+        Some(_) => (0..cfg.decks)
+            .map(|_| (vec![0.0f32; block], vec![0.0f32; block]))
+            .collect(),
+        None => Vec::new(),
+    };
+    let mut tap_remaining = frames;
     while remaining > 0 {
         let now = engine.position();
         if now >= next_window {
@@ -218,7 +265,21 @@ pub fn render_range_metered(
             retired.clear();
             next_window = now + step;
         }
-        engine.render_block(&mut bl, &mut br);
+        match deck_sink.as_deref_mut() {
+            Some(deck_sink) => {
+                engine.render_block_tapped(&mut bl, &mut br, &mut taps);
+                // The decks' signals are not delayed by the limiter: frame for frame with the
+                // range from its first sample.
+                let take = block.min(tap_remaining);
+                if take > 0 {
+                    for (k, (l, r)) in taps.iter().enumerate() {
+                        deck_sink(k as u8, &l[..take], &r[..take])?;
+                    }
+                    tap_remaining -= take;
+                }
+            }
+            None => engine.render_block(&mut bl, &mut br),
+        }
         limiter_gain(engine.take_limiter_min_gain());
         let from = skip.min(block);
         skip -= from;

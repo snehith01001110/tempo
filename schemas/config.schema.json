@@ -208,6 +208,15 @@
       "description": "Set-planning parameters: selection, transitions, requests, skip.",
       "$ref": "#/$defs/PlannerConfig",
       "default": {
+        "audition": {
+          "budget_s": 6.0,
+          "candidates": 4,
+          "enabled": true,
+          "max_renders": 8,
+          "repair_rounds": 2,
+          "skip_candidates": 2,
+          "skip_deadline_s": 2.0
+        },
         "confidence": {
           "min_grid_stability_for_sync": 0.699999988079071,
           "min_meter_confidence_for_sync": 0.5
@@ -674,6 +683,58 @@
         "at",
         "energy"
       ]
+    },
+    "AuditionConfig": {
+      "description": "Audition (TX-04, ADR 0034): before a transition plays, its best candidates are rendered\nthrough the offline engine and measured with the audit's own scorecard; a candidate that\nfails a gate is repaired (a fixed list of changes, each another of the planner's own\noptions for the pair) or rejected. The planner stays pure: the measurements come back to\nit as inputs.",
+      "type": "object",
+      "properties": {
+        "budget_s": {
+          "description": "CPU budget per transition in the live process, seconds: past it, the candidates not\nyet rendered are left and the best so far (or the prediction) plays.",
+          "type": "number",
+          "format": "double",
+          "default": 6.0
+        },
+        "candidates": {
+          "description": "Candidates per transition: the planner's choice first, then its next options into the\nsame song.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "enabled": {
+          "description": "Audition at all. Off, every transition plays as predicted (as before TX-04).",
+          "type": "boolean",
+          "default": true
+        },
+        "max_renders": {
+          "description": "Renders per transition at most (candidates and repairs together); the work is bounded\nby count, so an offline set is the same every time.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
+        "repair_rounds": {
+          "description": "Rounds of repair per candidate that fails a gate.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "skip_candidates": {
+          "description": "Candidates a skip auditions.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "skip_deadline_s": {
+          "description": "How long a skip may wait for its audition, seconds; then it plays as predicted.",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        }
+      },
+      "additionalProperties": false
     },
     "BeatTrackerChoice": {
       "description": "Which beat tracker supplies raw beats and downbeats.",
@@ -1612,6 +1673,19 @@
       "description": "Parameters for selection, transition planning, operator requests and skip.\n\nThe planner (M3) extends this section; the values here are the rules the brief states.",
       "type": "object",
       "properties": {
+        "audition": {
+          "description": "Audition: candidates rendered and measured before they play (TX-04).",
+          "$ref": "#/$defs/AuditionConfig",
+          "default": {
+            "budget_s": 6.0,
+            "candidates": 4,
+            "enabled": true,
+            "max_renders": 8,
+            "repair_rounds": 2,
+            "skip_candidates": 2,
+            "skip_deadline_s": 2.0
+          }
+        },
         "confidence": {
           "description": "When analysis is trusted enough for beat-synced transitions.",
           "$ref": "#/$defs/ConfidenceConfig",

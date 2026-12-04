@@ -890,6 +890,15 @@ struct LiveSet {
     feedback_log: File,
     /// `signals.jsonl`.
     signal_log: File,
+    /// Auditions the next transition in the background (TX-04).
+    auditions: crate::audition::Auditions,
+    /// What audition measured of the transitions it settled, by spec: a played transition
+    /// that was auditioned takes these numbers instead of being rendered again.
+    audition_measures: HashMap<String, dj_audit::MeasuredTransition>,
+    /// Audition results handed to the session so far (their request ids).
+    audition_events: u64,
+    /// Measurements taken from auditions, waiting to be written with the measurer's.
+    audited_lines: Vec<crate::measure::MeasuredLine>,
     /// Measures each played transition in the background (FB-05).
     measurer: crate::measure::Measurer,
     snapshot_path: PathBuf,
@@ -1071,6 +1080,10 @@ impl LiveSet {
             counts_before: dj_server::FeedbackCounts::read(state_dir),
             feedback_log,
             signal_log,
+            auditions: crate::audition::Auditions::start(config, jobs.clone()),
+            audition_measures: HashMap::new(),
+            audition_events: 0,
+            audited_lines: Vec::new(),
             measurer: crate::measure::Measurer::start(config, jobs),
             snapshot_path,
             persist_every: Duration::from_millis(u64::from(
@@ -1421,27 +1434,14 @@ impl LiveSet {
             .poll(status.rendered as f64 / f64::from(self.sr), status.xruns);
         for m in measured {
             match m {
-                Ok(line) => {
-                    append_line(&mut self.transition_log, &line, "transition log");
-                    let c = &line.measured.scorecard;
-                    let view = dj_server::MeasuredView {
-                        passed: line.passed,
-                        hole_lu: c.hole_lu,
-                        jump_db: c.jump_db,
-                        beat_median_ms: c.beat_median_ms,
-                        failures: c.failures.clone(),
-                        mix_start_s: line.measured.mix_start_s,
-                        mix_lufs: line.measured.mix_momentary.clone(),
-                    };
-                    if let Some(e) = self.set_log.iter_mut().find(|e| e.id == line.id) {
-                        e.measured = Some(view.clone());
-                        self.set_log_dirty = true;
-                    }
-                    self.measured.insert(line.id.clone(), view);
-                }
+                Ok(line) => self.take_measured(&line),
                 Err(e) => tracing::warn!("measuring a transition: {e}"),
             }
         }
+        for line in std::mem::take(&mut self.audited_lines) {
+            self.take_measured(&line);
+        }
+        self.audition_tick(status.rendered, status.xruns);
         if let Some(why) = stopped {
             tracing::warn!("{why}");
             self.signal(dj_server::SignalKind::MeasuringStopped);
@@ -1660,6 +1660,113 @@ impl LiveSet {
         }
     }
 
+    /// A played transition's measurement: into the transition log, the set log and the
+    /// details.
+    fn take_measured(&mut self, line: &crate::measure::MeasuredLine) {
+        append_line(&mut self.transition_log, line, "transition log");
+        let c = &line.measured.scorecard;
+        let view = dj_server::MeasuredView {
+            passed: line.passed,
+            hole_lu: c.hole_lu,
+            jump_db: c.jump_db,
+            beat_median_ms: c.beat_median_ms,
+            failures: c.failures.clone(),
+            mix_start_s: line.measured.mix_start_s,
+            mix_lufs: line.measured.mix_momentary.clone(),
+        };
+        if let Some(e) = self.set_log.iter_mut().find(|e| e.id == line.id) {
+            e.measured = Some(view.clone());
+            self.set_log_dirty = true;
+        }
+        self.measured.insert(line.id.clone(), view);
+    }
+
+    /// Hands the next transition to the auditioner when it has not been settled, and the
+    /// auditioner's results to the session (TX-04).
+    fn audition_tick(&mut self, now: u64, xruns: u64) {
+        let (done, stopped) = self.auditions.poll(xruns);
+        for d in done {
+            match d {
+                Ok(done) => {
+                    let o = &done.outcome;
+                    tracing::info!(
+                        "audition: {} renders in {:.2} s, {}{}",
+                        o.tried.iter().filter(|t| t.rendered.is_some()).count(),
+                        o.seconds,
+                        o.step.transition.variant(),
+                        if o.repaired() { " (repaired)" } else { "" }
+                    );
+                    // Its numbers, at times from the transition's start: a played transition
+                    // that is this one takes them (moved to the set's times then).
+                    if let (Some(m), Ok(key)) =
+                        (o.measured(0.0), serde_json::to_string(&done.result.plays))
+                    {
+                        self.audition_measures.insert(key, m);
+                    }
+                    self.audition_events += 1;
+                    let ack = self.session.command(
+                        Command {
+                            caller: "audition".into(),
+                            request_id: format!("audition-{}", self.audition_events),
+                            idempotency_key: None,
+                            kind: CommandKind::Auditioned(Box::new(done.result)),
+                        },
+                        now,
+                    );
+                    if !ack.accepted {
+                        tracing::info!("audition not applied: {}", ack.message);
+                    }
+                }
+                Err(e) => tracing::warn!("auditioning a transition: {e}"),
+            }
+        }
+        if let Some(why) = stopped {
+            tracing::warn!("{why}");
+        }
+        if !self.config.planner.audition.enabled || self.auditions.stopped() {
+            return;
+        }
+        let Some((i, plan, state, chosen, skip)) = self.session.audition_job(now) else {
+            return;
+        };
+        if self.auditions.handed(&chosen) {
+            return;
+        }
+        let Some(commit_s) = self.session.commit_at_s(i) else {
+            return;
+        };
+        // The songs it touches must be loaded: the player's buffers, shared.
+        let mut ids: Vec<TrackId> = plan.order().iter().rev().take(2).copied().collect();
+        ids.push(chosen.track);
+        let media: HashMap<TrackId, Arc<dj_engine::TrackBuffer>> = ids
+            .iter()
+            .filter_map(|id| self.cache.media().get(id).map(|b| (*id, b)))
+            .collect();
+        let (a, b) = (chosen.transition.outgoing, chosen.track);
+        if !media.contains_key(&a) || !media.contains_key(&b) {
+            return;
+        }
+        let tracks: Vec<PlanTrack> = ids
+            .iter()
+            .filter_map(|id| self.session.planner().track(*id).cloned())
+            .collect();
+        let vocal_lines = ids
+            .iter()
+            .filter_map(|id| self.library.vocal_lines.get(id).map(|v| (*id, v.clone())))
+            .collect();
+        let now_s = now as f64 / f64::from(self.sr);
+        self.auditions.add(crate::audition::Job {
+            deadline: crate::audition::deadline(&self.config, now_s, commit_s, skip),
+            plan,
+            state,
+            chosen,
+            tracks,
+            media,
+            vocal_lines,
+            skip,
+        });
+    }
+
     /// Appends a record for every transition that has started sounding since the last call.
     fn record_transitions(&mut self, now: u64) {
         let started = self.session.transitions_started(now);
@@ -1691,7 +1798,26 @@ impl LiveSet {
                 measured: None,
             });
             self.set_log_dirty = true;
-            if let Some(placed) = self.session.compiled().transitions.get(i) {
+            // Auditioned as it played: its record takes the audition's numbers (TX-04).
+            let auditioned = serde_json::to_string(&record.spec)
+                .ok()
+                .and_then(|k| self.audition_measures.remove(&k));
+            if let (Some(m), Some(placed)) =
+                (auditioned, self.session.compiled().transitions.get(i))
+            {
+                let measured = dj_audit::MeasuredTransition {
+                    mix_start_s: m.mix_start_s + placed.start_s,
+                    ..m
+                };
+                self.audited_lines.push(crate::measure::MeasuredLine {
+                    kind: "measured".into(),
+                    id: record.id.clone(),
+                    recipe: record.recipe.clone(),
+                    at_unix_ms: dj_server::record::unix_ms(),
+                    passed: measured.scorecard.failures.is_empty(),
+                    measured,
+                });
+            } else if let Some(placed) = self.session.compiled().transitions.get(i) {
                 let ids = [placed.from, placed.to];
                 let media = ids
                     .iter()
