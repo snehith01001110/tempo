@@ -52,6 +52,7 @@ test("the show's frozen frames: a song at three points and every still state; no
   const SHOTS = SHOTS_DIR();
   const OUT = OUT_DIR();
   mkdirSync(SHOTS, { recursive: true });
+  mkdirSync(OUT, { recursive: true });
   const engine = await startEngine({ home: workspace().home, port: 7995, ui: KIT_DIST });
   const errors: string[] = [];
   const report: Record<string, string[]> = {};
@@ -107,6 +108,7 @@ test("the live console: no text overlaps at three sizes", async ({ browser }) =>
   const SHOTS = SHOTS_DIR();
   const OUT = OUT_DIR();
   mkdirSync(SHOTS, { recursive: true });
+  mkdirSync(OUT, { recursive: true });
   const errors: string[] = [];
   const report: Record<string, string[]> = {};
   try {
@@ -147,6 +149,7 @@ test("the mix: frames of each moment and five points through three transitions",
   const SHOTS = SHOTS_DIR();
   const OUT = OUT_DIR();
   mkdirSync(SHOTS, { recursive: true });
+  mkdirSync(OUT, { recursive: true });
   const engine = await startEngine({ home: workspace().home, port: 7997, ui: KIT_DIST });
   const errors: string[] = [];
   const report: Record<string, string[]> = {};
