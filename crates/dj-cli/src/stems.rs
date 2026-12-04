@@ -816,6 +816,70 @@ impl Separation {
         s.tracks.sort_by(|a, b| a.path.cmp(&b.path));
     }
 
+    /// Separates and measures every track of `tracks` whose stems are not ready, one after
+    /// another on this thread, as the background job would (offline: an audit of a folder
+    /// with stems, TX-06). Tracks are taken in the order given; one another process finished
+    /// meanwhile is skipped. Returns how many were made and how many failed.
+    ///
+    /// # Errors
+    ///
+    /// When the configuration has no separator or the library cannot be opened.
+    #[cfg(feature = "research-models")]
+    pub(crate) fn run_now(
+        config: &Config,
+        models: &Path,
+        db: &Path,
+        tracks: &[StemTrack],
+        progress: &mut dyn FnMut(&StemTrack, Option<&anyhow::Error>),
+    ) -> anyhow::Result<(usize, usize)> {
+        let separator = separator_id(config, models).map_err(|e| anyhow::anyhow!(e))?;
+        let store = store_for(db);
+        let (tx, _changes) = mpsc::channel();
+        let mut job = Job {
+            splitter: Splitter::new(config, models),
+            separator: separator.clone(),
+            shared: Arc::new(Mutex::new(Shared::default())),
+            stop: Arc::new(AtomicBool::new(false)),
+            changes: tx,
+            jobs: Scheduler::new(1),
+            store: store.clone(),
+            db: db.to_owned(),
+            cap_bytes: config.library.stems.cap_bytes(),
+            engine_rate: config.engine.sample_rate_hz,
+            frames_per_point: config.visuals.frames_per_point,
+            waveform_key: dj_engine::waveform::waveform_key(
+                &config.engine,
+                config.visuals.frames_per_point,
+            ),
+        };
+        let mut lib = dj_library::Library::open(db)?;
+        let ticket = job.jobs.register(JobKind::Separation);
+        let (mut made, mut failed) = (0, 0);
+        for t in tracks {
+            let ready = lib
+                .stem_layer(t.id, &separator)
+                .ok()
+                .flatten()
+                .is_some_and(|l| l.beats == beats_digest(&t.beats))
+                && store.contains(t.id, &separator);
+            if ready {
+                continue;
+            }
+            match job.make(t, &mut lib, &ticket) {
+                Ok(_) => {
+                    made += 1;
+                    progress(t, None);
+                }
+                Err(e) => {
+                    failed += 1;
+                    progress(t, Some(&e));
+                }
+            }
+        }
+        job.splitter.unload();
+        Ok((made, failed))
+    }
+
     /// The separator's id, if there is one.
     pub(crate) fn separator(&self) -> Option<&str> {
         self.separator.as_deref().ok()

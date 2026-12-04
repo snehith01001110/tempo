@@ -23,11 +23,20 @@ use crate::analyze::Common;
 #[derive(Debug, Args)]
 pub(crate) struct SeparateArgs {
     /// Audio files.
-    #[arg(required = true)]
+    #[arg(required_unless_present = "library")]
     pub(crate) files: Vec<PathBuf>,
     /// The stem store to write into (`<out>/v2/...`).
-    #[arg(long)]
-    pub(crate) out: PathBuf,
+    #[arg(long, required_unless_present = "library")]
+    pub(crate) out: Option<PathBuf>,
+    /// Instead of files: separate every track of this folder whose stems are not ready into
+    /// the library's own stem store (beside `--db`) and measure them, as the live process's
+    /// background job does, so `dj audit` of the folder plans with stems (TX-06).
+    #[arg(long, conflicts_with_all = ["files", "out", "raw"])]
+    pub(crate) library: Option<PathBuf>,
+    /// With `--library`: take the tracks in reverse path order (a second process on the same
+    /// folder then meets the first in the middle).
+    #[arg(long, requires = "library")]
+    pub(crate) reverse: bool,
     #[command(flatten)]
     pub(crate) common: Common,
     /// Inference threads (default: from config).
@@ -46,12 +55,18 @@ pub(crate) fn run(args: SeparateArgs) -> anyhow::Result<ExitCode> {
         stems_cfg.allow_research_models,
         "htdemucs is research-only: set analysis.stems.allow_research_models = true (ADR 0024)"
     );
+    if let Some(dir) = &args.library {
+        return library(&args, dir, &config);
+    }
+    let Some(out) = args.out.clone() else {
+        anyhow::bail!("--out is needed with files");
+    };
     let models = crate::paths::models_dir(args.common.models.clone());
     let store = ModelStore::with_research_models(&models, true);
     let threads = args.threads.unwrap_or(stems_cfg.threads as usize);
     let mut separator = HtDemucs::load(&store, threads)?;
     let id = separator.id();
-    let stem_store = FsStemStore::new(&args.out);
+    let stem_store = FsStemStore::new(&out);
     for file in &args.files {
         let track = hash_file(file)?;
         let started = Instant::now();
@@ -81,7 +96,7 @@ pub(crate) fn run(args: SeparateArgs) -> anyhow::Result<ExitCode> {
         let separated_s = started.elapsed().as_secs_f64() - decoded_s;
         drop(audio);
         if let Some(stems) = stems.filter(|_| args.raw) {
-            let dir = args.out.join("raw");
+            let dir = out.join("raw");
             std::fs::create_dir_all(&dir)?;
             let name = file
                 .file_stem()
@@ -105,6 +120,71 @@ pub(crate) fn run(args: SeparateArgs) -> anyhow::Result<ExitCode> {
             started.elapsed().as_secs_f64()
         );
     }
-    println!("separator {id}; stems in {}", args.out.display());
+    println!("separator {id}; stems in {}", out.display());
     Ok(ExitCode::SUCCESS)
+}
+
+/// `dj separate --library`: every track of the folder, into the library's stem store.
+#[allow(clippy::print_stdout)] // progress for the operator
+fn library(
+    args: &SeparateArgs,
+    dir: &std::path::Path,
+    config: &dj_core::config::Config,
+) -> anyhow::Result<ExitCode> {
+    anyhow::ensure!(
+        config.analysis.stems.separator == "htdemucs",
+        "--library separates with analysis.stems.separator = \"htdemucs\""
+    );
+    let tracks = crate::library::tracks(dir, &args.common, None, config, false, None)?;
+    let db = args
+        .common
+        .db
+        .clone()
+        .unwrap_or_else(crate::paths::default_db);
+    let models = crate::paths::models_dir(args.common.models.clone());
+    let mut todo: Vec<crate::stems::StemTrack> = tracks
+        .plan
+        .iter()
+        .filter_map(|t| {
+            Some(crate::stems::StemTrack {
+                id: t.id,
+                path: tracks.paths.get(&t.id)?.clone(),
+                beats: t
+                    .analysis
+                    .as_ref()
+                    .and_then(|a| a.grid.as_ref())
+                    .map(|g| g.beats.iter().map(|b| b.time_s).collect())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+    todo.sort_by(|a, b| a.path.cmp(&b.path));
+    if args.reverse {
+        todo.reverse();
+    }
+    let total = todo.len();
+    let started = Instant::now();
+    let mut done = 0usize;
+    let (made, failed) =
+        crate::stems::Separation::run_now(config, &models, &db, &todo, &mut |_, err| {
+            done += 1;
+            // Track names stay out of the output: it may be pasted into a record.
+            match err {
+                None => println!(
+                    "{done} separated ({:.0} s so far, of {total} tracks)",
+                    started.elapsed().as_secs_f64()
+                ),
+                Some(e) => println!("{done} failed: {e:#}"),
+            }
+        })?;
+    println!(
+        "{made} separated, {failed} failed, {} already ready; {:.0} s",
+        total - made - failed,
+        started.elapsed().as_secs_f64()
+    );
+    Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
