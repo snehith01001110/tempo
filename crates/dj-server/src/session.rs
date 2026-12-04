@@ -1491,10 +1491,48 @@ impl Session {
         let latest = self.planner.track(current).map_or(f64::INFINITY, |t| {
             t.audible_end_s() - self.config.planner.transitions.express_crossfade_s
         });
-        let from = src_s.max((state.current_free_from_s + req.skip_min_stay_s).min(latest));
-        let window = (from, from + req.skip_max_wait_s);
+        let mut from = src_s.max((state.current_free_from_s + req.skip_min_stay_s).min(latest));
+        // Nor past the song's last phrase: when no phrase start lies in the window (a short
+        // song, near its end), it opens at the last one still ahead, so the skip leaves on a
+        // phrase a little before the minimum stay is over rather than on a bare downbeat
+        // (TX-12: three in 31 skips of a soak left off the phrase).
+        let exits = self.planner.skip_exits_s(current);
+        let in_window = |t: f64| t >= from - 1e-3 && t <= from + req.skip_max_wait_s;
+        if !exits.iter().any(|&t| in_window(t))
+            && let Some(&t) = exits.iter().rev().find(|&&t| {
+                t >= src_s + self.config.planner.transitions.express_crossfade_s && t < from
+            })
+        {
+            from = t;
+        }
+        let mut window = (from, from + req.skip_max_wait_s);
         let targets: Vec<TrackId> = self.queue.first().copied().into_iter().collect();
-        match self.planner.skip(&state, window, &targets, false) {
+        // No phrase start is left in the song (pressed in its last phrase) and the DJ is
+        // already leaving within the wait: the planned move stays, chosen by the sequencer's
+        // own standards, rather than a bare downbeat (TX-12). Not for the dead-air guard,
+        // which wants out at once.
+        let no_phrase = !exits.iter().any(|&t| t >= window.0 - 1e-3 && t <= window.1);
+        let planned = self
+            .plan
+            .steps
+            .get(fixed)
+            .filter(|s| {
+                no_phrase
+                    && id != DEAD_AIR_CALLER
+                    && s.transition.outgoing == current
+                    && targets.iter().all(|t| *t == s.track)
+                    && s.transition.outgoing_s >= src_s
+                    && s.transition.outgoing_s <= window.1
+            })
+            .cloned();
+        let found = match planned {
+            Some(step) => {
+                window.0 = window.0.min(step.transition.outgoing_s);
+                Ok(step)
+            }
+            None => self.planner.skip(&state, window, &targets, false),
+        };
+        match found {
             Ok(step) => {
                 let next = step.track;
                 let what = describe(&step, src_s);

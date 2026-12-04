@@ -519,6 +519,24 @@ impl Planner {
         self.prepared(id).map(|p| &p.track)
     }
 
+    /// Where the track's phrases start that a skip may leave on (TX-12): the planner's phrase
+    /// starts, outside a fade-out where the mix map knows one, in seconds of the track, in
+    /// order. Empty for a track without a grid.
+    pub fn skip_exits_s(&self, id: TrackId) -> Vec<f64> {
+        let Some(p) = self.prepared(id) else {
+            return Vec::new();
+        };
+        let fading = |bar: i32| {
+            p.mix_map()
+                .is_some_and(|m| m.points.iter().any(|x| x.bar == bar && x.in_fade_out))
+        };
+        p.phrase_starts
+            .iter()
+            .filter(|&&bar| !fading(bar))
+            .filter_map(|&bar| p.bar_time(bar))
+            .collect()
+    }
+
     pub(crate) fn prepared(&self, id: TrackId) -> Option<&Prepared> {
         self.index.get(&id).map(|&i| &self.tracks[i])
     }

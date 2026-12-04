@@ -50,10 +50,21 @@ What TR-14 left, decided:
   moment budget. An option whose pivot is outside the window is dropped whatever family
   offers it, so a family added later (TX-09's moments) can never take a skip past its wait.
   "Sooner" still takes the cheapest express technique.
+- **Never past the song's last phrase; the planned move when it already leaves in time.**
+  When no phrase start (outside a fade-out) lies in the window, the window opens at the
+  last one still ahead, even inside the minimum stay. When none is left at all (pressed in
+  the song's last phrase) and the planned next transition already leaves the song within
+  the window (and no request names another song), it stays:
+  the sequencer chose it by its own standards. Both came from a soak whose skips left on a
+  bare downbeat where no phrase start remained. Not for the dead-air guard.
+- **"Sooner" may leave off the phrase.** Two bars hold a phrase start or a half phrase only
+  sometimes; a downbeat is the best they can offer. The scorecard's phrase gate is not
+  changed: such transitions are counted as failing it.
 - **A mashup passage may answer a skip** only when the whole passage, ramp included, lies in
   the window: the outgoing song is gone within the wait. A skip leaves when asked, not after
   its hooks.
-- **A skip auditions its short list inside its window** (TX-04's skip form: 2 candidates,
-  2 s): the candidates are the window's options, the session looks the result up among
-  them, and a skip is never repaired (a repair is drawn without the window).
+- **A skip auditions its short list inside its window** (TX-04's skip form, 2 candidates
+  within 2 s, now with one repair round and three renders at most; no render starts after
+  the deadline): the candidates and the repairs are the window's options, and the session
+  looks the result up among them.
 - Planner version 10: what a skip plays changed.

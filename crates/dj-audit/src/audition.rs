@@ -279,14 +279,14 @@ impl Limits {
         }
     }
 
-    /// A skip's short form: its candidates (inside its `window`), no repairs, and its deadline
-    /// from `now`.
+    /// A skip's short form: its candidates and one repair round, all inside its `window`, and
+    /// its deadline from `now` (no render starts after it).
     pub fn skip(config: &Config, now: Instant, window: (f64, f64)) -> Self {
         let a = &config.planner.audition;
         Self {
             candidates: a.skip_candidates as usize,
-            repair_rounds: 0,
-            max_renders: a.skip_candidates as usize,
+            repair_rounds: 1,
+            max_renders: a.skip_candidates as usize + 1,
             deadline: Some(now + std::time::Duration::from_secs_f64(a.skip_deadline_s)),
             window: Some(window),
         }
@@ -691,14 +691,7 @@ impl<'a> Auditioner<'a> {
                 repair: None,
             });
             let mut at = tried.len() - 1;
-            // A skip is not repaired: a repair is drawn from the pair's options without the
-            // skip's window, and could leave later than the skip promised.
-            let rounds = if limits.window.is_some() {
-                0
-            } else {
-                limits.repair_rounds
-            };
-            for _ in 0..rounds {
+            for _ in 0..limits.repair_rounds {
                 let Some(v) = tried[at].verdict() else {
                     break;
                 };
@@ -709,9 +702,12 @@ impl<'a> Auditioner<'a> {
                     break 'candidates;
                 }
                 let specs: Vec<_> = tried.iter().map(|t| t.step.transition.clone()).collect();
-                let repairs = planner
-                    .repairs(state, &tried[at].step, &v.faults, &specs)
-                    .map_err(plan_err)?;
+                // A skip's repairs are drawn from inside its window (TX-12).
+                let repairs = match limits.window {
+                    Some(w) => planner.skip_repairs(state, &tried[at].step, &v.faults, &specs, w),
+                    None => planner.repairs(state, &tried[at].step, &v.faults, &specs),
+                }
+                .map_err(plan_err)?;
                 let Some((repair, step)) = repairs.into_iter().next() else {
                     break;
                 };

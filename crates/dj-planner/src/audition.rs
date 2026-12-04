@@ -325,12 +325,25 @@ impl Planner {
         spec: &TransitionSpec,
         window: (f64, f64),
     ) -> Option<Step> {
-        let mut input = self.pair_input(state, spec.incoming, spec.express).ok()?;
-        input.window = Some(window);
-        let options = within(templates::all_options(&input, self.config()), window);
-        self.as_steps(state, spec.incoming, options)
+        self.window_steps(state, spec.incoming, spec.express, window)
+            .ok()?
             .into_iter()
             .find(|s| s.transition == *spec)
+    }
+
+    /// Every feasible option from the current track into `to` inside a skip's `window`, as
+    /// steps with their whole cost after what was just played, cheapest first.
+    fn window_steps(
+        &self,
+        state: &SetState,
+        to: dj_core::ids::TrackId,
+        express: bool,
+        window: (f64, f64),
+    ) -> Result<Vec<Step>, PlanError> {
+        let mut input = self.pair_input(state, to, express)?;
+        input.window = Some(window);
+        let options = within(templates::all_options(&input, self.config()), window);
+        Ok(self.as_steps(state, to, options))
     }
 }
 
@@ -367,13 +380,47 @@ impl Planner {
         faults: &[Fault],
         tried: &[TransitionSpec],
     ) -> Result<Vec<(Repair, Step)>, PlanError> {
+        self.repairs_in(state, candidate, faults, tried, None)
+    }
+
+    /// [`Planner::repairs`] for a skip (TX-12): drawn from the options inside the skip's
+    /// `window` (seconds of the outgoing song), so a repaired skip still leaves within its
+    /// wait, and [`Planner::skip_step_with`] finds what it chose.
+    ///
+    /// # Errors
+    ///
+    /// When the state's current track or the candidate's is unknown.
+    pub fn skip_repairs(
+        &self,
+        state: &SetState,
+        candidate: &Step,
+        faults: &[Fault],
+        tried: &[TransitionSpec],
+        window: (f64, f64),
+    ) -> Result<Vec<(Repair, Step)>, PlanError> {
+        self.repairs_in(state, candidate, faults, tried, Some(window))
+    }
+
+    fn repairs_in(
+        &self,
+        state: &SetState,
+        candidate: &Step,
+        faults: &[Fault],
+        tried: &[TransitionSpec],
+        window: Option<(f64, f64)>,
+    ) -> Result<Vec<(Repair, Step)>, PlanError> {
         let mut faults = faults.to_vec();
         faults.sort();
         faults.dedup();
         if faults.is_empty() {
             return Ok(Vec::new());
         }
-        let mut options = self.all_steps(state, candidate.track, candidate.transition.express)?;
+        let mut options = match window {
+            Some(w) => {
+                self.window_steps(state, candidate.track, candidate.transition.express, w)?
+            }
+            None => self.all_steps(state, candidate.track, candidate.transition.express)?,
+        };
         // Cheapest with the variety part after what was just played (TX-03's terms, as the
         // first choice has them); the plain crossfade stays the last resort.
         let plain = |s: &Step| s.transition.template == TemplateKind::PlainCrossfade;
