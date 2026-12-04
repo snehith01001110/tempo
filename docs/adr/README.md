@@ -49,3 +49,4 @@ Superseded records stay, with their status updated.
 | [0044](0044-output-device-format.md) | The output device's own rate and channels, a converter in the callback, paced reopens (amends 0015, 0038) | Accepted |
 | [0045](0045-system-activity-analysis.md) | Apple's activity analysis as the sellable build's ears; the seat for a licensed splitter (extends 0024) | Accepted |
 | [0046](0046-headroom-and-staggered-stretchers.md) | Headroom for three and four decks (the limiter hold in the audit, gain staging at compile time), the stretchers' steps staggered across decks, helpers for every lane (extends 0013, 0022, 0038) | Accepted |
+| [0047](0047-stem-windows.md) | Stems played as windows where a stem lane moves, `other` from the mix, inside a byte budget and a ready-by time; stemless replans as a logged input (amends 0037, 0043) | Accepted |

@@ -167,3 +167,9 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   reverb wash, a freeze into a drop, a brake or a spin-back feel earned or cheap; is the riser
   well under the music (TX-09 keeps it at least 12 dB under). All start modest: reverb 2 s,
   riser at most −10 dBFS.
+- [ ] ST-05 (ADR 0047): stems now play only inside windows around the spans where a stem moves
+  (2 s each side); elsewhere the deck plays the file. On a real set in the personal build,
+  listen to a vocal handover from 4 s before it to 4 s after: nothing changes at the moments
+  the deck switches between the file and its stems (no click, no change of tone), on a
+  stretched blend too. Measured: −136 dB against the file on the direct path, level within
+  0.01 dB across the edges when stretched.
