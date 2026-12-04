@@ -91,7 +91,9 @@ fn stems_separated_behind_a_playing_set_are_stored_announced_and_used() {
     std::fs::write(
         &config,
         format!(
-            "[analysis.stems]\nseparator = \"folder\"\nfolder = {:?}\n",
+            // The set starts on all four tracks, as the counts below assume (the default
+            // starts on two, PF-03).
+            "[library]\nstart_after_tracks = 4\n\n[analysis.stems]\nseparator = \"folder\"\nfolder = {:?}\n",
             exact.display().to_string()
         ),
     )
