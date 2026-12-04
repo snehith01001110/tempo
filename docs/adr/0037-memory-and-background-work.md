@@ -119,19 +119,19 @@ again; the live process waits for it (and stops waiting when its folder is chang
   which writes them straight into the track's final buffers, sized from the container's
   recorded length plus 1 % (that length is a hint; the decoded stream decides). The pieces
   joined are sample for sample the whole decode converted as before (a test). Peak while
-  loading is 1.01 to 1.21 times the loaded track (it was about 3.8).
+  loading is 1.01 to 1.22 times the loaded track (it was about 3.8).
 - **Buffers are copied when they grow, never `realloc`ed.** macOS moves a large allocation
   grown in place by remapping it copy-on-write; its pages are then faulted in on first read,
   which is the render thread. The first build of this loader ran 115 underruns in the
   playback bench and its resident size read 86 MB with 300 MB held for that reason.
-- **A dropped song's memory goes back at once.** macOS keeps freed large blocks resident for
-  reuse and does not reuse one for a smaller song, so after each transition the process held
-  a song more than it used (409 MB steady against 318 MB). `dj play` and `dj serve` restart
-  themselves at launch (same pid, arguments and environment) with `MallocLargeCache=0`, which
-  unmaps a large block when it is freed; given explicitly, the setting is left as it is. Like
-  `MallocSpaceEfficient`, it is Apple's and not in the manual page: `dj bench playback
-  --check` shows it if a release drops it (steady memory grows by a song). Large blocks are
-  only allocated and freed off the render thread, so the cost of mapping is not audio's.
+- **A dropped song's memory is not given back at once, for now.** macOS keeps freed large
+  blocks resident for reuse (and does not reuse one for a smaller song), so after a
+  transition the process holds about a song more than it uses: 318 MB with three songs held,
+  417 MB after a transition with the same three. Restarting `dj play` and `dj serve` with
+  `MallocLargeCache=0` brought steady memory to 326 MB, but the debug build's measurer of
+  played transitions then missed its 90 s deadline (`live_cli`, twice; it passes with the
+  cache on), so it is not done. Next: hand freed song buffers back explicitly (their own
+  mapping, or `madvise` before they are freed) instead of changing the allocator.
 - **Buffers are shared, not copied.** The engine's media, the offline renderer and the
   measurer of played transitions hold `Arc<TrackBuffer>`; the measurer borrows the player's.
   Its renders of each song alone stay whole clips: the audit's body level is a percentile of
@@ -142,10 +142,12 @@ again; the live process waits for it (and stops waiting when its folder is chang
   `metrics.plan_ahead` says 1. Audio is never dropped to stay inside the budget: the songs
   that play are always loaded.
 - **A window decodes without the rest of the file.** `TrackBuffer::load_window` returns
-  `[start, end)` at the engine rate: the decoder seeks to 16 384 frames before `start` and
-  discards up to it (MP3 and AAC frames carry state), and the converter restarts one chunk
-  early (its only state is the last chunk's overlap). A test per format (WAV, AIFF, FLAC, MP3
-  with and without the gapless tag, AAC, ALAC) shows windows equal the whole load bit for bit.
+  `[start, end)` at the engine rate: symphonia seeks to 16 384 frames before `start` and
+  discards up to it (MP3 frames carry state); the system decoder (AAC, ALAC; ADR 0039)
+  decodes from the start and discards, since its seeking was not proved identical; the
+  converter restarts one chunk early (its only state is the last chunk's overlap). A test
+  per format (WAV, AIFF, FLAC, MP3 with and without the gapless tag, AAC-LC, HE-AAC, ALAC)
+  shows windows equal the whole load bit for bit.
 
 ## Consequences
 
