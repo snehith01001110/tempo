@@ -122,6 +122,11 @@ pub struct TransitionMeasure {
     pub a_vocal_lines: Option<Vec<(f64, f64)>>,
     /// The incoming song's vocal lines, in output time, when known (S6).
     pub b_vocal_lines: Option<Vec<(f64, f64)>>,
+    /// Output spans where the outgoing song's pitched stems (bass, other, vocals) are all
+    /// silent, its stems played (TX-06): no key clash there (S9). Empty without stems.
+    pub a_tonal_off: Vec<(f64, f64)>,
+    /// The same for the incoming song.
+    pub b_tonal_off: Vec<(f64, f64)>,
     /// S17: the rise at each seam (a loop's wrap, a jump; ADR 0025) inside the transition, dB,
     /// measured on the rendered mix at the middle of the jump's crossfade
     /// ([`crate::seams::SeamTaps`]). Empty when neither clip jumps there.
@@ -296,6 +301,32 @@ pub fn both_audible_s(
     let mut n = 0usize;
     while t <= to {
         if at(&a.momentary, a, t) >= body_a - margin && at(&b.momentary, b, t) >= body_b - margin {
+            n += 1;
+        }
+        t += STEP_S;
+    }
+    n as f32 * STEP_S as f32
+}
+
+/// [`both_audible_s`], not counting times inside any of `except` (output spans).
+pub fn both_audible_except_s(
+    a: &Curves,
+    b: &Curves,
+    (body_a, body_b): (f32, f32),
+    margin: f32,
+    (from, to): (f64, f64),
+    except: &[&[(f64, f64)]],
+) -> f32 {
+    let mut t = from;
+    let mut n = 0usize;
+    while t <= to {
+        let off = except
+            .iter()
+            .any(|spans| spans.iter().any(|&(s, e)| s <= t && t < e));
+        if !off
+            && at(&a.momentary, a, t) >= body_a - margin
+            && at(&b.momentary, b, t) >= body_b - margin
+        {
             n += 1;
         }
         t += STEP_S;
@@ -655,7 +686,14 @@ pub fn score_with(
     };
     let key_clash_s = m.keys_clash.map(|clash| {
         if clash {
-            both_audible_s(a, b, body_a, body_b, 15.0, m.start_s, m.end_s)
+            both_audible_except_s(
+                a,
+                b,
+                (body_a, body_b),
+                15.0,
+                (m.start_s, m.end_s),
+                &[&m.a_tonal_off, &m.b_tonal_off],
+            )
         } else {
             0.0
         }

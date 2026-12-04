@@ -10,7 +10,7 @@ use dj_core::timeline::Timeline;
 
 use crate::EngineError;
 use crate::engine::Engine;
-use crate::media::{MediaLibrary, TrackBuffer};
+use crate::media::{MediaLibrary, StemBuffers, TrackBuffer, merge_spans, stem_windows};
 
 /// Rendered stereo audio.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +75,12 @@ pub fn render(
 /// Loads a track for [`render_windowed`]. Shared: a loader that already holds the track (a
 /// live process measuring what it played) hands it over without a copy.
 pub type TrackLoader<'a> = dyn FnMut(TrackId) -> Result<Arc<TrackBuffer>, EngineError> + 'a;
+/// Loads a track's separated stems for a render (TX-06): the track, its loaded mix, and the
+/// spans of it (engine-rate frames, sorted, merged) the render's clips need as stems
+/// ([`stem_windows`]). `None` when the track has no stems: its clips then play as they do
+/// live without stems (ADR 0047, ADR 0025).
+pub type StemLoader<'a> = dyn FnMut(TrackId, &TrackBuffer, &[(u64, u64)]) -> Result<Option<StemBuffers>, EngineError>
+    + 'a;
 /// Receives rendered stereo frames from [`render_windowed`].
 pub type FrameSink<'a> = dyn FnMut(&[f32], &[f32]) -> Result<(), EngineError> + 'a;
 
@@ -148,7 +154,7 @@ pub fn render_range_metered(
     sink: &mut FrameSink<'_>,
     limiter_gain: &mut dyn FnMut(f32),
 ) -> Result<(), EngineError> {
-    render_range_inner(cfg, timeline, range, load, sink, limiter_gain, None)
+    render_range_inner(cfg, timeline, range, load, sink, limiter_gain, None, None)
 }
 
 /// Receives one deck's own signal from [`render_range_tapped`]: the deck, then its frames.
@@ -175,6 +181,53 @@ pub fn render_range_tapped(
         sink,
         &mut |_| {},
         Some(deck_sink),
+        None,
+    )
+}
+
+/// Like [`render_range_tapped`], with each track's stems from `stems` where its clips need
+/// them (TX-06): what the live process plays with stems ready.
+pub fn render_range_tapped_with_stems(
+    cfg: &EngineConfig,
+    timeline: &Timeline,
+    range: &RenderRange,
+    load: &mut TrackLoader<'_>,
+    stems: &mut StemLoader<'_>,
+    sink: &mut FrameSink<'_>,
+    deck_sink: &mut DeckSink<'_>,
+) -> Result<(), EngineError> {
+    render_range_inner(
+        cfg,
+        timeline,
+        range,
+        load,
+        sink,
+        &mut |_| {},
+        Some(deck_sink),
+        Some(stems),
+    )
+}
+
+/// Like [`render_range_metered`], with each track's stems from `stems` where its clips need
+/// them (TX-06).
+pub fn render_range_with_stems(
+    cfg: &EngineConfig,
+    timeline: &Timeline,
+    range: &RenderRange,
+    load: &mut TrackLoader<'_>,
+    stems: &mut StemLoader<'_>,
+    sink: &mut FrameSink<'_>,
+    limiter_gain: &mut dyn FnMut(f32),
+) -> Result<(), EngineError> {
+    render_range_inner(
+        cfg,
+        timeline,
+        range,
+        load,
+        sink,
+        limiter_gain,
+        None,
+        Some(stems),
     )
 }
 
@@ -187,6 +240,7 @@ fn render_range_inner(
     sink: &mut FrameSink<'_>,
     limiter_gain: &mut dyn FnMut(f32),
     mut deck_sink: Option<&mut DeckSink<'_>>,
+    mut stems: Option<&mut StemLoader<'_>>,
 ) -> Result<(), EngineError> {
     let sr = f64::from(cfg.sample_rate_hz);
     let ahead = (WINDOW_AHEAD_S * sr) as u64;
@@ -249,7 +303,26 @@ fn render_range_inner(
             media.retain(|id| needed.contains(id));
             for id in &needed {
                 if !media.contains(id) {
-                    media.insert_shared(*id, load(*id)?);
+                    let track = load(*id)?;
+                    if let Some(stems) = stems.as_deref_mut() {
+                        // Every span any of the track's clips needs, over the whole range.
+                        let frames = track.frames() as u64;
+                        let mut spans: Vec<_> = timeline
+                            .clips
+                            .iter()
+                            .filter(|c| c.media.track_id == *id)
+                            .flat_map(|c| stem_windows(c, cfg.sample_rate_hz, frames))
+                            .collect();
+                        merge_spans(&mut spans);
+                        if !spans.is_empty() {
+                            let spans: Vec<(u64, u64)> =
+                                spans.iter().map(|s| (s.start, s.end)).collect();
+                            if let Some(b) = stems(*id, &track, &spans)? {
+                                media.insert_stems(*id, b);
+                            }
+                        }
+                    }
+                    media.insert_shared(*id, track);
                 }
             }
             revision += 1;

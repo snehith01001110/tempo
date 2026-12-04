@@ -182,6 +182,25 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     };
     let mut ids: Vec<TrackId> = library.plan.iter().map(|t| t.id).collect();
     ids.sort();
+    // Stems where they are ready (the personal build, TX-06): planned with, auditioned and
+    // audited as the live process plays them.
+    let with_stems: std::collections::HashSet<TrackId> = library
+        .plan
+        .iter()
+        .filter(|t| t.has_stems)
+        .map(|t| t.id)
+        .collect();
+    let stems = if with_stems.is_empty() {
+        None
+    } else {
+        let db = args
+            .common
+            .db
+            .clone()
+            .unwrap_or_else(crate::paths::default_db);
+        let models = crate::paths::models_dir(args.common.models.clone());
+        crate::library::StemSource::of(&config, &models, &db)
+    };
     let (seeds, nested) = if args.seeds.is_empty() {
         (vec![args.seed], false)
     } else {
@@ -201,6 +220,13 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         // Each transition auditioned before the next is planned (TX-04), as live.
         let (plan, auditions) = if config.planner.audition.enabled {
             let mut auditioner = dj_audit::audition::Auditioner::new(&config, &analyses, &vocals);
+            if let Some(source) = stems.clone() {
+                // Stem techniques are auditioned as they play (TX-06).
+                auditioner = auditioner.with_stems(
+                    Box::new(move |id, mix, spans| source.load(id, mix, spans, sr)),
+                    with_stems.clone(),
+                );
+            }
             let (plan, outcomes) =
                 dj_audit::audition::plan_set(&planner, first, &mut auditioner, &mut load)?;
             audition_s += outcomes.iter().map(|o| o.seconds).sum::<f64>();
@@ -231,12 +257,25 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
             specs: plan.steps.iter().map(|s| s.transition.clone()).collect(),
             vocal_lines: vocals.clone(),
             style: args.style,
-            stems: false,
+            stems: !with_stems.is_empty(),
             alternatives: alternatives(&planner, &plan, &config)?,
             auditions,
+            with_stems: with_stems.clone(),
         };
-        let audit = dj_audit::audit(
-            &config, &compiled, &analyses, &names, &mut load, clips, &extras,
+        let mut stem_loader = stems.as_ref().map(|s| {
+            move |id: TrackId, mix: &TrackBuffer, spans: &[(u64, u64)]| s.load(id, mix, spans, sr)
+        });
+        let audit = dj_audit::audit_with_stems(
+            &config,
+            &compiled,
+            &analyses,
+            &names,
+            &mut load,
+            stem_loader
+                .as_mut()
+                .map(|f| f as &mut dj_engine::StemLoader<'_>),
+            clips,
+            &extras,
         )?;
         let title = format!(
             "Transition audit: {} songs, seed {seed}{}",

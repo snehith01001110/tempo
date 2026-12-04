@@ -11,7 +11,9 @@ use dj_analysis::decode::file_decoder;
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::{Timeline, TimelineLimits};
-use dj_engine::{EngineError, TrackBuffer, WavSink, render_windowed, timeline_length};
+use dj_engine::{
+    EngineError, TrackBuffer, WavSink, render_range_with_stems, render_windowed, timeline_length,
+};
 use dj_library::Library;
 use dj_planner::{Compiled, Planner, compile};
 
@@ -85,7 +87,19 @@ pub(crate) fn run(args: RenderArgs) -> anyhow::Result<ExitCode> {
         TrackBuffer::load(&decoder, path, sr).map(std::sync::Arc::new)
     };
     let mut write = |l: &[f32], r: &[f32]| sink.write(l, r);
-    render_windowed(&config.engine, &timeline, frames, &mut load, &mut write)?;
+    // Stored stems play where clips need them, as live (the personal build; TX-06).
+    match stem_source(&args.common, &config) {
+        Some(source) => render_range_with_stems(
+            &config.engine,
+            &timeline,
+            &dj_engine::RenderRange::whole(frames),
+            &mut load,
+            &mut |id, mix, spans| source.load(id, mix, spans, sr),
+            &mut write,
+            &mut |_| {},
+        )?,
+        None => render_windowed(&config.engine, &timeline, frames, &mut load, &mut write)?,
+    }
     let peak = sink.peak();
     sink.finish()?;
     let elapsed = started.elapsed().as_secs_f64();
@@ -183,12 +197,31 @@ fn auto(
         };
         let mut auditioner =
             dj_audit::audition::Auditioner::new(config, &analyses, &library.vocal_lines);
+        if let Some(source) = stem_source(&args.common, config) {
+            let ready = library
+                .plan
+                .iter()
+                .filter(|t| t.has_stems)
+                .map(|t| t.id)
+                .collect();
+            auditioner = auditioner.with_stems(
+                Box::new(move |id, mix, spans| source.load(id, mix, spans, sr)),
+                ready,
+            );
+        }
         dj_audit::audition::plan_set(&planner, None, &mut auditioner, &mut load)?.0
     } else {
         planner.plan_set(None, &[])?
     };
     let compiled = compile(&planner, &plan, config)?;
     Ok((compiled, library.paths))
+}
+
+/// The stems beside the library, when the build separates (TX-06).
+fn stem_source(common: &Common, config: &Config) -> Option<crate::library::StemSource> {
+    let db = common.db.clone().unwrap_or_else(crate::paths::default_db);
+    let models = crate::paths::models_dir(common.models.clone());
+    crate::library::StemSource::of(config, &models, &db)
 }
 
 fn clock(seconds: f64) -> String {

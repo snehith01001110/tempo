@@ -15,7 +15,7 @@
 //! the audit takes from a render of its whole clip, comes from the song's own audio over the
 //! span its clip plays, measured once per song by the same meter and moved by the clip's trim.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -24,7 +24,10 @@ use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::Clip;
 use dj_core::transition::ClipRole;
-use dj_engine::{EngineError, RenderRange, TrackBuffer, TrackLoader, render_range_tapped};
+use dj_engine::{
+    EngineError, RenderRange, StemLoader, TrackBuffer, TrackLoader, render_range_tapped,
+    render_range_tapped_with_stems,
+};
 pub use dj_planner::audition::{AuditionNote, CandidateNote, Mode};
 use dj_planner::{
     Fault, PlacedTransition, Planner, Repair, SetPlan, SetState, Step, Verdict, compile,
@@ -292,6 +295,9 @@ pub struct Auditioner<'a> {
     vocal_lines: &'a HashMap<TrackId, Lines>,
     media: Vec<(TrackId, Arc<TrackBuffer>)>,
     own: Vec<(TrackId, Arc<Curves>)>,
+    /// Loads the stems of the tracks in `with_stems` (TX-06); `None`: no stems are played.
+    stems: Option<Box<StemLoader<'a>>>,
+    with_stems: HashSet<TrackId>,
 }
 
 impl<'a> Auditioner<'a> {
@@ -307,7 +313,18 @@ impl<'a> Auditioner<'a> {
             vocal_lines,
             media: Vec::new(),
             own: Vec::new(),
+            stems: None,
+            with_stems: HashSet::new(),
         }
+    }
+
+    /// Plays the stems of `tracks` (those whose stems are ready), loaded by `loader` where a
+    /// candidate's clips need them (TX-06): stem techniques are heard as they will play.
+    #[must_use]
+    pub fn with_stems(mut self, loader: Box<StemLoader<'a>>, tracks: HashSet<TrackId>) -> Self {
+        self.stems = Some(loader);
+        self.with_stems = tracks;
+        self
     }
 
     fn track(
@@ -433,8 +450,7 @@ impl<'a> Auditioner<'a> {
         ) else {
             return Ok(None);
         };
-        let (scorecard, digest, mix) =
-            self.measure(&compiled.timeline, t, (ka, kb), (ca, cb), load)?;
+        let (scorecard, digest, mix) = self.measure(&compiled.timeline, t, (ca, cb), load)?;
         Ok(Some(Rendered {
             predicted: t.predicted,
             scorecard,
@@ -449,10 +465,12 @@ impl<'a> Auditioner<'a> {
         &mut self,
         timeline: &dj_core::timeline::Timeline,
         t: &PlacedTransition,
-        (ka, kb): (usize, usize),
         (ca, cb): (&Clip, &Clip),
         load: &mut TrackLoader<'_>,
     ) -> Result<(Scorecard, u64, Curves), AuditError> {
+        // Every clip the transition has (EN-02 adds clips of either song: a tease, an
+        // acapella, a loop): each song's own signal is the sum of its decks.
+        let clips: Vec<usize> = t.clips.iter().map(|(i, _)| *i).collect();
         let config = self.config;
         let sr_u = config.engine.sample_rate_hz;
         let sr = f64::from(sr_u);
@@ -468,7 +486,17 @@ impl<'a> Auditioner<'a> {
         let frames = ((to_s - from_s) * sr).round().max(0.0) as usize;
         let (body_a, bass_a) = self.body_of(ca, load)?;
         let (body_b, bass_b) = self.body_of(cb, load)?;
-        let (deck_a, deck_b) = (ca.deck, cb.deck);
+        let a_id = ca.media.track_id;
+        let b_id = cb.media.track_id;
+        let deck_of = |id: TrackId| -> Vec<u8> {
+            clips
+                .iter()
+                .filter_map(|&i| timeline.clips.get(i))
+                .filter(|c| c.media.track_id == id)
+                .map(|c| c.deck)
+                .collect()
+        };
+        let (decks_a, decks_b) = (deck_of(a_id), deck_of(b_id));
         let start = from as f64 / sr;
         let mut mix_meter = Meter::new(sr_u, start, false).map_err(AuditError::Meter)?;
         let mut a_meter = Meter::new(sr_u, start, true).map_err(AuditError::Meter)?;
@@ -476,17 +504,15 @@ impl<'a> Auditioner<'a> {
         let mut seams = SeamTaps::new(
             timeline,
             config.engine.stretch.jump_crossfade_ms,
-            Some(&[ka, kb]),
+            Some(&clips),
         );
         let range = RenderRange {
             from,
             frames,
             limiter: true,
-            clips: Some(vec![ka, kb]),
+            clips: Some(clips.clone()),
         };
         // The two songs' audio, kept between renders.
-        let a_id = ca.media.track_id;
-        let b_id = cb.media.track_id;
         let (a_buf, b_buf) = (self.track(a_id, load)?, self.track(b_id, load)?);
         let mut cached = |id: TrackId| -> Result<Arc<TrackBuffer>, EngineError> {
             if id == a_id {
@@ -512,25 +538,74 @@ impl<'a> Auditioner<'a> {
             position += l.len() as u64;
             Ok(())
         };
+        let last_deck = config.engine.decks.saturating_sub(1);
+        let (mut sum_a, mut sum_b) = ((Vec::new(), Vec::new()), (Vec::new(), Vec::new()));
         let mut decks = |deck: u8, l: &[f32], r: &[f32]| -> Result<(), EngineError> {
-            if deck == deck_a {
-                a_meter.push(l, r);
-            } else if deck == deck_b {
-                b_meter.push(l, r);
+            for (decks, sum) in [(&decks_a, &mut sum_a), (&decks_b, &mut sum_b)] {
+                if sum.0.len() != l.len() {
+                    sum.0.clear();
+                    sum.1.clear();
+                    sum.0.resize(l.len(), 0.0f32);
+                    sum.1.resize(l.len(), 0.0f32);
+                }
+                if decks.contains(&deck) {
+                    for (s, x) in sum.0.iter_mut().zip(l) {
+                        *s += x;
+                    }
+                    for (s, x) in sum.1.iter_mut().zip(r) {
+                        *s += x;
+                    }
+                }
+            }
+            if deck == last_deck {
+                a_meter.push(&sum_a.0, &sum_a.1);
+                b_meter.push(&sum_b.0, &sum_b.1);
+                for v in [&mut sum_a.0, &mut sum_a.1, &mut sum_b.0, &mut sum_b.1] {
+                    v.iter_mut().for_each(|x| *x = 0.0);
+                }
             }
             Ok(())
         };
-        render_range_tapped(
-            &config.engine,
-            timeline,
-            &range,
-            &mut cached,
-            &mut sink,
-            &mut decks,
-        )?;
+        let with_stems = &self.with_stems;
+        let stems_played = (
+            self.stems.is_some() && with_stems.contains(&a_id),
+            self.stems.is_some() && with_stems.contains(&b_id),
+        );
+        match self.stems.as_deref_mut() {
+            Some(loader) => {
+                let mut only =
+                    |id: TrackId,
+                     track: &TrackBuffer,
+                     spans: &[(u64, u64)]|
+                     -> Result<Option<dj_engine::StemBuffers>, EngineError> {
+                        if with_stems.contains(&id) {
+                            loader(id, track, spans)
+                        } else {
+                            Ok(None)
+                        }
+                    };
+                render_range_tapped_with_stems(
+                    &config.engine,
+                    timeline,
+                    &range,
+                    &mut cached,
+                    &mut only,
+                    &mut sink,
+                    &mut decks,
+                )?;
+            }
+            None => render_range_tapped(
+                &config.engine,
+                timeline,
+                &range,
+                &mut cached,
+                &mut sink,
+                &mut decks,
+            )?,
+        }
         let mix = mix_meter.finish();
         let (curves_a, curves_b) = (a_meter.finish(), b_meter.finish());
-        let seam_rises = seams.rises(&[ka, kb], t.start_s, end);
+        let seam_rises = seams.rises(&clips, t.start_s, end);
         let sc = scorecard(
             config,
             t,
@@ -547,6 +622,7 @@ impl<'a> Auditioner<'a> {
                 bass_b,
             }),
             &Gates::default(),
+            stems_played,
         );
         Ok((sc, digest, mix))
     }

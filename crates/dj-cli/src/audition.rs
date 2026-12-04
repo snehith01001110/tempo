@@ -41,6 +41,9 @@ pub(crate) struct Job {
     pub(crate) media: HashMap<TrackId, Arc<TrackBuffer>>,
     /// Their vocal lines, where known.
     pub(crate) vocal_lines: HashMap<TrackId, Vec<(f64, f64)>>,
+    /// Where the stems of those with stems ready are read from (TX-06), if the build
+    /// separates: stem techniques are auditioned as they play.
+    pub(crate) stems: Option<crate::library::StemSource>,
     /// A skip: the short form.
     pub(crate) skip: bool,
     /// Wall-clock instant it must be done by.
@@ -185,6 +188,19 @@ pub(crate) fn audition(config: &Config, job: &Job) -> Result<Done, String> {
         .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
         .collect();
     let mut auditioner = Auditioner::new(config, &analyses, &job.vocal_lines);
+    if let Some(source) = job.stems.clone() {
+        let sr = config.engine.sample_rate_hz;
+        let ready = job
+            .tracks
+            .iter()
+            .filter(|t| t.has_stems)
+            .map(|t| t.id)
+            .collect();
+        auditioner = auditioner.with_stems(
+            Box::new(move |id, mix, spans| source.load(id, mix, spans, sr)),
+            ready,
+        );
+    }
     let mut load = |id: TrackId| -> Result<Arc<TrackBuffer>, EngineError> {
         job.media
             .get(&id)

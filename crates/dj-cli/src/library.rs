@@ -255,6 +255,35 @@ pub(crate) struct StemSource {
     pub(crate) separator: String,
 }
 
+impl StemSource {
+    /// The configured separator's stems beside the library `db`, if the build has a
+    /// separator.
+    pub(crate) fn of(config: &Config, models: &Path, db: &Path) -> Option<Self> {
+        let separator = crate::stems::separator_id(config, models).ok()?;
+        Some(Self {
+            store: crate::stems::store_for(db),
+            separator,
+        })
+    }
+
+    /// Loads a track's stems over spans of it for an offline render (TX-06: `dj audit`, the
+    /// audition), as the live loader does (ST-05): `None` for a track without stored stems.
+    pub(crate) fn load(
+        &self,
+        id: TrackId,
+        mix: &TrackBuffer,
+        spans: &[(u64, u64)],
+        sample_rate_hz: u32,
+    ) -> Result<Option<StemBuffers>, dj_engine::EngineError> {
+        if !self.store.contains(id, &self.separator) {
+            return Ok(None);
+        }
+        load_stem_windows(id, mix, self, spans, sample_rate_hz)
+            .map(Some)
+            .map_err(dj_engine::EngineError::Load)
+    }
+}
+
 /// What the loader is asked.
 enum LoadRequest {
     /// A track's mix, from its file.

@@ -180,6 +180,7 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
                 anyhow::bail!("loading a track: {why}");
             }
             let job = crate::audition::Job {
+                stems: None,
                 media: ids
                     .iter()
                     .filter_map(|id| cache.media().get(id).map(|b| (*id, b)))

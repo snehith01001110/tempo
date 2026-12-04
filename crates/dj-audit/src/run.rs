@@ -8,10 +8,12 @@ use dj_core::analysis::TrackAnalysis;
 use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::music::KeyRelation;
+use dj_core::stems::Stem;
 use dj_core::timeline::{Clip, Timeline, WarpMap};
-use dj_core::transition::TemplateKind;
+use dj_core::transition::{ClipRole, TemplateKind};
 use dj_engine::{
-    EngineError, RenderRange, TrackLoader, render_range, render_range_metered, timeline_length,
+    EngineError, RenderRange, StemLoader, TrackLoader, render_range, render_range_metered,
+    render_range_with_stems, timeline_length,
 };
 use dj_planner::{Compiled, PlacedTransition};
 use serde::{Deserialize, Serialize};
@@ -146,6 +148,9 @@ pub struct AuditExtras {
     pub alternatives: Vec<Vec<Alternative>>,
     /// Per transition, how it was settled (TX-04); empty when unknown.
     pub auditions: Vec<crate::audition::AuditionNote>,
+    /// Tracks whose stems the renders play ([`audit_with_stems`], TX-06): their stem lanes
+    /// and named sources act, and S6 and S9 hear only the stems that sound.
+    pub with_stems: std::collections::HashSet<TrackId>,
 }
 
 /// A transition's variant: its family, its length in beats, its parameters (ADR 0033), and
@@ -282,6 +287,30 @@ pub fn audit(
     out: Option<&Path>,
     extras: &AuditExtras,
 ) -> Result<Audit, AuditError> {
+    let extras = AuditExtras {
+        with_stems: Default::default(),
+        ..extras.clone()
+    };
+    audit_with_stems(config, compiled, analyses, names, load, None, out, &extras)
+}
+
+/// [`audit`], with the stems of the tracks in `extras.with_stems` loaded by `stems` where
+/// their clips need them (TX-06), as the live process plays them once they are ready.
+///
+/// # Errors
+///
+/// As [`audit`].
+#[allow(clippy::too_many_arguments)]
+pub fn audit_with_stems(
+    config: &Config,
+    compiled: &Compiled,
+    analyses: &HashMap<TrackId, Arc<TrackAnalysis>>,
+    names: &HashMap<TrackId, String>,
+    load: &mut TrackLoader<'_>,
+    mut stems: Option<&mut StemLoader<'_>>,
+    out: Option<&Path>,
+    extras: &AuditExtras,
+) -> Result<Audit, AuditError> {
     let sr_u = config.engine.sample_rate_hz;
     let sr = f64::from(sr_u);
     let timeline: &Timeline = &compiled.timeline;
@@ -378,14 +407,25 @@ pub fn audit(
             position += l.len() as u64;
             Ok(())
         };
-        render_range_metered(
-            &config.engine,
-            timeline,
-            &RenderRange::whole(frames),
-            load,
-            &mut sink,
-            &mut |g| limiter_gains.push(g),
-        )?;
+        match stems.as_deref_mut() {
+            Some(st) => render_range_with_stems(
+                &config.engine,
+                timeline,
+                &RenderRange::whole(frames),
+                load,
+                st,
+                &mut sink,
+                &mut |g| limiter_gains.push(g),
+            )?,
+            None => render_range_metered(
+                &config.engine,
+                timeline,
+                &RenderRange::whole(frames),
+                load,
+                &mut sink,
+                &mut |g| limiter_gains.push(g),
+            )?,
+        }
     }
     if let Some(e) = write_error {
         return Err(e);
@@ -411,17 +451,43 @@ pub fn audit(
         let from = span_start.saturating_sub(sr_u as u64);
         let to = span_end + (TAIL_S * sr) as u64;
         let mut meter = Meter::new(sr_u, from as f64 / sr, true).map_err(AuditError::Meter)?;
+        // With the clips its transitions add of it (EN-02, TX-06): a song split over two
+        // decks is still the one song.
+        let mut own = vec![clip_of[k]];
+        for t in &compiled.transitions {
+            for &(j, role) in &t.clips {
+                if !matches!(role, ClipRole::Outgoing | ClipRole::Incoming)
+                    && timeline
+                        .clips
+                        .get(j)
+                        .is_some_and(|c| c.media.track_id == placed.track)
+                {
+                    own.push(j);
+                }
+            }
+        }
         let range = RenderRange {
             from,
             frames: (to - from) as usize,
             limiter: false,
-            clips: Some(vec![clip_of[k]]),
+            clips: Some(own),
         };
         let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
             meter.push(l, r);
             Ok(())
         };
-        render_range(&config.engine, timeline, &range, load, &mut sink)?;
+        match stems.as_deref_mut() {
+            Some(st) => render_range_with_stems(
+                &config.engine,
+                timeline,
+                &range,
+                load,
+                st,
+                &mut sink,
+                &mut |_| {},
+            )?,
+            None => render_range(&config.engine, timeline, &range, load, &mut sink)?,
+        }
         let curves = meter.finish();
         tracks.push(AuditTrack {
             name: names
@@ -468,6 +534,10 @@ pub fn audit(
             seam_rises,
             None,
             &gates,
+            (
+                extras.with_stems.contains(&t.from),
+                extras.with_stems.contains(&t.to),
+            ),
         );
         let clip_start_s = (t.start_s - CLIP_MARGIN_S).max(0.0);
         let variant = extras
@@ -562,6 +632,68 @@ fn lines_out(warp: &WarpMap, lines: &[(f64, f64)], sr: f64) -> Vec<(f64, f64)> {
             Some((output_of(warp, s, sr)?, output_of(warp, e, sr)?))
         })
         .collect()
+}
+
+/// A stem whose gain is below this is not heard (−15 dB, the margin S6 and S9 take for a
+/// song; TX-06).
+const SILENT_GAIN: f32 = 0.18;
+/// The stems that carry notes (S9).
+const TONAL: [Stem; 3] = [Stem::Bass, Stem::Other, Stem::Vocals];
+/// Resolution of [`silent_spans`], seconds.
+const SILENT_STEP_S: f64 = 0.05;
+
+/// Output spans over `clip`'s played span where every stem of `which` is silent: left out of
+/// the clip's sources (EN-02) or its stem lane below [`SILENT_GAIN`] (TX-06). Meaningful only
+/// where the clip's stems were played.
+pub(crate) fn silent_spans(clip: &Clip, which: &[Stem], sr: f64) -> Vec<(f64, f64)> {
+    let Some((first, last)) = clip.warp.span() else {
+        return Vec::new();
+    };
+    let lanes = clip.lanes.stems.as_ref();
+    let heard = |s: Stem, t: f64| {
+        let named = clip.sources.as_ref().is_none_or(|v| v.contains(&s));
+        let lane = lanes.and_then(|l| match s {
+            Stem::Drums => l.drums.as_ref(),
+            Stem::Bass => l.bass.as_ref(),
+            Stem::Vocals => l.vocals.as_ref(),
+            Stem::Other => l.other.as_ref(),
+        });
+        named && lane_value(lane, t, sr, 1.0) >= SILENT_GAIN
+    };
+    let (from, to) = (first as f64 / sr, last as f64 / sr);
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut t = from;
+    while t <= to {
+        if !which.iter().any(|&s| heard(s, t)) {
+            match out.last_mut() {
+                Some(last) if (last.1 - t).abs() < 1e-9 => last.1 = t + SILENT_STEP_S,
+                _ => out.push((t, t + SILENT_STEP_S)),
+            }
+        }
+        t += SILENT_STEP_S;
+    }
+    out
+}
+
+/// `lines` with the parts inside `off` taken out.
+pub(crate) fn without(lines: &[(f64, f64)], off: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for &(s, e) in lines {
+        let mut cur = s;
+        for &(a, b) in off {
+            if b <= cur || a >= e {
+                continue;
+            }
+            if a > cur {
+                out.push((cur, a));
+            }
+            cur = cur.max(b);
+        }
+        if cur < e {
+            out.push((cur, e));
+        }
+    }
+    out
 }
 
 /// Seconds of the mix rendered before a transition's start and after its end when one
@@ -668,6 +800,7 @@ pub fn score_transition(
         seam_rises,
         None,
         &Gates::default(),
+        (false, false),
     );
     Ok(MeasuredTransition {
         scorecard,
@@ -691,6 +824,7 @@ pub(crate) fn scorecard(
     seam_rises_db: Vec<f32>,
     bodies: Option<metrics::Bodies>,
     gates: &Gates,
+    stems: (bool, bool),
 ) -> Scorecard {
     let sr = f64::from(config.engine.sample_rate_hz);
     let phrase_bars = config.planner.transitions.phrase_bars;
@@ -778,10 +912,106 @@ pub(crate) fn scorecard(
         predicted_bass_clash_beats: t.predicted_bass_clash_beats,
         declares_moment: t.declares.moment,
         echoes_out: t.template == TemplateKind::EchoOut,
-        a_vocal_lines: va.map(|l| lines_out(&ca.warp, l, sr)),
-        b_vocal_lines: vb.map(|l| lines_out(&cb.warp, l, sr)),
+        // With its stems played, a line counts only where its vocal stem is heard (TX-06).
+        a_vocal_lines: va.map(|l| {
+            let lines = lines_out(&ca.warp, l, sr);
+            if stems.0 {
+                without(&lines, &silent_spans(ca, &[Stem::Vocals], sr))
+            } else {
+                lines
+            }
+        }),
+        b_vocal_lines: vb.map(|l| {
+            let lines = lines_out(&cb.warp, l, sr);
+            if stems.1 {
+                without(&lines, &silent_spans(cb, &[Stem::Vocals], sr))
+            } else {
+                lines
+            }
+        }),
+        a_tonal_off: if stems.0 {
+            silent_spans(ca, &TONAL, sr)
+        } else {
+            Vec::new()
+        },
+        b_tonal_off: if stems.1 {
+            silent_spans(cb, &TONAL, sr)
+        } else {
+            Vec::new()
+        },
         seam_rises_db,
     };
     let bodies = bodies.unwrap_or_else(|| metrics::Bodies::of(curves_a, curves_b));
     metrics::score_with(&measure, mix, curves_a, curves_b, bodies, gates)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use dj_core::ids::{Digest, TrackId};
+    use dj_core::timeline::{
+        AutomationLane, CurveShape, DeckLanes, LanePoint, MediaRef, StemLanes, WarpAnchor,
+    };
+
+    use super::*;
+
+    /// A clip playing 10 s natively, its vocal lane up until 4 s and down after.
+    fn clip(sr: f64, sources: Option<Vec<Stem>>) -> Clip {
+        let point = |at: f64, value: f32| LanePoint {
+            at: (at * sr) as u64,
+            value,
+            shape: CurveShape::Hold,
+        };
+        Clip {
+            deck: 0,
+            media: MediaRef {
+                track_id: TrackId(Digest::of_bytes(b"song")),
+                path: None,
+            },
+            trim_db: 0.0,
+            warp: WarpMap {
+                anchors: vec![
+                    WarpAnchor {
+                        output_sample: 0,
+                        source_frame: 0.0,
+                        jump_to: None,
+                    },
+                    WarpAnchor {
+                        output_sample: (10.0 * sr) as u64,
+                        source_frame: 10.0 * sr,
+                        jump_to: None,
+                    },
+                ],
+            },
+            lanes: DeckLanes {
+                stems: Some(StemLanes {
+                    vocals: Some(AutomationLane {
+                        points: vec![point(0.0, 1.0), point(4.0, 0.0)],
+                    }),
+                    ..StemLanes::default()
+                }),
+                ..DeckLanes::default()
+            },
+            sources,
+        }
+    }
+
+    #[test]
+    fn a_line_counts_only_where_its_vocal_is_heard() {
+        let sr = 48_000.0;
+        let off = silent_spans(&clip(sr, None), &[Stem::Vocals], sr);
+        assert_eq!(off.len(), 1);
+        assert!((off[0].0 - 4.0).abs() < 0.06 && off[0].1 >= 10.0, "{off:?}");
+        let lines = without(&[(1.0, 2.0), (3.0, 6.0), (7.0, 8.0)], &off);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], (1.0, 2.0));
+        assert!((lines[1].0 - 3.0).abs() < 1e-9 && (lines[1].1 - 4.0).abs() < 0.06);
+        // A clip that does not name the vocal never sounds it; the instrument stems are heard
+        // throughout, so the tonal parts are never all silent.
+        let split = clip(sr, Some(vec![Stem::Drums, Stem::Bass, Stem::Other]));
+        let off = silent_spans(&split, &[Stem::Vocals], sr);
+        assert!(off[0].0 < 1e-9 && off.len() == 1, "{off:?}");
+        assert!(silent_spans(&split, &TONAL, sr).is_empty());
+    }
 }

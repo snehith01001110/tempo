@@ -35,8 +35,9 @@ pub use media::{
     merge_spans, stem_windows,
 };
 pub use offline::{
-    DeckSink, FrameSink, RenderRange, Rendered, Swap, TrackLoader, WavSink, render, render_range,
-    render_range_metered, render_range_tapped, render_windowed, timeline_length, write_wav,
+    DeckSink, FrameSink, RenderRange, Rendered, StemLoader, Swap, TrackLoader, WavSink, render,
+    render_range, render_range_metered, render_range_tapped, render_range_tapped_with_stems,
+    render_range_with_stems, render_windowed, timeline_length, write_wav,
 };
 pub use output::{AudioOutput, FrameSource, MockOutput, OutputError, OutputInfo, OutputStatus};
 

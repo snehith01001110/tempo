@@ -923,6 +923,8 @@ struct LiveSet {
     set_log_dirty: bool,
     /// The separator whose stems the set plays, when it has one (ST-04).
     stem_separator: Option<String>,
+    /// Where the stems are read from, for the audition (TX-06).
+    stem_source: Option<crate::library::StemSource>,
     /// Stem events sent to the session.
     stem_events: u64,
     /// When the separation job's priorities were last updated.
@@ -1100,6 +1102,7 @@ impl LiveSet {
             set_log: Vec::new(),
             set_log_dirty: true,
             stem_separator: None,
+            stem_source: None,
             stem_events: 0,
             stem_priority_at: None,
             assets_dirty: false,
@@ -1129,11 +1132,13 @@ impl LiveSet {
         let sep = crate::stems::Separation::start(&self.config, &models, db, tracks, ready, jobs);
         if let Some(id) = sep.separator() {
             self.stem_separator = Some(id.to_owned());
+            let source = crate::library::StemSource {
+                store: sep.store().clone(),
+                separator: id.to_owned(),
+            };
+            self.stem_source = Some(source.clone());
             self.cache.set_stem_source(
-                crate::library::StemSource {
-                    store: sep.store().clone(),
-                    separator: id.to_owned(),
-                },
+                source,
                 u64::from(self.config.engine.memory.stems_mb) * 1_000_000,
             );
             let ids: Vec<TrackId> = self
@@ -1763,6 +1768,7 @@ impl LiveSet {
             tracks,
             media,
             vocal_lines,
+            stems: self.stem_source.clone(),
             skip,
         });
     }
