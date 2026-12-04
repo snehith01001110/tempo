@@ -298,7 +298,8 @@ stems_mb = 500
 [library]
 analysis_workers = 0
 max_attempts = 3
-start_after_tracks = 8
+start_after_tracks = 2
+opening_tracks = 8
 rescan_interval_s = 30.0
 
 [library.stems]

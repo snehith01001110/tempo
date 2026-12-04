@@ -20,8 +20,16 @@ pub struct LibraryConfig {
     /// A set starts when this many tracks of a newly chosen folder are analysed (or every
     /// track, if the folder has fewer); the rest join the set as they are analysed (PF-03,
     /// ADR 0037). The first tracks are taken in path order, so a folder's first set is the
-    /// same every time.
+    /// same every time. Two: the opener is chosen from two, and the set starts in about the
+    /// time one track's analysis takes with the machine to itself (cold start ≤ 30 s).
     pub start_after_tracks: u32,
+    /// The opening: until this many tracks of a newly chosen folder are analysed, analysis
+    /// runs at most two workers (`start_after_tracks` of them), each with its share of every
+    /// core, at utility priority even once the set plays, so that the first tracks finish
+    /// first and the set's first transitions are chosen from this many (ADR 0037). After it,
+    /// the usual rule: one worker at background priority while a set plays, the
+    /// memory-sized pool otherwise.
+    pub opening_tracks: u32,
     /// While a set plays, its folder is scanned again this often (seconds) for tracks added or
     /// removed: an added track joins the set when its analysis is done, a removed one leaves
     /// it at the next replan (PF-03).
@@ -58,7 +66,8 @@ impl Default for LibraryConfig {
         Self {
             analysis_workers: 0,
             max_attempts: 3,
-            start_after_tracks: 8,
+            start_after_tracks: 2,
+            opening_tracks: 8,
             rescan_interval_s: 30.0,
             stems: StemCacheConfig::default(),
         }
@@ -80,6 +89,11 @@ impl LibraryConfig {
         ensure(
             self.start_after_tracks >= 1,
             "library.start_after_tracks",
+            "must be at least 1",
+        )?;
+        ensure(
+            self.opening_tracks >= 1,
+            "library.opening_tracks",
             "must be at least 1",
         )?;
         in_range(

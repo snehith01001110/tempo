@@ -522,7 +522,10 @@ impl Supervisor<'_> {
             folder: folder.clone(),
             db: self.db.clone(),
             config: self.config.clone(),
-            workers: if playing { 1 } else { self.workers },
+            // The first tracks are analysed by the opening's workers (ADR 0037).
+            workers: crate::analyze::Opening::of(&self.config.library)
+                .workers
+                .min(self.workers),
             must_have,
             first: first.clone(),
         });
@@ -567,7 +570,8 @@ impl Supervisor<'_> {
     }
 
     /// Starts a run of analysis of `folder` on its own thread, which tells `watch` what it
-    /// queued. While a set plays it runs one worker at background priority (ADR 0037).
+    /// queued. The folder's first tracks are analysed by the opening's wide workers; after them,
+    /// while a set plays, one worker runs at background priority (ADR 0037).
     fn spawn_analysis(&mut self, folder: &Path, watch: &crate::pool::Watch) -> anyhow::Result<()> {
         let cancel = Arc::new(AtomicBool::new(false));
         let args = crate::analyze::AnalyzeArgs {
@@ -579,6 +583,7 @@ impl Supervisor<'_> {
             jobs: Some(self.jobs.clone()),
             queued: Some(watch.queued.clone()),
             cancel: Some(Arc::clone(&cancel)),
+            opening: Some(crate::analyze::Opening::of(&self.config.library)),
         };
         watch.analysing.store(true, Ordering::Release);
         let thread = std::thread::Builder::new()

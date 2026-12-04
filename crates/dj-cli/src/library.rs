@@ -150,6 +150,7 @@ pub(crate) fn tracks(
         jobs,
         queued: None,
         cancel: None,
+        opening: None,
     })?;
     let db = common.db.clone().unwrap_or_else(crate::paths::default_db);
     let library = Library::open(&db).with_context(|| format!("opening {}", db.display()))?;

@@ -73,7 +73,8 @@ one pure function of the jobs and the conditions, tested without threads.
 
 **A set starts on the first tracks; the rest join it** (PF-03).
 
-- A set starts when `library.start_after_tracks` (8) of a newly chosen folder are analysed. The
+- A set starts when `library.start_after_tracks` (2; 8 until the opening below) of a newly
+  chosen folder are analysed. The
   tracks it starts with are fixed by the library, not by timing: those whose analysis was
   current when the folder was chosen, and the first of the rest in path order. Jobs are queued
   and claimed in path order, so a folder's first set is the same every time. With fewer tracks
@@ -92,7 +93,26 @@ one pure function of the jobs and the conditions, tested without threads.
   `library.rescan_interval_s` (30 s) by running analysis again when none runs (no new
   dependency; an unchanged folder costs a directory walk). A file added joins when analysed; a
   file removed leaves the pool at the next replan; the playing track plays on from memory.
-- **Workers follow the set.** When the set starts mid-analysis, every worker drops to
+- **The opening** (amended 2026-12-03, PF-03's cold start). Time to the eighth track is set by
+  throughput, whatever the workers' shape: eight four-minute tracks took 105, 106, 110 and
+  133 s with 8 workers × 1 model thread, 2 × 6, 4 × 3 and 2 × 3 (load 24 to 55), so a set
+  that waits for eight cannot start in 30 s. What a shape changes is which tracks finish
+  first: two workers with every core between them finished their two tracks in 19 to 30 s.
+  So a set starts on two tracks (the opener is chosen from two), and until
+  `library.opening_tracks` (8) of the folder are analysed, analysis runs the opening:
+  `start_after_tracks` workers, at most two (1.4 GB at most, inside the 1.5 GB analysis may
+  use beside a set, PF-02), each with model threads = cores ÷ workers (every core, not only
+  the fastest tier), at utility priority whether or not the set has started. The set's
+  first transition is committed only half a second before it starts (the session's lead),
+  minutes into the opener, and the opening's tracks join the pool meanwhile (logged as
+  arrivals, as any track that joins). Measured at load average 50 with other work on the
+  machine: first audio at 40 s, 7 of the 8 in the pool when the first transition was chosen
+  (197 s), the eighth 7 s later, 0 underruns. While the set plays, PF-07's measuring job takes its turn before each transition and
+  the opening's workers wait for it. Audio
+  stays first: the render thread runs under its real-time policy (ADR 0038), and an
+  underrun stops every analysis worker for 60 s (PF-07). After the opening the rule below
+  holds.
+- **Workers follow the set.** When the set plays and the opening is over, every worker drops to
   background priority at once (`setpriority` on the child) and all but one are asked to leave
   after the track they are on (a `retired_workers` row in the library's `meta` table, read by
   the worker between tracks); new workers start at background priority. Choosing another

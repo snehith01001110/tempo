@@ -184,8 +184,9 @@
       "default": {
         "analysis_workers": 0,
         "max_attempts": 3,
+        "opening_tracks": 8,
         "rescan_interval_s": 30.0,
-        "start_after_tracks": 8,
+        "start_after_tracks": 2,
         "stems": {
           "cache_gb": 20.0
         }
@@ -1234,6 +1235,13 @@
           "default": 3,
           "minimum": 0
         },
+        "opening_tracks": {
+          "description": "The opening: until this many tracks of a newly chosen folder are analysed, analysis\nruns at most two workers (`start_after_tracks` of them), each with its share of every\ncore, at utility priority even once the set plays, so that the first tracks finish\nfirst and the set's first transitions are chosen from this many (ADR 0037). After it,\nthe usual rule: one worker at background priority while a set plays, the\nmemory-sized pool otherwise.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8,
+          "minimum": 0
+        },
         "rescan_interval_s": {
           "description": "While a set plays, its folder is scanned again this often (seconds) for tracks added or\nremoved: an added track joins the set when its analysis is done, a removed one leaves\nit at the next replan (PF-03).",
           "type": "number",
@@ -1241,10 +1249,10 @@
           "default": 30.0
         },
         "start_after_tracks": {
-          "description": "A set starts when this many tracks of a newly chosen folder are analysed (or every\ntrack, if the folder has fewer); the rest join the set as they are analysed (PF-03,\nADR 0037). The first tracks are taken in path order, so a folder's first set is the\nsame every time.",
+          "description": "A set starts when this many tracks of a newly chosen folder are analysed (or every\ntrack, if the folder has fewer); the rest join the set as they are analysed (PF-03,\nADR 0037). The first tracks are taken in path order, so a folder's first set is the\nsame every time. Two: the opener is chosen from two, and the set starts in about the\ntime one track's analysis takes with the machine to itself (cold start ≤ 30 s).",
           "type": "integer",
           "format": "uint32",
-          "default": 8,
+          "default": 2,
           "minimum": 0
         },
         "stems": {

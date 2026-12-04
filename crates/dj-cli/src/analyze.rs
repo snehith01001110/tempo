@@ -57,6 +57,34 @@ pub(crate) struct AnalyzeArgs {
     /// queued again, without counting an attempt (another folder was chosen).
     #[arg(skip)]
     pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The live process's opening (ADR 0037): the first `tracks` of the folder (counting those
+    /// already analysed) are analysed by at most `workers` wide workers at utility priority,
+    /// whether or not a set plays. `None` for `dj analyze` and the commands built on it.
+    #[arg(skip)]
+    pub(crate) opening: Option<Opening>,
+}
+
+/// How the live process opens a folder (see [`AnalyzeArgs::opening`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Opening {
+    /// Tracks of the folder the opening lasts for (`library.opening_tracks`).
+    pub(crate) tracks: usize,
+    /// Workers during it (`library.start_after_tracks`, at most [`OPENING_WORKERS_MAX`]).
+    pub(crate) workers: usize,
+}
+
+/// The most workers the opening runs: two take at most 1.4 GB, inside the 1.5 GB analysis may
+/// take while a set plays (PF-02), and the opening goes on once the set plays.
+pub(crate) const OPENING_WORKERS_MAX: usize = 2;
+
+impl Opening {
+    /// The opening `config` asks for.
+    pub(crate) fn of(config: &dj_core::config::LibraryConfig) -> Self {
+        Self {
+            tracks: config.opening_tracks.max(config.start_after_tracks) as usize,
+            workers: (config.start_after_tracks as usize).clamp(1, OPENING_WORKERS_MAX),
+        }
+    }
 }
 
 /// What a run queued for analysis.
@@ -190,7 +218,23 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
         scan.files, scan.tracks, scan.hashed, queued, key.beat_tracker
     );
 
-    let pending = lib.job_counts()?.queued;
+    let counts = lib.job_counts()?;
+    let pending = counts.queued;
+    // Tracks of the opening still to analyse: those analysed before do not count again.
+    let opening = match args.opening {
+        Some(o) => {
+            let analysed = lib
+                .folder_tracks(&args.dir)?
+                .iter()
+                .filter(|t| t.ready(&key.key()))
+                .count();
+            Some(Opening {
+                tracks: o.tracks.saturating_sub(analysed),
+                ..o
+            })
+        }
+        None => None,
+    };
     if pending > 0 {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         let workers = args
@@ -209,6 +253,8 @@ pub(crate) fn run(args: AnalyzeArgs) -> anyhow::Result<ExitCode> {
                 background: args.background,
                 jobs: args.jobs.clone(),
                 cancel: args.cancel.clone().unwrap_or_default(),
+                opening,
+                queued_at_start: pending + counts.running,
             },
             &mut lib,
             max_attempts,
@@ -312,6 +358,57 @@ struct Workers {
     jobs: Option<crate::jobs::Scheduler>,
     /// Stop soon (see [`AnalyzeArgs::cancel`]).
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The opening, with the tracks still to analyse in it.
+    opening: Option<Opening>,
+    /// Jobs queued or running when the run began: what is done is counted from them.
+    queued_at_start: usize,
+}
+
+/// How analysis runs at one moment of a run (ADR 0037).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    /// Workers to keep running.
+    workers: usize,
+    /// Model threads for a worker started now.
+    threads: usize,
+    /// Background priority (else utility).
+    background: bool,
+}
+
+/// The shape of a run: during the opening (`opening_left` tracks of it still to analyse) at
+/// most `opening_workers`, each with its share of every core (`cores`), at utility priority
+/// whether or not a set plays, so that the first tracks finish first; after it, one worker at
+/// background priority while a set plays, else the memory-sized pool (`count`), each with its
+/// share of the performance cores.
+fn shape(
+    opening_left: usize,
+    opening_workers: usize,
+    playing: bool,
+    count: usize,
+    cores: usize,
+    performance_cores: usize,
+) -> Shape {
+    let threads = model_threads(performance_cores, count);
+    if opening_left > 0 {
+        let workers = opening_workers.min(count).min(opening_left).max(1);
+        Shape {
+            workers,
+            threads: model_threads(cores, workers),
+            background: false,
+        }
+    } else if playing {
+        Shape {
+            workers: 1,
+            threads,
+            background: true,
+        }
+    } else {
+        Shape {
+            workers: count,
+            threads,
+            background: false,
+        }
+    }
 }
 
 /// Threads for each worker's model runtime: the performance cores shared among the workers,
@@ -337,7 +434,8 @@ fn supervise(
     key: &CacheKeyParts,
 ) -> anyhow::Result<()> {
     let exe = std::env::current_exe().context("locating the dj executable")?;
-    let threads = model_threads(crate::ffi::performance_cores(), workers.count);
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let performance_cores = crate::ffi::performance_cores();
     // Worker ids start again at 1 in every run: no one is retired from an earlier one.
     lib.retire_workers(&[])?;
     let jobs = workers.jobs.clone();
@@ -362,9 +460,28 @@ fn supervise(
     }
     let mut paused = false;
     let count = workers.count;
-    let spawn = |id: u32, background: bool| -> anyhow::Result<Child> {
+    let opening = workers.opening.unwrap_or(Opening {
+        tracks: 0,
+        workers: count,
+    });
+    // The shape now, from the jobs left and whether a set plays.
+    let shape_now = |lib: &Library, playing: bool| -> anyhow::Result<Shape> {
+        let counts = lib.job_counts()?;
+        let done = workers
+            .queued_at_start
+            .saturating_sub(counts.queued + counts.running);
+        Ok(shape(
+            opening.tracks.saturating_sub(done),
+            opening.workers,
+            playing,
+            count,
+            cores,
+            performance_cores,
+        ))
+    };
+    let spawn = |id: u32, shape: Shape| -> anyhow::Result<Child> {
         let mut cmd = Command::new(&exe);
-        cmd.env(MODEL_THREADS_VAR, threads.to_string());
+        cmd.env(MODEL_THREADS_VAR, shape.threads.to_string());
         // Apple's allocator keeps freed memory for reuse by default: a worker's resident size
         // then grows to the sum of every stage's peak, about 900 MB for a 15-minute track. In
         // its space-efficient mode it gives freed pages back, and the worker's peak is the
@@ -372,7 +489,7 @@ fn supervise(
         // Read by libmalloc when the process starts; ignored where it is not known.
         cmd.env("MallocSpaceEfficient", "1");
         cmd.arg("analyze-worker");
-        if background {
+        if shape.background {
             cmd.arg("--background");
         }
         cmd.arg("--db")
@@ -390,9 +507,10 @@ fn supervise(
     };
     let mut next_id = 1u32;
     let mut children: Vec<(u32, Child)> = Vec::new();
-    let mut was_playing = playing();
-    for _ in 0..if was_playing { 1 } else { count } {
-        children.push((next_id, spawn(next_id, was_playing)?));
+    let first = shape_now(lib, playing())?;
+    let mut was_background = first.background;
+    for _ in 0..first.workers {
+        children.push((next_id, spawn(next_id, first)?));
         next_id += 1;
     }
     let mut restarts = 0;
@@ -437,21 +555,25 @@ fn supervise(
             }
             paused = !admitted;
         }
-        let now_playing = playing();
-        if now_playing && !was_playing {
-            // A set started: every worker drops to background priority at once, and all but
-            // one leave after the track they are on (their tracks are not lost).
+        let now = shape_now(lib, playing())?;
+        if now.background && !was_background {
+            // A set plays and the opening is over: every worker drops to background priority
+            // at once, and all but one leave after the track they are on (their tracks are not
+            // lost).
             for (_, child) in &children {
                 crate::ffi::background_process(child.id());
             }
             let retire: Vec<u32> = children.iter().skip(1).map(|(id, _)| *id).collect();
             lib.retire_workers(&retire)?;
         }
-        was_playing = now_playing;
-        let target = if now_playing { 1 } else { count };
+        was_background = now.background;
         let counts = lib.job_counts()?;
-        while admitted && counts.queued > 0 && children.len() < target && restarts < MAX_RESTARTS {
-            children.push((next_id, spawn(next_id, now_playing)?));
+        while admitted
+            && counts.queued > 0
+            && children.len() < now.workers
+            && restarts < MAX_RESTARTS
+        {
+            children.push((next_id, spawn(next_id, now)?));
             next_id += 1;
         }
         // Not admitted, with tracks left: wait for the scheduler rather than give up.
@@ -667,5 +789,90 @@ fn backfill_system_activity(
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 18 cores, 6 of them the fastest tier, nine workers by memory: the development Mac.
+    fn on_dev_mac(opening_left: usize, playing: bool) -> Shape {
+        shape(opening_left, 2, playing, 9, 18, 6)
+    }
+
+    #[test]
+    fn the_opening_runs_two_wide_workers_at_utility_priority_playing_or_not() {
+        for playing in [false, true] {
+            assert_eq!(
+                on_dev_mac(8, playing),
+                Shape {
+                    workers: 2,
+                    threads: 9,
+                    background: false
+                }
+            );
+        }
+        // Its last track: one worker is enough to start.
+        assert_eq!(on_dev_mac(1, true).workers, 1);
+    }
+
+    #[test]
+    fn after_the_opening_one_background_worker_plays_beside_a_set_else_the_pool() {
+        assert_eq!(
+            on_dev_mac(0, true),
+            Shape {
+                workers: 1,
+                threads: 1,
+                background: true
+            }
+        );
+        assert_eq!(
+            on_dev_mac(0, false),
+            Shape {
+                workers: 9,
+                threads: 1,
+                background: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_opening_never_runs_more_workers_than_memory_allows() {
+        // A machine with room for one worker: one, with every core.
+        assert_eq!(
+            shape(8, 2, false, 1, 8, 4),
+            Shape {
+                workers: 1,
+                threads: 8,
+                background: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_opening_follows_the_configuration_and_stays_inside_the_memory_while_playing() {
+        let mut config = dj_core::config::LibraryConfig::default();
+        assert_eq!(
+            Opening::of(&config),
+            Opening {
+                tracks: 8,
+                workers: 2
+            }
+        );
+        // More tracks to start on than two: still two workers (1.4 GB beside a set); the
+        // opening lasts at least as long as the wait.
+        config.start_after_tracks = 12;
+        assert_eq!(
+            Opening::of(&config),
+            Opening {
+                tracks: 12,
+                workers: OPENING_WORKERS_MAX
+            }
+        );
+        assert!(
+            OPENING_WORKERS_MAX as u64 * dj_core::config::WORKER_MEMORY_BYTES
+                <= 1_536 * 1024 * 1024
+        );
     }
 }

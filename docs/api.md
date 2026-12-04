@@ -240,7 +240,7 @@ What silence means:
 
 | Request | Does |
 |---|---|
-| `POST /v1/library/folder` `{"folder": "/Users/me/Music/set"}` | Analyse that folder on the engine's machine and play it once its first `library.start_after_tracks` tracks are analysed (the rest join the set as they are, PF-03). A set already playing keeps playing until the new one starts, then is replaced. Analysis of a folder chosen before stops. |
+| `POST /v1/library/folder` `{"folder": "/Users/me/Music/set"}` | Analyse that folder on the engine's machine and play it once its first `library.start_after_tracks` (2) tracks are analysed (the rest join the set as they are, PF-03; the first `library.opening_tracks` are analysed first, ADR 0037). A set already playing keeps playing until the new one starts, then is replaced. Analysis of a folder chosen before stops. |
 | `POST /v1/library/pick` | Open the native folder picker on the engine's Mac (it may stay open for minutes), then the same as above. |
 | `POST /v1/stop` | Stop the music, saving the session. The engine and the API keep running. |
 | `POST /v1/play` `{"resume": true}` | Play the current folder again: resumed where it stopped, or from the start without `resume` (the body may be empty). |
