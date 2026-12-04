@@ -33,6 +33,165 @@ struct Meter {
     filled: usize,
     acc: f64,
     blocks: Vec<f32>,
+    /// Its notes per frame (TX-07): the vocal, bass and music stems only.
+    notes: Option<NoteMeter>,
+}
+
+/// FFT size of the notes per beat (TX-07), at the stems' own rate: as the mix's chroma (AN-05).
+const NOTES_N_FFT: usize = 8192;
+/// Hop between note frames, samples.
+const NOTES_HOP: usize = 2048;
+/// Lowest frequency counted in the notes, Hz (as the mix's chroma).
+const NOTES_MIN_HZ: f64 = 65.0;
+/// Highest frequency counted in the notes, Hz.
+const NOTES_MAX_HZ: f64 = 2100.0;
+/// A beat as full as this quantile of the beats' loudest pitch class reads 255 (as AN-05).
+const NOTES_FULL_QUANTILE: f64 = 0.95;
+
+/// A stem's chroma per frame, streamed (TX-07): the same frames as the mix's chroma (centred
+/// on `i × hop`, Hann window, a triangular kernel a semitone wide, square-root compressed),
+/// without the harmonic-percussive split (the stem is one part already) or a tuning offset.
+struct NoteMeter {
+    fft: std::sync::Arc<dyn realfft::RealToComplex<f32>>,
+    window: Vec<f32>,
+    /// `(bin, pitch class, weight)`.
+    mapping: Vec<(usize, usize, f32)>,
+    /// Mono samples from absolute sample `start` on (negative: the zeros before the start).
+    pending: Vec<f32>,
+    start: i64,
+    /// Samples taken in.
+    taken: usize,
+    frames: Vec<[f32; 12]>,
+    input: Vec<f32>,
+    output: Vec<realfft::num_complex::Complex32>,
+}
+
+impl NoteMeter {
+    fn new(rate: u32) -> Self {
+        let mut planner = realfft::RealFftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(NOTES_N_FFT);
+        let sr = f64::from(rate.max(1));
+        let bin_hz = |b: usize| b as f64 * sr / NOTES_N_FFT as f64;
+        let mapping = (1..=NOTES_N_FFT / 2)
+            .filter_map(|b| {
+                let hz = bin_hz(b);
+                if !(NOTES_MIN_HZ..=NOTES_MAX_HZ).contains(&hz) {
+                    return None;
+                }
+                let midi = 69.0 + 12.0 * (hz / 440.0).log2();
+                let nearest = midi.round();
+                let w = (1.0 - 2.0 * (midi - nearest).abs()).max(0.0) as f32;
+                (w > 0.0).then(|| (b, (nearest as i64).rem_euclid(12) as usize, w))
+            })
+            .collect();
+        let half = NOTES_N_FFT / 2;
+        Self {
+            input: fft.make_input_vec(),
+            output: fft.make_output_vec(),
+            fft,
+            window: crate::signal::hann(NOTES_N_FFT),
+            mapping,
+            pending: vec![0.0; half],
+            start: -(half as i64),
+            taken: 0,
+            frames: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, mono: impl Iterator<Item = f32>) {
+        let before = self.pending.len();
+        self.pending.extend(mono);
+        self.taken += self.pending.len() - before;
+        self.run();
+    }
+
+    /// Computes every frame the pending samples cover.
+    fn run(&mut self) {
+        let half = (NOTES_N_FFT / 2) as i64;
+        loop {
+            let centre = (self.frames.len() * NOTES_HOP) as i64;
+            let from = centre - half;
+            let end = self.start + self.pending.len() as i64;
+            if from + NOTES_N_FFT as i64 > end {
+                return;
+            }
+            let at = (from - self.start) as usize;
+            for (i, slot) in self.input.iter_mut().enumerate() {
+                *slot = self.pending[at + i] * self.window[i];
+            }
+            // The FFT only fails on mismatched buffer lengths, which cannot happen here.
+            let _ = self.fft.process(&mut self.input, &mut self.output);
+            let mut c = [0f32; 12];
+            for &(b, pc, w) in &self.mapping {
+                c[pc] += self.output[b].norm().sqrt() * w;
+            }
+            self.frames.push(c);
+            // Keep from the next frame's first sample on.
+            let next_from = from + NOTES_HOP as i64;
+            let drop = (next_from - self.start).clamp(0, self.pending.len() as i64) as usize;
+            self.pending.drain(..drop);
+            self.start += drop as i64;
+        }
+    }
+
+    /// Every frame, the last ones over zeros after the end: as many as the mix's walk gives.
+    fn finish(mut self) -> Vec<[f32; 12]> {
+        let total = self.taken / NOTES_HOP + 1;
+        while self.frames.len() < total {
+            let need = NOTES_N_FFT;
+            self.pending.extend(std::iter::repeat_n(0.0, need));
+            self.run();
+        }
+        self.frames.truncate(total);
+        self.frames
+    }
+}
+
+/// Mean chroma over each beat (its frames from its time to the next beat's), scaled across the
+/// track to bytes ([`NOTES_FULL_QUANTILE`]).
+fn notes_per_beat(frames: &[[f32; 12]], frame_s: f64, beats: &[f64]) -> Vec<[u8; 12]> {
+    if frames.is_empty() {
+        return vec![[0; 12]; beats.len()];
+    }
+    let at = |t: f64| ((t / frame_s).round().max(0.0) as usize).min(frames.len() - 1);
+    let sums: Vec<[f32; 12]> = (0..beats.len())
+        .map(|i| {
+            let t = beats[i];
+            let end = beats
+                .get(i + 1)
+                .copied()
+                .unwrap_or_else(|| t + (t - beats[i.saturating_sub(1)]).max(0.1));
+            let (a, b) = (at(t), at(end).max(at(t) + 1));
+            let mut c = [0f32; 12];
+            for f in frames.iter().take(b.min(frames.len())).skip(a) {
+                for (o, v) in c.iter_mut().zip(f) {
+                    *o += v;
+                }
+            }
+            let n = (b - a).max(1) as f32;
+            c.map(|v| v / n)
+        })
+        .collect();
+    let mut peaks: Vec<f32> = sums
+        .iter()
+        .map(|c| c.iter().copied().fold(0.0f32, f32::max))
+        .collect();
+    peaks.sort_by(f32::total_cmp);
+    let full = peaks
+        .get(((peaks.len().saturating_sub(1)) as f64 * NOTES_FULL_QUANTILE).round() as usize)
+        .copied()
+        .unwrap_or(0.0);
+    sums.iter()
+        .map(|c| {
+            let mut out = [0u8; 12];
+            if full > 0.0 {
+                for (o, v) in out.iter_mut().zip(c) {
+                    *o = (255.0 * v / full).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            out
+        })
+        .collect()
 }
 
 /// Streams a track's four stems into per-block powers, then per-beat loudness.
@@ -62,6 +221,7 @@ impl StemMeter {
                             filled: 0,
                             acc: 0.0,
                             blocks: Vec::new(),
+                            notes: (s != Stem::Drums).then(|| NoteMeter::new(rate)),
                         },
                     )
                 })
@@ -83,6 +243,10 @@ impl StemMeter {
             )));
         }
         let frames = piece.first().map_or(0, |c| c.len());
+        if let Some(n) = m.notes.as_mut() {
+            let k = piece.len().max(1) as f32;
+            n.push((0..frames).map(|i| piece.iter().map(|c| c[i]).sum::<f32>() / k));
+        }
         for i in 0..frames {
             for ((shelf, hp), samples) in m.channels.iter_mut().zip(piece) {
                 let x = f64::from(samples.get(i).copied().unwrap_or(0.0));
@@ -106,7 +270,24 @@ impl StemMeter {
         let mut body_lufs = Vec::with_capacity(self.stems.len());
         let mut beat_share = Vec::with_capacity(self.stems.len());
         let fall = mix_fall(&self.stems, block_s, beats);
+        let frame_s = NOTES_HOP as f64 / f64::from(self.rate.max(1));
+        let (mut vocal, mut music): (Vec<[f32; 12]>, Vec<[f32; 12]>) = (Vec::new(), Vec::new());
         for (stem, m) in self.stems {
+            if let Some(n) = m.notes {
+                let frames = n.finish();
+                match stem {
+                    Stem::Vocals => vocal = frames,
+                    _ if music.is_empty() => music = frames,
+                    _ => {
+                        for (x, y) in music.iter_mut().zip(&frames) {
+                            for (a, b) in x.iter_mut().zip(y) {
+                                *a += b;
+                            }
+                        }
+                    }
+                }
+            }
+            let m = Meter { notes: None, ..m };
             let levels = per_beat(&m.blocks, block_s, beats);
             let body = percentile(&levels, BODY_PERCENTILE);
             beat_share.push((stem, per_beat_share(&m.blocks, block_s, beats, body, &fall)));
@@ -120,6 +301,8 @@ impl StemMeter {
             beat_lufs,
             body_lufs,
             beat_share,
+            vocal_notes: notes_per_beat(&vocal, frame_s, beats),
+            music_notes: notes_per_beat(&music, frame_s, beats),
         }
     }
 }
@@ -296,6 +479,46 @@ mod tests {
         assert!(vocals[5..].iter().all(|v| v.abs() < 0.2), "{vocals:?}");
         assert!(whole.body(Stem::Vocals).unwrap().abs() < 0.2);
         assert_eq!(whole.body(Stem::Other), Some(FLOOR_LUFS));
+    }
+
+    #[test]
+    fn the_vocal_and_music_notes_name_their_pitch_classes_in_pieces_or_whole() {
+        let sr = 44_100;
+        let beats: Vec<f64> = (0..8).map(|i| 0.5 * f64::from(i)).collect();
+        // The vocal sings A (440 Hz), the bass C (130.8 Hz), the music E (329.6 Hz); the
+        // drums' tone is not counted.
+        let a = sine(440.0, 4.0, sr, 0.3);
+        let c = sine(130.81, 4.0, sr, 0.3);
+        let e = sine(329.63, 4.0, sr, 0.3);
+        let fs = sine(185.0, 4.0, sr, 0.3);
+        let stems = StemAudio {
+            sample_rate_hz: sr,
+            stems: vec![
+                (Stem::Drums, vec![fs.clone(), fs.clone()]),
+                (Stem::Bass, vec![c.clone(), c.clone()]),
+                (Stem::Vocals, vec![a.clone(), a.clone()]),
+                (Stem::Other, vec![e.clone(), e.clone()]),
+            ],
+        };
+        let whole = stem_layer(&stems, "test:1", &beats).unwrap();
+        let mut meter = StemMeter::new(2, sr);
+        for (stem, ch) in &stems.stems {
+            for (l, r) in ch[0].chunks(777).zip(ch[1].chunks(777)) {
+                meter.push(*stem, &[l, r]).unwrap();
+            }
+        }
+        assert_eq!(whole, meter.finish("test:1", &beats));
+        assert_eq!(whole.vocal_notes.len(), 8);
+        assert_eq!(whole.music_notes.len(), 8);
+        let loudest = |n: &[u8; 12]| (0..12).max_by_key(|&i| n[i]).unwrap();
+        for (v, m) in whole.vocal_notes[1..7].iter().zip(&whole.music_notes[1..7]) {
+            assert_eq!(loudest(v), 9, "{v:?}");
+            assert!(v[6] < 40 && v[0] < 40, "{v:?}");
+            // E and C sound (the bass's low C spreads over its neighbours at this FFT size);
+            // F sharp (the drums') does not.
+            assert_eq!(loudest(m), 4, "{m:?}");
+            assert!(m[0] > 64 && m[6] < 40 && m[0] > 3 * m[6], "{m:?}");
+        }
     }
 
     #[test]

@@ -284,6 +284,8 @@ fn stem_layers_are_kept_per_track_and_separator_and_version() {
         beat_lufs: vec![(Stem::Vocals, vec![-20.0, -70.0])],
         body_lufs: vec![(Stem::Vocals, -20.0)],
         beat_share: vec![(Stem::Vocals, vec![1.0, 0.0])],
+        vocal_notes: vec![[0; 12]; 2],
+        music_notes: vec![[0; 12]; 2],
     };
     assert_eq!(lib.stem_layer(id, "sep:1").unwrap(), None);
     lib.store_stem_layer(id, &layer).unwrap();

@@ -299,6 +299,8 @@ mod tests {
                     .map(|l| if *l > -30.0 { 0.9 } else { 0.0 })
                     .collect(),
             )],
+            vocal_notes: Vec::new(),
+            music_notes: Vec::new(),
         };
         let a = from_stem_layer(&layer, SeparatorGrade::Playback, &beats, &cfg);
         assert_eq!(a.source, "stems:sep:1");

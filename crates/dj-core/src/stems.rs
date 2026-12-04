@@ -124,7 +124,7 @@ pub trait StemStore {
 
 /// Version of what [`StemLayer`] holds and how it is computed. Bump it when either changes:
 /// layers of another version are computed again from the stored stems (no separation).
-pub const STEM_LAYER_VERSION: u32 = 2;
+pub const STEM_LAYER_VERSION: u32 = 3;
 
 /// What is measured from a track's stems right after they are stored (ST-04), apart from the
 /// beat analysis: it is keyed by the separator, so the beat analysis cache is untouched
@@ -153,6 +153,16 @@ pub struct StemLayer {
     /// note (vocal lines, AN-03). Same length as the grid's beats.
     #[serde(default)]
     pub beat_share: Vec<(Stem, Vec<f32>)>,
+    /// The vocal stem's notes per beat (TX-07, the mashup map): per beat of the grid, the
+    /// stem's chroma (12 pitch classes, C first), one byte each, scaled across the track as
+    /// the mix's notes are (AN-05: the 95th percentile of beat peaks reads 255). Empty in
+    /// layers before version 3.
+    #[serde(default)]
+    pub vocal_notes: Vec<[u8; 12]>,
+    /// The bass and music stems' notes per beat (their chroma summed), scaled the same way:
+    /// what a vocal from another song would sing over (TX-07). Empty before version 3.
+    #[serde(default)]
+    pub music_notes: Vec<[u8; 12]>,
 }
 
 /// A digest of beat times (seconds), naming the grid a [`StemLayer`] was measured on.
