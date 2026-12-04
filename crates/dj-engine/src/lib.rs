@@ -17,6 +17,7 @@ pub mod live;
 pub mod media;
 pub mod offline;
 pub mod output;
+mod reopen;
 pub mod waveform;
 
 pub use adapt::{

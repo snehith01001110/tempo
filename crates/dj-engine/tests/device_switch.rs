@@ -200,9 +200,24 @@ fn a_device_that_cannot_open_is_retried_with_backoff_and_reported() {
         assert!(out.maintain().unwrap().is_none());
     }
     assert_eq!(ctl.status().played, played);
-    // A usable device appears: reopened at once, the error clears, the clock runs.
+    // A usable device appears: nothing reports it while no stream is open, so the output finds
+    // it at its next look (every 250 ms), well before the paced retry (500 ms); the error
+    // clears, the clock runs.
+    let appeared = out.elapsed();
     out.switch_device(device(&[44_100], 2));
-    let info = out.maintain().unwrap().expect("reopened");
+    let info = loop {
+        if let Some(info) = out.maintain().unwrap() {
+            break info;
+        }
+        out.callback();
+        renderer.pump();
+    };
+    let waited = out.elapsed() - appeared;
+    println!(
+        "a device appeared: reopened after {:.0} ms",
+        waited.as_secs_f64() * 1e3
+    );
+    assert!(waited.as_secs_f64() <= 0.25 + 0.011, "{waited:?}");
     assert_eq!(info.sample_rate_hz, 44_100);
     assert_eq!(out.status().error, None);
     run(&mut out, &mut renderer, 0.5);

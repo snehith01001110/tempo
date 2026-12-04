@@ -68,7 +68,19 @@ device" row and the stalled-clock banner names the reason.
 `choose_format` and `DeviceAdapter`, and can switch device or lose it mid-set; the integration
 test `dj-engine/tests/device_switch.rs` switches 48 → 44.1 → 48 kHz → 24 kHz mono → 96 kHz six
 channels → 88.2 kHz and checks the reopen, the clock, the gap and the largest sample step.
-GW-06's simulated device loss builds on this.
+
+**One reopen logic for both** (GW-06, amended 2026-12-03). The decisions above (lost, stalled,
+changed with its fade-out, paced retries, the 250 ms look for a new device) live once, in
+`dj-engine`'s `reopen` module, over a device backend: CoreAudio through `cpal` for
+`CpalOutput`, a simulated device for `MockOutput`. The simulation behaves as `cpal` does on
+CoreAudio: a change of default device reroutes a running stream and reports it; no default
+device left stops the stream and reports it lost; another program changing the device's rate
+invalidates the stream; a stream is built only at a format the device offers. It can also stall
+without a word, refuse to start, and report an overload. The mock's clock is the device's (one
+buffer per callback), so pacing and stall detection are deterministic in tests.
+`dj-engine/tests/device_loss.rs` drives each case through the shared logic. A device that
+appears while no stream is open is found at the next 250 ms look, as on CoreAudio (no event
+reports it), not at once.
 
 ## Consequences
 
