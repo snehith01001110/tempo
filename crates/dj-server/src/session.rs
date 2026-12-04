@@ -1007,7 +1007,12 @@ impl Session {
             let mut so_far = self.plan.clone();
             so_far.steps.truncate(fixed);
             let state = self.state_from(&so_far);
-            match self.planner.step_with(&state, &r.plays) {
+            // A skip's audition chose among the options inside its window (TX-12).
+            let found = match self.skip_window(&r.predicted) {
+                Some(window) => self.planner.skip_step_with(&state, &r.plays, window),
+                None => self.planner.step_with(&state, &r.plays),
+            };
+            match found {
                 Some(s) => Step {
                     cut_short: next.cut_short,
                     ..s
@@ -1063,8 +1068,13 @@ impl Session {
 
     /// The next transition an audition should settle (TX-04), when it has not been: its index,
     /// the set before it (its last step the transition into the outgoing song), the planner's
-    /// state there, the step the prediction chose, and whether it is a skip.
-    pub fn audition_job(&self, now: u64) -> Option<(usize, SetPlan, SetState, Step, bool)> {
+    /// state there, the step the prediction chose, and, for a skip, its window (seconds of the
+    /// outgoing song; the audition's candidates lie inside it, TX-12).
+    #[allow(clippy::type_complexity)]
+    pub fn audition_job(
+        &self,
+        now: u64,
+    ) -> Option<(usize, SetPlan, SetState, Step, Option<(f64, f64)>)> {
         let fixed = self.committed(now);
         let step = self.plan.steps.get(fixed)?;
         if self.settled.iter().any(|(t, _)| *t == step.transition)
@@ -1075,11 +1085,16 @@ impl Session {
         let mut so_far = self.plan.clone();
         so_far.steps.truncate(fixed);
         let state = self.state_from(&so_far);
-        let skip = self
-            .pinned
-            .as_ref()
-            .is_some_and(|(p, _)| p.transition == step.transition);
+        let skip = self.skip_window(&step.transition);
         Some((fixed, so_far, state, step.clone(), skip))
+    }
+
+    /// The window of the pending skip whose transition is `spec`, if it is one.
+    fn skip_window(&self, spec: &TransitionSpec) -> Option<(f64, f64)> {
+        self.pinned
+            .as_ref()
+            .filter(|(p, _)| p.transition == *spec)
+            .map(|(_, w)| *w)
     }
 
     /// Output time the plan's `i`-th transition is committed (it can no longer change), seconds:
@@ -1391,8 +1406,7 @@ impl Session {
                 request_id: id.to_owned(),
                 accepted: true,
                 effective_at_s: Some(self.compiled.transitions[i].outgoing_end_s),
-                message: "transition already finishing: its tail rings, the new song stays"
-                    .into(),
+                message: "transition already finishing: its tail rings, the new song stays".into(),
             };
         }
         if let Some(i) = self.running(now) {
@@ -1582,10 +1596,16 @@ impl Session {
     /// Index of the pending skip's transition in the plan, if a skip is pending.
     pub fn pending_skip_index(&self) -> Option<usize> {
         let (p, _) = self.pinned.as_ref()?;
+        // What an audition settled for the skip plays in its place (TX-04).
+        let plays = self
+            .auditions
+            .iter()
+            .find(|(predicted, _)| *predicted == p.transition)
+            .map(|(_, s)| &s.transition);
         self.plan
             .steps
             .iter()
-            .position(|s| s.transition == p.transition)
+            .position(|s| s.transition == p.transition || Some(&s.transition) == plays)
     }
 
     /// The songs the DJ compared for the plan's `i`-th step, when it chose the song itself.

@@ -917,21 +917,27 @@ impl Planner {
                 .collect::<Result<_, _>>()?
         };
         let mut best: Option<Step> = None;
+        let position = state.history.len();
         for b in pool {
-            let choice = templates::best(
-                &PairInput {
-                    a: &self.tracks[current],
-                    a_pitch: state.current_pitch,
-                    a_free_from_s: state.current_free_from_s,
-                    b: &self.tracks[b],
-                    express: sooner,
-                    window: Some(window),
-                    mashups: &[],
-                    teases: self.teases,
-                },
-                &self.cfg,
-            );
-            let position = state.history.len();
+            let input = PairInput {
+                a: &self.tracks[current],
+                a_pitch: state.current_pitch,
+                a_free_from_s: state.current_free_from_s,
+                b: &self.tracks[b],
+                express: sooner,
+                window: Some(window),
+                mashups: self.pair_mashups(current, b),
+                teases: self.teases,
+            };
+            // Any family whose preconditions hold inside the window, chosen as the sequencer
+            // chooses (TX-12): with the variety terms after what was just played, so a skip
+            // keeps V2 and the moment budget. "Sooner" takes the cheapest short technique.
+            let options = within(templates::options(&input, &self.cfg), window);
+            let choice = if sooner || options.is_empty() {
+                templates::best(&input, &self.cfg)
+            } else {
+                self.choose(options, &state.recent, state.seed, position)
+            };
             let cost =
                 choice.cost + self.context_cost(current, b, &choice, position, state.set_length);
             if best.as_ref().is_none_or(|s| cost < s.cost) {
@@ -1366,6 +1372,18 @@ impl Planner {
         }
         best.1
     }
+}
+
+/// The options whose pivot lies inside a skip's `window` (seconds of the outgoing song), in
+/// their order (TX-12): a family that does not read the window itself cannot take a skip
+/// past the wait it promised.
+pub(crate) fn within(options: Vec<Choice>, window: (f64, f64)) -> Vec<Choice> {
+    const EPS_S: f64 = 1e-3;
+    let (lo, hi) = window;
+    options
+        .into_iter()
+        .filter(|c| c.spec.outgoing_s >= lo - EPS_S && c.spec.outgoing_s <= hi + EPS_S)
+        .collect()
 }
 
 /// A 64-bit mix (splitmix64's finalizer): spreads a seed and an index over the choices.

@@ -157,3 +157,66 @@ fn an_audition_settles_the_next_transition_and_the_log_replays_it() {
         session.compiled().timeline.clips
     );
 }
+
+#[test]
+fn a_skips_audition_chooses_inside_the_skips_window() {
+    // TX-12: a skip auditions its short list, and every candidate on it leaves within the
+    // wait the skip promised; what the audition chose plays, and the skip stays pending.
+    let cfg = Config::default();
+    let mut session = Session::new(Planner::new(pool(), &cfg), &cfg, None).unwrap();
+    let mut now = 0u64;
+    run(&mut session, &mut now, sample(40.0));
+    let ack = session.command(command(CommandKind::Skip, 1), now);
+    assert!(ack.accepted, "{ack:?}");
+    let (_, _, state, chosen, window) = session.audition_job(now).unwrap();
+    let window = window.expect("the next transition is the skip's");
+    let inside = |s: &dj_planner::Step| {
+        s.transition.outgoing_s >= window.0 - 1e-3 && s.transition.outgoing_s <= window.1 + 1e-3
+    };
+    assert!(inside(&chosen));
+    let candidates = session
+        .planner()
+        .skip_audition_candidates(&state, &chosen, 4, window)
+        .unwrap();
+    let unwindowed = session
+        .planner()
+        .audition_candidates(&state, &chosen, 4)
+        .unwrap();
+    println!(
+        "window {:.1} to {:.1} s; skip candidates {:?}; without the window {} of {} outside it",
+        window.0,
+        window.1,
+        candidates
+            .iter()
+            .map(|c| (c.transition.variant(), c.transition.outgoing_s))
+            .collect::<Vec<_>>(),
+        unwindowed.iter().filter(|c| !inside(c)).count(),
+        unwindowed.len()
+    );
+    assert!(candidates.len() >= 2, "a skip has a short list");
+    assert!(candidates.iter().all(inside));
+    let plays = candidates[1].clone();
+    let ack = session.command(
+        command(
+            CommandKind::Auditioned(Box::new(AuditionResult {
+                predicted: chosen.transition.clone(),
+                plays: plays.transition.clone(),
+                note: AuditionNote {
+                    mode: Mode::Auditioned,
+                    renders: 2,
+                    chosen: Some(1),
+                    ..AuditionNote::default()
+                },
+            })),
+            2,
+        ),
+        now,
+    );
+    assert!(ack.accepted, "{ack:?}");
+    session.check().unwrap();
+    let i = session
+        .pending_skip_index()
+        .expect("the skip is still pending");
+    assert_eq!(session.plan().steps[i].transition, plays.transition);
+    assert!(session.status(now).pending_skip.is_some());
+}

@@ -1,6 +1,6 @@
 # ADR 0026: Skip asks; the DJ answers
 
-Status: Accepted (2026-12-02). Amends ADR 0015 (Skip).
+Status: Accepted (2026-12-02); amended 2026-12-04 (TX-12). Amends ADR 0015 (Skip).
 
 ## Context
 
@@ -33,3 +33,27 @@ about a minute (`docs/transitions/plan.md`, TR-14).
 - Still to do in TR-14: the status's pending skip with its reason for the console (TR-17),
   the echo-tail case, logging skips as a signal about the song (TR-16), and the soak's
   invariants for the new behaviour.
+
+## Amendment (2026-12-04, TX-12)
+
+What TR-14 left, decided:
+
+- **A press in a tail is about the song that is leaving.** While a committed transition is
+  still sounding after its outgoing song is out (an echo-out's repeats; any technique whose
+  end is after its outgoing end), skip answers "transition already finishing" and changes
+  nothing. It used to fall through to the song that had just arrived and leave it after its
+  minimum stay. The dead-air guard and `play_next` still count the transition as over when
+  its outgoing song is out (audio first: the guard must not wait for a tail).
+- **A skip chooses as the sequencer does.** Within the window, the options of every family
+  whose preconditions hold there (the planner's per-family list and alternates) are weighed
+  with the variety terms after what was just played (ADR 0033), so a skip keeps V2 and the
+  moment budget. An option whose pivot is outside the window is dropped whatever family
+  offers it, so a family added later (TX-09's moments) can never take a skip past its wait.
+  "Sooner" still takes the cheapest express technique.
+- **A mashup passage may answer a skip** only when the whole passage, ramp included, lies in
+  the window: the outgoing song is gone within the wait. A skip leaves when asked, not after
+  its hooks.
+- **A skip auditions its short list inside its window** (TX-04's skip form: 2 candidates,
+  2 s): the candidates are the window's options, the session looks the result up among
+  them, and a skip is never repaired (a repair is drawn without the window).
+- Planner version 10: what a skip plays changed.

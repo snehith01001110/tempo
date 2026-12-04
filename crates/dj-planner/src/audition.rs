@@ -10,7 +10,7 @@ use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
 use serde::{Deserialize, Serialize};
 
 use crate::PlanError;
-use crate::sequence::{Planner, SetState, Step};
+use crate::sequence::{Planner, SetState, Step, within};
 use crate::templates::{self, PairInput};
 
 /// A gate a render failed (the audit's scorecard, ADR 0022), as the planner reads it.
@@ -284,21 +284,71 @@ impl Planner {
         chosen: &Step,
         k: usize,
     ) -> Result<Vec<Step>, PlanError> {
-        let mut out = vec![chosen.clone()];
         if chosen.transition.express || k <= 1 {
-            return Ok(out);
+            return Ok(vec![chosen.clone()]);
         }
-        let mut others = self.techniques_with_alternates(state, chosen.track)?;
-        others.retain(|s| s.transition != chosen.transition);
-        others.sort_by(|x, y| {
-            x.cost
-                .total_cmp(&y.cost)
-                .then_with(|| x.transition.variant().cmp(&y.transition.variant()))
-        });
-        out.extend(others.into_iter().take(k - 1));
-        Ok(out)
+        let others = self.techniques_with_alternates(state, chosen.track)?;
+        Ok(shortlist(chosen, others, k))
     }
 
+    /// [`Planner::audition_candidates`] for a skip (TX-12): the others are the options whose
+    /// whole move lies inside the skip's `window` (seconds of the outgoing song), as
+    /// [`Planner::skip`] chose among them, so whatever the audition picks still leaves within
+    /// the wait the skip promised. Any family that offers itself inside the window is among
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// When the state's current track or the chosen one is unknown.
+    pub fn skip_audition_candidates(
+        &self,
+        state: &SetState,
+        chosen: &Step,
+        k: usize,
+        window: (f64, f64),
+    ) -> Result<Vec<Step>, PlanError> {
+        if chosen.transition.express || k <= 1 {
+            return Ok(vec![chosen.clone()]);
+        }
+        let mut input = self.pair_input(state, chosen.track, false)?;
+        input.window = Some(window);
+        let options = within(templates::options(&input, self.config()), window);
+        let others = self.as_steps(state, chosen.track, options);
+        Ok(shortlist(chosen, others, k))
+    }
+
+    /// [`Planner::step_with`] for a skip's `window` (TX-12): the step that plays `spec`, if it
+    /// is one of the planner's own options for the pair inside the window.
+    pub fn skip_step_with(
+        &self,
+        state: &SetState,
+        spec: &TransitionSpec,
+        window: (f64, f64),
+    ) -> Option<Step> {
+        let mut input = self.pair_input(state, spec.incoming, spec.express).ok()?;
+        input.window = Some(window);
+        let options = within(templates::all_options(&input, self.config()), window);
+        self.as_steps(state, spec.incoming, options)
+            .into_iter()
+            .find(|s| s.transition == *spec)
+    }
+}
+
+/// `chosen` first, then the cheapest of `others` that differ from it (by cost, then variant),
+/// at most `k` in all.
+fn shortlist(chosen: &Step, mut others: Vec<Step>, k: usize) -> Vec<Step> {
+    let mut out = vec![chosen.clone()];
+    others.retain(|s| s.transition != chosen.transition);
+    others.sort_by(|x, y| {
+        x.cost
+            .total_cmp(&y.cost)
+            .then_with(|| x.transition.variant().cmp(&y.transition.variant()))
+    });
+    out.extend(others.into_iter().take(k.saturating_sub(1)));
+    out
+}
+
+impl Planner {
     /// The repairs of `candidate` for what its render failed (`faults`, in the order measured
     /// is fine: the table's order decides): each a pure change, another of the planner's own
     /// options for the same pair, the cheapest that makes the change with its variety part

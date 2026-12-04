@@ -261,6 +261,9 @@ pub struct Limits {
     /// Stop starting renders after this instant (live only; `None` offline, where a set must
     /// come out the same every time).
     pub deadline: Option<Instant>,
+    /// A skip's window (seconds of the outgoing song, TX-12): the candidates are the options
+    /// inside it ([`Planner::skip_audition_candidates`]). `None` for a planned transition.
+    pub window: Option<(f64, f64)>,
 }
 
 impl Limits {
@@ -272,17 +275,20 @@ impl Limits {
             repair_rounds: a.repair_rounds as usize,
             max_renders: a.max_renders as usize,
             deadline: None,
+            window: None,
         }
     }
 
-    /// A skip's short form: its candidates, no repairs, and its deadline from `now`.
-    pub fn skip(config: &Config, now: Instant) -> Self {
+    /// A skip's short form: its candidates (inside its `window`), no repairs, and its deadline
+    /// from `now`.
+    pub fn skip(config: &Config, now: Instant, window: (f64, f64)) -> Self {
         let a = &config.planner.audition;
         Self {
             candidates: a.skip_candidates as usize,
             repair_rounds: 0,
             max_renders: a.skip_candidates as usize,
             deadline: Some(now + std::time::Duration::from_secs_f64(a.skip_deadline_s)),
+            window: Some(window),
         }
     }
 }
@@ -655,9 +661,12 @@ impl<'a> Auditioner<'a> {
     ) -> Result<Outcome, AuditError> {
         let started = Instant::now();
         let plan_err = |e: dj_planner::PlanError| AuditError::Inconsistent(e.to_string());
-        let candidates = planner
-            .audition_candidates(state, chosen, limits.candidates.max(1))
-            .map_err(plan_err)?;
+        let k = limits.candidates.max(1);
+        let candidates = match limits.window {
+            Some(window) => planner.skip_audition_candidates(state, chosen, k, window),
+            None => planner.audition_candidates(state, chosen, k),
+        }
+        .map_err(plan_err)?;
         let mut tried: Vec<Tried> = Vec::new();
         let mut renders = 0usize;
         let out_of_time = |renders: usize| {
@@ -682,7 +691,14 @@ impl<'a> Auditioner<'a> {
                 repair: None,
             });
             let mut at = tried.len() - 1;
-            for _ in 0..limits.repair_rounds {
+            // A skip is not repaired: a repair is drawn from the pair's options without the
+            // skip's window, and could leave later than the skip promised.
+            let rounds = if limits.window.is_some() {
+                0
+            } else {
+                limits.repair_rounds
+            };
+            for _ in 0..rounds {
                 let Some(v) = tried[at].verdict() else {
                     break;
                 };

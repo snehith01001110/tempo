@@ -1804,7 +1804,7 @@ impl LiveSet {
         let mashups = crate::mashup::kept_among(self.session.planner(), &ids);
         self.auditions.add(crate::audition::Job {
             mashups,
-            deadline: crate::audition::deadline(&self.config, now_s, commit_s, skip),
+            deadline: crate::audition::deadline(&self.config, now_s, commit_s, skip.is_some()),
             plan,
             state,
             chosen,

@@ -1556,7 +1556,7 @@ pub(crate) fn mashup_marks(
 /// exit rules allow it. The map's score, not the key labels, prices the notes; the audition
 /// still judges the key clash and the vocals (S9, S6).
 fn mashup(p: &PairInput<'_>, cfg: &PlannerConfig, ratio: f64, out: &mut Best) {
-    if p.express || p.window.is_some() || !cfg.mashup.enabled {
+    if p.express || !cfg.mashup.enabled {
         return;
     }
     if !(p.a.has_stems() && p.b.has_stems()) {
@@ -1634,11 +1634,18 @@ fn mashup(p: &PairInput<'_>, cfg: &PlannerConfig, ratio: f64, out: &mut Best) {
             continue;
         };
         if a_start < p.a_free_from_s - EPS_S
-            || a_end < exit_from(p, cfg)
             || a_end > p.a.audible().1 + EPS_S
             || b_free > p.b.audible().1
         {
             continue;
+        }
+        // A skip (TX-12) takes a passage only when the whole of it, ramp included, lies in its
+        // window: the outgoing song is gone within the wait the skip promised. It leaves when
+        // asked, not after its hooks.
+        match p.window {
+            Some((lo, hi)) if a_start < lo - EPS_S || a_end > hi + EPS_S => continue,
+            None if a_end < exit_from(p, cfg) => continue,
+            _ => {}
         }
         let technique = cfg.templates.get(TemplateKind::MashupPassage).base
             + cfg.mashup.misfit_cost * (1.0 - f64::from(fit.score)).max(0.0);

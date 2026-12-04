@@ -46,8 +46,9 @@ pub(crate) struct Job {
     /// Where the stems of those with stems ready are read from (TX-06), if the build
     /// separates: stem techniques are auditioned as they play.
     pub(crate) stems: Option<crate::library::StemSource>,
-    /// A skip: the short form.
-    pub(crate) skip: bool,
+    /// A skip: the short form, its candidates inside the skip's window (seconds of the
+    /// outgoing song, TX-12).
+    pub(crate) skip: Option<(f64, f64)>,
     /// Wall-clock instant it must be done by.
     pub(crate) deadline: Instant,
 }
@@ -210,10 +211,9 @@ pub(crate) fn audition(config: &Config, job: &Job) -> Result<Done, String> {
             .cloned()
             .ok_or_else(|| EngineError::Load(format!("track {id} is not loaded")))
     };
-    let mut limits = if job.skip {
-        Limits::skip(config, Instant::now())
-    } else {
-        Limits::of(config)
+    let mut limits = match job.skip {
+        Some(window) => Limits::skip(config, Instant::now(), window),
+        None => Limits::of(config),
     };
     limits.deadline = Some(
         limits
