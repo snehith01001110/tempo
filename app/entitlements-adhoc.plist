@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The shell's entitlements in an ad-hoc build only (scripts/app with no identity; ADR 0040).
+     Ad-hoc signatures carry no Team ID, and the hardened runtime's library validation refuses
+     a framework whose Team ID differs from the process's, so the shell could not load Sparkle.
+     A Developer ID build signs both with one Team ID and uses entitlements.plist, which is
+     empty. Never used for a build that leaves this Mac. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

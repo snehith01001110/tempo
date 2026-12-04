@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Builds the app: a macOS bundle with the engine inside (RL-06, ADR 0040).
 #
-#   scripts/app [--out DIR]
+#   scripts/app [--out DIR] [--sign IDENTITY]
 #
 # The sellable configuration only (docs/m10/plan.md section 5): the engine with default
 # features (the research-models feature is refused: the personal build is
 # `scripts/console --research`, never an app), the models marked `ship = "yes"` in
 # models/MANIFEST.toml with their licence texts, the third-party notices and the built console.
-# Ad-hoc signed with the hardened runtime, so it runs on this Mac; `scripts/release` signs it
-# for distribution. Apple Silicon only. Works from a clean checkout (installs the UI's packages
+# Signed with the hardened runtime: ad hoc by default, so it runs on this Mac; `--sign`
+# names a Developer ID identity (`scripts/release` passes it). Apple Silicon only. Sparkle
+# (the updater, RL-07) is inside, off unless the update settings below are given. Works from a clean checkout (installs the UI's packages
 # when they are missing).
 #
 # Writes DIR/<name>.app (default target/app), where <name> is dj_core::PRODUCT_NAME.
@@ -27,10 +28,15 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/target/app"
+identity="-"
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
       out="${2:?--out needs a directory}"
+      shift
+      ;;
+    --sign)
+      identity="${2:?--sign needs an identity}"
       shift
       ;;
     --features | --features=* | --research | --all-features)
@@ -93,20 +99,27 @@ fi
 say "building the console"
 (cd "$root/ui" && npx vite build --logLevel error) || die "the console did not build"
 
-# --- The shell ----------------------------------------------------------------------------
-work="$root/target/app-build"
+# --- The shell, with Sparkle --------------------------------------------------------------
+sparkle="$("$root/scripts/fetch-sparkle")" || die "could not fetch Sparkle"
+work="$out/.shell-build"
 rm -rf "$work"
 mkdir -p "$work"
 say "building the shell"
 swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library \
+  -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   "$root"/app/Sources/*.swift -o "$work/shell" || die "the shell did not build"
 
 # --- The bundle ---------------------------------------------------------------------------
 app="$out/$name.app"
 rm -rf "$app"
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources/models"
+mkdir -p "$contents/MacOS" "$contents/Resources/models" "$contents/Frameworks"
 cp "$work/shell" "$contents/MacOS/$name"
+# Sparkle, its arm64 code only, without the XPC services (they serve sandboxed apps; this
+# one is not sandboxed).
+ditto --arch arm64 "$sparkle/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
+rm -rf "$contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" \
+  "$contents/Frameworks/Sparkle.framework/XPCServices"
 cp "$engine" "$contents/MacOS/dj-engine"
 cp -R "$root/ui/dist" "$contents/Resources/ui"
 cp "$root/THIRD-PARTY-NOTICES" "$contents/Resources/THIRD-PARTY-NOTICES"
@@ -149,13 +162,37 @@ set_plist SUFeedURL "${DJ_UPDATE_FEED_URL:-}"
 set_plist SUPublicEDKey "${DJ_UPDATE_PUBLIC_KEY:-}"
 plutil -lint -s "$plist" || die "Info.plist is not valid"
 
-# --- Ad-hoc signature with the hardened runtime -------------------------------------------
-say "signing ad hoc (hardened runtime)"
-codesign --force --sign - --options runtime --timestamp=none \
-  --identifier "$bundle_id.engine" --entitlements "$root/app/entitlements.plist" \
-  "$contents/MacOS/dj-engine"
-codesign --force --sign - --options runtime --timestamp=none \
-  --entitlements "$root/app/entitlements.plist" "$app"
+# --- Signature with the hardened runtime, inside out --------------------------------------
+if [ "$identity" = "-" ]; then
+  say "signing ad hoc (hardened runtime)"
+  stamp=(--timestamp=none)
+else
+  say "signing as $identity (hardened runtime, secure timestamp)"
+  stamp=(--timestamp)
+fi
+sign() {
+  local said
+  said="$(codesign --force --sign "$identity" --options runtime "${stamp[@]}" "$@" 2>&1)" ||
+    die "codesign failed on ${*: -1}: $said"
+}
+fw="$contents/Frameworks/Sparkle.framework"
+sign "$fw/Versions/B/Autoupdate"
+sign "$fw/Versions/B/Updater.app"
+sign "$fw"
+sign --identifier "$bundle_id.engine" --entitlements "$root/app/entitlements.plist" "$contents/MacOS/dj-engine"
+# An ad-hoc signature has no Team ID, so library validation would refuse Sparkle: the ad-hoc
+# shell alone may load it (app/entitlements-adhoc.plist). Developer ID: one Team ID, none needed.
+# Its designated requirement is its cdhash, which changes with every build; Sparkle installs an
+# update only if the new app meets the old one's requirement, so the ad-hoc app names its
+# identifier as its requirement (scripts/update-check). The EdDSA signature is what an update is
+# checked by; a Developer ID build keeps Apple's requirement (its Team ID).
+if [ "$identity" = "-" ]; then
+  sign --entitlements "$root/app/entitlements-adhoc.plist" \
+    "-r=designated => identifier \"$bundle_id\"" "$app"
+else
+  sign --entitlements "$root/app/entitlements.plist" "$app"
+fi
 codesign --verify --strict --deep "$app" || die "the signature does not verify"
+rm -rf "$work"
 
 say "built $app ($(du -sh "$app" | cut -f1), version $version build $build, $shipped shippable model file(s))"

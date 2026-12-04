@@ -31,6 +31,8 @@ jobs:
         run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: The app's shell compiles, with Sparkle (RL-06, RL-07; scripts/app builds the whole bundle)
+        run: swiftc -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library -F "$(scripts/fetch-sparkle)" -typecheck app/Sources/*.swift
 
   test:
     name: tests (no model files)
@@ -99,7 +101,7 @@ jobs:
           retention-days: 7
 
   e2e:
-    name: UI end to end (dj serve, Chromium, audio smoke check)
+    name: UI end to end (dj serve, Chromium and WebKit, audio smoke check)
     needs: ui
     runs-on: macos-26 # the engine's only platform
     steps:
@@ -130,8 +132,8 @@ jobs:
         with:
           path: ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
-      - name: Install Chromium
-        run: npx playwright install chromium
+      - name: Install Chromium and WebKit (the app's web view, RL-06)
+        run: npx playwright install chromium webkit
         working-directory: ui
       - name: End-to-end tests
         run: npm run e2e

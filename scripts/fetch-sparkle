@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Fetches Sparkle, the updater the app bundles (RL-07, ADR 0040), into target/sparkle/VERSION,
+# verified by its SHA-256, and prints that directory. Does nothing when it is already there.
+#
+#   scripts/fetch-sparkle
+#
+# Sparkle is MIT, with bsdiff (BSD-2-Clause), sais-lite (MIT), orlp/ed25519 (zlib) and
+# SUSignatureVerifier (BSD-2-Clause) inside; all are in THIRD-PARTY-NOTICES
+# (notices/hand-kept.toml, `[[bundled]]`). Read at the source for this version:
+# https://github.com/sparkle-project/Sparkle/blob/2.10.1/LICENSE
+# Changing the version: update the hash (GitHub lists each asset's digest), the notices entry
+# and its licence file, and run the update check (scripts/update-check).
+set -euo pipefail
+
+version=2.10.1
+sha256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+url="https://github.com/sparkle-project/Sparkle/releases/download/$version/Sparkle-$version.tar.xz"
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$root/target/sparkle/$version"
+if [ -f "$dir/.verified" ]; then
+  echo "$dir"
+  exit 0
+fi
+rm -rf "$dir"
+mkdir -p "$dir"
+archive="$dir.tar.xz"
+curl -sSfL --retry 3 -o "$archive" "$url" || {
+  echo "fetch-sparkle: could not download $url" >&2
+  exit 1
+}
+got="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
+if [ "$got" != "$sha256" ]; then
+  rm -f "$archive"
+  echo "fetch-sparkle: $url has SHA-256 $got, expected $sha256; refusing it" >&2
+  exit 1
+fi
+tar -xf "$archive" -C "$dir" Sparkle.framework bin/generate_keys bin/sign_update bin/generate_appcast LICENSE
+rm -f "$archive"
+touch "$dir/.verified"
+echo "$dir"
