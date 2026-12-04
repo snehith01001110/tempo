@@ -1025,6 +1025,11 @@
           "description": "Whether this build lets the console offer number-and-letter key codes (`8A`) as a way\nto show keys. Off in the sellable build (ADR 0041).",
           "type": "boolean"
         },
+        "personal_build": {
+          "default": false,
+          "description": "Whether this engine is the personal build (`research-models`, ADR 0024): never to be\ndistributed. The console says so in Health. Absent from older engines: `false`.",
+          "type": "boolean"
+        },
         "session_id": {
           "description": "The set these tracks belong to (as in the status).",
           "type": "string"
@@ -1041,7 +1046,8 @@
         "session_id",
         "folder",
         "tracks",
-        "letter_key_codes"
+        "letter_key_codes",
+        "personal_build"
       ],
       "type": "object"
     },

@@ -1,11 +1,13 @@
 // Health (HU-18), a sheet over the show (SH-08): the fault counters, each with its unit and a
 // plain sentence when it is not fine; the budgets of `dj bench` (PF-01) that can be read live,
-// as they stand; what runs in the background; the ratings; the licences. In words, not
-// colours (colours mean sound over the show).
+// as they stand; what runs in the background; the ratings; the licences; and, in the personal
+// build, that it is never to be distributed (ADR 0024). In words, not colours (colours mean
+// sound over the show).
 
 import { useEffect, useState } from "react";
 import { shallowEqual, useStatus } from "../../api/hooks.tsx";
 import type { LibraryStatus, MetricsView } from "../../api/types.gen.ts";
+import { useLibrary } from "../../app/library.tsx";
 import { Panel } from "../../design/primitives.tsx";
 import { type ShowStats, showStats } from "../../show/stats.ts";
 import s from "./health.module.css";
@@ -230,11 +232,29 @@ function Ratings() {
   );
 }
 
+/** What the personal build's Health says about itself (ADR 0024). */
+export const PERSONAL_BUILD_LABEL = "Personal build — not for distribution";
+
+/** The personal build names itself; the sellable build says nothing about its build. */
+function Build() {
+  const lib = useLibrary();
+  if (lib.kind !== "ready" || !lib.library.personal_build) return null;
+  return (
+    <Panel title="This build" flat>
+      <p>{PERSONAL_BUILD_LABEL}</p>
+      <p className={s.muted}>
+        It may use research-only models, whose terms forbid giving it to anyone else.
+      </p>
+    </Panel>
+  );
+}
+
 export function Health() {
   const m = useStatus((st) => st.status?.metrics ?? null, shallowEqual);
   const playing = useStatus((st) => st.status?.playing != null);
   return (
     <div className={s.grid}>
+      <Build />
       <Panel title="Engine" flat>
         {!m ? (
           <p className={s.muted}>No engine status yet.</p>

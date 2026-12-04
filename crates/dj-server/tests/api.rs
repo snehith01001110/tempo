@@ -273,6 +273,10 @@ fn the_library_is_listed_from_memory() {
         "{body}"
     );
     assert!(!v.letter_key_codes, "off unless the build allows them");
+    assert!(
+        !v.personal_build,
+        "the sellable build unless the engine says otherwise"
+    );
     // Without a UI, nothing is served outside the API.
     let (code, _) = http(server.addr(), "GET", "/", &[], "");
     assert_eq!(code, 404);

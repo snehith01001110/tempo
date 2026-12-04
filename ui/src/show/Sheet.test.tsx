@@ -3,6 +3,7 @@
 // show or the browser's hash; the steering controls and their keys rest under a sheet.
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { PERSONAL_BUILD_LABEL } from "../screens/health/Health.tsx";
 import { recordedLibrary } from "../test/recording.ts";
 import { fakeClient, renderApp } from "../test/render-app.tsx";
 import { status } from "../test/status.ts";
@@ -123,4 +124,18 @@ test("a sheet opens over a still state too (Health with no music)", async () => 
   const sheet = screen.getByRole("dialog", { name: "Health" });
   expect(within(sheet).getByRole("region", { name: "Licences" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Choose a music folder" })).toBeInTheDocument();
+  // The sellable build says nothing about its build.
+  expect(within(sheet).queryByText(PERSONAL_BUILD_LABEL)).toBeNull();
+});
+
+// The personal app (ADR 0024): Health names the build that must never be given away.
+test("Health names the personal build", async () => {
+  window.location.hash = "#/health";
+  const client = fakeClient({
+    getLibrary: async () => ({ ...recordedLibrary, personal_build: true }),
+  });
+  const { socket } = renderApp(client);
+  act(() => socket().send(status()));
+  const sheet = screen.getByRole("dialog", { name: "Health" });
+  expect(await within(sheet).findByText(PERSONAL_BUILD_LABEL)).toBeInTheDocument();
 });

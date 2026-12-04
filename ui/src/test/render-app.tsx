@@ -44,6 +44,7 @@ export const fakeClient = (over: Partial<Client> = {}): Client & { sent: unknown
         folder: null,
         tracks: [],
         letter_key_codes: false,
+        personal_build: false,
       } satisfies LibraryView;
     },
     async pickFolder() {

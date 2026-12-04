@@ -392,6 +392,11 @@ export type LibraryView = {
    * to show keys. Off in the sellable build (ADR 0041).
    */
   letter_key_codes: boolean;
+  /**
+   * Whether this engine is the personal build (`research-models`, ADR 0024): never to be
+   * distributed. The console says so in Health. Absent from older engines: `false`.
+   */
+  personal_build: boolean;
   /** The set these tracks belong to (as in the status). */
   session_id: string;
   /** Every playable track, ordered by name. */

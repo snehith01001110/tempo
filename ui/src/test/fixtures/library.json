@@ -1,6 +1,6 @@
 {
-  "session_id": "1a23e6cdd6c-e689",
-  "folder": "/private/var/folders/gw/hz66jds52jv5tnn8747s8_800000gn/T/tmp.WCHFeSBlrH",
+  "session_id": "1a23e9903dd-da0",
+  "folder": "/private/var/folders/gw/hz66jds52jv5tnn8747s8_800000gn/T/tmp.dCegxi0gfy",
   "tracks": [
     {
       "id": "01fadf2ccdec3380dc3295c8751d79aba65454df0336721ac1917030b1f51c21",
@@ -55,5 +55,6 @@
       "capability": "full"
     }
   ],
-  "letter_key_codes": false
+  "letter_key_codes": false,
+  "personal_build": false
 }

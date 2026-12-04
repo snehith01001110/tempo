@@ -358,6 +358,8 @@ pub struct ApiOptions {
     /// Whether the console may offer number-and-letter key codes
     /// ([`LibraryView::letter_key_codes`]); the personal build only (ADR 0041).
     pub letter_key_codes: bool,
+    /// Whether this engine is the personal build ([`LibraryView::personal_build`], ADR 0024).
+    pub personal_build: bool,
 }
 
 /// The control loop's side of the API.
@@ -372,6 +374,7 @@ pub struct ControlLink {
     set_log: watch::Sender<Arc<crate::transition_detail::SetLogView>>,
     session_id: String,
     letter_key_codes: bool,
+    personal_build: bool,
 }
 
 /// Transition details by id.
@@ -428,6 +431,7 @@ impl ControlLink {
             folder,
             tracks,
             letter_key_codes: self.letter_key_codes,
+            personal_build: self.personal_build,
         }));
     }
 
@@ -506,6 +510,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         folder: None,
         tracks: options.library,
         letter_key_codes: options.letter_key_codes,
+        personal_build: options.personal_build,
     }));
     // Until the control loop first publishes, clients already see this process's id.
     let (status_tx, status_rx) = watch::channel(StatusView {
@@ -586,6 +591,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
             set_log: set_log_tx,
             session_id: options.session_id,
             letter_key_codes: options.letter_key_codes,
+            personal_build: options.personal_build,
         },
     ))
 }

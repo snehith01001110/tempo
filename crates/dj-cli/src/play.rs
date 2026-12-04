@@ -199,6 +199,8 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         allow_origins: args.allow_origins.clone(),
         // Number-and-letter key codes wait for counsel in the sellable build (ADR 0041).
         letter_key_codes: dj_analysis::models::RESEARCH_MODELS_BUILT,
+        // The personal build says so in Health (ADR 0024).
+        personal_build: dj_analysis::models::RESEARCH_MODELS_BUILT,
     };
     let with_ui = options.ui.is_some();
     let (server, mut link) = dj_server::serve(args.listen, options)
