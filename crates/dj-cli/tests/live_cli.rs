@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use dj_fixtures::{WavFormat, catalog, render, write_fixture};
@@ -250,13 +250,25 @@ fn spawn_serve(args: &[&std::ffi::OsStr], env: &[(&str, &str)]) -> (std::process
     (child, addr)
 }
 
+/// A configuration whose set starts once the test library's four tracks are all analysed, as
+/// the tests that list the library or ask for a track by name at once assume (the default
+/// starts on two, PF-03); written under `dir`.
+fn whole_folder_config(dir: &Path) -> PathBuf {
+    let config = dir.join("whole-folder.toml");
+    std::fs::write(&config, "[library]\nstart_after_tracks = 4\n").unwrap();
+    config
+}
+
 #[test]
 fn serve_starts_without_music_and_plays_the_folder_a_client_chooses() {
     let tmp = tempfile::tempdir().unwrap();
     let music = tmp.path().join("music");
     library(&music);
     let state = tmp.path().join("state");
+    let config = whole_folder_config(tmp.path());
     let common: Vec<std::ffi::OsString> = vec![
+        "--config".into(),
+        config.into(),
         "--db".into(),
         tmp.path().join("lib.sqlite").into(),
         "--models".into(),
@@ -389,8 +401,11 @@ fn serve_takes_api_commands_saves_the_session_and_resumes() {
     let music = tmp.path().join("music");
     library(&music);
     let state = tmp.path().join("state");
+    let config = whole_folder_config(tmp.path());
     let common = |cmd: &mut Command| {
         cmd.arg(&music)
+            .arg("--config")
+            .arg(&config)
             .arg("--db")
             .arg(tmp.path().join("lib.sqlite"))
             .arg("--models")

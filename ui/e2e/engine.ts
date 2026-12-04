@@ -3,7 +3,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -68,9 +68,15 @@ export async function startEngine(opts: {
 }): Promise<Engine> {
   if (!existsSync(DJ))
     throw new Error(`${DJ} is missing; build it: cargo build --release -p dj-cli`);
+  // The set starts once all four tracks are analysed, as the tests that list the library or
+  // name a track at once assume (the default starts on two, PF-03).
+  const config = join(opts.home, "whole-folder.toml");
+  writeFileSync(config, `[library]\nstart_after_tracks = ${TRACKS.length}\n`);
   const args = [
     "serve",
     ...(opts.music ? [opts.music] : []),
+    "--config",
+    config,
     "--mock",
     "--models",
     join(opts.home, "no-models"),
