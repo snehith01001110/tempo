@@ -145,14 +145,12 @@ again; the live process waits for it (and stops waiting when its folder is chang
   grown in place by remapping it copy-on-write; its pages are then faulted in on first read,
   which is the render thread. The first build of this loader ran 115 underruns in the
   playback bench and its resident size read 86 MB with 300 MB held for that reason.
-- **A dropped song's memory is not given back at once, for now.** macOS keeps freed large
-  blocks resident for reuse (and does not reuse one for a smaller song), so after a
-  transition the process holds about a song more than it uses: 318 MB with three songs held,
-  417 MB after a transition with the same three. Restarting `dj play` and `dj serve` with
-  `MallocLargeCache=0` brought steady memory to 326 MB, but the debug build's measurer of
-  played transitions then missed its 90 s deadline (`live_cli`, twice; it passes with the
-  cache on), so it is not done. Next: hand freed song buffers back explicitly (their own
-  mapping, or `madvise` before they are freed) instead of changing the allocator.
+- **A dropped song's memory is given back at once** (amended by ADR 0049). macOS keeps freed
+  large blocks resident for reuse: after a transition the process held about a song more than
+  it used (318 MB with three songs held, 417 MB after a transition with the same three).
+  `MallocLargeCache=0` met the budget but slowed every large allocation (the debug build's
+  measurer of played transitions missed `live_cli`'s 90 s deadline). The `dj` binary's
+  allocator now maps blocks of 8 MB or more itself and unmaps them when freed (ADR 0049).
 - **Buffers are shared, not copied.** The engine's media, the offline renderer and the
   measurer of played transitions hold `Arc<TrackBuffer>`; the measurer borrows the player's.
   Its renders of each song alone stay whole clips: the audit's body level is a percentile of

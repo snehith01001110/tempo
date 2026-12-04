@@ -29,6 +29,10 @@ mod separate;
 mod soak;
 mod stems;
 
+/// Freed songs go back to the system at once (PF-04, ADR 0049).
+#[global_allocator]
+static ALLOCATOR: ffi::alloc::DjAllocator = ffi::alloc::DjAllocator;
+
 /// The git commit this binary was built from (`-dirty` with local changes), from `build.rs`.
 pub(crate) const BUILD_COMMIT: &str = env!("DJ_BUILD_COMMIT");
 

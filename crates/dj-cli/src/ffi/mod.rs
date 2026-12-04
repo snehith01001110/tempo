@@ -1,6 +1,7 @@
 //! Thin wrappers over operating-system calls. The only `unsafe` in this crate lives here.
 #![allow(unsafe_code)]
 
+pub(crate) mod alloc;
 pub(crate) mod music_understanding;
 pub(crate) mod realtime;
 
