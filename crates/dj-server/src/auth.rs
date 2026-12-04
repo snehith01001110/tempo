@@ -1,6 +1,6 @@
 //! The API's token and its command rate limit (RL-05, ADR 0019).
 //!
-//! Host and Origin checks ([`crate::guard`]) keep other websites' pages out, but not another
+//! Host and Origin checks (the `guard` module) keep other websites' pages out, but not another
 //! program on the Mac. So the engine makes a random token at start, and a request must carry
 //! it to change anything or to read anything that names a song:
 //!

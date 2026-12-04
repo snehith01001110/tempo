@@ -523,7 +523,7 @@ impl Session {
         seconds * self.sr * BYTES_PER_FRAME <= budget
     }
 
-    /// Songs planned past the one coming in: [`PLAN_AHEAD`], or one when the songs would not
+    /// Songs planned past the one coming in: two (`PLAN_AHEAD`), or one when the songs would not
     /// fit the memory budget for decoded audio (PF-04).
     pub fn plan_ahead(&self) -> usize {
         if self.short_of_memory { 1 } else { PLAN_AHEAD }

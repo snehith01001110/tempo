@@ -3,9 +3,9 @@
 //! The render thread runs ahead and writes into a lock-free ring; the output device's callback
 //! only copies from that ring through a [`FrameSource`]. On underrun the source fades to
 //! silence over a few milliseconds and counts an xrun; it never blocks. Between the two sits a
-//! [`DeviceAdapter`], which converts to the device's rate and channels when they differ from
-//! the engine's (ADR 0044). The mock and CoreAudio share the decisions that keep the device
-//! open; only the device differs.
+//! [`DeviceAdapter`](crate::DeviceAdapter), which converts to the device's rate and channels
+//! when they differ from the engine's (ADR 0044). The mock and CoreAudio share the decisions
+//! that keep the device open; only the device differs.
 
 use std::time::{Duration, Instant};
 

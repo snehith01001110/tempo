@@ -3,7 +3,7 @@
 //! A seam is a jump inside a clip (a loop's wrap, a roll). The engine plays it as a crossfade
 //! that ends on the jump, so the beat jumped to lands whole; the seam is measured at the
 //! middle of that crossfade, where a badly matched jump would show, with
-//! [`seam_rise_db`](crate::metrics::seam_rise_db).
+//! [`seam_rise_db`].
 
 use dj_core::timeline::Timeline;
 

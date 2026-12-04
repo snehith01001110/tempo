@@ -2,9 +2,9 @@
 //!
 //! On an 8 GB Mac the live process cannot analyse, measure, audition and separate beside a
 //! playing set all at once. Every heavy job registers here and asks at each chunk boundary
-//! whether it may go on ([`Ticket::checkpoint`]). While a set plays one job runs at a time, the
-//! one with the most right of way ([`JobKind`]); with nothing playing, up to the worker rule's
-//! number run side by side. After an underrun everything waits 60 s; while the system reports
+//! whether it may go on ([`Ticket::checkpoint_unless`]). While a set plays one job runs at a
+//! time, the one with the most right of way ([`JobKind`]); with nothing playing, up to the
+//! worker rule's number run side by side. After an underrun everything waits 60 s; while the system reports
 //! memory pressure everything but audition waits, and at critical pressure audition too (it
 //! then falls back to prediction, [`Scheduler::audition_allowed`]).
 //!
@@ -191,7 +191,7 @@ impl Scheduler {
         self.inner.1.notify_all();
     }
 
-    /// Registers a job; it runs from its first [`Ticket::checkpoint`].
+    /// Registers a job; it runs from its first [`Ticket::checkpoint_unless`].
     pub(crate) fn register(&self, kind: JobKind) -> Ticket {
         let mut s = self.lock();
         let id = s.next_id;
@@ -299,8 +299,8 @@ impl Ticket {
         self.checkpoint_unless(&std::sync::atomic::AtomicBool::new(false));
     }
 
-    /// As [`Ticket::checkpoint`], but gives up when `stop` is set (checked at least every
-    /// 500 ms). Returns whether the job may run.
+    /// Waits until the job may run, as `checkpoint` does, but gives up when `stop` is set (checked
+    /// at least every 500 ms). Returns whether the job may run.
     pub(crate) fn checkpoint_unless(&self, stop: &std::sync::atomic::AtomicBool) -> bool {
         let mut s = self.scheduler.lock();
         loop {
