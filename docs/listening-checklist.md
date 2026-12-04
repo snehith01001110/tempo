@@ -126,3 +126,8 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   the grid; the stretched loop sounds as steady as the native one. Then the same on a real
   song with a held note or a vocal across the wrap, once a technique writes loops (TX-08).
   Measured: S17 −2.5 dB at worst (gate 6 dB), the beat after the loop within 1 ms.
+- [ ] PF-03 cold start (ADR 0037, the opening): choose a folder never analysed. The set should
+  start in about half a minute on one of the folder's first two songs (path order), with the
+  rest arriving while it plays. Listen to the opener and the first two transitions: is the
+  opening as good as a set that waited for eight songs? Listen for any stutter while the
+  opening's two workers run beside the set (measured: 0 underruns at load 50).
