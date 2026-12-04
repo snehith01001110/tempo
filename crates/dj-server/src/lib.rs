@@ -12,6 +12,7 @@ pub mod folder;
 mod golden;
 mod guard;
 pub mod library;
+pub mod licence;
 pub mod notices;
 pub mod record;
 pub mod schema;
@@ -36,6 +37,7 @@ pub use folder::{
     StemsView, WorkView, pick_folder,
 };
 pub use library::{KeyNotation, LibraryTrack, LibraryView, library_tracks};
+pub use licence::{LicenceAck, LicenceCommand, LicenceState, LicenceView, Licensing};
 pub use record::{Cause, RecordContext, TransitionRecord};
 pub use schema::api_schema;
 pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};

@@ -20,6 +20,8 @@
 //! - `POST /v1/library/folder`: play the music in a folder ([`FolderCommand`]).
 //! - `POST /v1/library/pick`: open the folder picker on the engine's machine, then the same.
 //! - `POST /v1/stop`, `POST /v1/play`: stop the music, and play it again or resume it.
+//! - `GET /v1/licence`, `POST /v1/licence`: the product licence ([`crate::licence`]): where it
+//!   stands, and adding a licence file. A build without the licence check answers "off".
 //! - Anything else: the built UI when one was given ([`UiFiles`]), else `404`. An unknown path
 //!   under `/v1` is always `404`.
 //! - `GET /v1/events`: WebSocket; a [`StatusView`] JSON message on every change, and at least
@@ -360,6 +362,9 @@ pub struct ApiOptions {
     pub letter_key_codes: bool,
     /// Whether this engine is the personal build ([`LibraryView::personal_build`], ADR 0024).
     pub personal_build: bool,
+    /// The licence check, in a build that has one (RL-08); `None`: everything is unlocked and
+    /// `GET /v1/licence` says so.
+    pub licensing: Option<Arc<dyn crate::licence::Licensing>>,
 }
 
 /// The control loop's side of the API.
@@ -488,6 +493,7 @@ struct AppState {
     ui: Option<Arc<UiFiles>>,
     /// A folder picker is open; a second one is refused.
     picking: Arc<AtomicBool>,
+    licensing: Option<Arc<dyn crate::licence::Licensing>>,
 }
 
 /// Binds `listen` (errors surface here) and starts the API on its own thread.
@@ -529,6 +535,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
         set_log: set_log_rx,
         ui: options.ui.map(Arc::new),
         picking: Arc::new(AtomicBool::new(false)),
+        licensing: options.licensing.clone(),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -559,6 +566,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                     .route("/v1/library/pick", post(pick_folder))
                     .route("/v1/play", post(play))
                     .route("/v1/stop", post(stop))
+                    .route("/v1/licence", get(licence).post(add_licence))
                     .fallback(fallback)
                     .with_state(state)
                     .layer(axum::middleware::from_fn_with_state(
@@ -895,6 +903,56 @@ async fn pick_folder(State(state): State<AppState>) -> Response {
 
 async fn status(State(state): State<AppState>) -> Response {
     axum::Json(state.status.borrow().clone()).into_response()
+}
+
+/// `GET /v1/licence`: where the product licence stands (RL-08); "off" without the check.
+async fn licence(State(state): State<AppState>) -> Response {
+    let Some(licensing) = state.licensing else {
+        return axum::Json(crate::licence::LicenceView::off()).into_response();
+    };
+    match tokio::task::spawn_blocking(move || licensing.view()).await {
+        Ok(view) => axum::Json(view).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the licence check failed",
+        )
+            .into_response(),
+    }
+}
+
+/// `POST /v1/licence`: verifies a licence file and stores it when it verifies (RL-08).
+async fn add_licence(
+    State(state): State<AppState>,
+    axum::Json(cmd): axum::Json<crate::licence::LicenceCommand>,
+) -> Response {
+    let Some(licensing) = state.licensing else {
+        return axum::Json(crate::licence::refused(
+            "this build does not check a licence: nothing to add",
+            crate::licence::LicenceView::off(),
+        ))
+        .into_response();
+    };
+    if cmd.text.len() > crate::licence::MAX_LICENCE_BYTES {
+        let view = tokio::task::spawn_blocking({
+            let licensing = Arc::clone(&licensing);
+            move || licensing.view()
+        })
+        .await
+        .unwrap_or_default();
+        return axum::Json(crate::licence::refused(
+            "this file is too long to be a licence file",
+            view,
+        ))
+        .into_response();
+    }
+    match tokio::task::spawn_blocking(move || licensing.add(&cmd.text)).await {
+        Ok(ack) => axum::Json(ack).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the licence check failed",
+        )
+            .into_response(),
+    }
 }
 
 /// `GET /v1/licenses`: the third-party notices (RL-03), as plain text.

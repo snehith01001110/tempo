@@ -1216,6 +1216,139 @@
       ],
       "type": "object"
     },
+    "LicenceAck": {
+      "additionalProperties": false,
+      "description": "The answer to adding a licence file.",
+      "properties": {
+        "accepted": {
+          "description": "Whether the licence verified and is now stored.",
+          "type": "boolean"
+        },
+        "licence": {
+          "$ref": "#/$defs/LicenceView",
+          "description": "The licence as it stands after this."
+        },
+        "message": {
+          "description": "Human-readable detail: who it is for, or why it was not accepted.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "accepted",
+        "message",
+        "licence"
+      ],
+      "type": "object"
+    },
+    "LicenceCommand": {
+      "description": "`POST /v1/licence`: add this licence file.",
+      "properties": {
+        "text": {
+          "description": "The licence file's whole text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "LicenceState": {
+      "description": "Where the licence stands.",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "This build does not check a licence: everything is unlocked.",
+          "type": "string"
+        },
+        {
+          "const": "licensed",
+          "description": "A valid licence is in the state directory.",
+          "type": "string"
+        },
+        {
+          "const": "trial",
+          "description": "No valid licence; the trial is running.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "No valid licence and the trial is over: the set playing finishes, a new one does not\nstart. Nothing is deleted.",
+          "type": "string"
+        }
+      ]
+    },
+    "LicenceView": {
+      "additionalProperties": false,
+      "description": "`GET /v1/licence`: the licence as the engine sees it now.",
+      "properties": {
+        "checked": {
+          "description": "Whether this build checks a licence at all. `false`: show nothing about licences.",
+          "type": "boolean"
+        },
+        "expires": {
+          "description": "Its last valid day, `YYYY-MM-DD`, if it expires (`licensed` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The licence's id (`licensed` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "licensee": {
+          "description": "Who the licence is for (`licensed` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "major": {
+          "description": "The major version it covers (`licensed` only).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "problem": {
+          "description": "Why the licence file in the state directory, if there is one, was not accepted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/LicenceState",
+          "description": "Where it stands."
+        },
+        "trial_days_left": {
+          "description": "Whole days of the trial left, rounded up (`trial` only).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "checked",
+        "state",
+        "licensee",
+        "id",
+        "major",
+        "expires",
+        "trial_days_left",
+        "problem"
+      ],
+      "type": "object"
+    },
     "MeasuredView": {
       "additionalProperties": false,
       "description": "What the played transition measured (FB-05), once measured.",

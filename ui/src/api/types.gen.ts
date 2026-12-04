@@ -468,6 +468,45 @@ export type LibraryView = {
   tracks: LibraryTrack[];
 };
 
+/** The answer to adding a licence file. */
+export type LicenceAck = {
+  /** Whether the licence verified and is now stored. */
+  accepted: boolean;
+  /** The licence as it stands after this. */
+  licence: LicenceView;
+  /** Human-readable detail: who it is for, or why it was not accepted. */
+  message: string;
+};
+
+/** `POST /v1/licence`: add this licence file. */
+export type LicenceCommand = {
+  /** The licence file's whole text. */
+  text: string;
+};
+
+/** Where the licence stands. */
+export type LicenceState = "off" | "licensed" | "trial" | "ended";
+
+/** `GET /v1/licence`: the licence as the engine sees it now. */
+export type LicenceView = {
+  /** Whether this build checks a licence at all. `false`: show nothing about licences. */
+  checked: boolean;
+  /** Its last valid day, `YYYY-MM-DD`, if it expires (`licensed` only). */
+  expires: string | null;
+  /** The licence's id (`licensed` only). */
+  id: string | null;
+  /** Who the licence is for (`licensed` only). */
+  licensee: string | null;
+  /** The major version it covers (`licensed` only). */
+  major: number | null;
+  /** Why the licence file in the state directory, if there is one, was not accepted. */
+  problem: string | null;
+  /** Where it stands. */
+  state: LicenceState;
+  /** Whole days of the trial left, rounded up (`trial` only). */
+  trial_days_left: number | null;
+};
+
 /** What the played transition measured (FB-05), once measured. */
 export type MeasuredView = {
   /** Beat offset median, ms (synced blends with clear hits). */

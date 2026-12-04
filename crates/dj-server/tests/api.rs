@@ -417,3 +417,112 @@ fn commands_are_rate_limited() {
     );
     assert_eq!(code, 200);
 }
+
+/// A stand-in licence check: "good" verifies, anything else does not.
+#[derive(Debug, Default)]
+struct FakeLicensing {
+    stored: std::sync::Mutex<Option<String>>,
+}
+
+impl dj_server::Licensing for FakeLicensing {
+    fn view(&self) -> dj_server::LicenceView {
+        match self.stored.lock().unwrap().as_deref() {
+            Some(who) => dj_server::LicenceView {
+                checked: true,
+                state: dj_server::LicenceState::Licensed,
+                licensee: Some(who.to_owned()),
+                ..dj_server::LicenceView::default()
+            },
+            None => dj_server::LicenceView {
+                checked: true,
+                state: dj_server::LicenceState::Trial,
+                trial_days_left: Some(14),
+                ..dj_server::LicenceView::default()
+            },
+        }
+    }
+
+    fn add(&self, text: &str) -> dj_server::LicenceAck {
+        let accepted = text == "good";
+        if accepted {
+            *self.stored.lock().unwrap() = Some("A Buyer".into());
+        }
+        dj_server::LicenceAck {
+            accepted,
+            message: if accepted { "licensed" } else { "not accepted" }.into(),
+            licence: self.view(),
+        }
+    }
+}
+
+/// RL-08: a build without the licence check says "off" and takes no file; one with it shows
+/// where it stands and hands a file to the check, behind the token.
+#[test]
+fn the_licence_is_off_without_the_check_and_added_with_it() {
+    let json = ("Content-Type", "application/json");
+    let (server, _link) = serve("127.0.0.1:0".parse().unwrap(), with_token()).unwrap();
+    let bearer = format!("Bearer {TOKEN}");
+    let auth = ("Authorization", bearer.as_str());
+    let (code, body) = http(server.addr(), "GET", "/v1/licence", &[auth], "");
+    assert_eq!(code, 200, "{body}");
+    let off: dj_server::LicenceView = serde_json::from_str(&body).unwrap();
+    assert_eq!(off, dj_server::LicenceView::off());
+    assert!(!off.checked);
+    let (code, body) = http(
+        server.addr(),
+        "POST",
+        "/v1/licence",
+        &[auth, json],
+        r#"{"text":"good"}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    let ack: dj_server::LicenceAck = serde_json::from_str(&body).unwrap();
+    assert!(!ack.accepted);
+    assert!(ack.message.contains("does not check"), "{}", ack.message);
+    drop(server);
+
+    let options = ApiOptions {
+        licensing: Some(std::sync::Arc::new(FakeLicensing::default())),
+        ..with_token()
+    };
+    let (server, _link) = serve("127.0.0.1:0".parse().unwrap(), options).unwrap();
+    let addr = server.addr();
+    // It names a person: the token is needed to read it, and to add one.
+    let (code, _) = http(addr, "GET", "/v1/licence", &[], "");
+    assert_eq!(code, 401);
+    let (code, _) = http(addr, "POST", "/v1/licence", &[json], r#"{"text":"good"}"#);
+    assert_eq!(code, 401);
+    let (_, body) = http(addr, "GET", "/v1/licence", &[auth], "");
+    let trial: dj_server::LicenceView = serde_json::from_str(&body).unwrap();
+    assert_eq!(trial.state, dj_server::LicenceState::Trial);
+    assert_eq!(trial.trial_days_left, Some(14));
+    let (_, body) = http(
+        addr,
+        "POST",
+        "/v1/licence",
+        &[auth, json],
+        r#"{"text":"bad"}"#,
+    );
+    let ack: dj_server::LicenceAck = serde_json::from_str(&body).unwrap();
+    assert!(!ack.accepted);
+    assert_eq!(ack.licence.state, dj_server::LicenceState::Trial);
+    // Too long to be a licence: refused before the check sees it.
+    let long = serde_json::json!({ "text": "x".repeat(dj_server::licence::MAX_LICENCE_BYTES + 1) })
+        .to_string();
+    let (_, body) = http(addr, "POST", "/v1/licence", &[auth, json], &long);
+    let ack: dj_server::LicenceAck = serde_json::from_str(&body).unwrap();
+    assert!(!ack.accepted && ack.message.contains("too long"), "{body}");
+    let (_, body) = http(
+        addr,
+        "POST",
+        "/v1/licence",
+        &[auth, json],
+        r#"{"text":"good"}"#,
+    );
+    let ack: dj_server::LicenceAck = serde_json::from_str(&body).unwrap();
+    assert!(ack.accepted, "{body}");
+    assert_eq!(ack.licence.state, dj_server::LicenceState::Licensed);
+    let (_, body) = http(addr, "GET", "/v1/licence", &[auth], "");
+    let now: dj_server::LicenceView = serde_json::from_str(&body).unwrap();
+    assert_eq!(now.licensee.as_deref(), Some("A Buyer"));
+}

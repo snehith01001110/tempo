@@ -29,6 +29,7 @@ pub fn api_schema() -> Result<Value, String> {
     add::<FolderCommand>(&mut requests);
     add::<PlayCommand>(&mut requests);
     add::<FeedbackCommand>(&mut requests);
+    add::<crate::licence::LicenceCommand>(&mut requests);
     merge(&mut defs, requests.take_definitions(true))?;
 
     let mut responses = SchemaSettings::draft2020_12()
@@ -42,6 +43,8 @@ pub fn api_schema() -> Result<Value, String> {
     add::<crate::detail::TrackDetailView>(&mut responses);
     add::<crate::transition_detail::TransitionDetailView>(&mut responses);
     add::<crate::transition_detail::SetLogView>(&mut responses);
+    add::<crate::licence::LicenceView>(&mut responses);
+    add::<crate::licence::LicenceAck>(&mut responses);
     merge(&mut defs, responses.take_definitions(true))?;
 
     let mut doc = Map::new();
@@ -162,6 +165,8 @@ mod tests {
             "LibraryTrack",
             "LibraryStatus",
             "FolderAck",
+            "LicenceView",
+            "LicenceAck",
         ] {
             let def = &doc["$defs"][name];
             let props: Vec<&String> = def["properties"].as_object().unwrap().keys().collect();

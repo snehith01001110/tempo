@@ -264,6 +264,7 @@ mod tests {
             "/v1/events",
             "/v1/commands",
             "/v1/tracks/ab/art",
+            "/v1/licence",
         ] {
             assert!(!open_path(p), "{p}");
         }

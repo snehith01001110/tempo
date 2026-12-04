@@ -889,6 +889,7 @@ dependencies = [
  "dj-licence",
  "dj-planner",
  "dj-server",
+ "ed25519-dalek",
  "hound",
  "libc",
  "serde",

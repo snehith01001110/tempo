@@ -44,6 +44,8 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 dj-fixtures.workspace = true
+# TEST-ONLY licence keys for the licence check's tests (`licence-check`).
+ed25519-dalek.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 

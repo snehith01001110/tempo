@@ -201,6 +201,9 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         letter_key_codes: dj_analysis::models::RESEARCH_MODELS_BUILT,
         // The personal build says so in Health (ADR 0024).
         personal_build: dj_analysis::models::RESEARCH_MODELS_BUILT,
+        // The licence as the console shows it, and adding a licence file (RL-08): none
+        // without the licence check.
+        licensing: crate::licence::licensing(&state_dir),
     };
     let with_ui = options.ui.is_some();
     let (server, mut link) = dj_server::serve(args.listen, options)
