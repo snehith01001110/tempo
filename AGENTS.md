@@ -10,8 +10,8 @@ Apple Silicon Mac, steered from a browser console in `ui/`. Milestones: M0 skele
 M1 analysis, M2 offline engine, M3 planner, M4 live playback (groundwork done at M4), M5 API,
 M6 stem interfaces, M7 UI groundwork, M8 transitions and skip (`docs/transitions/plan.md`),
 M9 the feedback loop and the host UI (`docs/host/plan.md`), M10 the show, transitions,
-performance and a sellable build (`docs/m10/plan.md`; it continues the open tickets of M8
-and M9).
+performance and a sellable build (`docs/m10/plan.md`; done with a "Not met" list in
+`docs/acceptance/m10.md`; the owner's hand-over is `docs/m10/handover.md`).
 
 ## Commands
 
@@ -39,6 +39,7 @@ and M9).
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
 | M8 acceptance (transition scorecard on fixture sets) | `cargo test --release -p dj-cli --test acceptance_m8 -- --nocapture` (add `DJ_MODELS_DIR=$PWD/models` for the small-model record) |
 | Audit real music by the M10 protocol (aggregate only is recorded) | `scripts/eval-real --label <name>` (seeds 1 to 5; music from `DJ_EVAL_MUSIC` or `~/.config/dj/eval-music`; `--compare target/eval/<older run>` prints before and after) |
+| The same at the three styles, both builds (TX-10, TX-13) | `scripts/eval-real --label <name>-s0 --style=0`, likewise `--style=0.5` and `--style=1` (extra arguments go to `dj audit`; write `--style=0`, not `--style 0`, which the script reads as a seed list; independent runs can go at once). The personal build's runs plan with stems stored first by the personal build (`target/release/dj separate --library <music dir> --db target/eval/home/library.sqlite --config <research.toml>`) and add `--config <research.toml>` |
 | The listening pack: best, median and worst clip per family and link, before and after (names songs: stays under `target/`) | `scripts/listening-pack --after default=target/eval/<run> --after personal=target/eval/<run> [--before baseline=target/eval/<older run> --db target/eval/home/library.sqlite]`, then open `target/listening/<date>/index.html` |
 | Audit transitions (scorecard, report, clips) | `cargo run --release -p dj-cli -- audit <dir> --out target/eval/<name>` (`--seed N` for another set; open `report.html`) |
 | Feedback report (approval, reasons, blind spots) from the ratings in a state directory | `cargo run --release -p dj-cli -- feedback report --state-dir <dir> --out target/feedback` (open `report.html`; it names songs, never commit it) |
@@ -111,10 +112,12 @@ depend on it). Nothing moves for decoration; the only beat pulse is the now line
 ADR 0031's limits. One dark theme. One colour means one kind of sound everywhere; numbers have
 units, tabular digits and "—" when unknown.
 
-**Feedback data stays home.** `transitions.jsonl`, `feedback.jsonl`, `signals.jsonl`, feedback
-reports and replay clips name the owner's music: they stay in the state directory or under
-`target/`. Only aggregates are committed. The committed sample
-(`crates/dj-cli/tests/data/feedback-sample/`) is synthetic fixture songs only.
+**Feedback data and real music stay home.** `transitions.jsonl`, `feedback.jsonl`,
+`signals.jsonl`, feedback reports, replay clips, `scripts/eval-real`'s per-seed reports and the
+listening pack name the owner's music: they stay in the state directory or under `target/`.
+Only aggregates are committed. The music folder is read only, and its path, or any file,
+artist or album name from it, never goes into the repository or a commit message. The
+committed sample (`crates/dj-cli/tests/data/feedback-sample/`) is synthetic fixture songs only.
 
 **Feedback benchmark.** A change to `dj-planner` (templates, prediction, compile, sequence)
 is committed with the benchmark's aggregate before and after (`scripts/feedback-replay`) in
@@ -135,7 +138,12 @@ allin1, S-KEY weights, libfdk-aac, `ort`. Research-only weights (HTDemucs, SCNet
 trained on restricted data) are banned from anything distributable: they are listed only in
 `models/MANIFEST.research.toml` and compiled in only behind the `research-models` feature,
 which no distributed build has, and run only with `analysis.stems.allow_research_models` on
-(ADR 0024). Never commit, upload or mirror their weights.
+(ADR 0024). Never commit, upload or mirror their weights. The sellable build has no AAC
+decoder of its own (AAC and ALAC go through AudioToolbox, ADR 0039), no letter key codes and
+no "Camelot" in anything that ships, and the product's name in one place
+(`dj_core::PRODUCT_NAME`, `ui/src/product.ts`; ADR 0041). `scripts/release-check` proves all of it on a bundle; its
+`--self-test` must catch every condition broken (ADR 0048), and CI runs
+`scripts/release --dry-run --ci` on every push.
 
 **No Python at runtime.** Developer scripts in `scripts/` are bash. The UI's own tooling
 under `ui/scripts/` is Node (ADR 0018). Python tooling, if ever needed, stays outside the build.
@@ -155,7 +163,9 @@ to `docs/ui/visual-checklist.md`.
 **Running `dj` during development** (scripts, tests, manual checks): set `DJ_HOME` to a
 directory under `target/` and pass `--models` an empty directory. Defaults write the library,
 `session.json` and `commands.jsonl` into `~/Library/Application Support/dj`, the operator's
-real data.
+real data. `dj serve` needs its API token (`DJ_API_TOKEN`, or the one it prints;
+`--no-token` in tests only; RL-05). Analysis workers end with the process that started them
+(ADR 0055); if a killed run leaves `dj analyze-worker` processes behind, that is a bug.
 
 **Commits** are small with one concern each. Keep `main` green: fmt, clippy, tests and
 cargo-deny pass before every commit.
@@ -171,19 +181,29 @@ crates/dj-planner   selection, transitions, requests, compilation to Timeline
 crates/dj-engine    decks, mixer, timeline executor, offline and live output
 crates/dj-server    session state, command log, persistence, API (M5), API schema, UI serving (M7)
 crates/dj-audit     transition audit: meters, scorecard, report (ADR 0022)
+crates/dj-licence   the licence file and trial, compiled in only with `licence-check` (ADR 0040)
+crates/dj-licence-sign  the owner's tool that writes licence files; never bundled
 crates/dj-cli       the `dj` binary
 crates/dj-fixtures  synthetic fixtures with ground truth (test support only)
 config/             generated default configuration
 schemas/            generated JSON schemas (config, timeline, API) and example timeline
 models/             MANIFEST.toml, MANIFEST.research.toml (personal build only, ADR 0024);
                     model files are fetched, not committed
-fixtures/mp3/       small committed MP3 fixtures
-scripts/            fetch-models, make-mp3-fixtures, check-unsafe, console, record-ui-fixtures, eval-real
+fixtures/mp3/, m4a/ small committed MP3 and M4A fixtures (`fixtures/out/` is written, not committed)
+notices/            hand-kept notices and licence texts for THIRD-PARTY-NOTICES (RL-03)
+site/               the starter website (RL-10): one page, no third-party resource
+scripts/            developer scripts (bash): models, fixtures, console, eval-real, listening-pack,
+                    feedback-replay, perf, app, app-check, release, release-check, update-check
 app/                the macOS app's Swift shell (ADR 0040): Sources/, Info.plist, entitlements,
                     probes/ (the first proofs), test/ (the update check's throwaway key tool)
-ui/                 the operator console and room display: React + TypeScript on Vite (ADR 0018,
-                    0030), not a crate: src/control (control screen), src/display (display
-                    scenes, director), src/waveform (renderer), src/host (kit, clock, fetching)
+ui/                 the console, which is the show, and the room display: React + TypeScript on
+                    Vite (ADR 0018, 0030, 0031), not a crate: src/show (scene, projection,
+                    WebGL2 and Canvas 2D renderers, governor, controls, inspector), src/screens
+                    (library, set log, health, now), src/control, src/display, src/waveform,
+                    src/host (kit, clock, fetching)
 docs/               architecture, ADRs, listening and visual checklists, backlog, API
-docs/m10/           the M10 plan and its ticket files (GW, PF, AN, ST, EN, TX, SH, RL, FIN)
+docs/release/       drafts for counsel (EULA, privacy, terms, questions), licensing, updates,
+                    the model mirror, stem vendors, first launch, music sources
+docs/m10/           the M10 plan, its ticket files (GW, PF, AN, ST, EN, TX, SH, RL, FIN) and the
+                    owner's hand-over (`handover.md`)
 ```
