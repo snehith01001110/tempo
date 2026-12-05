@@ -4,7 +4,7 @@
 import { render, screen, within } from "@testing-library/react";
 import type { PlayingView } from "../api/types.gen.ts";
 import { Hud } from "./Hud.tsx";
-import { barsBetween, hudOf } from "./hud.ts";
+import { barsBetween, hudOf, spokenCountdown } from "./hud.ts";
 import { levelOver, liveInput, meterAt, plainInput, steadyWindow } from "./live.ts";
 import { fixtureVisuals, SONGS, songId, storyInput, storyTransition } from "./lookbook.ts";
 import { project } from "./project.ts";
@@ -71,6 +71,34 @@ test("the words as a view: the region, the heading, the facts, the timer, the pr
   const at = `${Math.floor(exit / 60)}:${String(Math.floor(exit % 60)).padStart(2, "0")}`;
   expect(bar).toHaveAttribute("aria-valuetext", `1:12 of 2:51; the mix into next · ${at}`);
   expect(Number(bar.getAttribute("aria-valuenow"))).toBeCloseTo(72, 1);
+});
+
+test("the countdown speaks at 30 s and 10 s, not every second (SH-11)", () => {
+  // Every tenth of a second through the minute before the blend: the words change twice.
+  const said: string[] = [];
+  let last = "";
+  for (let t = blend.start_s - 60; t < blend.start_s + 2; t += 0.1) {
+    const m = hudAt(t);
+    const w = spokenCountdown(m.next, m.nextTitle);
+    if (w !== last && w !== "") said.push(w);
+    last = w;
+  }
+  expect(said).toEqual(["Next mix in 30 seconds, into next", "Next mix in 10 seconds, into next"]);
+  // At the shown count: 0:31 is still silent, 0:30 speaks; 0:11 still says 30.
+  const words = (inS: number, skipping = false) =>
+    spokenCountdown({ inS, bars: null, skipping }, null);
+  expect(words(30.01)).toBe("");
+  expect(words(30)).toBe("Next mix in 30 seconds");
+  expect(words(10.2)).toBe("Next mix in 30 seconds");
+  expect(words(9.6, true)).toBe("Skipping in 10 seconds");
+  expect(words(0)).toBe("");
+  // As a view: a polite live region inside "Now playing"; the timer itself stays silent.
+  render(<Hud model={hudAt(blend.start_s - 12)} />);
+  const now = screen.getByRole("region", { name: "Now playing" });
+  const live = now.querySelector("[aria-live]");
+  expect(live).toHaveAttribute("aria-live", "polite");
+  expect(live).toHaveTextContent("Next mix in 30 seconds, into next");
+  expect(within(now).getByRole("timer", { name: "Next mix in" })).not.toHaveAttribute("aria-live");
 });
 
 test("the line along the bottom: time played, time left, one labelled marker for the mix", () => {

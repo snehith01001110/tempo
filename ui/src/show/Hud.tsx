@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import { Artwork } from "../design/Artwork.tsx";
 import { fixed, mss } from "../host/kit.tsx";
-import { type HudModel, titleOf } from "./hud.ts";
+import { type HudModel, spokenCountdown, titleOf } from "./hud.ts";
 import { ProgressLine } from "./ProgressLine.tsx";
 import s from "./show.module.css";
 
@@ -49,6 +49,10 @@ export function Hud({ model: m, children, large = false }: HudProps) {
           </span>
           <span className={s.countBars}>
             {bars === null ? " " : `in ${bars} ${bars === 1 ? "bar" : "bars"}`}
+          </span>
+          {/* The timer is silent; this speaks at 30 s and 10 s only (SH-11). */}
+          <span className="visually-hidden" aria-live="polite" aria-atomic="true">
+            {spokenCountdown(m.next, m.nextTitle)}
           </span>
         </div>
       )}

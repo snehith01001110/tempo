@@ -53,11 +53,13 @@ export function mss(seconds: number | null | undefined): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** A signed percentage with one decimal: "+1.6 %". */
-export const signedPct = (v: number | null | undefined) =>
-  v === null || v === undefined || !Number.isFinite(v)
-    ? "—"
-    : `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)} %`;
+/** A signed percentage with one decimal: "+1.6 %". What rounds to zero is "+0.0 %", never
+ * "−0.0 %". */
+export const signedPct = (v: number | null | undefined) => {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  const r = Math.abs(v).toFixed(1);
+  return `${v >= 0 || Number(r) === 0 ? "+" : "−"}${r} %`;
+};
 
 export function Readout({
   label,

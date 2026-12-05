@@ -115,6 +115,7 @@ function LineUp({ p, d }: { p: InspectorProps; d: TransitionDetailView }) {
   // Inside the transition, now; otherwise its pivot, so the overlap is in view.
   const t = p.now >= d.start_s - 4 && p.now <= d.end_s + 4 ? p.now : d.pivot_s;
   const bpb = out?.beats_per_bar ?? 4;
+  const bars = Math.max(1, Math.round(d.spec.length_beats / bpb));
   return (
     <Part title="How they line up">
       <div className={s.lineUp}>
@@ -153,8 +154,7 @@ function LineUp({ p, d }: { p: InspectorProps; d: TransitionDetailView }) {
         </dd>
         <dt>Length</dt>
         <dd className={s.mono}>
-          {Math.max(1, Math.round(d.spec.length_beats / bpb))} bars ·{" "}
-          {fixed(d.end_s - d.start_s, 1)} s
+          {bars} {bars === 1 ? "bar" : "bars"} · {fixed(d.end_s - d.start_s, 1)} s
         </dd>
       </dl>
     </Part>
@@ -345,7 +345,8 @@ function InspectorPanel(p: InspectorProps) {
           Close <KeyHint k="I" />
         </Button>
       </header>
-      <div className={s.inspectBody}>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls; the keyboard must reach it for the arrow keys (SH-11, axe's scrollable-region-focusable). */}
+      <div className={s.inspectBody} tabIndex={0}>
         {!d ? (
           <p className={s.muted}>{p.next ? "Planning the next transition…" : "Loading…"}</p>
         ) : (

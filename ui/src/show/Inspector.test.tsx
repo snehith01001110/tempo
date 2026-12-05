@@ -4,6 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { TrackView, TransitionDetailView } from "../api/types.gen.ts";
 import { INTENT } from "../display/techniques.ts";
+import { signedPct } from "../host/kit.tsx";
 import { recordedVisuals } from "../test/recording.ts";
 import { auditionLine, Inspector, type InspectorProps, scoreRows } from "./Inspector.tsx";
 import {
@@ -71,7 +72,19 @@ test("how they line up: one grid, the tempos, the pitch, where it leaves and ent
   expect(up).toHaveTextContent(/Enters.* at bar \d+/);
   expect(up).toHaveTextContent(/Tempo, entering\d+\.\d → \d+\.\d BPM \([+−-]?\d/);
   expect(up).toHaveTextContent(/Pitch(as recorded|[+−]\d+ st)/);
-  expect(up).toHaveTextContent(/Length\d+ bars · \d+\.\d s/);
+  expect(up).toHaveTextContent(/Length\d+ bars? · \d+\.\d s/);
+});
+
+test("how they line up, the recorded roll (SH-11): one bar, and no negative zero", () => {
+  const d = auditionedTransition();
+  open({ detail: d, now: d.pivot_s + 4, next: false });
+  const up = screen.getByRole("region", { name: "How they line up" });
+  // Its incoming deck plays at 123.99996 of 123.999963 BPM: a stretch of −0.00000 %.
+  expect(up).toHaveTextContent("124.0 → 124.0 BPM (+0.0 %)");
+  expect(up).toHaveTextContent(/Length1 bar · 1\.4 s/);
+  expect(signedPct(-0.04)).toBe("+0.0 %");
+  expect(signedPct(-0.05)).toBe("−0.1 %");
+  expect(signedPct(1.6)).toBe("+1.6 %");
 });
 
 test("what the hands do: the moving lanes as curves", () => {

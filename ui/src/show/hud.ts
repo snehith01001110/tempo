@@ -41,6 +41,26 @@ export interface HudFacts {
   fallback: { track: TrackView; position: number | null; duration: number | null } | null;
 }
 
+/** Seconds before the next mix at which a screen reader hears the countdown (SH-11): twice,
+ * not every second. */
+export const SPEAK_AT_S = [30, 10] as const;
+
+/**
+ * The countdown as a screen reader hears it: the words of the last of `SPEAK_AT_S` the
+ * countdown has reached (as shown, whole seconds rounded up), or "" before the first and once
+ * the mix has begun. The words change only at those points, so a polite live region holding
+ * them speaks twice per mix. Pure.
+ */
+export function spokenCountdown(next: HudModel["next"], nextTitle: string | null): string {
+  if (next.inS === null || next.inS <= 0) return "";
+  const shown = Math.ceil(next.inS);
+  let step: number | null = null;
+  for (const at of SPEAK_AT_S) if (shown <= at) step = at;
+  if (step === null) return "";
+  const into = nextTitle ? `, into ${nextTitle}` : "";
+  return `${next.skipping ? "Skipping" : "Next mix"} in ${step} seconds${into}`;
+}
+
 /** Bars of a song whose first beat lies after song time `from` and no later than `to`. */
 export function barsBetween(d: TrackDetailView, from: number, to: number): number {
   let n = 0;

@@ -915,6 +915,13 @@ button.chip {
   gap: 20px;
   align-content: start;
 }
+.inspectBody:focus {
+  outline: none;
+}
+.inspectBody:focus-visible {
+  outline: 2px solid var(--color-focus, var(--color-accent));
+  outline-offset: -2px;
+}
 .inspectLead {
   margin: 0;
   color: var(--color-text-muted);
@@ -1032,6 +1039,12 @@ button.chip {
 }
 .stage[data-inspecting="true"] .controls {
   right: calc(max(420px, 40%) + 24px);
+}
+/* Beside the inspector the cluster reaches the left of the window: the rate card and the
+   toasts stacked above it rise over it (the cluster's tallest control, Skip, is 64 px), so
+   neither ever lies over a control (SH-11). */
+.stage[data-inspecting="true"] .bottomLeft {
+  bottom: calc(96px + 64px + 12px);
 }
 /* Beside the inspector the style says its name only to a screen reader, so the cluster keeps
    one row in a 1280 px window (SH-10); the value and the ends stay. */
