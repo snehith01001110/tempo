@@ -531,3 +531,21 @@ the show, `screens/mockups/show-*.png`; or open `#/mock` in a kit build). Live:
 - [ ] With VoiceOver on: the "Next mix" timer stays silent; "Next mix in 30 seconds, into …"
       is spoken once and "… 10 seconds …" once before each mix; the progress bar reads its
       position, the song's length and where the mix starts.
+
+## M10: the link caption (SH-10, TX-11)
+
+Frames: `ui/test-results/screens/show/sh10-link-*-{1280x720,1440x900,1728x1117}.png` (from
+`e2e/proof.spec.ts`) and `screens/mockups/show-link-*.png`; hand-made links with invented
+words over the blend story, 11 s before the gate.
+
+- [ ] "Both say ‘night’", "Two from Northern Lamps", "A run from the 1980s", "Key lift +2
+      semitones (1m → 3m)", "A change: slower and fewer drums": read from across the room,
+      and does each say why the next song came without explaining too much?
+- [ ] The five-word line ("Both say ‘midnight’, ‘summer’, ‘city’, ‘lights’ and ‘forever’")
+      at 1280 × 720: too long a caption for a glance?
+- [ ] The typographic quotes (‘ ’) in the caption's face beside the straight apostrophes
+      elsewhere ("song's").
+- [ ] The order: the why caption for 6 s, then the link for 6 s, then nothing until the
+      gate. Does the link come too late, or should it come with the choice (the Up next card)?
+- [ ] On the room display (`#/display`), with a real set that plays a link: the caption
+      shows and changes without a jump.

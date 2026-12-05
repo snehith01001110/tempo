@@ -456,7 +456,8 @@ simplicity) and are constants in `ui/src/show/`:
   plan them: the tease is a tease and recall (4 bars, 16 ahead, no voice), the mashup a mashup
   passage (the incoming song's voice, 8 bars), the brake a reset (2 beats) and the wash a
   reverb wash (8 beats). A story of no bars is a landing on the one, as the cut was.
-- **Not done here:** the link caption (TX-11 has not landed).
+- **Not done here:** the link caption (TX-11 had not landed; done below, "SH-10, link
+  caption").
 
 ### SH-11: the proof
 
@@ -487,6 +488,32 @@ simplicity) and are constants in `ui/src/show/`:
   listed below them.
 - **The audio check's bound is 1.5 times the quiet run** (was twice), or the quiet run plus
   250 µs when its worst block is that small; the ratio itself is reported.
+
+### SH-10, link caption (TX-11, ADR 0036)
+
+- **The link caption follows the why caption.** When the next transition's record carries a
+  link, the caption says it for `CAPTION_S` (6 s) right after the why caption, and never past
+  the gate: with the usual warning, the why from 20 s to 14 s before the gate, the link from
+  14 s to 8 s. One caption at a time stays: the mix running, else a pending skip, else the
+  why, then the link. The technique's timing proved in SH-11 is unchanged. A choice made too
+  late for both (the why runs to the gate), and a skip, show no link: the link says why a
+  song was chosen, which a skip's caption does not explain either. The tiles keep their
+  place (the console has none; it has the Up next card).
+- **Its words** (`linkText`, pure), from the record's kind and words (at most five):
+  "Both say ‘night’" (more words: "‘a’, ‘b’ and ‘c’", as many as fit), "Two from
+  Northern Lamps", "A run from the 1980s", "Key lift +2 semitones (1m → 3m)" (a number has
+  its unit; the keys in Open Key, or number-and-letter codes when the console is set to
+  them), "A change: slower and fewer drums". At most 84 characters on one line, as the why
+  caption: fewer title words first, else cut with an ellipsis. Missing words give the kind
+  alone ("Two in a row from one artist", "Key lift"); a title-word link with no word, none.
+- **Where the link comes from:** the status's transition (`TransitionView.link`) at once,
+  else its detail's `spec.link`. The region is named "What links the songs"; on the console
+  it opens the inspector as the other captions do; on the room display it is words only,
+  no button (a caption is neither a control, a rating nor an error).
+- **Proved on hand-made links**: the recorded fixture library has no tags, so the recorded
+  status has `link: null`. `LINK_MOCKS` in the look book holds one invented link of each
+  kind and a title-word link of five words; `#/mock/show?…&link=<name>` puts one on the
+  blend story's transition.
 
 ## Consequences
 
