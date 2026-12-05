@@ -270,43 +270,73 @@ pub(crate) fn pause_process(pid: u32, stop: bool) -> bool {
     unsafe { libc::kill(pid, signal) == 0 }
 }
 
-/// Ends the other processes in this process's group (its analysis workers, paused or not)
-/// with SIGTERM and keeps this one running: SIGTERM is ignored here first. For the moment the
-/// app that started the engine is gone (its standard input closed): the workers go before
-/// anything else can fail, since a print to the dead app's pipe panics, and a panic would
-/// leave them running. Does nothing when this process does not lead its group.
-pub(crate) fn end_workers_in_own_group() {
-    // SAFETY: getpgrp and getpid take no arguments and touch no memory.
-    let (group, me) = unsafe { (libc::getpgrp(), libc::getpid()) };
-    if group != me {
-        return;
-    }
-    // SAFETY: signal with SIG_IGN installs no handler code, only the "ignore" disposition for
-    // this process (the workers are already running, so they do not inherit it); killpg takes
-    // plain integers on this process's own group, which it leads (see `end_own_process_group`).
-    unsafe {
-        libc::signal(libc::SIGTERM, libc::SIG_IGN);
-        libc::killpg(group, libc::SIGCONT);
-        libc::killpg(group, libc::SIGTERM);
-    }
+/// Asks process `pid` (an analysis worker of ours) to end with SIGTERM, continuing it first
+/// with SIGCONT in case the scheduler stopped it (a stopped process holds SIGTERM pending).
+/// Returns whether the signal was sent.
+pub(crate) fn end_process(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: kill takes plain integers; `pid` is a child this process started and still
+    // holds (not yet waited for), so it cannot name another process.
+    unsafe { libc::kill(pid, libc::SIGCONT) == 0 && libc::kill(pid, libc::SIGTERM) == 0 }
 }
 
-/// Ends every other process in this process's group (its analysis workers, paused or not)
-/// with SIGTERM, when this process leads the group, as it does when the app starts it. Then
-/// this process ends too (it is in the group), unless it ignores SIGTERM
-/// ([`end_workers_in_own_group`]). Does nothing when it does not lead its group, so it never
-/// signals a terminal's job or a test runner.
-pub(crate) fn end_own_process_group() {
-    // SAFETY: getpgrp and getpid take no arguments and touch no memory.
-    let (group, me) = unsafe { (libc::getpgrp(), libc::getpid()) };
-    if group != me {
-        return;
+/// Set by [`on_end_signal`]: SIGTERM or SIGHUP arrived.
+static END_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The handler of SIGTERM and SIGHUP in an analysis worker: it only sets [`END_ASKED`] (an
+/// atomic store, safe in a signal handler); the worker's watch thread does the rest.
+extern "C" fn on_end_signal(_signal: libc::c_int) {
+    END_ASKED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Catches SIGTERM and SIGHUP in this process (an analysis worker) so that it can end cleanly
+/// (see [`end_asked`]) instead of where it stands; this also replaces an "ignore" disposition
+/// inherited from whoever started it. SIGHUP is what the system sends a stopped worker whose
+/// parent died (its process group is then orphaned), with SIGCONT. Returns whether both
+/// handlers were installed.
+pub(crate) fn catch_end_signals() -> bool {
+    let handler: extern "C" fn(libc::c_int) = on_end_signal;
+    let mut ok = true;
+    for signal in [libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: sigaction is plain data; all-zero is a valid value, then filled in. The
+        // handler only stores to an atomic, which is async-signal-safe. SA_RESTART keeps the
+        // system calls the worker is in (reads, the database) from failing with EINTR.
+        let rc = unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = handler as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&raw mut action.sa_mask);
+            libc::sigaction(signal, &raw const action, std::ptr::null_mut())
+        };
+        ok &= rc == 0;
     }
-    // SAFETY: killpg takes plain integers; `group` is this process's own group, which it
-    // leads, so only processes this one started (or theirs) are in it. SIGCONT first wakes
-    // workers stopped by the scheduler, which would otherwise hold SIGTERM pending.
+    ok
+}
+
+/// Whether SIGTERM or SIGHUP arrived since [`catch_end_signals`].
+pub(crate) fn end_asked() -> bool {
+    END_ASKED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Ends this process at once with `code` (`_exit`): no exit handlers run, so nothing another
+/// thread is using (a model, Apple's frameworks) is torn down under it.
+pub(crate) fn exit_now(code: i32) -> ! {
+    // SAFETY: _exit takes a plain integer and does not return; it skips exit handlers on
+    // purpose (see above). Open files close; a database write in progress is rolled back by
+    // SQLite's journal at the next open.
+    unsafe { libc::_exit(code) }
+}
+
+/// Ignores SIGTERM in this process from now on: the engine, once the app that started it has
+/// gone, finishes saving the set even if the app's SIGTERM comes first (the app ends it by
+/// force a few seconds later). Its analysis workers catch SIGTERM themselves
+/// ([`catch_end_signals`]), so the disposition they inherit does not matter.
+pub(crate) fn ignore_sigterm() {
+    // SAFETY: signal with SIG_IGN installs no handler code, only the "ignore" disposition for
+    // this process.
     unsafe {
-        libc::killpg(group, libc::SIGCONT);
-        libc::killpg(group, libc::SIGTERM);
+        libc::signal(libc::SIGTERM, libc::SIG_IGN);
     }
 }

@@ -381,10 +381,9 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
             sep.stop();
         }
     }
-    if parent_left {
-        // Analysis workers are processes of their own; they leave with the engine.
-        crate::ffi::end_own_process_group();
-    }
+    // The analysis workers (processes of their own) are ended and waited for, the tracks they
+    // were on put back in the queue; any still there leave when this process does (ADR 0055).
+    crate::analyze::end_workers(Duration::from_secs(3));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -393,10 +392,11 @@ fn stdin_closed() -> mpsc::Receiver<()> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-        // Whoever started the engine is gone: its analysis workers go now, before a print to
-        // the closed output panics and leaves them running (found with the personal app,
-        // whose beat model keeps workers busy longer). The control loop still saves the set.
-        crate::ffi::end_workers_in_own_group();
+        // Whoever started the engine is gone: its analysis workers are asked to end now, and
+        // no new one starts (found with the personal app, whose beat model keeps workers busy
+        // longer). The control loop still saves the set, even if the app's SIGTERM comes first.
+        crate::ffi::ignore_sigterm();
+        crate::analyze::end_workers(std::time::Duration::ZERO);
         let _ = tx.send(());
     });
     rx

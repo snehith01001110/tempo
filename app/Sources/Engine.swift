@@ -139,7 +139,8 @@ final class Engine {
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
-        // A group of its own (so it and its workers can be ended together), and no descriptor
+        // A group of its own (so it can be ended by force with anything it starts; its analysis
+        // workers have groups of their own and leave when it goes, ADR 0055), and no descriptor
         // of this process but the three above.
         // SIGTERM and SIGINT back to their defaults: this process ignores both (it takes them
         // through dispatch sources), and an ignored signal is inherited, so the engine and its

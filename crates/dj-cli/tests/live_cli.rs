@@ -1311,7 +1311,7 @@ fn serve_makes_a_token_and_the_api_needs_it() {
 
 /// RL-06: the app starts the engine in a process group of its own with a pipe on its standard
 /// input. When the pipe closes (the app quit or was killed) the engine stops, and so do its
-/// analysis workers: nothing of it is left running.
+/// analysis workers (ADR 0055): nothing of it is left running.
 #[test]
 fn serve_quits_with_its_workers_when_stdin_closes() {
     use std::io::BufRead;
@@ -1345,14 +1345,22 @@ fn serve_quits_with_its_workers_when_stdin_closes() {
         }
     };
     std::thread::spawn(move || lines.for_each(drop));
+    // The engine's group, and its analysis workers (each in a group of its own, ADR 0055).
+    let workers = format!(
+        "analyze-worker.* --db {}",
+        tmp.path().join("lib.sqlite").display()
+    );
     let in_group = || {
-        let out = Command::new("pgrep").args(["-g", &group]).output().unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .count()
+        let count = |args: &[&str]| {
+            let out = Command::new("pgrep").args(args).output().unwrap();
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count()
+        };
+        count(&["-g", &group]) + count(&["-f", &workers])
     };
-    // Analysis starts: workers join the engine's group.
+    // Analysis starts: the engine starts its workers.
     let choose = format!(r#"{{"folder":{}}}"#, serde_json::json!(music));
     let (code, body) = http(&addr, "POST", "/v1/library/folder", &choose);
     assert_eq!(code, 200, "{body}");

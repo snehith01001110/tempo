@@ -281,3 +281,159 @@ fn workers_leave_before_their_next_track_when_the_process_that_started_them_is_g
     assert!(done <= seen + 2 && done < total, "{done} (seen {seen})");
     assert_eq!(counts.running, 0);
 }
+
+/// A folder of `n` fixture songs, and a home for `dj`, under the build's `target/` (ADR 0055's
+/// tests).
+fn fixture_songs(n: usize) -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = tmp.path().join("music");
+    std::fs::create_dir_all(&dir).unwrap();
+    for spec in dj_fixtures::songs().iter().take(n) {
+        let r = render(spec);
+        write_fixture(&dir, &r, WavFormat::Pcm16).unwrap();
+        std::fs::remove_file(dir.join(format!("{}.truth.json", spec.name))).unwrap();
+    }
+    (tmp, dir)
+}
+
+/// `dj analyze` on `dir` with `workers` workers, started in the background.
+fn start_analysis(tmp: &Path, dir: &Path, db: &Path, workers: usize) -> std::process::Child {
+    dj().args(["analyze"])
+        .arg(dir)
+        .arg("--db")
+        .arg(db)
+        .arg("--models")
+        .arg(tmp.join("no-models"))
+        .args(["--workers", &workers.to_string()])
+        .env("DJ_HOME", tmp.join("home"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// The pids of the analysis workers on `db`.
+fn worker_pids(db: &Path) -> Vec<String> {
+    let out = Command::new("pgrep")
+        .arg("-f")
+        .arg(format!("analyze-worker --db {}", db.display()))
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits until `n` jobs are running on `db`.
+fn wait_running(db: &Path, n: usize) {
+    let started = std::time::Instant::now();
+    loop {
+        let running = Library::open(db)
+            .ok()
+            .and_then(|l| l.job_counts().ok())
+            .map_or(0, |c| c.running);
+        if running >= n {
+            return;
+        }
+        assert!(started.elapsed().as_secs() < 300, "no analysis started");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn signal(pid: &str, signal: &str) {
+    assert!(
+        Command::new("kill")
+            .args([signal, pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+/// Waits up to `secs` for no analysis worker on `db` to be left; panics otherwise.
+fn assert_workers_gone_within(db: &Path, secs: f64, what: &str) -> f64 {
+    let started = std::time::Instant::now();
+    loop {
+        let left = worker_pids(db);
+        if left.is_empty() {
+            return started.elapsed().as_secs_f64();
+        }
+        if started.elapsed().as_secs_f64() > secs {
+            for pid in &left {
+                let _ = Command::new("kill").args(["-KILL", pid]).status();
+            }
+            panic!("{} worker(s) outlived {what} by {secs} s", left.len());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn workers_end_within_seconds_when_their_parent_is_killed_mid_track_even_stopped_ones() {
+    let (tmp, dir) = fixture_songs(6);
+    let db = tmp.path().join("library.sqlite");
+    let mut parent = start_analysis(tmp.path(), &dir, &db, 3);
+    wait_running(&db, 3);
+    let pids = worker_pids(&db);
+    assert_eq!(pids.len(), 3, "{pids:?}");
+    // One worker stopped, as the scheduler stops them while a heavier job runs (PF-07).
+    signal(&pids[0], "-STOP");
+    parent.kill().unwrap(); // SIGKILL: no shutdown of its own
+    parent.wait().unwrap();
+    let took = assert_workers_gone_within(&db, 5.0, "a parent killed with SIGKILL");
+    println!("workers gone {took:.2} s after their parent was killed");
+    // The tracks they were on are back in the queue, their attempts not counted.
+    let mut lib = Library::open(&db).unwrap();
+    let counts = lib.job_counts().unwrap();
+    assert_eq!(counts.running, 0);
+    assert!(counts.queued >= 3, "{counts:?}");
+    while let Some(job) = lib.claim_job(99).unwrap() {
+        assert_eq!(job.attempts, 1, "{}", job.path.display());
+    }
+}
+
+#[test]
+fn a_worker_sent_sigterm_ends_cleanly_and_its_track_is_analysed_by_the_next() {
+    let (tmp, dir) = fixture_songs(3);
+    let db = tmp.path().join("library.sqlite");
+    // Started by a process that ignores SIGTERM, as the engine did once the app had gone: an
+    // ignored signal is inherited, and workers once ignored the SIGTERM that should end them.
+    let mut parent = Command::new("sh")
+        .arg("-c")
+        .arg("trap '' TERM; exec \"$0\" \"$@\"")
+        .arg(env!("CARGO_BIN_EXE_dj"))
+        .arg("analyze")
+        .arg(&dir)
+        .arg("--db")
+        .arg(&db)
+        .arg("--models")
+        .arg(tmp.path().join("no-models"))
+        .args(["--workers", "1"])
+        .env("DJ_HOME", tmp.path().join("home"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_running(&db, 1);
+    let pids = worker_pids(&db);
+    assert_eq!(pids.len(), 1, "{pids:?}");
+    signal(&pids[0], "-TERM");
+    let started = std::time::Instant::now();
+    while worker_pids(&db).contains(&pids[0]) {
+        if started.elapsed().as_secs_f64() > 2.0 {
+            let _ = parent.kill();
+            signal(&pids[0], "-KILL");
+            panic!("a worker ignored SIGTERM");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // It left cleanly (no crash for the run to count) and the run went on with a new worker:
+    // every track analysed, none failed.
+    let out = parent.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("exited with"), "{stderr}");
+    let lib = Library::open(&db).unwrap();
+    let outcomes = lib.outcome_counts().unwrap();
+    assert_eq!((outcomes.complete, outcomes.failed), (3, 0));
+}

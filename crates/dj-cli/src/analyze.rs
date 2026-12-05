@@ -111,6 +111,169 @@ pub(crate) struct WorkerArgs {
     /// that has an analysis under the current setup and no answer stored yet, then leave.
     #[arg(long)]
     pub(crate) system_activity_for: Option<PathBuf>,
+    /// The process that started this worker, holding the other end of its standard input:
+    /// the worker leaves as soon as that process is gone or closes the pipe (ADR 0055).
+    #[arg(long)]
+    pub(crate) parent: Option<u32>,
+}
+
+/// The analysis workers this process has running, and whether it is ending them
+/// ([`end_workers`]). A worker is signalled only while registered, and unregistered only in
+/// the same lock as it is waited for, so a pid signalled never names another process.
+struct Registry {
+    ending: bool,
+    pids: Vec<u32>,
+}
+
+static WORKERS: std::sync::Mutex<Registry> = std::sync::Mutex::new(Registry {
+    ending: false,
+    pids: Vec::new(),
+});
+
+fn registry() -> std::sync::MutexGuard<'static, Registry> {
+    WORKERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether [`end_workers`] was called: no worker starts any more.
+fn ending() -> bool {
+    registry().ending
+}
+
+/// Ends every analysis worker of this process (a normal shutdown, or the app gone): no new one
+/// starts, each one running is asked to end (SIGCONT, then SIGTERM) and puts the track it was
+/// on back in the queue, and the run that started them stops. Waits up to `wait` for them to
+/// be gone. Not real-time code: called by the control loop and the stdin watch only.
+pub(crate) fn end_workers(wait: Duration) {
+    {
+        let mut r = registry();
+        r.ending = true;
+        for &pid in &r.pids {
+            crate::ffi::end_process(pid);
+        }
+    }
+    let started = Instant::now();
+    while !registry().pids.is_empty() && started.elapsed() < wait {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How long a worker asked to end (SIGTERM) has before it is killed: it leaves within
+/// [`WATCH_EVERY`] when it can run at all.
+const END_GRACE: Duration = Duration::from_secs(2);
+
+/// How often a worker checks whether it should leave (see [`watch_for_the_end`]).
+const WATCH_EVERY: Duration = Duration::from_millis(100);
+
+/// An analysis worker process. Its standard input is a pipe whose other end only this process
+/// holds, and it runs in a process group of its own (ADR 0055).
+struct Worker {
+    id: u32,
+    child: Child,
+    reaped: bool,
+}
+
+impl Worker {
+    /// Starts `cmd` and registers it (at once asking it to end if [`end_workers`] was called).
+    fn start(cmd: &mut Command, id: u32) -> anyhow::Result<Self> {
+        let mut r = registry();
+        let child = cmd.spawn().context("starting an analysis worker")?;
+        r.pids.push(child.id());
+        if r.ending {
+            crate::ffi::end_process(child.id());
+        }
+        Ok(Self {
+            id,
+            child,
+            reaped: false,
+        })
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Its exit status once it has exited; it is then waited for and unregistered.
+    fn exited(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let mut r = registry();
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.reaped = true;
+            let pid = self.pid();
+            r.pids.retain(|&p| p != pid);
+        }
+        Ok(status)
+    }
+}
+
+/// The workers of one run. Dropped (the run ends, returns early or fails), each one still
+/// running is asked to end, given [`END_GRACE`], then killed, and waited for.
+#[derive(Default)]
+struct Pool(Vec<Worker>);
+
+impl Pool {
+    /// Asks every worker to end and waits for them (see [`Pool`]).
+    fn end_all(&mut self) {
+        {
+            let _r = registry();
+            for w in self.0.iter().filter(|w| !w.reaped) {
+                crate::ffi::end_process(w.pid());
+            }
+        }
+        let started = Instant::now();
+        loop {
+            let mut left = false;
+            for w in self.0.iter_mut().filter(|w| !w.reaped) {
+                left |= !matches!(w.exited(), Ok(Some(_)) | Err(_));
+            }
+            if !left || started.elapsed() >= END_GRACE {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut r = registry();
+        for w in self.0.iter_mut().filter(|w| !w.reaped) {
+            let _ = w.child.kill();
+            let _ = w.child.wait();
+            w.reaped = true;
+            let pid = w.pid();
+            r.pids.retain(|&p| p != pid);
+        }
+        drop(r);
+        self.0.clear();
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        self.end_all();
+    }
+}
+
+/// The command that starts an analysis worker: `dj analyze-worker` on `db`, with this
+/// process's pid and a pipe on its standard input (it leaves when either is gone), in a
+/// process group of its own (if it is stopped when this process dies, the system wakes it with
+/// SIGHUP and SIGCONT, as a group left without its parent).
+fn worker_command(exe: &Path, common: &Common, db: &Path, background: bool) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new(exe);
+    cmd.arg("analyze-worker");
+    if background {
+        cmd.arg("--background");
+    }
+    cmd.arg("--db").arg(db);
+    if let Some(c) = &common.config {
+        cmd.arg("--config").arg(c);
+    }
+    if let Some(m) = &common.models {
+        cmd.arg("--models").arg(m);
+    }
+    cmd.arg("--parent")
+        .arg(std::process::id().to_string())
+        .stdin(Stdio::piped())
+        .process_group(0);
+    cmd
 }
 
 /// Loads the configuration file, or the defaults.
@@ -479,8 +642,8 @@ fn supervise(
             performance_cores,
         ))
     };
-    let spawn = |id: u32, shape: Shape| -> anyhow::Result<Child> {
-        let mut cmd = Command::new(&exe);
+    let spawn = |id: u32, shape: Shape| -> anyhow::Result<Worker> {
+        let mut cmd = worker_command(&exe, common, db, shape.background);
         cmd.env(MODEL_THREADS_VAR, shape.threads.to_string());
         // Apple's allocator keeps freed memory for reuse by default: a worker's resident size
         // then grows to the sum of every stage's peak, about 900 MB for a 15-minute track. In
@@ -488,50 +651,33 @@ fn supervise(
         // largest stage's (under 700 MB), at the same speed (measured in PF-02, ADR 0037).
         // Read by libmalloc when the process starts; ignored where it is not known.
         cmd.env("MallocSpaceEfficient", "1");
-        cmd.arg("analyze-worker");
-        if shape.background {
-            cmd.arg("--background");
-        }
-        cmd.arg("--db")
-            .arg(db)
-            .arg("--worker-id")
-            .arg(id.to_string())
-            .stdin(Stdio::null());
-        if let Some(c) = &common.config {
-            cmd.arg("--config").arg(c);
-        }
-        if let Some(m) = &common.models {
-            cmd.arg("--models").arg(m);
-        }
-        cmd.spawn().context("starting an analysis worker")
+        cmd.arg("--worker-id").arg(id.to_string());
+        Worker::start(&mut cmd, id)
     };
     let mut next_id = 1u32;
-    let mut children: Vec<(u32, Child)> = Vec::new();
+    let mut children = Pool::default();
     let first = shape_now(lib, playing())?;
     let mut was_background = first.background;
     for _ in 0..first.workers {
-        children.push((next_id, spawn(next_id, first)?));
+        children.0.push(spawn(next_id, first)?);
         next_id += 1;
     }
     let mut restarts = 0;
     let started = Instant::now();
     let mut last_report = Instant::now();
     loop {
-        if cancelled() {
-            for (_, child) in &mut children {
-                crate::ffi::pause_process(child.id(), false);
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+        if cancelled() || ending() {
+            // Each worker puts its track back as it leaves; any it could not are put back here.
+            children.end_all();
             lib.release_running()?;
             return Ok(());
         }
         let mut exited = Vec::new();
         let mut crashed = 0;
-        for (i, (id, child)) in children.iter_mut().enumerate() {
-            if let Some(status) = child.try_wait()? {
+        for (i, w) in children.0.iter_mut().enumerate() {
+            if let Some(status) = w.exited()? {
                 if !status.success() {
-                    tracing::warn!("analysis worker {id} exited with {status}");
+                    tracing::warn!("analysis worker {} exited with {status}", w.id);
                     crashed += 1;
                 }
                 exited.push(i);
@@ -539,9 +685,9 @@ fn supervise(
         }
         let died_unexpectedly = !exited.is_empty();
         for i in exited.into_iter().rev() {
-            children.remove(i);
+            children.0.remove(i);
         }
-        let live: Vec<u32> = children.iter().map(|(id, _)| *id).collect();
+        let live: Vec<u32> = children.0.iter().map(|w| w.id).collect();
         if died_unexpectedly {
             lib.recover_orphans(&live, max_attempts, key)?;
         }
@@ -550,8 +696,8 @@ fn supervise(
         restarts += crashed;
         let admitted = ticket.as_ref().is_none_or(crate::jobs::Ticket::may_run);
         if admitted == paused {
-            for (_, child) in &children {
-                crate::ffi::pause_process(child.id(), !admitted);
+            for w in &children.0 {
+                crate::ffi::pause_process(w.pid(), !admitted);
             }
             paused = !admitted;
         }
@@ -560,24 +706,24 @@ fn supervise(
             // A set plays and the opening is over: every worker drops to background priority
             // at once, and all but one leave after the track they are on (their tracks are not
             // lost).
-            for (_, child) in &children {
-                crate::ffi::background_process(child.id());
+            for w in &children.0 {
+                crate::ffi::background_process(w.pid());
             }
-            let retire: Vec<u32> = children.iter().skip(1).map(|(id, _)| *id).collect();
+            let retire: Vec<u32> = children.0.iter().skip(1).map(|w| w.id).collect();
             lib.retire_workers(&retire)?;
         }
         was_background = now.background;
         let counts = lib.job_counts()?;
         while admitted
             && counts.queued > 0
-            && children.len() < now.workers
+            && children.0.len() < now.workers
             && restarts < MAX_RESTARTS
         {
-            children.push((next_id, spawn(next_id, now)?));
+            children.0.push(spawn(next_id, now)?);
             next_id += 1;
         }
         // Not admitted, with tracks left: wait for the scheduler rather than give up.
-        if children.is_empty() && (admitted || counts.queued == 0) {
+        if children.0.is_empty() && (admitted || counts.queued == 0) {
             break;
         }
         if last_report.elapsed() >= Duration::from_secs(5) {
@@ -591,6 +737,59 @@ fn supervise(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    Ok(())
+}
+
+/// The track a worker is on, shared with its watch ([`watch_for_the_end`]).
+type OnJob = std::sync::Arc<std::sync::Mutex<Option<dj_core::ids::TrackId>>>;
+
+fn lock(on: &OnJob) -> std::sync::MutexGuard<'_, Option<dj_core::ids::TrackId>> {
+    on.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Ends this worker, on threads of its own, as soon as it has no reason to go on (ADR 0055):
+/// SIGTERM or SIGHUP arrived; the pipe on its standard input from `parent` closed (that
+/// process is gone, even killed, or dropped the worker); or its parent is no longer `parent`
+/// (the process that started it, when not given). It puts the track it was on back in the
+/// queue without counting an attempt (through `lib`, a connection of its own), then ends at
+/// once: it never waits for the track to finish.
+fn watch_for_the_end(
+    parent: Option<u32>,
+    worker: u32,
+    mut lib: Library,
+    on_job: OnJob,
+) -> anyhow::Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if !crate::ffi::catch_end_signals() {
+        tracing::debug!("could not catch SIGTERM and SIGHUP");
+    }
+    let pipe_closed = std::sync::Arc::new(AtomicBool::new(false));
+    if parent.is_some() {
+        let closed = std::sync::Arc::clone(&pipe_closed);
+        std::thread::Builder::new()
+            .name("dj-parent-pipe".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                closed.store(true, Ordering::Release);
+            })?;
+    }
+    let parent = parent.unwrap_or_else(std::os::unix::process::parent_id);
+    std::thread::Builder::new()
+        .name("dj-worker-watch".into())
+        .spawn(move || {
+            while !crate::ffi::end_asked()
+                && !pipe_closed.load(Ordering::Acquire)
+                && std::os::unix::process::parent_id() == parent
+            {
+                std::thread::sleep(WATCH_EVERY);
+            }
+            // Held until the end: the worker cannot claim another track meanwhile.
+            let on = lock(&on_job);
+            if let Some(track) = *on {
+                let _ = lib.release_job(track, worker);
+            }
+            crate::ffi::exit_now(0);
+        })?;
     Ok(())
 }
 
@@ -611,6 +810,13 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
         .db
         .clone()
         .unwrap_or_else(crate::paths::default_db);
+    let on_job = OnJob::default();
+    watch_for_the_end(
+        args.parent,
+        args.worker_id,
+        Library::open(&db)?,
+        std::sync::Arc::clone(&on_job),
+    )?;
     let models = crate::paths::models_dir(args.common.models.clone());
     let decoder = file_decoder().clone();
     let mut analyzer = Analyzer::new(config.analysis.clone(), Some(&models));
@@ -622,13 +828,18 @@ pub(crate) fn run_worker(args: WorkerArgs) -> anyhow::Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    // The process that started this worker; if it goes (killed, crashed), the worker is
-    // adopted by another and leaves before its next track instead of analysing the rest of
-    // the queue on its own (its tracks are queued again at the next start).
-    let parent = std::os::unix::process::parent_id();
-    while std::os::unix::process::parent_id() == parent
-        && let Some(job) = lib.claim_job(args.worker_id)?
-    {
+    loop {
+        // Claimed under the lock the watch takes before it ends the process, so it always
+        // knows the track this worker is on.
+        let job = {
+            let mut on = lock(&on_job);
+            let job = lib.claim_job(args.worker_id)?;
+            *on = job.as_ref().map(|j| j.track_id);
+            job
+        };
+        let Some(job) = job else {
+            break;
+        };
         if job.cache_key != key.key() {
             // Queued under a different setup (another run changed config or models).
             lib.fail_job(&job, "analysis setup changed while queued", 1, &key)?;
@@ -759,39 +970,31 @@ fn backfill_system_activity(
         .jobs
         .as_ref()
         .map_or(args.background, crate::jobs::Scheduler::is_playing);
-    let mut cmd = Command::new(std::env::current_exe().context("locating the dj executable")?);
-    cmd.arg("analyze-worker")
-        .arg("--worker-id")
+    let exe = std::env::current_exe().context("locating the dj executable")?;
+    let mut cmd = worker_command(&exe, &args.common, db, background);
+    cmd.arg("--worker-id")
         .arg("0")
-        .arg("--db")
-        .arg(db)
         .arg("--system-activity-for")
-        .arg(&args.dir)
-        .stdin(Stdio::null());
-    if background {
-        cmd.arg("--background");
-    }
-    if let Some(c) = &args.common.config {
-        cmd.arg("--config").arg(c);
-    }
-    if let Some(m) = &args.common.models {
-        cmd.arg("--models").arg(m);
-    }
-    let mut child = cmd.spawn().context("starting Apple's music analysis")?;
+        .arg(&args.dir);
+    let mut pool = Pool(vec![
+        Worker::start(&mut cmd, 0).context("starting Apple's music analysis")?,
+    ]);
     loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(w) = pool.0.first_mut()
+            && let Some(status) = w.exited()?
+        {
             if !status.success() {
                 tracing::warn!("Apple's music analysis exited with {status}");
             }
             return Ok(());
         }
-        if args
-            .cancel
-            .as_ref()
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
+        if ending()
+            || args
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
         {
-            let _ = child.kill();
-            let _ = child.wait();
+            pool.end_all();
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
