@@ -282,3 +282,27 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   or an echo-out) raise the room, or sound off-key against what just played? Does a contrast
   (`contrast`, after three songs alike) refresh the set, or break its flow? Does an era run
   (`era`) feel like a run?
+- [ ] TX-13, the listening pack (`scripts/listening-pack`; the pack is under
+  `target/listening/<date>/` and names songs, so it is never committed): open its
+  `index.html` and, for each family, play the best, median and worst clip by score; tick
+  each and write one line of what was heard (the ticks stay in the browser; `sheet.txt` has
+  the same lines). The numbers beside each clip are measurements, not a verdict.
+- [ ] TX-13, stems (personal build): the drums bridge, part swap and acapella bridge clips.
+  Does the drum stem keep its punch through the splitter (kick and snare as solid as in the
+  song itself), or does it sound thinned or smeared? On every clip where a voice plays alone
+  (acapella bridge, mashup passage, vocal echo out): warble, swirl, hiss or the other
+  instruments bleeding through the vocal stem.
+- [ ] TX-13, teases: the `tease_recall` clips. Does the teased hook feel musical (a promise
+  the arriving song keeps), or like the wrong song playing for a moment?
+- [ ] TX-13, moments: the echo hold, reverb wash, roll and reset clips, best and worst. Does
+  each feel earned (it lands on something worth landing on) or cheap (an effect for its own
+  sake)? Is the riser (`/riser` in the variant) heard, and is it too much? The reverb tail:
+  smooth or metallic, too long under the new song's first bars? The brake and spin-back: a
+  turntable, or a buzz at the stop?
+- [ ] TX-13, the filter fade into a song that is beatless for most of its length (planner 15):
+  the pack's before and after pair. Before, such a song was entered at about 70 % of its
+  length and left again 17 to 36 s later; now it is entered inside its first 40 %. Does the
+  song now get time to be heard, and does the fade still sound intended?
+- [ ] TX-13, a skip pressed in an echo-out's tail: the console's toast now says the last
+  song's tail rings out, the new song stays, and when a skip will be about the new song.
+  Does that answer match what the room hears?
