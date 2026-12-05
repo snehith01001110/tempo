@@ -13,6 +13,7 @@ use dj_core::transition::{
     AcapellaDirection, FilterSweep, TemplateKind, TempoPlan, TransitionSpec,
 };
 
+use crate::clock::SyncClock;
 use crate::compile::{
     ECHO_DRY_STOP_S, FILL_TOLERANCE_LU, echo_of, fill_gain, filter_of, swap_from,
 };
@@ -116,6 +117,119 @@ pub struct Prediction {
     pub a: Vec<f64>,
     /// The incoming song's part of it, LUFS.
     pub b: Vec<f64>,
+}
+
+/// A synced transition's beat clock as compile plays it: master beat against mix time `u`
+/// (seconds from the pivot). The tempo ramps from A's to B's (harmonically) over the ramp, so
+/// A's native time drifts from the output's: at a 4 % gap over 32 beats by 0.4 s at the swap
+/// (TX-10: B's entry predicted that early hid a hole and a jump). Without a clock (a grid that
+/// does not cover the ramp, which compile refuses) A's own beats stand in.
+struct Beats<'a> {
+    a: &'a Prepared,
+    b: &'a Prepared,
+    a0: f64,
+    b0: f64,
+    ratio: f64,
+    /// The pivot's native time in A.
+    pivot_s: f64,
+    /// Mix time of each master beat from `first` on, a whole beat apart.
+    times: Vec<f64>,
+    /// The master beat of `times[0]`.
+    first: f64,
+}
+
+impl<'a> Beats<'a> {
+    fn new(
+        a: &'a Prepared,
+        b: &'a Prepared,
+        spec: &TransitionSpec,
+        cfg: &PlannerConfig,
+        (a0, b0): (usize, usize),
+        ratio: f64,
+    ) -> Self {
+        let clock = SyncClock::new(
+            a,
+            a0,
+            b,
+            b0,
+            ratio,
+            spec.length_beats,
+            cfg.tempo.ramp_max_change_per_bar,
+        );
+        let (times, first) = clock.map_or((Vec::new(), 0.0), |c| {
+            let pivot = c.time_of(0.0, 0.0);
+            let n = c.before + c.length + c.after;
+            let first = -f64::from(c.before);
+            (
+                (0..=n)
+                    .map(|k| c.time_of(0.0, first + f64::from(k)) - pivot)
+                    .collect(),
+                first,
+            )
+        });
+        Self {
+            a,
+            b,
+            a0: a0 as f64,
+            b0: b0 as f64,
+            ratio,
+            pivot_s: spec.outgoing_s,
+            times,
+            first,
+        }
+    }
+
+    /// The master beat at mix time `u`: A's own beats before the ramp, B's after it.
+    fn master(&self, u: f64) -> Option<f64> {
+        let (Some(&t0), Some(&t1)) = (self.times.first(), self.times.last()) else {
+            return self.a.beat_index_at(self.pivot_s + u).map(|j| j - self.a0);
+        };
+        let last = self.first + (self.times.len() - 1) as f64;
+        if u <= t0 {
+            let start = self.a.beat_time(self.a0 + self.first)?;
+            return self.a.beat_index_at(start + (u - t0)).map(|j| j - self.a0);
+        }
+        if u >= t1 {
+            let jb = self.b0 + self.ratio * last;
+            let start = self.b.beat_time(jb)?;
+            let j = self.b.beat_index_at(start + (u - t1))?;
+            return Some(last + (j - jb) / self.ratio.max(1e-9));
+        }
+        let i = self.times.partition_point(|&t| t <= u).saturating_sub(1);
+        let span = (self.times[i + 1] - self.times[i]).max(1e-9);
+        Some(self.first + i as f64 + (u - self.times[i]) / span)
+    }
+
+    /// A's source time at mix time `u`.
+    fn a_src(&self, u: f64) -> Option<f64> {
+        if self.times.is_empty() {
+            return Some(self.pivot_s + u);
+        }
+        self.master(u).and_then(|m| self.a.beat_time(self.a0 + m))
+    }
+
+    /// The mix time of master beat `m`, from the pivot.
+    fn u_of(&self, m: f64) -> Option<f64> {
+        let (Some(&t0), Some(&t1)) = (self.times.first(), self.times.last()) else {
+            return self.a.beat_time(self.a0 + m).map(|t| t - self.pivot_s);
+        };
+        let k = m - self.first;
+        let last = (self.times.len() - 1) as f64;
+        if k <= 0.0 {
+            let start = self.a.beat_time(self.a0 + self.first)?;
+            return self.a.beat_time(self.a0 + m).map(|t| t0 + (t - start));
+        }
+        if k >= last {
+            let jb = self.b0 + self.ratio * (self.first + last);
+            let start = self.b.beat_time(jb)?;
+            return self
+                .b
+                .beat_time(jb + self.ratio * (k - last))
+                .map(|t| t1 + (t - start));
+        }
+        let i = k.floor() as usize;
+        Some(self.times[i] + (k - i as f64) * (self.times[i + 1] - self.times[i]))
+    }
 }
 
 /// One song's part: where its source is at mix time `u` (seconds from the pivot), and its
@@ -396,6 +510,16 @@ pub(crate) fn predict(
         bands: Box::new(|_| OPEN),
     };
     let bar = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1))) * period;
+    // A synced transition's clock, as compile plays it.
+    let beats = match spec.tempo {
+        TempoPlan::Synced { beats_ratio, .. } => spec
+            .outgoing_bar
+            .and_then(|bar| a.downbeat_index(bar))
+            .zip(spec.incoming_bar.and_then(|bar| b.downbeat_index(bar)))
+            .map(|ab| Beats::new(a, b, spec, cfg, ab, beats_ratio)),
+        _ => None,
+    };
+    let beats = beats.as_ref();
     let moment = spec.params.moment.unwrap_or_default();
     let (part_a, part_b, extra, window): (Part<'_>, Part<'_>, Option<Extra<'_>>, (f64, f64)) =
         match (spec.template, spec.tempo) {
@@ -702,11 +826,10 @@ pub(crate) fn predict(
                 let a0 = spec.outgoing_bar.and_then(|bar| a.downbeat_index(bar))? as f64;
                 let b0 = spec.incoming_bar.and_then(|bar| b.downbeat_index(bar))? as f64;
                 let len = f64::from(spec.length_beats);
-                let master = move |u: f64| a.beat_index_at(spec.outgoing_s + u).map(|j| j - a0);
+                let clock = beats?;
+                let master = move |u: f64| clock.master(u);
                 let b_src = move |u: f64| master(u).and_then(|m| b.beat_time(b0 + beats_ratio * m));
-                let end_u = a
-                    .beat_time(a0 + len)
-                    .map_or(len * period, |t| t - spec.outgoing_s);
+                let end_u = clock.u_of(len).unwrap_or(len * period);
                 let h = crate::templates::Handover::of(a, spec.length_beats);
                 let (bar, mut half, tq) = (h.bar, h.half, h.three_quarters);
                 // A mashup passage moves its parts at its own marks, as compile does (TX-07).
@@ -779,7 +902,7 @@ pub(crate) fn predict(
                 (
                     Part {
                         track: a,
-                        src: Box::new(native_a),
+                        src: Box::new(move |u| clock.a_src(u)),
                         gain: Box::new(move |u| match master(u) {
                             None => 1.0,
                             Some(m) if m < 0.0 => 1.0,
@@ -912,17 +1035,17 @@ pub(crate) fn predict(
             ) => {
                 // Both drops from the pivot (TX-09): B at full with its bass, A at
                 // `double_drop_level` without its low end, fading out over the last bar.
-                let a0 = spec.outgoing_bar.and_then(|bar| a.downbeat_index(bar))? as f64;
                 let b0 = spec.incoming_bar.and_then(|bar| b.downbeat_index(bar))? as f64;
                 let len = f64::from(spec.length_beats);
                 let bpb = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1))).min(len);
                 let level = f64::from(cfg.moments.double_drop_level);
-                let master = move |u: f64| a.beat_index_at(spec.outgoing_s + u).map(|j| j - a0);
+                let clock = beats?;
+                let master = move |u: f64| clock.master(u);
                 let b_src = move |u: f64| master(u).and_then(|m| b.beat_time(b0 + beats_ratio * m));
                 (
                     Part {
                         track: a,
-                        src: Box::new(native_a),
+                        src: Box::new(move |u| clock.a_src(u)),
                         gain: Box::new(move |u| match master(u) {
                             None => 1.0,
                             Some(m) if m < 0.0 => 1.0,
@@ -949,10 +1072,10 @@ pub(crate) fn predict(
                     },
                     None,
                     (
-                        a.beat_time(a0 - f64::from(ramp_before_beats))
-                            .map_or(0.0, |t| t - spec.outgoing_s),
-                        a.beat_time(a0 + len + f64::from(ramp_after_beats))
-                            .map_or(len * period, |t| t - spec.outgoing_s),
+                        clock.u_of(-f64::from(ramp_before_beats)).unwrap_or(0.0),
+                        clock
+                            .u_of(len + f64::from(ramp_after_beats))
+                            .unwrap_or(len * period),
                     ),
                 )
             }
@@ -964,12 +1087,13 @@ pub(crate) fn predict(
                     ramp_after_beats,
                 },
             ) => {
-                // A plays near its own speed around the pivot: its beat index gives the master
-                // beat at mix time `u`, and B's source follows the master beat.
-                let a0 = spec.outgoing_bar.and_then(|bar| a.downbeat_index(bar))? as f64;
+                // The clock gives the master beat at mix time `u`; A's and B's sources follow
+                // the master beat.
+                let clock = beats?;
                 let b0 = spec.incoming_bar.and_then(|bar| b.downbeat_index(bar))? as f64;
                 let len = f64::from(spec.length_beats);
-                let master = move |u: f64| a.beat_index_at(spec.outgoing_s + u).map(|j| j - a0);
+                let master = move |u: f64| clock.master(u);
+                let a_src = move |u: f64| clock.a_src(u);
                 // A tease and recall's tease (TX-08): B's hook bars under A before the pivot.
                 let tease = crate::templates::TeaseSpan::of(a, b, spec)
                     .filter(|_| spec.template == TemplateKind::TeaseRecall);
@@ -981,9 +1105,7 @@ pub(crate) fn predict(
                     })
                 };
                 let (tease_level, tease_fade) = (f64::from(cfg.tease.level), cfg.tease.fade_beats);
-                let end_u = a
-                    .beat_time(a0 + len)
-                    .map_or(len * period, |t| t - spec.outgoing_s);
+                let end_u = clock.u_of(len).unwrap_or(len * period);
                 let bpb = f64::from(a.grid().map_or(4, |g| g.beats_per_bar.max(1)));
                 let quick = spec.template == TemplateKind::QuickBlend;
                 let mid = if quick {
@@ -1068,7 +1190,7 @@ pub(crate) fn predict(
                 (
                     Part {
                         track: a,
-                        src: Box::new(native_a),
+                        src: Box::new(a_src),
                         gain: Box::new(move |u| {
                             let Some(m) = master(u) else {
                                 return 1.0;
@@ -1079,15 +1201,28 @@ pub(crate) fn predict(
                             if m >= len {
                                 return 0.0;
                             }
-                            let x = (m - mid) / (len - mid).max(1.0);
-                            let target = before + (after - before) * (m / len);
-                            let fill = fill_gain(
-                                a.level_db(spec.outgoing_s + u),
-                                b_src(u).map_or(f64::NEG_INFINITY, |t| b.level_db(t)),
-                                carrying(m),
-                                target,
-                            );
-                            fall(x).max(fill)
+                            // Compile's points, a beat apart from the midpoint, joined by
+                            // straight lines: the last beat falls to silence at the end.
+                            let point = |k: f64| -> f64 {
+                                if k >= len {
+                                    return 0.0;
+                                }
+                                let x = (k - mid) / (len - mid).max(1.0);
+                                let target = before + (after - before) * (k / len);
+                                let level =
+                                    |t: Option<f64>| t.map_or(f64::NEG_INFINITY, |t| a.level_db(t));
+                                let fill = fill_gain(
+                                    level(a.beat_time(clock.a0 + k)),
+                                    b.beat_time(b0 + beats_ratio * k)
+                                        .map_or(f64::NEG_INFINITY, |t| b.level_db(t)),
+                                    carrying(k),
+                                    target,
+                                );
+                                fall(x).max(fill)
+                            };
+                            let k = mid + (m - mid).floor();
+                            let f = m - k;
+                            point(k) * (1.0 - f) + point(k + 1.0) * f
                         }),
                         bands: Box::new(bands_a),
                     },
@@ -1106,12 +1241,12 @@ pub(crate) fn predict(
                     // The transition runs from the tempo ramp's start (or its tease) to its
                     // end.
                     (
-                        a.beat_time(
-                            a0 - f64::from(ramp_before_beats).max(tease.map_or(0.0, |t| -t.from)),
-                        )
-                        .map_or(0.0, |t| t - spec.outgoing_s),
-                        a.beat_time(a0 + len + f64::from(ramp_after_beats))
-                            .map_or(end_u, |t| t - spec.outgoing_s),
+                        clock
+                            .u_of(-f64::from(ramp_before_beats).max(tease.map_or(0.0, |t| -t.from)))
+                            .unwrap_or(0.0),
+                        clock
+                            .u_of(len + f64::from(ramp_after_beats))
+                            .unwrap_or(end_u),
                     ),
                 )
             }
