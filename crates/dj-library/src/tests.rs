@@ -147,6 +147,23 @@ fn jobs_of_dead_workers_are_recovered() {
 }
 
 #[test]
+fn a_worker_asked_to_end_puts_its_job_back_without_counting_the_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();
+    let mut lib = Library::in_memory().unwrap();
+    lib.scan(dir.path(), &audio).unwrap();
+    lib.enqueue_stale(&key("dsp:1"), dir.path()).unwrap();
+    let job = lib.claim_job(1).unwrap().unwrap();
+    // Another worker's id, or a job no longer running, is left alone.
+    assert!(!lib.release_job(job.track_id, 2).unwrap());
+    assert!(lib.release_job(job.track_id, 1).unwrap());
+    assert!(!lib.release_job(job.track_id, 1).unwrap());
+    let counts = lib.job_counts().unwrap();
+    assert_eq!((counts.queued, counts.running), (1, 0));
+    assert_eq!(lib.claim_job(1).unwrap().unwrap().attempts, 1);
+}
+
+#[test]
 fn library_persists_across_opens() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.mp3"), b"aaaa").unwrap();

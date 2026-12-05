@@ -913,6 +913,18 @@ impl Library {
         )?)
     }
 
+    /// Puts `track`'s job back in the queue without counting the attempt, if worker `worker`
+    /// is still running it: the worker was asked to end (its parent went, or SIGTERM), not
+    /// ended by the track. Returns whether a job was put back.
+    pub fn release_job(&mut self, track: TrackId, worker: u32) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE jobs SET state = 'queued', worker = NULL, claimed_at = NULL,
+                 attempts = MAX(attempts - 1, 0)
+             WHERE track_id = ?1 AND worker = ?2 AND state = 'running'",
+            params![track.to_string(), worker],
+        )? > 0)
+    }
+
     /// Job counts by state.
     pub fn job_counts(&self) -> Result<JobCounts> {
         let mut counts = JobCounts::default();
