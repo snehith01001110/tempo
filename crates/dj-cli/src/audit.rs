@@ -36,8 +36,8 @@ pub(crate) struct AuditArgs {
     /// summary over all of them. Overrides `--seed`.
     #[arg(long, value_delimiter = ',')]
     pub(crate) seeds: Vec<u64>,
-    /// Style, 0 (regular) to 1 (funky). Recorded with the audit; it steers the planner once
-    /// the planner has a style (TR-13).
+    /// Style, 0 (regular) to 1 (funky): the planner plays at it, and the audit records it
+    /// (TR-13, TX-10). Default: `planner.variety.style` from the configuration.
     #[arg(long)]
     pub(crate) style: Option<f64>,
     /// Analysis worker processes (default: from config).

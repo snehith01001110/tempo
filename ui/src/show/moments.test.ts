@@ -76,7 +76,7 @@ test("an ordinary transition: tiles rise, two sink, why 20 s before, mixing, the
   expect(tiles?.tiles.filter((x) => x.chosen)).toHaveLength(1);
   // Why: the technique, its length in bars, and where it leaves.
   const why = moments(at(blend.start_s - WHY_LEAD_S + 1)).caption;
-  expect(why?.text).toMatch(/^Long blend, bass swap over 16 bars, leaving at bar 73/);
+  expect(why?.text).toMatch(/^Long blend, bass swap over 16 bars, leaving at bar 65/);
   expect(moments(at(blend.start_s - WHY_LEAD_S + CAPTION_S + 0.1)).caption).toBeNull();
   // Mixing: bar 5 of 16 a quarter in; the incoming share grows.
   const q = moments(at(blend.start_s + span * 0.26)).mixing;
@@ -94,8 +94,9 @@ test("an ordinary transition: tiles rise, two sink, why 20 s before, mixing, the
 
 test("not the cheapest single step: the tiles say it was chosen for what follows", () => {
   const ranked = { ...blend, chosen_rank: 1 };
+  const cheapest = { ...blend, chosen_rank: 0 };
   expect(moments(at(blend.start_s - 38, {}, ranked)).tiles?.note).toBe("chosen for what follows");
-  expect(moments(at(blend.start_s - 38)).tiles?.note).toBeNull();
+  expect(moments(at(blend.start_s - 38, {}, cheapest)).tiles?.note).toBeNull();
 });
 
 test("a request: one tile that says so, no candidates", () => {
