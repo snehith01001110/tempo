@@ -429,6 +429,43 @@ Frames as above (`story=tease`, `mashup`, `brake`, `wash`); the inspector's with
       far ones: does it read as the song dissolving, or just as blur? Is the difference between
       a washed and a dry ridge visible on a TV across the room?
 
+## M10: techniques in words and the style slider (SH-10, third part)
+
+Frames: `npm run build:kit`, then `npx playwright test e2e/engineparts.spec.ts -g "third part"`
+(`sh10-words-*` in `test-results/screens/show/`) and `npx playwright test e2e/controls.spec.ts
+-g "style slider"` (`style-*`). Live: `scripts/console --test`.
+
+- [ ] The why caption before a tease (`sh10-words-why-tease-*`): "Tease and recall: 4 bars of
+      the next song's hook without its voice, 16 bars ahead" on one line at 1280 × 720. Is it
+      read in the six seconds it shows? Is "this song" and "the next song" clear without the
+      titles?
+- [ ] The why caption of the echo, the mashup, the wash and the brake: do the phrases ("a
+      ½-beat echo ringing 1 bar", "the next song's voice over this song's music for 8 bars",
+      "this song washed out over 8 beats", "Brake to a stop: over 2 beats") say what the room
+      will hear? Is "Brake to a stop: over 2 beats" too terse?
+- [ ] The mix panel's line under the technique (`sh10-words-mix-*`): small and muted under the
+      name, above the loop line when both show; "B's voice over A's music for 8 bars" against
+      the panel's A and B.
+- [ ] The gate's arch label and the Up next card name the parameter form ("Vocal echo out",
+      "Brake to a stop", "Spin-back") where it differs from the family; does the gate label
+      stay legible on the road (`sh10-words-mix-wash-*`: "Reverb wash" over the ridges)?
+- [ ] The inspector (`sh10-words-inspect-*`): the lead says "… · next · style 0.50"; under the
+      intent, a second sentence says what was chosen. Do the two sentences read as one
+      thought or as a repeat?
+- [ ] The style slider in the cluster (`style-0.50-1440x900.png`, `style-0.70-1440x900.png`):
+      "Style", the track with "regular" and "funky" in 11 px under its ends, the value in
+      tabular digits. Are the end words legible on a laptop? Is the focus outline around the
+      track (yellow) clear, and does the thumb read as the accent?
+- [ ] Beside the inspector at 1280 × 720 (`style-inspector-1280x720.png`): the word "Style" is
+      dropped to keep one row. The Style and Skip toasts lie over the left of the cluster for
+      their six seconds (the toasts already covered Not this one there before SH-10): is that
+      acceptable, or should the toasts move while the inspector is open?
+- [ ] Drag the slider in the live console: the value follows the thumb, nothing is sent until it
+      is let go (one "Style" toast), and the value stays where it was let go while the status
+      catches up (no jump back).
+- [ ] The display (`#/display`) shows no slider, no style and no technique words other than the
+      gate's and the captions'.
+
 ## M10: the licence in the app (RL-08)
 
 Build both: `scripts/app` and `scripts/app --licence-check --out target/app-licence`. Run each

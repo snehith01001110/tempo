@@ -54,6 +54,9 @@ test("the display opens from the control screen and follows the set", async ({ p
     const before = await display.locator("[data-scene]").getAttribute("data-scene");
     await display.waitForTimeout(2000);
     await expect(display.getByRole("alert")).toHaveCount(0);
+    // No control on the clean route: not even the style slider (SH-10).
+    await expect(display.getByRole("slider")).toHaveCount(0);
+    await expect(display.getByRole("button")).toHaveCount(0);
     expect(before).toBeTruthy();
   } finally {
     await engine.stop();

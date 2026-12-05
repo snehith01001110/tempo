@@ -412,6 +412,52 @@ simplicity) and are constants in `ui/src/show/`:
   loop was; the audition frame is the recorded one, its repair made in the look book (the
   fixture songs passed at the first render).
 
+## Decisions made while building it (SH-10, third part: techniques in words, the style)
+
+- **One place names a technique** (`ui/src/display/techniques.ts`): each family's plain name
+  (`TEMPLATE_LABELS`) and one-sentence intent (`INTENT`, moved there from the inspector), both
+  `Record`s over the generated union, so a family added in the engine fails the type check
+  until it has words. The gate, the why, skip and mixing captions, the result chip, the Up
+  next card, the mix panel and the inspector name a transition through it.
+- **The name changes only where the parameters make another move to the ear**: a vocal-only
+  echo-out is "Vocal echo out", a reset is "Brake to a stop" or "Spin-back". Every other
+  form keeps its family's name; the Technique menu and the set log (which have no parameters)
+  name the family.
+- **What was chosen is a phrase, not a name** (`techniqueHow`): the swap point of a blend,
+  the echo's delay and tail ("a ¾-beat echo ringing 2 bars"), what a filter sweeps, a cut's
+  silence, whose voice over whose music (acapella bridge, mashup passage, with its bars), the
+  tease's bars and how far ahead, a loop-in's passes, a moment's beats and its riser, a
+  double drop's bars (beats when the outgoing song's bars are not of four). Families whose
+  name and intent say everything (quick blend, crossfade, part swap, drums bridge) add none.
+  The roles are named for where the words stand: "this song" and "the next song" in the why
+  caption (before it plays), A and B in the mix panel (which labels them so), "the old song"
+  and "the new song" in the inspector (as the intents say).
+- **The why caption stays one line.** "Name over N bars: phrase, leaving at …" for the
+  families whose length is the overlap; the tease, the mashup, the loop-in and the moments
+  say their length in the phrase. At more than 84 characters (one 900 px line at 22 px) where
+  the song is left gives way to what the technique does; the caption still never wraps.
+- **The style slider** sits in the cluster at the bottom right, before Not this one: "Style",
+  a 112 px track with "regular" and "funky" under its ends inside the 40 px target, the value
+  in tabular digits ("—" with no set). It shows the status's `style`; a drag sends
+  `{kind: "style"}` once when let go, keys and the wheel 600 ms after they settle (each send
+  replans), and the slider holds the chosen value until the status says it (a refused or lost
+  send goes back). The answer is the usual toast ("style 0.70 from the next transition
+  planned"). It fades with the controls and holds them while focused; the room display has
+  none. A slider is not a field: the show's letter keys still act while it has the focus
+  (arrows, Home, End and the page keys are its own). Beside the inspector the word "Style" is
+  for screen readers only, so the cluster keeps one row in a 1280 px window.
+- **The style in each record**: the transition detail and the set log carry `style`. A
+  transition that waits shows the set's style; once it has started, the style its record
+  keeps (`dj play` takes it from the set log entry it writes then). The inspector's lead says
+  it ("Echo out · next · style 0.70"). A committed transition that a style change did not
+  replan shows the new style until it starts, as its record would (ADR 0036 keeps no style
+  per planned step).
+- **The look book's clip and effect stories carry their families now** that TX-07 to TX-09
+  plan them: the tease is a tease and recall (4 bars, 16 ahead, no voice), the mashup a mashup
+  passage (the incoming song's voice, 8 bars), the brake a reset (2 beats) and the wash a
+  reverb wash (8 beats). A story of no bars is a landing on the one, as the cut was.
+- **Not done here:** the link caption (TX-11 has not landed).
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show
