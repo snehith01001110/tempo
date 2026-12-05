@@ -811,37 +811,66 @@ fn a_set_starts_on_the_first_tracks_and_takes_in_a_track_added_mid_set() {
     let ask = r#"{"caller":"t","request_id":"n","kind":"play_next","track":"edm_drop_128"}"#;
     let (_, ack) = http(&addr, "POST", "/v1/commands", ask);
     assert!(ack.contains("\"accepted\":true"), "{ack}");
-    let skips = std::cell::Cell::new(0);
+    // A skip pressed while a transition runs shortens it, and one pressed while the last
+    // transition's tail still rings (an echo-out's repeats, after its outgoing song is out and
+    // the status shows no transition) is about the song leaving: it is accepted and the new
+    // song stays (TX-12). The test presses only once the tail is over, so that each press is
+    // about the song then playing (CI pressed within the tail and waited 67 s for nothing).
+    let tail_over = |s: &serde_json::Value| {
+        s["transition"].is_null()
+            && s["last_transition"]["end_s"]
+                .as_f64()
+                .is_none_or(|end| s["now_s"].as_f64().unwrap() > end + 0.5)
+    };
+    let acks = std::cell::RefCell::new(Vec::<String>::new());
     let skip = || {
-        skips.set(skips.get() + 1);
-        let body = format!(
-            r#"{{"caller":"t","request_id":"s{}","kind":"skip"}}"#,
-            skips.get()
-        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let s = loop {
+            let s = status(&addr);
+            if tail_over(&s) {
+                break s;
+            }
+            assert!(std::time::Instant::now() < deadline, "never quiet: {s}");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let n = acks.borrow().len() + 1;
+        let body = format!(r#"{{"caller":"t","request_id":"s{n}","kind":"skip"}}"#);
         let (_, ack) = http(&addr, "POST", "/v1/commands", &body);
         assert!(ack.contains("\"accepted\":true"), "{ack}");
+        acks.borrow_mut()
+            .push(format!("at {} s: {ack}", s["now_s"]));
+        s["playing"]["track"]["name"].clone()
     };
-    let skipped_from = status(&addr)["playing"]["track"]["name"].clone();
-    skip();
+    let skipped_from = skip();
     // On a loaded machine the analysis ends late, and the request can come when the next
     // transition is already committed: the skip then plays that one (TX-12) and the request
     // comes after it. Once that song plays, with the requested one next, the test skips it.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
+    // A skip leaves within the minimum stay and the longest wait (`planner.requests`), plus
+    // the transition: the wait restarts at each press.
+    let wait = std::time::Duration::from_secs(150);
+    let mut deadline = std::time::Instant::now() + wait;
     loop {
         let s = status(&addr);
         if s["playing"]["track"]["name"] == "edm_drop_128" {
             assert_eq!(s["session_id"], session, "the same set");
             break;
         }
-        if skips.get() == 1
+        if acks.borrow().len() == 1
             && s["playing"]["track"]["name"] != skipped_from
             && s["pending_skip"].is_null()
             && s["transition"].is_null()
             && s["upcoming"][0]["to"]["name"] == "edm_drop_128"
         {
             skip();
+            deadline = std::time::Instant::now() + wait;
         }
-        assert!(std::time::Instant::now() < deadline, "never played: {s}");
+        if std::time::Instant::now() >= deadline {
+            let log = std::fs::read_to_string(state.join("commands.jsonl")).unwrap_or_default();
+            panic!(
+                "never played: {s}\nskips: {:#?}\ncommands:\n{log}",
+                acks.borrow()
+            );
+        }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     child.kill().unwrap();
