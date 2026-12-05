@@ -216,6 +216,13 @@ fn skip_in_an_echo_tail_keeps_the_song_that_has_just_arrived() {
         "{}",
         ack.message
     );
+    // The answer says when the tail ends (TX-13): from then a skip is about the new song.
+    let at = ack.effective_at_s.expect("the tail's end");
+    assert!(
+        (at - echo.end_s).abs() < 1e-6,
+        "{at} against {}",
+        echo.end_s
+    );
     assert!(rig.session.status(rig.now()).pending_skip.is_none());
     assert_eq!(rig.session.status(rig.now()).current, id("b"));
     assert_eq!(after_b(&rig), before, "the song that arrived was skipped");

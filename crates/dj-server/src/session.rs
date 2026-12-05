@@ -1483,12 +1483,16 @@ impl Session {
             // The outgoing song is leaving and only its tail rings: the press is about that
             // song, which is already going, not about the one that has just arrived (TX-12).
             // Before, the skip fell through to the song that had just arrived and left it
-            // after its minimum stay.
+            // after its minimum stay. The answer says when the tail ends, from which a skip is
+            // about the new song (TX-13: the console shows it; a press here is not lost
+            // silently, and a double press does not skip two songs).
             return Ack {
                 request_id: id.to_owned(),
                 accepted: true,
-                effective_at_s: Some(self.compiled.transitions[i].outgoing_end_s),
-                message: "transition already finishing: its tail rings, the new song stays".into(),
+                effective_at_s: Some(self.compiled.transitions[i].end_s),
+                message: "transition already finishing: the last song's tail rings out and the \
+                          new song stays; skip again once the tail ends to leave it"
+                    .into(),
             };
         }
         if let Some(i) = self.running(now) {

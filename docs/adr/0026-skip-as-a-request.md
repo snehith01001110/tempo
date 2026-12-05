@@ -1,6 +1,6 @@
 # ADR 0026: Skip asks; the DJ answers
 
-Status: Accepted (2026-12-02); amended 2026-12-04 (TX-12). Amends ADR 0015 (Skip).
+Status: Accepted (2026-12-02); amended 2026-12-04 (TX-12), 2026-12-05 (TX-13). Amends ADR 0015 (Skip).
 
 ## Context
 
@@ -73,3 +73,13 @@ What TR-14 left, decided:
   until B's clip starts and fades after. A skip in a tease's gap faded A for 38 s to near
   silence (a hole of 24 LU) before.
 - Planner version 11 (10 is TX-08's): what a skip plays changed.
+
+## Amendment (2026-12-05, TX-13)
+
+- **A press in a tail is answered, not acted on.** The review asked whether the console should
+  say so or skip the song that has just arrived. It says so: the answer reads "transition
+  already finishing: the last song's tail rings out and the new song stays; skip again once
+  the tail ends to leave it", and its `effective_at_s` is the tail's end (it was the outgoing
+  song's end, already past, which the console's toast showed as "now"). Acting on it would
+  skip a song nobody has heard yet, and a double press (the usual answer to a press that
+  seems to do nothing) would skip two; the answer and its time let the operator press again.
