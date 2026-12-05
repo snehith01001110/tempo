@@ -544,6 +544,7 @@ impl Supervisor<'_> {
                 .min(self.workers),
             must_have,
             first: first.clone(),
+            models: crate::paths::models_dir(self.args.common.models.clone()),
         });
         let watch = match watch {
             Ok(w) => w,
@@ -910,8 +911,8 @@ struct LiveSet {
     waiting: Option<dj_core::timeline::Timeline>,
     /// Where waveforms are kept (ADR 0028).
     waveforms: crate::library::WaveformStore,
-    /// Every track's detail, for the API.
-    details: HashMap<TrackId, Arc<dj_server::TrackDetailView>>,
+    /// What the API makes a track's detail from, when asked (PF-06).
+    details: Arc<std::sync::Mutex<Details>>,
     /// Measurements of played transitions, by id (FB-05), for transition details.
     measured: HashMap<String, dj_server::MeasuredView>,
     /// What the transition details were last built from: revision, transitions started,
@@ -964,7 +965,9 @@ impl LiveSet {
         planner.add_mashups(&library.mashups);
         // Read before the planner moves into the session.
         let listed = dj_server::library_tracks(&library.plan, &planner, |id| library.name(id));
-        let details = track_details(&library.plan, &listed, &planner, &waveforms, &library);
+        let mut details = Details::new(config, &waveforms, library.stored.clone());
+        details.add(&library.plan, &listed, &library);
+        let details = Arc::new(std::sync::Mutex::new(details));
         let mut session = if resume && snapshot_path.exists() {
             let text = std::fs::read_to_string(&snapshot_path)?;
             let snapshot: Snapshot = serde_json::from_str(&text)
@@ -1171,12 +1174,7 @@ impl LiveSet {
                 Some(crate::stems::StemTrack {
                     id: t.id,
                     path: self.library.paths.get(&t.id)?.clone(),
-                    beats: t
-                        .analysis
-                        .as_ref()
-                        .and_then(|a| a.grid.as_ref())
-                        .map(|g| g.beats.iter().map(|b| b.time_s).collect())
-                        .unwrap_or_default(),
+                    beats: crate::stems::Beats::of(t),
                 })
             })
             .collect()
@@ -1299,13 +1297,18 @@ impl LiveSet {
                 t.has_stems = ready;
             }
         }
+        let mut details = lock(&self.details);
         for id in ids {
-            if let Some(d) = self.details.get_mut(id) {
-                let d = Arc::make_mut(d);
-                d.stems = ready;
-                d.stem_waveform = info.clone().filter(|_| ready);
+            if let Some(t) = details.tracks.get_mut(id) {
+                t.has_stems = ready;
+            }
+            if ready && let Some(info) = &info {
+                details.stem_waveforms.insert(*id, info.clone());
+            } else {
+                details.stem_waveforms.remove(id);
             }
         }
+        drop(details);
         self.assets_dirty = true;
     }
 
@@ -1366,8 +1369,7 @@ impl LiveSet {
             .filter(|t| new.contains(&t.id) || ids.contains(&t.id))
             .cloned()
             .collect();
-        let details = track_details(&fresh, &self.listed, planner, &self.waveforms, library);
-        self.details.extend(details);
+        lock(&self.details).add(&fresh, &self.listed, library);
         self.pool_dirty = true;
         ids
     }
@@ -1517,8 +1519,8 @@ impl LiveSet {
         self.library
             .plan
             .iter()
-            .filter_map(|t| t.analysis.as_ref())
-            .filter(|a| a.provenance.beat_tracker.starts_with("dsp"))
+            .filter_map(|t| t.summary())
+            .filter(|a| a.beat_tracker.starts_with("dsp"))
             .count() as u32
     }
 
@@ -1706,7 +1708,7 @@ impl LiveSet {
             stem_waveform: self.stem_separator.as_ref().map(|_| stem_waveform),
             stem_waveform_key: stem_key,
             art: Some(art),
-            details: self.details.clone(),
+            detail: Some(Details::fetch(&self.details)),
         }
     }
 
@@ -1802,7 +1804,7 @@ impl LiveSet {
             .collect();
         let vocal_lines = ids
             .iter()
-            .filter_map(|id| self.library.vocal_lines.get(id).map(|v| (*id, v.clone())))
+            .filter_map(|id| self.library.vocals(*id).map(|(v, _)| (*id, v)))
             .collect();
         let now_s = now as f64 / f64::from(self.sr);
         let mashups = crate::mashup::kept_among(self.session.planner(), &ids);
@@ -1881,7 +1883,7 @@ impl LiveSet {
                     .plan
                     .iter()
                     .filter(|t| ids.contains(&t.id))
-                    .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+                    .filter_map(|t| t.analysis().map(|a| (t.id, a)))
                     .collect();
                 self.measurer.add(crate::measure::Job {
                     id: record.id.clone(),
@@ -2034,58 +2036,145 @@ fn stem_needs(timeline: &dj_core::timeline::Timeline, sr: u32) -> Vec<crate::lib
         .collect()
 }
 
-/// Each of `tracks`' detail for the API, from its entry in `listed`.
-fn track_details(
-    tracks: &[PlanTrack],
-    listed: &[LibraryTrack],
-    planner: &Planner,
-    waveforms: &crate::library::WaveformStore,
-    library: &Tracks,
-) -> HashMap<TrackId, Arc<dj_server::TrackDetailView>> {
-    let lanes = vec![
-        dj_core::visuals::LaneKind::Low,
-        dj_core::visuals::LaneKind::Mid,
-        dj_core::visuals::LaneKind::High,
-    ];
-    // By id: finding each track's entry by formatting ids was quadratic (PF-06).
-    let by_id: HashMap<&str, &LibraryTrack> = listed.iter().map(|l| (l.id.as_str(), l)).collect();
-    tracks
-        .iter()
-        .filter_map(|t| {
-            let entry = (*by_id.get(t.id.to_string().as_str())?).clone();
-            let info = dj_server::WaveformInfo {
+/// What the API makes a track's detail from (HU-02), made when asked from the track's
+/// analysis (PF-06: a set keeps only a summary of every track, and a detail holds its beats,
+/// bars and loudness overview).
+struct Details {
+    /// The set's tracks, as the planner was given them (stems as they are now).
+    tracks: HashMap<TrackId, PlanTrack>,
+    /// Their entries in the library listing, kept for a track that left the folder.
+    listed: HashMap<TrackId, LibraryTrack>,
+    /// The stem waveforms of the tracks with stems ready.
+    stem_waveforms: HashMap<TrackId, dj_server::WaveformInfo>,
+    /// Their files.
+    paths: HashMap<TrackId, PathBuf>,
+    /// The vocal lines of tracks whose analysis is held, where a source knew them.
+    vocals: HashMap<TrackId, dj_server::VocalsView>,
+    /// Where stored analyses are read from.
+    stored: Option<Arc<crate::stored::StoredAnalyses>>,
+    /// The waveform's key and lanes.
+    waveform: dj_server::WaveformInfo,
+    /// The planner's configuration (confidence thresholds, phrase length).
+    config: dj_core::config::PlannerConfig,
+}
+
+impl Details {
+    fn new(
+        config: &Config,
+        waveforms: &crate::library::WaveformStore,
+        stored: Option<Arc<crate::stored::StoredAnalyses>>,
+    ) -> Self {
+        Self {
+            tracks: HashMap::new(),
+            listed: HashMap::new(),
+            stem_waveforms: HashMap::new(),
+            paths: HashMap::new(),
+            vocals: HashMap::new(),
+            stored,
+            waveform: dj_server::WaveformInfo {
                 key: waveforms.key(),
-                lanes: lanes.clone(),
-            };
-            let vocals = match (
+                lanes: vec![
+                    dj_core::visuals::LaneKind::Low,
+                    dj_core::visuals::LaneKind::Mid,
+                    dj_core::visuals::LaneKind::High,
+                ],
+            },
+            config: config.planner.clone(),
+        }
+    }
+
+    /// Adds `tracks`, listed in `listed`, from `library`.
+    fn add(&mut self, tracks: &[PlanTrack], listed: &[LibraryTrack], library: &Tracks) {
+        // By id: finding each track's entry by formatting ids was quadratic (PF-06).
+        let by_id: HashMap<&str, &LibraryTrack> =
+            listed.iter().map(|l| (l.id.as_str(), l)).collect();
+        for t in tracks {
+            if let Some(entry) = by_id.get(t.id.to_string().as_str()) {
+                self.listed.insert(t.id, (*entry).clone());
+            }
+            if let Some(p) = library.paths.get(&t.id) {
+                self.paths.insert(t.id, p.clone());
+            }
+            if let (Some(lines), Some(source)) = (
                 library.vocal_lines.get(&t.id),
                 library.vocal_sources.get(&t.id),
             ) {
-                (Some(lines), Some(source)) => Some(dj_server::VocalsView {
-                    source: *source,
-                    lines: lines.iter().map(|(a, b)| [*a, *b]).collect(),
-                }),
-                _ => None,
-            };
-            let name_words = library
-                .paths
-                .get(&t.id)
-                .map(|p| dj_core::words::file_name_words(p))
-                .unwrap_or_default();
-            Some((
-                t.id,
-                Arc::new(dj_server::track_detail(
-                    t,
-                    planner,
-                    entry,
-                    Some(info),
-                    library.paths.contains_key(&t.id),
-                    vocals,
-                    name_words,
-                )),
-            ))
-        })
-        .collect()
+                self.vocals.insert(
+                    t.id,
+                    dj_server::VocalsView {
+                        source: *source,
+                        lines: lines.iter().map(|(a, b)| [*a, *b]).collect(),
+                    },
+                );
+            }
+            self.tracks.insert(t.id, t.clone());
+        }
+        if self.stored.is_none() {
+            self.stored = library.stored.clone();
+        }
+    }
+
+    /// `id`'s detail, made now.
+    fn detail(state: &std::sync::Mutex<Self>, id: TrackId) -> Option<dj_server::TrackDetailView> {
+        let (track, listed, stem_waveform, path, vocals, stored, waveform, config) = {
+            let d = lock(state);
+            (
+                d.tracks.get(&id)?.clone(),
+                d.listed.get(&id)?.clone(),
+                d.stem_waveforms.get(&id).cloned(),
+                d.paths.get(&id).cloned(),
+                d.vocals.get(&id).cloned(),
+                d.stored.clone(),
+                d.waveform.clone(),
+                d.config.clone(),
+            )
+        };
+        // Read outside the lock: a stored analysis comes from the library.
+        let (analysis, vocals) = match (track.is_stored(), &stored) {
+            (true, Some(stored)) => match stored.read(id) {
+                Some((loaded, source)) => {
+                    let vocals = loaded.vocal_lines.zip(source).map(|(lines, source)| {
+                        dj_server::VocalsView {
+                            source,
+                            lines: lines.iter().map(|(a, b)| [*a, *b]).collect(),
+                        }
+                    });
+                    (Some(loaded.analysis), vocals)
+                }
+                None => (None, None),
+            },
+            _ => (track.analysis(), vocals),
+        };
+        let mut detail = dj_server::track_detail(
+            &track,
+            analysis.as_deref(),
+            &config,
+            listed,
+            dj_server::DetailParts {
+                waveform: Some(waveform),
+                art: path.is_some(),
+                vocals,
+                name_words: path
+                    .map(|p| dj_core::words::file_name_words(&p))
+                    .unwrap_or_default(),
+            },
+        );
+        detail.stem_waveform = stem_waveform;
+        Some(detail)
+    }
+
+    /// The API's way to make a track's detail.
+    fn fetch(state: &Arc<std::sync::Mutex<Self>>) -> dj_server::DetailFetch {
+        let state = Arc::clone(state);
+        Arc::new(move |id| Self::detail(&state, id).map(Arc::new))
+    }
+}
+
+/// The details, whatever a panic elsewhere left them as.
+fn lock(state: &std::sync::Mutex<Details>) -> std::sync::MutexGuard<'_, Details> {
+    state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A replan slower than this is logged: the control loop publishes no status meanwhile.
@@ -2252,16 +2341,13 @@ fn record_track(id: TrackId, library: &Tracks) -> dj_server::record::RecordTrack
         .plan
         .iter()
         .find(|t| t.id == id)
-        .and_then(|t| t.analysis.clone());
+        .and_then(|t| t.summary());
     dj_server::record::RecordTrack {
         id: id.to_string(),
         name: library.name(id),
         title: meta.and_then(|m| m.title.clone()),
         artist: meta.and_then(|m| m.artist.clone()),
-        bpm: analysis
-            .as_ref()
-            .and_then(|a| a.grid.as_ref())
-            .map(|g| g.tempo.bpm),
+        bpm: analysis.and_then(|a| a.bpm),
         key: analysis
             .as_ref()
             .and_then(|a| a.key.key)

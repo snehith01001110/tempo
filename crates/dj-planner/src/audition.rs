@@ -6,12 +6,15 @@
 //! not have made itself: it is another of the planner's own options for the same pair, chosen
 //! by the change the repair table asks for.
 
+use std::sync::Arc;
+
 use dj_core::transition::{TemplateKind, TempoPlan, TransitionSpec};
 use serde::{Deserialize, Serialize};
 
 use crate::PlanError;
 use crate::sequence::{Planner, SetState, Step, within};
 use crate::templates::{self, PairInput};
+use crate::track::Prepared;
 
 /// A gate a render failed (the audit's scorecard, ADR 0022), as the planner reads it.
 #[derive(
@@ -310,7 +313,8 @@ impl Planner {
         if chosen.transition.express || k <= 1 {
             return Ok(vec![chosen.clone()]);
         }
-        let mut input = self.pair_input(state, chosen.track, false)?;
+        let (a, b) = self.pair_tracks(state, chosen.track)?;
+        let mut input = self.pair_input(state, &a, &b, false);
         input.window = Some(window);
         let options = within(templates::options(&input, self.config()), window);
         let others = self.as_steps(state, chosen.track, options);
@@ -340,7 +344,8 @@ impl Planner {
         express: bool,
         window: (f64, f64),
     ) -> Result<Vec<Step>, PlanError> {
-        let mut input = self.pair_input(state, to, express)?;
+        let (a, b) = self.pair_tracks(state, to)?;
+        let mut input = self.pair_input(state, &a, &b, express);
         input.window = Some(window);
         let options = within(templates::all_options(&input, self.config()), window);
         Ok(self.as_steps(state, to, options))
@@ -523,7 +528,8 @@ impl Planner {
         to: dj_core::ids::TrackId,
         express: bool,
     ) -> Result<Vec<Step>, PlanError> {
-        let input = self.pair_input(state, to, express)?;
+        let (a, b) = self.pair_tracks(state, to)?;
+        let input = self.pair_input(state, &a, &b, express);
         let options = templates::all_options(&input, self.config());
         Ok(self.as_steps(state, to, options))
     }
@@ -534,30 +540,41 @@ impl Planner {
         state: &SetState,
         to: dj_core::ids::TrackId,
     ) -> Result<Vec<Step>, PlanError> {
-        let input = self.pair_input(state, to, false)?;
+        let (a, b) = self.pair_tracks(state, to)?;
+        let input = self.pair_input(state, &a, &b, false);
         let options = templates::options(&input, self.config());
         Ok(self.as_steps(state, to, options))
     }
 
-    fn pair_input(
+    /// The song playing and `to`, prepared.
+    fn pair_tracks(
         &self,
         state: &SetState,
         to: dj_core::ids::TrackId,
-        express: bool,
-    ) -> Result<PairInput<'_>, PlanError> {
+    ) -> Result<(Arc<Prepared>, Arc<Prepared>), PlanError> {
         let a = self
             .prepared(*state.history.last().ok_or(PlanError::NoTracks)?)
             .ok_or(PlanError::NoTracks)?;
         let b = self.prepared(to).ok_or(PlanError::UnknownTrack(to))?;
-        Ok(PairInput {
+        Ok((a, b))
+    }
+
+    fn pair_input<'a>(
+        &'a self,
+        state: &SetState,
+        a: &'a Prepared,
+        b: &'a Prepared,
+        express: bool,
+    ) -> PairInput<'a> {
+        PairInput {
             a,
             a_pitch: state.current_pitch,
             a_free_from_s: state.current_free_from_s,
             b,
             express,
             window: None,
-            mashups: self.pair_mashups_of(a.id(), to),
+            mashups: self.pair_mashups_of(a.id(), b.id()),
             teases: self.teases(),
-        })
+        }
     }
 }

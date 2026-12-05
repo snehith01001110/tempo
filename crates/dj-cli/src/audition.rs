@@ -189,7 +189,7 @@ pub(crate) fn audition(config: &Config, job: &Job) -> Result<Done, String> {
     let analyses: HashMap<TrackId, Arc<TrackAnalysis>> = job
         .tracks
         .iter()
-        .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+        .filter_map(|t| t.analysis().map(|a| (t.id, a)))
         .collect();
     let mut auditioner = Auditioner::new(config, &analyses, &job.vocal_lines);
     if let Some(source) = job.stems.clone() {

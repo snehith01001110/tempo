@@ -184,7 +184,7 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()
-        .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+        .filter_map(|t| t.analysis().map(|a| (t.id, a)))
         .collect();
     let names: HashMap<TrackId, String> = library
         .plan
@@ -531,7 +531,7 @@ fn plan_only(planner: &Planner, ids: &[TrackId], seeds: &[u64], config: &dj_core
         let spans = |id: TrackId| {
             planner
                 .track(id)
-                .and_then(|t| t.analysis.as_ref())
+                .and_then(|t| t.summary())
                 .map(|a| (a.bounds.start_s, a.bounds.end_s))
         };
         dj_audit::set::judge_song_length(

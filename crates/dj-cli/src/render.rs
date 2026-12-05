@@ -185,7 +185,7 @@ fn auto(
         let analyses: HashMap<TrackId, std::sync::Arc<dj_core::analysis::TrackAnalysis>> = library
             .plan
             .iter()
-            .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+            .filter_map(|t| t.analysis().map(|a| (t.id, a)))
             .collect();
         let decoder = file_decoder().clone();
         let sr = config.engine.sample_rate_hz;

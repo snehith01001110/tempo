@@ -333,13 +333,8 @@ pub(crate) fn with_mix_map(a: &mut TrackAnalysis) {
 
 pub(crate) fn plan_track(s: &Synth) -> PlanTrack {
     let a = analysis(s);
-    PlanTrack {
-        has_stems: false,
-        vocal_lines: None,
-        id: a.track_id,
-        duration_s: a.duration_s,
-        analysis: Some(Arc::new(a)),
-    }
+    let (id, duration_s) = (a.track_id, a.duration_s);
+    PlanTrack::new(id, Some(Arc::new(a)), duration_s)
 }
 
 pub(crate) fn config() -> Config {

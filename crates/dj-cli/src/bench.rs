@@ -1659,7 +1659,7 @@ fn audition(args: &BenchArgs, r: &mut Report) -> anyhow::Result<()> {
         library
             .plan
             .iter()
-            .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+            .filter_map(|t| t.analysis().map(|a| (t.id, a)))
             .collect();
     let decoder = dj_analysis::decode::file_decoder().clone();
     let sr = config.engine.sample_rate_hz;

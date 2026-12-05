@@ -11,7 +11,8 @@
 //! - `GET /v1/library`: the playable tracks ([`LibraryView`]), from memory.
 //! - `POST /v1/feedback`: a rating of a transition ([`FeedbackCommand`]), the [`Ack`] out.
 //! - `GET /v1/feedback/summary`: transitions played and rated ([`FeedbackCounts`]).
-//! - `GET /v1/tracks/{id}`: a track's detail ([`crate::TrackDetailView`]), from memory.
+//! - `GET /v1/tracks/{id}`: a track's detail ([`crate::TrackDetailView`]), made from its
+//!   analysis when asked.
 //! - `GET /v1/tracks/{id}/waveform`: its waveform bytes (ADR 0028), read on the blocking pool.
 //! - `GET /v1/tracks/{id}/stems/waveform`: its stem waveforms in the same layout (ST-04).
 //! - `GET /v1/tracks/{id}/art`: its artwork (JPEG or PNG), read on the blocking pool.
@@ -712,9 +713,13 @@ async fn track_detail(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Response {
     let assets = state.assets.borrow().clone();
-    match parse_track(&id).and_then(|t| assets.details.get(&t).cloned()) {
-        Some(d) => axum::Json(d.as_ref().clone()).into_response(),
-        None => (StatusCode::NOT_FOUND, "no such track in the set").into_response(),
+    let (Some(track), Some(fetch)) = (parse_track(&id), assets.detail.clone()) else {
+        return (StatusCode::NOT_FOUND, "no such track in the set").into_response();
+    };
+    // Its analysis is read from the library: on the blocking pool.
+    match tokio::task::spawn_blocking(move || fetch(track)).await {
+        Ok(Some(d)) => axum::Json(d.as_ref().clone()).into_response(),
+        _ => (StatusCode::NOT_FOUND, "no such track in the set").into_response(),
     }
 }
 

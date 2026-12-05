@@ -325,13 +325,7 @@ fn each_situation_gets_the_template_built_for_it() {
 fn a_track_without_analysis_gets_a_plain_crossfade() {
     let cfg = config();
     let a = Synth::club("a", 124.0, 9, true, 0.5);
-    let failed = dj_planner::PlanTrack {
-        has_stems: false,
-        vocal_lines: None,
-        id: id("failed"),
-        analysis: None,
-        duration_s: 180.0,
-    };
+    let failed = dj_planner::PlanTrack::new(id("failed"), None, 180.0);
     let planner = Planner::new(vec![plan_track(&a), failed], &cfg);
     let plan = planner.plan_set(Some(id("a")), &[]).unwrap();
     assert_eq!(
@@ -347,9 +341,10 @@ fn a_track_without_analysis_gets_a_plain_crossfade() {
 #[test]
 fn blends_between_tracks_with_stems_hand_vocals_over() {
     let cfg = config();
-    let with_stems = |s: &Synth| dj_planner::PlanTrack {
-        has_stems: true,
-        ..plan_track(s)
+    let with_stems = |s: &Synth| {
+        let mut t = plan_track(s);
+        t.has_stems = true;
+        t
     };
     let a = Synth::club("a", 124.0, 9, true, 0.5);
     let b = Synth::club("b", 125.0, 9, true, 0.6);
@@ -390,12 +385,9 @@ fn known_vocal_activity_prices_singing_over_singing() {
         for sec in &mut a.sections {
             sec.vocal_activity = Some(v);
         }
-        dj_planner::PlanTrack {
-            id: a.track_id,
-            duration_s: a.duration_s,
-            analysis: Some(std::sync::Arc::new(a)),
-            has_stems: false,
-            vocal_lines: None,
+        {
+            let (id, duration_s) = (a.track_id, a.duration_s);
+            dj_planner::PlanTrack::new(id, Some(std::sync::Arc::new(a)), duration_s)
         }
     };
     let a = Synth::club("a", 124.0, 9, true, 0.5);

@@ -23,7 +23,7 @@ use dj_core::ids::TrackId;
 use dj_core::mashup::MashupFit;
 use dj_core::stems::{Stem, StemLayer, beats_digest};
 
-use crate::track::{PlanTrack, Prepared};
+use crate::track::{Entry, PlanTrack, Prepared};
 
 /// A beat counts as sung when the vocal sounds over at least this share of it.
 const SUNG_BEAT: f32 = 0.5;
@@ -86,9 +86,14 @@ impl MashupSide {
     /// The side of `track` with its stems layer, or `None` when either lacks what the map
     /// needs: a grid, a mix map, and a layer of the current version measured on that grid.
     pub fn new(track: &PlanTrack, layer: &StemLayer, config: &Config) -> Option<Self> {
-        let prepared = Prepared::new(
+        let entry = Entry::new(
             track.clone(),
             &config.planner.confidence,
+            &config.engine.gain,
+        );
+        let prepared = Prepared::new(
+            &entry,
+            track.load(),
             &config.engine,
             config.planner.transitions.phrase_bars,
         );

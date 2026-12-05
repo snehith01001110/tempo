@@ -209,9 +209,7 @@ fn songs_play_longer_at_a_regular_style() {
         .iter()
         .map(|s| {
             let mut t = plan_track(s);
-            let mut a = analysis(s);
-            with_mix_map(&mut a);
-            t.analysis = Some(std::sync::Arc::new(a));
+            t.update_held(with_mix_map);
             t
         })
         .collect();

@@ -5,13 +5,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use dj_core::analysis::TrackAnalysis;
 use dj_core::analysis::{
     CueKind, Ending, Hook, IntroKind, MixPoint, MusicalEvent, SectionLabel, SectionRole,
 };
 use dj_core::character::SoundCharacter;
-use dj_core::config::ConfidenceConfig;
+use dj_core::config::{ConfidenceConfig, PlannerConfig};
 use dj_core::visuals::LaneKind;
-use dj_planner::{PlanTrack, Planner};
+use dj_planner::PlanTrack;
 
 use crate::library::LibraryTrack;
 
@@ -197,25 +198,27 @@ pub struct TrackDetailView {
 
 /// Why a track cannot be beat-matched, in plain words.
 fn limited(t: &PlanTrack, cfg: &ConfidenceConfig) -> Option<String> {
-    let Some(a) = t.analysis.as_deref() else {
+    let Some(a) = t.summary() else {
         return Some("its analysis failed: it will be mixed with a plain crossfade".into());
     };
-    match &a.grid {
-        None => Some("no steady beat found: it will be mixed without beat-matching".into()),
-        Some(g) if g.grid_stability < cfg.min_grid_stability_for_sync => Some(
+    match (a.grid_stability, a.meter_confidence) {
+        (None, _) | (_, None) => {
+            Some("no steady beat found: it will be mixed without beat-matching".into())
+        }
+        (Some(stability), _) if stability < cfg.min_grid_stability_for_sync => Some(
             "its beat is not steady enough to lock to: it will be mixed without beat-matching"
                 .into(),
         ),
-        Some(g) if g.meter_confidence < cfg.min_meter_confidence_for_sync => {
+        (_, Some(meter)) if meter < cfg.min_meter_confidence_for_sync => {
             Some("its bars are not certain: it will be mixed without beat-matching".into())
         }
-        Some(_) => None,
+        _ => None,
     }
 }
 
-fn overview(t: &PlanTrack) -> OverviewView {
+fn overview(a: Option<&TrackAnalysis>) -> OverviewView {
     let (floor, ceiling) = OVERVIEW_RANGE_LUFS;
-    let Some(l) = t.analysis.as_deref().map(|a| &a.loudness) else {
+    let Some(l) = a.map(|a| &a.loudness) else {
         return OverviewView {
             floor_lufs: floor,
             ceiling_lufs: ceiling,
@@ -237,27 +240,42 @@ fn overview(t: &PlanTrack) -> OverviewView {
     }
 }
 
-/// The detail of `t` as the planner sees it. `waveform` is the stored waveform's key and
-/// lanes, if any; `art` whether artwork exists; `vocals` its vocal lines, where a source knew
-/// them at the set's start; `name_words` the words of its file's name, for a song without a
-/// title tag.
+/// What a track's detail shows besides its analysis.
+#[derive(Clone, Debug, Default)]
+pub struct DetailParts {
+    /// The stored waveform's key and lanes, if any.
+    pub waveform: Option<WaveformInfo>,
+    /// Whether artwork can be asked for (the track has a file).
+    pub art: bool,
+    /// Its vocal lines, where a source knew them at the set's start.
+    pub vocals: Option<VocalsView>,
+    /// The words of its file's name, for a song without a title tag.
+    pub name_words: Vec<String>,
+}
+
+/// The detail of `t` as the planner sees it, from its analysis `a` (read when asked: the
+/// planner keeps only a summary of every track, PF-06), its entry in the library `listed`,
+/// and `parts`. `config` is the planner's (its confidence thresholds and phrase length).
 pub fn track_detail(
     t: &PlanTrack,
-    planner: &Planner,
+    a: Option<&TrackAnalysis>,
+    config: &PlannerConfig,
     listed: LibraryTrack,
-    waveform: Option<WaveformInfo>,
-    art: bool,
-    vocals: Option<VocalsView>,
-    name_words: Vec<String>,
+    parts: DetailParts,
 ) -> TrackDetailView {
-    let a = t.analysis.as_deref();
+    let DetailParts {
+        waveform,
+        art,
+        vocals,
+        name_words,
+    } = parts;
     let grid = a.and_then(|a| a.grid.as_ref());
     TrackDetailView {
         track: listed,
         audible_start_s: a.map_or(0.0, |a| a.bounds.start_s),
         audible_end_s: a.map_or(t.duration_s, |a| a.bounds.end_s.min(t.duration_s)),
         key_confidence: a.and_then(|a| a.key.key.map(|_| a.key.confidence)),
-        limited_because: limited(t, &planner.config().confidence),
+        limited_because: limited(t, &config.confidence),
         integrated_lufs: a.map(|a| a.loudness.integrated_lufs),
         beats: grid.map_or_else(Vec::new, |g| g.beats.iter().map(|b| b.time_s).collect()),
         beats_per_bar: grid.map(|g| g.beats_per_bar),
@@ -269,10 +287,9 @@ pub fn track_detail(
                 })
                 .collect()
         }),
-        phrase_starts: planner
-            .phrase_starts(t.id)
-            .map(<[i32]>::to_vec)
-            .unwrap_or_default(),
+        phrase_starts: a.map_or_else(Vec::new, |a| {
+            dj_planner::phrase_starts_of(a, config.transitions.phrase_bars)
+        }),
         sections: a.map_or_else(Vec::new, |a| {
             a.sections
                 .iter()
@@ -303,7 +320,7 @@ pub fn track_detail(
             ending: m.ending,
             points: m.points.clone(),
         }),
-        overview: overview(t),
+        overview: overview(a),
         waveform,
         art,
         stems: t.has_stems,

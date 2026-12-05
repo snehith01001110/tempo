@@ -30,6 +30,7 @@ mod report_feedback;
 mod separate;
 mod soak;
 mod stems;
+mod stored;
 
 /// Freed songs go back to the system at once (PF-04, ADR 0049).
 #[global_allocator]

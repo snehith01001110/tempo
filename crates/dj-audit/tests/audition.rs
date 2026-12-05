@@ -37,13 +37,7 @@ fn song(name: &str, config: &Config) -> Song {
     Song {
         id,
         audio: Arc::new(TrackBuffer::from_decoded(&decoded, config.engine.sample_rate_hz).unwrap()),
-        track: PlanTrack {
-            id,
-            analysis: Some(Arc::new(analysis)),
-            duration_s,
-            has_stems: false,
-            vocal_lines: None,
-        },
+        track: PlanTrack::new(id, Some(Arc::new(analysis)), duration_s),
     }
 }
 
@@ -61,7 +55,7 @@ fn a_candidate_rendered_twice_gives_the_same_bits_and_scorecard() {
         songs.iter().map(|s| (s.id, Arc::clone(&s.audio))).collect();
     let analyses = songs
         .iter()
-        .map(|s| (s.id, s.track.analysis.clone().unwrap()))
+        .map(|s| (s.id, s.track.analysis().unwrap()))
         .collect();
     let lines = HashMap::new();
     let plan = planner.begin(Some(songs[0].id)).unwrap();

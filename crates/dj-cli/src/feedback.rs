@@ -195,7 +195,7 @@ fn measure(args: MeasureArgs) -> anyhow::Result<ExitCode> {
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()
-        .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+        .filter_map(|t| t.analysis().map(|a| (t.id, a)))
         .collect();
     let sr = config.engine.sample_rate_hz;
     let decoder = file_decoder().clone();

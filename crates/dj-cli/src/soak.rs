@@ -378,7 +378,7 @@ fn audit_played(
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()
-        .filter_map(|t| t.analysis.clone().map(|a| (t.id, a)))
+        .filter_map(|t| t.analysis().map(|a| (t.id, a)))
         .collect();
     let names: HashMap<TrackId, String> = library
         .plan

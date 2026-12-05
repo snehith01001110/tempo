@@ -27,13 +27,10 @@ fn mapped(s: &Synth) -> TrackAnalysis {
 }
 
 fn track(a: TrackAnalysis, lines: Option<Vec<(f64, f64)>>) -> PlanTrack {
-    PlanTrack {
-        id: a.track_id,
-        duration_s: a.duration_s,
-        has_stems: false,
-        vocal_lines: lines.map(Into::into),
-        analysis: Some(Arc::new(a)),
-    }
+    let (id, duration_s) = (a.track_id, a.duration_s);
+    let mut t = PlanTrack::new(id, Some(Arc::new(a)), duration_s);
+    t.vocal_lines = lines.map(Into::into);
+    t
 }
 
 fn bar_time(a: &TrackAnalysis, bar: i32) -> f64 {
@@ -204,8 +201,7 @@ fn a_cut_enters_on_the_labelled_drop() {
         planner
             .track(id("b"))
             .unwrap()
-            .analysis
-            .as_ref()
+            .analysis()
             .unwrap()
             .bounds
             .start_s,

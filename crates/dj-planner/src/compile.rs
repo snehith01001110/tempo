@@ -366,7 +366,7 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
     let cfg = planner.config();
     let get = |id: TrackId| planner.prepared(id).ok_or(PlanError::UnknownTrack(id));
     let first = get(plan.first)?;
-    let mut clips = vec![ClipB::new(0, first, 0, plan.first_start_s, sr)];
+    let mut clips = vec![ClipB::new(0, &first, 0, plan.first_start_s, sr)];
     if plan.fade_in_s > 0.0 {
         let lanes = &mut clips[0].lanes;
         lanes.gain.at(0, 0.0, CurveShape::EqualPower);
@@ -381,8 +381,8 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
     let (mut riser_level, mut riser_hz) = (LaneB::default(), LaneB::default());
     for (i, step) in plan.steps.iter().enumerate() {
         let spec = &step.transition;
-        let a = get(spec.outgoing)?;
-        let b = get(spec.incoming)?;
+        let (a, b) = (get(spec.outgoing)?, get(spec.incoming)?);
+        let (a, b) = (a.as_ref(), b.as_ref());
         let deck = ((i + 1) % usize::from(decks)) as u8;
         // A tease takes the deck two along (TX-08): with four decks, the one whose song left
         // two transitions ago.
@@ -468,8 +468,8 @@ pub fn compile(planner: &Planner, plan: &SetPlan, config: &Config) -> Result<Com
     };
     // Three or four decks at once: the master comes down by what they add up to (EN-04).
     let level = |id: TrackId, t: f64| {
-        let loudness = &planner.prepared(id)?.analysis()?.loudness;
-        crate::lanes::short_term_lufs(loudness, t)
+        let track = planner.prepared(id)?;
+        crate::lanes::short_term_lufs(&track.analysis()?.loudness, t)
     };
     crate::lanes::stage_gain(&mut timeline, &level, &cfg.staging);
     let limits = TimelineLimits {

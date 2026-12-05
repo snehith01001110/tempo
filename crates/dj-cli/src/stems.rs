@@ -45,8 +45,45 @@ pub(crate) struct StemTrack {
     pub(crate) id: TrackId,
     /// Its file.
     pub(crate) path: PathBuf,
-    /// Its beat times, seconds (empty without a grid).
-    pub(crate) beats: Vec<f64>,
+    /// Its beat times.
+    pub(crate) beats: Beats,
+}
+
+/// A track's beat times, as the separation job reads them.
+#[derive(Clone, Debug)]
+pub(crate) enum Beats {
+    /// Known, seconds (empty without a grid).
+    Times(Vec<f64>),
+    /// Read from the track's analysis when the job comes to it (PF-06: a live set keeps no
+    /// analysis in memory, and a job's list holds every track of the library).
+    Of(dj_planner::PlanTrack),
+}
+
+impl Beats {
+    /// The beats of `t`'s analysis: now if it is held, else read when needed.
+    pub(crate) fn of(t: &dj_planner::PlanTrack) -> Self {
+        let read = Self::Of(t.clone());
+        if t.is_stored() {
+            read
+        } else {
+            Self::Times(read.times())
+        }
+    }
+
+    /// The beat times, seconds (empty without a grid).
+    pub(crate) fn times(&self) -> Vec<f64> {
+        match self {
+            Self::Times(t) => t.clone(),
+            Self::Of(t) => t
+                .analysis()
+                .and_then(|a| {
+                    a.grid
+                        .as_ref()
+                        .map(|g| g.beats.iter().map(|b| b.time_s).collect())
+                })
+                .unwrap_or_default(),
+        }
+    }
 }
 
 /// Where the stem store lives: beside the library database.
@@ -563,7 +600,7 @@ pub(crate) fn measure_stored(
     decoded.map_err(|e| anyhow::anyhow!("{}: {e}", track.path.display()))?;
     pieces.finish()?;
     Ok(Measured {
-        layer: meter.finish(separator, &track.beats),
+        layer: meter.finish(separator, &track.beats.times()),
         waveform: wave.finish(),
         residual_db: residual.db(),
     })
@@ -670,7 +707,9 @@ impl Separation {
     /// else from our own split (which knows no vocals, so vocal fields stay unknown). With
     /// the vocals known, the hook and section labels are made again (AN-04). Returns
     /// the vocal lines (start, end in seconds) of the tracks whose source knows the vocals,
-    /// with that source.
+    /// with that source. Tracks whose analysis stays in the library are filled as it is read
+    /// ([`crate::stored::StoredAnalyses`]), from the sources [`Separation::fill_sources`]
+    /// pins for them.
     pub(crate) fn fill_activity(
         config: &Config,
         models: &Path,
@@ -678,67 +717,64 @@ impl Separation {
         plan: &mut [dj_planner::PlanTrack],
         ready: &HashSet<TrackId>,
     ) -> std::collections::HashMap<TrackId, (Vec<(f64, f64)>, dj_server::VocalSource)> {
-        use dj_analysis::activity::{apply, from_frames, from_mix_map, from_stem_layer};
-        use dj_core::stems::SYSTEM_ACTIVITY_SOURCE;
-        let cfg = &config.analysis.stems.activity;
         let separator = separator_id(config, models).ok();
         let library = dj_library::Library::open(db).ok();
         let mut lines = std::collections::HashMap::new();
         for t in plan.iter_mut() {
-            let Some(analysis) = t.analysis.as_mut() else {
-                continue;
+            let id = t.id;
+            let sources = FillSources {
+                layer: ready.contains(&id),
+                system: config.analysis.stems.system_activity,
             };
-            let Some(grid) = &analysis.grid else {
-                continue;
-            };
-            let beats: Vec<f64> = grid.beats.iter().map(|b| b.time_s).collect();
-            let layer = match (&separator, &library) {
-                (Some(sep), Some(lib)) if ready.contains(&t.id) => lib
-                    .stem_layer(t.id, sep)
-                    .ok()
-                    .flatten()
-                    .filter(|l| l.beats == beats_digest(&beats)),
-                _ => None,
-            };
-            // Without stems, Apple's analysis where it was stored (ST-06), else our own split.
-            let system = match (&layer, &library) {
-                (None, Some(lib)) if config.analysis.stems.system_activity => lib
-                    .system_activity(t.id, SYSTEM_ACTIVITY_SOURCE)
-                    .ok()
-                    .flatten(),
-                _ => None,
-            };
-            let activity = match (&layer, &system) {
-                (Some(l), _) => from_stem_layer(l, SeparatorGrade::Playback, &beats, cfg),
-                (None, Some(f)) => from_frames(f, &beats, cfg),
-                (None, None) => match &analysis.mix_map {
-                    Some(m) => from_mix_map(m, cfg),
-                    None => continue,
-                },
-            };
-            if let Some(found) = &activity.vocal_lines {
-                // Only the stems and the system's analysis know the vocals (our own split
-                // does not).
-                let source = if layer.is_some() {
-                    dj_server::VocalSource::Stems
-                } else {
-                    dj_server::VocalSource::System
-                };
-                let spans: Vec<(f64, f64)> = found.iter().map(|l| (l.start_s, l.end_s)).collect();
+            let mut found = None;
+            t.update_held(|analysis| {
+                found = fill_one(
+                    config,
+                    separator.as_deref(),
+                    library.as_ref(),
+                    id,
+                    analysis,
+                    sources,
+                );
+            });
+            if let Some((spans, source)) = found {
                 // The planner leaves and enters around the same lines the audit judges (TX-05).
                 t.vocal_lines = Some(spans.as_slice().into());
-                lines.insert(t.id, (spans, source));
-            }
-            let vocals_known = activity.vocal_lines.is_some();
-            let analysis = Arc::make_mut(analysis);
-            apply(analysis, &activity, cfg);
-            if vocals_known {
-                // The vocals are known now: the hook and the section labels are chosen again
-                // with them (AN-04).
-                dj_analysis::events::describe(analysis, &config.analysis.events);
+                lines.insert(id, (spans, source));
             }
         }
         lines
+    }
+
+    /// Where each of `ids` takes its activity from, decided as a set takes it (AN-03, ST-06):
+    /// its stems layer if it is in `ready`; Apple's analysis if that is on and stored for it
+    /// now; else our own split. What arrives later (stems, Apple's answer) changes nothing
+    /// about its analysis in this set, as for a track whose analysis is held.
+    pub(crate) fn fill_sources(
+        config: &Config,
+        db: &Path,
+        ids: &[TrackId],
+        ready: &HashSet<TrackId>,
+    ) -> std::collections::HashMap<TrackId, FillSources> {
+        use dj_core::stems::SYSTEM_ACTIVITY_SOURCE;
+        let system: HashSet<TrackId> = if config.analysis.stems.system_activity {
+            dj_library::Library::open(db)
+                .and_then(|lib| lib.system_activity_tracks(SYSTEM_ACTIVITY_SOURCE))
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
+        ids.iter()
+            .map(|id| {
+                (
+                    *id,
+                    FillSources {
+                        layer: ready.contains(id),
+                        system: system.contains(id),
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Starts the job for `tracks` (path order); `ready` are those with stems already. With no
@@ -863,7 +899,7 @@ impl Separation {
                 .stem_layer(t.id, &separator)
                 .ok()
                 .flatten()
-                .is_some_and(|l| l.beats == beats_digest(&t.beats))
+                .is_some_and(|l| l.beats == beats_digest(&t.beats.times()))
                 && store.contains(t.id, &separator);
             if ready {
                 continue;
@@ -1015,7 +1051,7 @@ impl Job {
                         .stem_layer(t.id, &self.separator)
                         .ok()
                         .flatten()
-                        .is_some_and(|layer| layer.beats == beats_digest(&t.beats))
+                        .is_some_and(|layer| layer.beats == beats_digest(&t.beats.times()))
                         && l.waveform(t.id, &waveform_key(&self.waveform_key, &self.separator))
                             .ok()
                             .flatten()
@@ -1188,7 +1224,7 @@ mod tests {
         let track = StemTrack {
             id: TrackId(dj_core::ids::Digest::of_bytes(b"song")),
             path: file.clone(),
-            beats: (0..40).map(|b| f64::from(b) * 0.05).collect(),
+            beats: Beats::Times((0..40).map(|b| f64::from(b) * 0.05).collect()),
         };
         let store = FsStemStore::new(tmp.path().join("store"));
         assert!(folder_into_store(&stems_dir, &track, &store, "folder:1", &mut || true).unwrap());
@@ -1226,7 +1262,8 @@ mod tests {
             .load(track.id, "folder:1", 44_100, &audio.channels)
             .unwrap()
             .unwrap();
-        let layer = dj_analysis::stem_layer::stem_layer(&loaded, "folder:1", &track.beats).unwrap();
+        let layer =
+            dj_analysis::stem_layer::stem_layer(&loaded, "folder:1", &track.beats.times()).unwrap();
         assert_eq!(m.layer, layer);
         assert_eq!(m.waveform, stem_waveform(&loaded, 48_000, 256));
         assert_eq!(
@@ -1287,4 +1324,70 @@ mod tests {
         };
         assert!(residual_db(&off, &mix) > -30.0);
     }
+}
+
+/// Which sources a track's activity may be filled from (AN-03, ST-06), decided when it joins
+/// a set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FillSources {
+    /// Its stems layer, where it was measured on the analysis' grid.
+    pub(crate) layer: bool,
+    /// Apple's analysis, where stored.
+    pub(crate) system: bool,
+}
+
+/// Fills one track's activity into `analysis` (see [`Separation::fill_activity`]) from the
+/// first of `sources` that has it, else from its own mix map. Returns its vocal lines (start,
+/// end in seconds) and their source, when that source knows the vocals.
+pub(crate) fn fill_one(
+    config: &Config,
+    separator: Option<&str>,
+    library: Option<&dj_library::Library>,
+    id: TrackId,
+    analysis: &mut dj_core::analysis::TrackAnalysis,
+    sources: FillSources,
+) -> Option<(Vec<(f64, f64)>, dj_server::VocalSource)> {
+    use dj_analysis::activity::{apply, from_frames, from_mix_map, from_stem_layer};
+    use dj_core::stems::SYSTEM_ACTIVITY_SOURCE;
+    let cfg = &config.analysis.stems.activity;
+    let grid = analysis.grid.as_ref()?;
+    let beats: Vec<f64> = grid.beats.iter().map(|b| b.time_s).collect();
+    let layer = match (separator, library) {
+        (Some(sep), Some(lib)) if sources.layer => lib
+            .stem_layer(id, sep)
+            .ok()
+            .flatten()
+            .filter(|l| l.beats == beats_digest(&beats)),
+        _ => None,
+    };
+    // Without stems, Apple's analysis where it was stored (ST-06), else our own split.
+    let system = match (&layer, library) {
+        (None, Some(lib)) if sources.system => lib
+            .system_activity(id, SYSTEM_ACTIVITY_SOURCE)
+            .ok()
+            .flatten(),
+        _ => None,
+    };
+    let activity = match (&layer, &system) {
+        (Some(l), _) => from_stem_layer(l, SeparatorGrade::Playback, &beats, cfg),
+        (None, Some(f)) => from_frames(f, &beats, cfg),
+        (None, None) => from_mix_map(analysis.mix_map.as_ref()?, cfg),
+    };
+    let found = activity.vocal_lines.as_ref().map(|found| {
+        // Only the stems and the system's analysis know the vocals (our own split does not).
+        let source = if layer.is_some() {
+            dj_server::VocalSource::Stems
+        } else {
+            dj_server::VocalSource::System
+        };
+        let spans: Vec<(f64, f64)> = found.iter().map(|l| (l.start_s, l.end_s)).collect();
+        (spans, source)
+    });
+    apply(analysis, &activity, cfg);
+    if found.is_some() {
+        // The vocals are known now: the hook and the section labels are chosen again with
+        // them (AN-04).
+        dj_analysis::events::describe(analysis, &config.analysis.events);
+    }
+    found
 }

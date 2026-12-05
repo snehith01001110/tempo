@@ -40,6 +40,13 @@ const AUDIBLE_DB: f64 = 15.0;
 const BAND_RANGES_HZ: [(f64, f64); 3] = [(30.0, 250.0), (250.0, 4_000.0), (4_000.0, 16_000.0)];
 /// Points per band where the filter response is sampled.
 const BAND_POINTS: usize = 6;
+/// The frequencies, Hz, where each band's response is sampled: spread geometrically over the
+/// band. Made once (PF-06): `powf` here was the planner's hottest call.
+static BAND_FREQS: std::sync::LazyLock<[[f64; BAND_POINTS]; 3]> = std::sync::LazyLock::new(|| {
+    BAND_RANGES_HZ.map(|(lo, hi)| {
+        std::array::from_fn(|k| lo * (hi / lo).powf((k as f64 + 0.5) / BAND_POINTS as f64))
+    })
+});
 /// The filters' resting cutoffs, Hz (compile's open high-pass and low-pass).
 const HPF_OPEN_HZ: f64 = 20.0;
 const LPF_OPEN_HZ: f64 = 20_000.0;
@@ -56,10 +63,9 @@ const OPEN: [f64; 3] = [1.0, 1.0, 1.0];
 /// `eq_low` (amplitude).
 fn through(hpf: f64, lpf: f64, eq_low: f64) -> [f64; 3] {
     let mut out = [0.0; 3];
-    for (o, &(lo, hi)) in out.iter_mut().zip(&BAND_RANGES_HZ) {
+    for (o, points) in out.iter_mut().zip(BAND_FREQS.iter()) {
         let mut sum = 0.0;
-        for k in 0..BAND_POINTS {
-            let f = lo * (hi / lo).powf((k as f64 + 0.5) / BAND_POINTS as f64);
+        for &f in points {
             let h = (f / hpf.max(1.0)).powi(4);
             let l = (f / lpf.max(1.0)).powi(4);
             sum += h / (1.0 + h) / (1.0 + l);
@@ -285,8 +291,8 @@ impl Part<'_> {
                 }
                 let src = (self.src)(t)?;
                 self.track
-                    .block_db(src)
-                    .map(|l| g * g * self.kept(t, src) * 10f64.powf(l / 10.0))
+                    .block_power(src)
+                    .map(|p| g * g * self.kept(t, src) * p)
             })
             .collect();
         if self.track.has_blocks()

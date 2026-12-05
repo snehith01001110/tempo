@@ -75,12 +75,14 @@ fn song(spec: &FixtureSpec, config: &Config) -> Song {
         .collect();
     Song {
         audio: Arc::new(TrackBuffer::from_decoded(&decoded, config.engine.sample_rate_hz).unwrap()),
-        track: PlanTrack {
-            id,
-            analysis: Some(Arc::new(analysis)),
-            duration_s: r.left.len() as f64 / f64::from(r.truth.sample_rate_hz),
-            has_stems: false,
-            vocal_lines: Some(lines.clone().into()),
+        track: {
+            let mut t = PlanTrack::new(
+                id,
+                Some(Arc::new(analysis)),
+                r.left.len() as f64 / f64::from(r.truth.sample_rate_hz),
+            );
+            t.vocal_lines = Some(lines.clone().into());
+            t
         },
         lines,
     }
@@ -312,7 +314,7 @@ fn a_skip_while_a_tease_plays_keeps_the_invariants_and_the_gates() {
     let compiled = dj_planner::compile(rig.session.planner(), &plan, &config).unwrap();
     let analyses = songs
         .iter()
-        .map(|s| (s.track.id, s.track.analysis.clone().unwrap()))
+        .map(|s| (s.track.id, s.track.analysis().unwrap()))
         .collect();
     let names: HashMap<TrackId, String> = songs
         .iter()

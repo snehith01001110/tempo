@@ -26,11 +26,11 @@ pub use compile::{Compiled, PlacedTrack, PlacedTransition, compile};
 pub use dj_core::transition::TransitionSpec;
 pub use predict::Prediction;
 pub use sequence::{
-    CutShort, Planner, RecentTechnique, Request, SetPlan, SetState, Shortlist, ShortlistEntry,
-    Step, remember, seed_of,
+    CutShort, PREPARED_CACHE_TRACKS, Planner, RecentTechnique, Request, SetPlan, SetState,
+    Shortlist, ShortlistEntry, Step, remember, seed_of,
 };
 pub use templates::CostParts;
-pub use track::PlanTrack;
+pub use track::{AnalysisSource, Loaded, PlanTrack, capability_of, phrase_starts_of};
 
 use dj_core::ids::TrackId;
 use dj_core::timeline::TimelineError;

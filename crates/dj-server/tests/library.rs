@@ -14,12 +14,8 @@ fn every_track_is_listed_with_what_is_known_about_it() {
     let (a, _) = track("a", 124.0, 9, 0.4);
     let (mut beatless, _) = track("beatless", 120.0, 4, 0.3);
     let (mut failed, _) = track("failed", 126.0, 2, 0.6);
-    {
-        let mut analysis = (*beatless.analysis.take().unwrap()).clone();
-        analysis.grid = None;
-        beatless.analysis = Some(std::sync::Arc::new(analysis));
-    }
-    failed.analysis = None;
+    beatless.update_held(|a| a.grid = None);
+    failed = dj_planner::PlanTrack::new(failed.id, None, failed.duration_s);
     let tracks = vec![failed.clone(), a.clone(), beatless.clone()];
     let planner = Planner::new(tracks.clone(), &Config::default());
     let names = |id| {

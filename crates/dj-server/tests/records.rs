@@ -263,8 +263,7 @@ fn a_transition_detail_shows_the_alignment_the_lanes_and_the_prediction() {
             .planner()
             .track(t)
             .unwrap()
-            .analysis
-            .as_ref()
+            .analysis()
             .unwrap()
             .grid
             .as_ref()

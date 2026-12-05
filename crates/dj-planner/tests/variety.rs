@@ -107,12 +107,9 @@ fn a_reset_plays_at_most_once_in_its_window() {
         .map(|s| {
             let mut a = analysis(s);
             with_mix_map(&mut a);
-            PlanTrack {
-                id: a.track_id,
-                duration_s: a.duration_s,
-                analysis: Some(Arc::new(a)),
-                has_stems: false,
-                vocal_lines: None,
+            {
+                let (id, duration_s) = (a.track_id, a.duration_s);
+                PlanTrack::new(id, Some(Arc::new(a)), duration_s)
             }
         })
         .collect();

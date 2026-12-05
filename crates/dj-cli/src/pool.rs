@@ -23,7 +23,7 @@ use dj_core::ids::TrackId;
 use dj_library::{FolderTrack, JobState, Library};
 
 use crate::analyze::Queued;
-use crate::library::{Tracks, playable};
+use crate::library::{Tracks, playable_stored};
 
 /// How often the watcher reads the library while the set waits to start.
 const WAIT_POLL: Duration = Duration::from_millis(500);
@@ -79,6 +79,8 @@ pub(crate) struct WatchArgs {
     pub(crate) must_have: Option<TrackId>,
     /// A track named to open the set with (file name or its start), if any.
     pub(crate) first: Option<String>,
+    /// The models folder (which separator's stems layers fill the analyses).
+    pub(crate) models: PathBuf,
 }
 
 /// A running watcher. Dropping it stops the thread.
@@ -158,7 +160,13 @@ impl Watcher {
             }
         };
         let mut lib = Library::open(&self.args.db)?;
-        let Some((start, mut tried)) = self.wait_for_start(&mut lib, &first)? else {
+        // Every track's analysis stays in the library; the set reads it when needed (PF-06).
+        let stored = Arc::new(crate::stored::StoredAnalyses::new(
+            &self.args.config,
+            &self.args.models,
+            &self.args.db,
+        ));
+        let Some((start, mut tried)) = self.wait_for_start(&mut lib, &first, &stored)? else {
             return Ok(());
         };
         let mut key = first.key;
@@ -184,7 +192,7 @@ impl Watcher {
                 .filter(|t| t.ready(&key) && !tried.contains(&t.track_id))
                 .collect();
             tried.extend(new.iter().map(|t| t.track_id));
-            let added = load(&lib, &new, &self.args.config)?;
+            let added = load(&lib, &new, &self.args.config, &stored)?;
             pooled.extend(added.plan.iter().map(|t| t.id));
             let progress = Progress {
                 pending: pending(&folder),
@@ -210,6 +218,7 @@ impl Watcher {
         &self,
         lib: &mut Library,
         q: &Queued,
+        stored: &Arc<crate::stored::StoredAnalyses>,
     ) -> anyhow::Result<Option<(Tracks, BTreeSet<TrackId>)>> {
         let folder = lib.folder_tracks(&self.args.folder)?;
         let queued: BTreeSet<TrackId> = q.tracks.iter().copied().collect();
@@ -267,7 +276,7 @@ impl Watcher {
                     .iter()
                     .filter(|t| start.contains(&t.track_id) && ready.contains(&t.track_id))
                     .collect();
-                let tracks = load(lib, &rows, &self.args.config)?;
+                let tracks = load(lib, &rows, &self.args.config, stored)?;
                 if tracks.plan.is_empty() {
                     anyhow::bail!("no playable tracks under {}", self.args.folder.display());
                 }
@@ -312,17 +321,24 @@ fn find(folder: &[FolderTrack], query: &str) -> Option<TrackId> {
         vocal_sources: std::collections::HashMap::new(),
         mashups: Vec::new(),
         mashup_work: crate::mashup::MapWork::default(),
+        stored: None,
     };
     names.find(query).ok()
 }
 
-/// The playable tracks among `rows`, with their stored analyses.
-fn load(lib: &Library, rows: &[&FolderTrack], config: &Config) -> anyhow::Result<Tracks> {
+/// The playable tracks among `rows`, with their stored summaries; their analyses are read
+/// from `stored` when needed (PF-06).
+fn load(
+    lib: &Library,
+    rows: &[&FolderTrack],
+    config: &Config,
+    stored: &Arc<crate::stored::StoredAnalyses>,
+) -> anyhow::Result<Tracks> {
     let mut with = Vec::new();
     for t in rows {
-        if let Some(outcome) = lib.outcome(t.track_id)? {
-            with.push((t.track_id, t.path.clone(), outcome));
+        if let Some(summary) = lib.summary(t.track_id)? {
+            with.push((t.track_id, t.path.clone(), summary));
         }
     }
-    Ok(playable(with, config))
+    Ok(playable_stored(with, config, stored))
 }

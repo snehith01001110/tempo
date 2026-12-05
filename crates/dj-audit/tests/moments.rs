@@ -59,12 +59,14 @@ fn song(spec: &FixtureSpec, config: &Config) -> Song {
         id,
         truth: r.truth.clone(),
         audio: Arc::new(TrackBuffer::from_decoded(&decoded, config.engine.sample_rate_hz).unwrap()),
-        track: PlanTrack {
-            id,
-            analysis: Some(Arc::new(analysis)),
-            duration_s: r.left.len() as f64 / f64::from(r.truth.sample_rate_hz),
-            has_stems: false,
-            vocal_lines: Some(lines.into()),
+        track: {
+            let mut t = PlanTrack::new(
+                id,
+                Some(Arc::new(analysis)),
+                r.left.len() as f64 / f64::from(r.truth.sample_rate_hz),
+            );
+            t.vocal_lines = Some(lines.into());
+            t
         },
     }
 }
@@ -152,7 +154,7 @@ impl Pair {
         let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = self
             .songs
             .iter()
-            .map(|s| (s.id, s.track.analysis.clone().unwrap()))
+            .map(|s| (s.id, s.track.analysis().unwrap()))
             .collect();
         let lines: HashMap<TrackId, Vec<(f64, f64)>> = self
             .songs
@@ -395,7 +397,7 @@ fn a_double_drop_plays_both_drops_with_one_bass() {
             (&p.songs[0], spec.outgoing_s),
             (&p.songs[1], spec.incoming_s),
         ] {
-            let analysis = song.track.analysis.as_ref().unwrap();
+            let analysis = song.track.analysis().unwrap();
             assert!(
                 analysis
                     .events
@@ -474,8 +476,7 @@ fn the_riser_is_restrained() {
     // The riser's RMS against A's body level, with the planner's own body.
     let body_db = p.songs[0]
         .track
-        .analysis
-        .as_ref()
+        .analysis()
         .unwrap()
         .loudness
         .integrated_lufs;

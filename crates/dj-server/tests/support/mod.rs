@@ -173,14 +173,9 @@ pub(crate) fn track(name: &str, bpm: f64, tonic: i32, energy: f32) -> (PlanTrack
         right: left.clone(),
         left,
     };
+    let duration_s = analysis.duration_s;
     (
-        PlanTrack {
-            has_stems: false,
-            vocal_lines: None,
-            id: track_id,
-            duration_s: analysis.duration_s,
-            analysis: Some(Arc::new(analysis)),
-        },
+        PlanTrack::new(track_id, Some(Arc::new(analysis)), duration_s),
         audio,
     )
 }

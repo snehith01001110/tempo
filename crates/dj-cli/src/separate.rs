@@ -149,12 +149,7 @@ fn library(
             Some(crate::stems::StemTrack {
                 id: t.id,
                 path: tracks.paths.get(&t.id)?.clone(),
-                beats: t
-                    .analysis
-                    .as_ref()
-                    .and_then(|a| a.grid.as_ref())
-                    .map(|g| g.beats.iter().map(|b| b.time_s).collect())
-                    .unwrap_or_default(),
+                beats: crate::stems::Beats::of(t),
             })
         })
         .collect();

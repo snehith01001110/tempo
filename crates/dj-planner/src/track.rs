@@ -2,19 +2,51 @@
 
 use std::sync::Arc;
 
-use dj_core::analysis::{BeatGrid, MixCapability, MixMap, Section, SectionRole, TrackAnalysis};
+use dj_core::analysis::{
+    BeatGrid, MixCapability, MixMap, Section, SectionRole, TrackAnalysis, TrackSummary,
+};
 use dj_core::config::{ConfidenceConfig, EngineConfig, GainConfig};
 use dj_core::ids::TrackId;
 use dj_core::music::Key;
+
+/// Reads a track's full analysis when the planner needs it (PF-06, ADR 0054): the library
+/// keeps every track's [`TrackSummary`] in memory and its analysis on disk.
+///
+/// A source gives the same analysis for a track every time it is asked during a set (what
+/// the set start decided, such as where its activity comes from, holds), so the planner may
+/// drop an analysis and read it again without changing what it plans.
+pub trait AnalysisSource: Send + Sync + std::fmt::Debug {
+    /// The analysis of `id` as the set uses it, with its vocal lines where a source knows
+    /// them; `None` when it cannot be read.
+    fn load(&self, id: TrackId) -> Option<Loaded>;
+}
+
+/// A track's full analysis, as loaded.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    /// The analysis.
+    pub analysis: Arc<TrackAnalysis>,
+    /// Its vocal lines (start, end, seconds of the track), in time order, where an activity
+    /// source knows the vocals; `None` is unknown.
+    pub vocal_lines: Option<Arc<[(f64, f64)]>>,
+}
+
+/// Where a track's analysis is.
+#[derive(Clone, Debug)]
+enum Detail {
+    /// Analysis failed for good.
+    None,
+    /// Held in memory.
+    Held(Arc<TrackAnalysis>),
+    /// Read through a source when needed.
+    Stored(Arc<dyn AnalysisSource>),
+}
 
 /// A track the planner may use.
 #[derive(Clone, Debug)]
 pub struct PlanTrack {
     /// Identity.
     pub id: TrackId,
-    /// Analysis; `None` when analysis failed for good (the track is still playable with a plain
-    /// crossfade).
-    pub analysis: Option<Arc<TrackAnalysis>>,
     /// Decoded length in seconds (known from loading even when analysis failed).
     pub duration_s: f64,
     /// Separated stems are available for playback: blends hand vocals over through stem
@@ -23,30 +55,172 @@ pub struct PlanTrack {
     /// Its vocal lines (start, end, seconds of the track), in time order, where an activity
     /// source knows the vocals (AN-03, ST-06): the lines the scorecard's S6 and S11 judge.
     /// `None` is unknown; empty is a song known not to sing. The planner leaves and enters
-    /// around them (TX-05).
+    /// around them (TX-05). For a track whose analysis is held; a stored track's come with
+    /// its analysis ([`PlanTrack::load`]).
     pub vocal_lines: Option<Arc<[(f64, f64)]>>,
+    /// What every choice reads of the analysis; `None` when analysis failed.
+    summary: Option<Arc<TrackSummary>>,
+    /// The analysis itself.
+    detail: Detail,
 }
 
 impl PlanTrack {
+    /// A track whose analysis is held in memory (`None`: analysis failed for good; the track
+    /// is still playable with a plain crossfade).
+    pub fn new(id: TrackId, analysis: Option<Arc<TrackAnalysis>>, duration_s: f64) -> Self {
+        Self {
+            id,
+            duration_s,
+            has_stems: false,
+            vocal_lines: None,
+            summary: analysis.as_deref().map(|a| Arc::new(TrackSummary::of(a))),
+            detail: analysis.map_or(Detail::None, Detail::Held),
+        }
+    }
+
+    /// A track whose analysis stays in the library: `summary` is kept, the analysis read from
+    /// `source` when the planner needs it (PF-06).
+    pub fn stored(
+        id: TrackId,
+        summary: TrackSummary,
+        duration_s: f64,
+        source: Arc<dyn AnalysisSource>,
+    ) -> Self {
+        Self {
+            id,
+            duration_s,
+            has_stems: false,
+            vocal_lines: None,
+            summary: Some(Arc::new(summary)),
+            detail: Detail::Stored(source),
+        }
+    }
+
+    /// What every choice reads of its analysis; `None` when analysis failed.
+    pub fn summary(&self) -> Option<&TrackSummary> {
+        self.summary.as_deref()
+    }
+
+    /// Whether its analysis stays in the library until needed ([`PlanTrack::stored`]).
+    pub fn is_stored(&self) -> bool {
+        matches!(self.detail, Detail::Stored(_))
+    }
+
+    /// Its analysis: held, or read now (`None` when analysis failed or cannot be read).
+    pub fn analysis(&self) -> Option<Arc<TrackAnalysis>> {
+        match &self.detail {
+            Detail::None => None,
+            Detail::Held(a) => Some(Arc::clone(a)),
+            Detail::Stored(s) => s.load(self.id).map(|l| l.analysis),
+        }
+    }
+
+    /// Its analysis with its vocal lines: held, or read now.
+    pub fn load(&self) -> Option<Loaded> {
+        match &self.detail {
+            Detail::None => None,
+            Detail::Held(a) => Some(Loaded {
+                analysis: Arc::clone(a),
+                vocal_lines: self.vocal_lines.clone(),
+            }),
+            Detail::Stored(s) => s.load(self.id),
+        }
+    }
+
+    /// Changes its held analysis with `f` (filling its activity, AN-03), its summary with it;
+    /// does nothing for a stored track or one without analysis.
+    pub fn update_held(&mut self, f: impl FnOnce(&mut TrackAnalysis)) {
+        if let Detail::Held(a) = &mut self.detail {
+            let a = Arc::make_mut(a);
+            f(a);
+            self.summary = Some(Arc::new(TrackSummary::of(a)));
+        }
+    }
+
     /// The artist tag, used for artist separation.
     pub fn artist(&self) -> Option<&str> {
-        self.analysis.as_ref()?.tags.artist.as_deref()
+        self.summary()?.artist.as_deref()
     }
 
     /// Where the track's audio ends, in seconds of the track: the analysed audible end, or its
     /// length when analysis failed.
     pub fn audible_end_s(&self) -> f64 {
-        self.analysis
-            .as_ref()
+        self.summary()
             .map_or(self.duration_s, |a| a.bounds.end_s.min(self.duration_s))
     }
 }
 
-/// A track prepared for planning: lookups computed once.
+/// What the planner keeps of every track (PF-06): its summary and what it derives from it,
+/// enough to choose candidates; the rest is in [`Prepared`], made when a choice looks closer.
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub(crate) track: PlanTrack,
+    pub(crate) capability: MixCapability,
+    /// Loudness normalization gain, in dB.
+    trim_db: f32,
+    /// Its energy in the set, 0..1 (TX-10, [`set_energies`]); the analysis' own number until
+    /// ranked.
+    energy: f64,
+}
+
+impl Entry {
+    pub(crate) fn new(track: PlanTrack, confidence: &ConfidenceConfig, gain: &GainConfig) -> Self {
+        let s = track.summary();
+        Self {
+            capability: capability_of(s, confidence),
+            trim_db: trim_db(s.map(|s| s.integrated_lufs), gain),
+            energy: s.map_or(0.5, |s| f64::from(s.energy)),
+            track,
+        }
+    }
+
+    pub(crate) fn id(&self) -> TrackId {
+        self.track.id
+    }
+
+    /// Audible extent in seconds.
+    pub(crate) fn audible(&self) -> (f64, f64) {
+        match self.track.summary() {
+            Some(s) => (s.bounds.start_s, s.bounds.end_s.min(self.track.duration_s)),
+            None => (0.0, self.track.duration_s),
+        }
+    }
+
+    /// Global tempo, if there is a grid.
+    pub(crate) fn bpm(&self) -> Option<f64> {
+        self.track.summary()?.bpm
+    }
+
+    /// Key and confidence, when the track is tonal.
+    pub(crate) fn key(&self) -> Option<(Key, f32)> {
+        let s = self.track.summary()?;
+        s.key.key.map(|k| (k, s.key.confidence))
+    }
+
+    /// Body level after loudness normalization, LUFS (from the mix map).
+    pub(crate) fn body_db(&self) -> Option<f64> {
+        self.track
+            .summary()?
+            .body_lufs
+            .map(|b| f64::from(b) + f64::from(self.trim_db))
+    }
+
+    /// Track energy in the set, 0..1 (0.5 when unknown).
+    pub(crate) fn energy(&self) -> f64 {
+        self.energy
+    }
+}
+
+/// A track prepared for planning: its analysis and lookups computed once, made from its
+/// [`Entry`] when a choice looks at it closely, and kept in the planner's cache (PF-06).
 #[derive(Clone, Debug)]
 pub(crate) struct Prepared {
     pub(crate) track: PlanTrack,
     pub(crate) capability: MixCapability,
+    /// The analysis (`None`: failed for good, or it could not be read).
+    analysis: Option<Arc<TrackAnalysis>>,
+    /// Its vocal lines, where known.
+    vocal_lines: Option<Arc<[(f64, f64)]>>,
     /// `(bar, beat index of its downbeat)`, in bar order.
     downbeats: Vec<(i32, usize)>,
     /// Phrase-start bars, ascending.
@@ -61,37 +235,33 @@ pub(crate) struct Prepared {
     /// The engine's reverb decay, seconds: how long a reverb wash's tail rings (TX-09).
     reverb_decay_s: f64,
     /// Its energy in the set, 0..1: where it ranks in the library by its sound character
-    /// (TX-10, [`set_energies`]); the analysis' own number until ranked.
+    /// (TX-10, [`set_energies`]).
     energy: f64,
+    /// Per beat of the mix map, each band's share of its power ([`Self::band_shares_at`]).
+    /// Made once (PF-06): prediction asks for them at every step.
+    band_shares: Vec<Option<[f64; 3]>>,
+    /// Per 100 ms block, its power after loudness normalization ([`Self::block_power`]).
+    block_power: Vec<f64>,
 }
 
 impl Prepared {
+    /// `entry` with its analysis `loaded` (`None`: it has none, or it could not be read; the
+    /// track is then planned as one whose analysis failed).
     pub(crate) fn new(
-        track: PlanTrack,
-        confidence: &ConfidenceConfig,
+        entry: &Entry,
+        loaded: Option<Loaded>,
         engine: &EngineConfig,
         phrase_bars: u32,
     ) -> Self {
-        let capability = capability(track.analysis.as_deref(), confidence);
-        let (downbeats, phrase_starts) = match track.analysis.as_deref() {
-            Some(a) => match &a.grid {
-                Some(grid) => {
-                    let downbeats: Vec<(i32, usize)> = grid
-                        .beats
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, b)| b.beat_in_bar == 1)
-                        .map(|(i, b)| (b.bar, i))
-                        .collect();
-                    let starts = phrase_starts(&a.sections, &downbeats, phrase_bars);
-                    (downbeats, starts)
-                }
-                None => (Vec::new(), Vec::new()),
-            },
+        let (analysis, vocal_lines) = match loaded {
+            Some(l) => (Some(l.analysis), l.vocal_lines),
+            None => (None, None),
+        };
+        let (downbeats, phrase_starts) = match analysis.as_deref() {
+            Some(a) => downbeats_and_phrases(a, phrase_bars),
             None => (Vec::new(), Vec::new()),
         };
-        let trim_db = trim_db(track.analysis.as_deref(), &engine.gain);
-        let short_term_body = track.analysis.as_deref().and_then(|a| {
+        let short_term_body = analysis.as_deref().and_then(|a| {
             // As the audit: values above its −70 LUFS floor.
             let mut v: Vec<f32> = a
                 .loudness
@@ -104,19 +274,48 @@ impl Prepared {
             let i = ((v.len().checked_sub(1)?) as f64 * 0.7).round() as usize;
             v.get(i).map(|x| f64::from(*x))
         });
+        let band_shares = analysis
+            .as_deref()
+            .and_then(|a| a.mix_map.as_ref())
+            .map(|m| {
+                m.beat_band_lufs
+                    .iter()
+                    .map(|levels| {
+                        let p = levels.map(|l| 10f64.powf(f64::from(l) / 10.0));
+                        let sum: f64 = p.iter().sum();
+                        (sum > 0.0).then(|| p.map(|x| x / sum))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let block_power = analysis
+            .as_deref()
+            .map(|a| {
+                a.loudness
+                    .block_lufs
+                    .iter()
+                    .map(|v| 10f64.powf((f64::from(*v) + f64::from(entry.trim_db)) / 10.0))
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
-            capability,
+            band_shares,
+            block_power,
+            capability: if analysis.is_some() {
+                entry.capability
+            } else {
+                MixCapability::PlainCrossfadeOnly
+            },
+            analysis,
+            vocal_lines,
             downbeats,
             phrase_starts,
-            trim_db,
+            trim_db: entry.trim_db,
             target_lufs: engine.gain.target_loudness_lufs,
             short_term_body,
             reverb_decay_s: engine.reverb.decay_s,
-            energy: track
-                .analysis
-                .as_deref()
-                .map_or(0.5, |a| f64::from(a.energy)),
-            track,
+            energy: entry.energy,
+            track: entry.track.clone(),
         }
     }
 
@@ -130,7 +329,7 @@ impl Prepared {
     }
 
     pub(crate) fn analysis(&self) -> Option<&TrackAnalysis> {
-        self.track.analysis.as_deref()
+        self.analysis.as_deref()
     }
 
     pub(crate) fn grid(&self) -> Option<&BeatGrid> {
@@ -203,16 +402,15 @@ impl Prepared {
         Some(f64::from(*v) + f64::from(self.trim_db))
     }
 
-    /// Loudness of the 100 ms block containing `t`, after loudness normalization, LUFS.
-    /// `None` without block loudness or outside the track.
-    pub(crate) fn block_db(&self, t: f64) -> Option<f64> {
+    /// Power of the 100 ms block containing `t` after loudness normalization (`10^(L/10)` of
+    /// its LUFS). `None` without block loudness or outside the track.
+    pub(crate) fn block_power(&self, t: f64) -> Option<f64> {
         let l = &self.analysis()?.loudness;
-        if l.block_lufs.is_empty() || l.momentary_hop_s <= 0.0 || t < 0.0 {
+        if self.block_power.is_empty() || l.momentary_hop_s <= 0.0 || t < 0.0 {
             return None;
         }
         let k = (t / l.momentary_hop_s).floor() as usize;
-        let v = l.block_lufs.get(k)?;
-        Some(f64::from(*v) + f64::from(self.trim_db))
+        self.block_power.get(k).copied()
     }
 
     /// Index of the grid beat sounding at `t` (the last one starting at or before it).
@@ -224,10 +422,7 @@ impl Prepared {
     /// Power of each EQ band (low, mid, high) in the beat sounding at `t`, as shares of their
     /// sum (AN-01). `None` without band levels there.
     pub(crate) fn band_shares_at(&self, t: f64) -> Option<[f64; 3]> {
-        let levels = self.mix_map()?.beat_band_lufs.get(self.beat_at(t)?)?;
-        let p = levels.map(|l| 10f64.powf(f64::from(l) / 10.0));
-        let sum: f64 = p.iter().sum();
-        (sum > 0.0).then(|| p.map(|x| x / sum))
+        *self.band_shares.get(self.beat_at(t)?)?
     }
 
     /// Level below 150 Hz in the beat sounding at `t`, relative to the track's body bass level,
@@ -346,7 +541,7 @@ impl Prepared {
 
     /// Its vocal lines (track seconds), when known.
     pub(crate) fn vocal_lines(&self) -> Option<&[(f64, f64)]> {
-        self.track.vocal_lines.as_deref()
+        self.vocal_lines.as_deref()
     }
 
     /// Whether a vocal line sings at track time `t`; `None` when the vocals are unknown.
@@ -405,19 +600,43 @@ impl Prepared {
     }
 }
 
-/// What a track may be used for, from its analysis and the confidence thresholds.
-pub(crate) fn capability(a: Option<&TrackAnalysis>, cfg: &ConfidenceConfig) -> MixCapability {
-    let Some(a) = a else {
+/// What a track may be used for, from its analysis' summary and the confidence thresholds.
+pub fn capability_of(s: Option<&TrackSummary>, cfg: &ConfidenceConfig) -> MixCapability {
+    let Some(s) = s else {
         return MixCapability::PlainCrossfadeOnly;
     };
-    match &a.grid {
-        Some(g)
-            if g.grid_stability >= cfg.min_grid_stability_for_sync
-                && g.meter_confidence >= cfg.min_meter_confidence_for_sync =>
+    match (s.grid_stability, s.meter_confidence) {
+        (Some(stability), Some(meter))
+            if stability >= cfg.min_grid_stability_for_sync
+                && meter >= cfg.min_meter_confidence_for_sync =>
         {
             MixCapability::Full
         }
         _ => MixCapability::UnsyncedOnly,
+    }
+}
+
+/// A track's phrase starts (bars) as the planner uses them: every section start and every
+/// `phrase_bars` bars inside a section, where the grid has that downbeat. Empty without a grid.
+pub fn phrase_starts_of(a: &TrackAnalysis, phrase_bars: u32) -> Vec<i32> {
+    downbeats_and_phrases(a, phrase_bars).1
+}
+
+/// The grid's downbeats `(bar, beat index)` in bar order, and the phrase starts.
+fn downbeats_and_phrases(a: &TrackAnalysis, phrase_bars: u32) -> (Vec<(i32, usize)>, Vec<i32>) {
+    match &a.grid {
+        Some(grid) => {
+            let downbeats: Vec<(i32, usize)> = grid
+                .beats
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.beat_in_bar == 1)
+                .map(|(i, b)| (b.bar, i))
+                .collect();
+            let starts = phrase_starts(&a.sections, &downbeats, phrase_bars);
+            (downbeats, starts)
+        }
+        None => (Vec::new(), Vec::new()),
     }
 }
 
@@ -441,12 +660,12 @@ fn phrase_starts(sections: &[Section], downbeats: &[(i32, usize)], phrase_bars: 
     out
 }
 
-/// Gain that brings the track to the target loudness, capped at the configured boost.
-fn trim_db(a: Option<&TrackAnalysis>, gain: &GainConfig) -> f32 {
-    let Some(a) = a else {
+/// Gain that brings a track of integrated loudness `lufs` to the target loudness, capped at
+/// the configured boost.
+fn trim_db(lufs: Option<f64>, gain: &GainConfig) -> f32 {
+    let Some(lufs) = lufs else {
         return 0.0;
     };
-    let lufs = a.loudness.integrated_lufs;
     if !lufs.is_finite() {
         return 0.0;
     }
@@ -459,14 +678,14 @@ type EnergyParts = [(Option<f32>, f64); 5];
 /// The parts of a song's sound character that make it feel energetic, each ranked across the
 /// library, with their weights (TX-10): the analysis' overall energy, how dense and percussive
 /// the drums are, the folded tempo and the low end's share.
-fn energy_parts(a: &TrackAnalysis) -> EnergyParts {
-    let c = a.character.as_ref();
+fn energy_parts(s: &TrackSummary) -> EnergyParts {
+    let [drums, percussive, tempo, low] = s.energy_parts;
     [
-        (Some(a.energy), 2.0),
-        (c.and_then(|c| c.drum_density), 1.0),
-        (c.and_then(|c| c.percussive_share), 1.0),
-        (c.and_then(|c| c.tempo_folded_bpm), 1.0),
-        (c.and_then(|c| c.low_share), 0.5),
+        (Some(s.energy), 2.0),
+        (drums, 1.0),
+        (percussive, 1.0),
+        (tempo, 1.0),
+        (low, 0.5),
     ]
 }
 
@@ -475,10 +694,10 @@ fn energy_parts(a: &TrackAnalysis) -> EnergyParts {
 /// highest, ties sharing their mean rank), weighed together. A track without an analysis keeps
 /// 0.5. Ranks spread the library over the whole scale, so the waves' targets are met by real
 /// songs; the same library always gives the same energies.
-pub(crate) fn set_energies(tracks: &mut [Prepared]) {
+pub(crate) fn set_energies(tracks: &mut [Entry]) {
     let parts: Vec<Option<EnergyParts>> = tracks
         .iter()
-        .map(|t| t.analysis().map(energy_parts))
+        .map(|t| t.track.summary().map(energy_parts))
         .collect();
     let mut sums = vec![(0.0f64, 0.0f64); tracks.len()];
     for k in 0..5 {

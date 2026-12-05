@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use dj_core::analysis::MixCapability;
 use dj_core::config::{Config, PlannerConfig, VarietyConfig};
@@ -13,7 +14,7 @@ use crate::PlanError;
 use crate::harmony::{key_cost, shifted};
 use crate::templates::{self, Choice, CostParts, PairInput};
 use crate::tempo::match_tempo;
-use crate::track::{PlanTrack, Prepared};
+use crate::track::{Entry, PlanTrack, Prepared};
 
 /// One planned step: a transition into a track.
 #[derive(Clone, Debug, PartialEq)]
@@ -209,9 +210,15 @@ pub struct Planner {
     base: PlannerConfig,
     /// The configuration as the planner plays it: `base` at its style.
     cfg: PlannerConfig,
-    tracks: Vec<Prepared>,
+    /// Every track's summary and what selection derives from it.
+    tracks: Vec<Entry>,
     index: HashMap<TrackId, usize>,
     cache: RefCell<HashMap<PairKey, Vec<Choice>>>,
+    /// The tracks a choice looked at closely, with their analyses (PF-06): at most
+    /// [`PREPARED_CACHE_TRACKS`], the least recently used dropped first.
+    prepared: RefCell<PreparedCache>,
+    /// The engine configuration a track is prepared with.
+    engine: dj_core::config::EngineConfig,
     /// Tracks that can no longer be played (their file went away): never chosen again.
     excluded: BTreeSet<usize>,
     /// Tracks the host vetoed (HU-06): not the planner's own choice while vetoed.
@@ -226,6 +233,19 @@ pub struct Planner {
     /// The entries kept (the best `planner.mashup.partners` per song and role), by (outgoing,
     /// incoming) indices.
     pair_fits: HashMap<(usize, usize), Vec<MashupFit>>,
+}
+
+/// How many prepared tracks (each with its full analysis, about 100 KB) the planner keeps
+/// (PF-06, ADR 0054): more than one choice looks at (the candidate pool, the beam's paths and
+/// the songs playing), so a choice reads each analysis once. Dropping one changes nothing
+/// that is planned: it is made again from the same analysis.
+pub const PREPARED_CACHE_TRACKS: usize = 128;
+
+/// Prepared tracks by index, with when each was last used.
+#[derive(Debug, Default)]
+struct PreparedCache {
+    tracks: HashMap<usize, (Arc<Prepared>, u64)>,
+    clock: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -244,16 +264,9 @@ impl Planner {
     pub fn new(mut tracks: Vec<PlanTrack>, config: &Config) -> Self {
         tracks.sort_by_key(|t| t.id);
         tracks.dedup_by_key(|t| t.id);
-        let mut prepared: Vec<Prepared> = tracks
+        let mut prepared: Vec<Entry> = tracks
             .into_iter()
-            .map(|t| {
-                Prepared::new(
-                    t,
-                    &config.planner.confidence,
-                    &config.engine,
-                    config.planner.transitions.phrase_bars,
-                )
-            })
+            .map(|t| Entry::new(t, &config.planner.confidence, &config.engine.gain))
             .collect();
         crate::track::set_energies(&mut prepared);
         let index = prepared
@@ -278,6 +291,8 @@ impl Planner {
             tracks: prepared,
             index,
             cache: RefCell::new(HashMap::new()),
+            prepared: RefCell::new(PreparedCache::default()),
+            engine: config.engine.clone(),
             excluded: BTreeSet::new(),
             avoided: BTreeSet::new(),
             mashups: std::collections::BTreeMap::new(),
@@ -475,6 +490,7 @@ impl Planner {
         self.tracks[i].track.has_stems = ready;
         // Pair choices involving it were made under the old answer.
         self.cache.borrow_mut().clear();
+        self.prepared.borrow_mut().tracks.remove(&i);
         true
     }
 
@@ -504,12 +520,15 @@ impl Planner {
     /// What a track may be used for in transitions, as the planner judges it from its
     /// analysis and the confidence thresholds. `None` for a track the planner does not have.
     pub fn capability(&self, id: TrackId) -> Option<MixCapability> {
-        Some(self.prepared(id)?.capability)
+        Some(self.tracks[*self.index.get(&id)?].capability)
     }
 
     /// Seconds per beat of a track at its global tempo, if it has a grid.
     pub fn beat_period(&self, id: TrackId) -> Option<f64> {
-        self.prepared(id)?.beat_period()
+        self.tracks[*self.index.get(&id)?]
+            .bpm()
+            .filter(|b| *b > 0.0)
+            .map(|b| 60.0 / b)
     }
 
     /// An empty set opening with `first` (or the track closest to the arc's start).
@@ -550,23 +569,19 @@ impl Planner {
     /// the mix and each song's part, and the hole and jump. `None` without the loudness or
     /// grid the prediction needs.
     pub fn predict(&self, spec: &TransitionSpec) -> Option<crate::predict::Prediction> {
-        crate::predict::predict(
-            self.prepared(spec.outgoing)?,
-            self.prepared(spec.incoming)?,
-            spec,
-            &self.cfg,
-        )
+        let (a, b) = (self.prepared(spec.outgoing)?, self.prepared(spec.incoming)?);
+        crate::predict::predict(&a, &b, spec, &self.cfg)
     }
 
     /// A track's phrase starts (bars) as the planner uses them: every section start and every
     /// `phrase_bars` bars inside a section.
-    pub fn phrase_starts(&self, id: TrackId) -> Option<&[i32]> {
-        self.prepared(id).map(|p| p.phrase_starts.as_slice())
+    pub fn phrase_starts(&self, id: TrackId) -> Option<Vec<i32>> {
+        self.prepared(id).map(|p| p.phrase_starts.clone())
     }
 
     /// A track as it was given to the planner.
     pub fn track(&self, id: TrackId) -> Option<&PlanTrack> {
-        self.prepared(id).map(|p| &p.track)
+        self.index.get(&id).map(|&i| &self.tracks[i].track)
     }
 
     /// Where the track's phrases start that a skip may leave on (TX-12): the planner's phrase
@@ -587,8 +602,38 @@ impl Planner {
             .collect()
     }
 
-    pub(crate) fn prepared(&self, id: TrackId) -> Option<&Prepared> {
-        self.index.get(&id).map(|&i| &self.tracks[i])
+    pub(crate) fn prepared(&self, id: TrackId) -> Option<Arc<Prepared>> {
+        self.index.get(&id).map(|&i| self.prep(i))
+    }
+
+    /// Track `i` prepared with its analysis: from the cache, or made now (its analysis read
+    /// if it is stored) and kept, dropping the least recently used beyond the cache's size.
+    fn prep(&self, i: usize) -> Arc<Prepared> {
+        let mut cache = self.prepared.borrow_mut();
+        cache.clock += 1;
+        let now = cache.clock;
+        if let Some((p, used)) = cache.tracks.get_mut(&i) {
+            *used = now;
+            return Arc::clone(p);
+        }
+        let entry = &self.tracks[i];
+        let p = Arc::new(Prepared::new(
+            entry,
+            entry.track.load(),
+            &self.engine,
+            self.cfg.transitions.phrase_bars,
+        ));
+        if cache.tracks.len() >= PREPARED_CACHE_TRACKS
+            && let Some(oldest) = cache
+                .tracks
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(k, _)| *k)
+        {
+            cache.tracks.remove(&oldest);
+        }
+        cache.tracks.insert(i, (Arc::clone(&p), now));
+        p
     }
 
     fn idx(&self, id: TrackId) -> Result<usize, PlanError> {
@@ -832,12 +877,13 @@ impl Planner {
         let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
         let b = self.idx(to)?;
         let position = state.history.len();
+        let (pa, pb) = (self.prep(current), self.prep(b));
         let choices = templates::per_technique(
             &PairInput {
-                a: &self.tracks[current],
+                a: &pa,
                 a_pitch: state.current_pitch,
                 a_free_from_s: state.current_free_from_s,
-                b: &self.tracks[b],
+                b: &pb,
                 express: false,
                 window: None,
                 mashups: self.pair_mashups(current, b),
@@ -913,11 +959,12 @@ impl Planner {
     ) -> Result<Step, PlanError> {
         let current = self.idx(*state.history.last().ok_or(PlanError::NoTracks)?)?;
         let b = self.idx(to)?;
+        let (pa, pb) = (self.prep(current), self.prep(b));
         let input = PairInput {
-            a: &self.tracks[current],
+            a: &pa,
             a_pitch: state.current_pitch,
             a_free_from_s: state.current_free_from_s,
-            b: &self.tracks[b],
+            b: &pb,
             express,
             window: None,
             mashups: self.pair_mashups(current, b),
@@ -986,12 +1033,14 @@ impl Planner {
         };
         let mut best: Option<Step> = None;
         let position = state.history.len();
+        let pa = self.prep(current);
         for b in pool {
+            let pb = self.prep(b);
             let input = PairInput {
-                a: &self.tracks[current],
+                a: &pa,
                 a_pitch: state.current_pitch,
                 a_free_from_s: state.current_free_from_s,
-                b: &self.tracks[b],
+                b: &pb,
                 express: sooner,
                 window: Some(window),
                 mashups: self.pair_mashups(current, b),
@@ -1144,7 +1193,7 @@ impl Planner {
         let recent: Vec<&str> = state
             .history
             .iter()
-            .filter_map(|id| self.prepared(*id))
+            .filter_map(|id| self.index.get(id).map(|&i| &self.tracks[i]))
             .chain(path.iter().map(|&i| &self.tracks[i]))
             .rev()
             .take(sep)
@@ -1303,12 +1352,13 @@ impl Planner {
         let options = match cached {
             Some(c) => c,
             None => {
+                let (pa, pb) = (self.prep(a), self.prep(b));
                 let c = templates::options(
                     &PairInput {
-                        a: &self.tracks[a],
+                        a: &pa,
                         a_pitch,
                         a_free_from_s: a_free_from,
-                        b: &self.tracks[b],
+                        b: &pb,
                         express: false,
                         window: None,
                         mashups: self.pair_mashups(a, b),

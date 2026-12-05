@@ -78,15 +78,15 @@ pub fn library_tracks(
     let mut out: Vec<LibraryTrack> = tracks
         .iter()
         .map(|t| {
-            let a = t.analysis.as_deref();
+            let a = t.summary();
             let key = a.and_then(|a| a.key.key);
             LibraryTrack {
                 id: t.id.to_string(),
                 name: name(t.id),
-                title: a.and_then(|a| a.tags.title.clone()),
-                artist: a.and_then(|a| a.tags.artist.clone()),
+                title: a.and_then(|a| a.title.clone()),
+                artist: a.and_then(|a| a.artist.clone()),
                 duration_s: t.duration_s,
-                bpm: a.and_then(|a| a.grid.as_ref()).map(|g| g.tempo.bpm),
+                bpm: a.and_then(|a| a.bpm),
                 key: key.map(|k| k.to_string()),
                 key_code: key.map(|k| k.circle_position().open_key()),
                 key_notation: KeyNotation::OpenKey,

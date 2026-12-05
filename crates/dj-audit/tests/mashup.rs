@@ -75,12 +75,15 @@ fn song(spec: &FixtureSpec, config: &Config) -> Song {
         id,
         stems: r.stems.clone(),
         audio: Arc::new(TrackBuffer::from_decoded(&decoded, config.engine.sample_rate_hz).unwrap()),
-        track: PlanTrack {
-            id,
-            analysis: Some(Arc::new(analysis)),
-            duration_s: r.left.len() as f64 / f64::from(r.truth.sample_rate_hz),
-            has_stems: true,
-            vocal_lines: Some(lines.into()),
+        track: {
+            let mut t = PlanTrack::new(
+                id,
+                Some(Arc::new(analysis)),
+                r.left.len() as f64 / f64::from(r.truth.sample_rate_hz),
+            );
+            t.has_stems = true;
+            t.vocal_lines = Some(lines.into());
+            t
         },
         layer,
     }
@@ -316,7 +319,7 @@ fn passage(a: &Song, b: &Song, direction: AcapellaDirection, config: &Config) {
     // The whole set as the audition renders it, with the stems: every gate.
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = [a, b]
         .iter()
-        .map(|s| (s.id, s.track.analysis.clone().unwrap()))
+        .map(|s| (s.id, s.track.analysis().unwrap()))
         .collect();
     let lines: HashMap<TrackId, Vec<(f64, f64)>> = [a, b]
         .iter()

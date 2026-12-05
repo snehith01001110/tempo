@@ -1763,8 +1763,9 @@ impl Session {
         let from = self.planner.track(spec.outgoing);
         let to = self.planner.track(spec.incoming);
         let point = |t: Option<&dj_planner::PlanTrack>, bar: Option<i32>| {
-            let map = t?.analysis.as_ref()?.mix_map.as_ref()?;
             let bar = bar?;
+            let analysis = t?.analysis()?;
+            let map = analysis.mix_map.as_ref()?;
             map.points.iter().find(|p| p.bar == bar).cloned()
         };
         let share = |t: Option<&dj_planner::PlanTrack>, at: f64| {
@@ -1773,7 +1774,7 @@ impl Session {
                 .map_or(0.0, |d| at / d)
         };
         let provenance = from
-            .and_then(|t| t.analysis.as_ref())
+            .and_then(dj_planner::PlanTrack::analysis)
             .map(|a| a.provenance.clone());
         let (outgoing_pitch, outgoing_free_from_s) = match i.checked_sub(1) {
             Some(k) => (
@@ -1910,13 +1911,8 @@ impl Session {
                 }
             };
         let point = |id: TrackId, bar: Option<i32>| {
-            let map = self
-                .planner
-                .track(id)?
-                .analysis
-                .as_ref()?
-                .mix_map
-                .as_ref()?;
+            let analysis = self.planner.track(id)?.analysis()?;
+            let map = analysis.mix_map.as_ref()?;
             map.points.iter().find(|p| Some(p.bar) == bar).cloned()
         };
         let sel = &self.planner.config().selection;

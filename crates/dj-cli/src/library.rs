@@ -32,6 +32,9 @@ pub(crate) struct Tracks {
     pub(crate) mashups: Vec<dj_core::mashup::MashupFit>,
     /// What building them did.
     pub(crate) mashup_work: crate::mashup::MapWork,
+    /// Where the analyses of tracks that keep them in the library are read from (PF-06);
+    /// `None` when every analysis is held.
+    pub(crate) stored: Option<Arc<crate::stored::StoredAnalyses>>,
 }
 
 /// What a track is shown with, besides its file name.
@@ -64,6 +67,16 @@ impl Tracks {
         for t in &mut self.plan {
             t.has_stems = ready.contains(&t.id);
         }
+        // A stored analysis is filled as it is read, from the sources it has now.
+        if let Some(stored) = &self.stored {
+            let ids: Vec<TrackId> = self
+                .plan
+                .iter()
+                .filter(|t| t.is_stored())
+                .map(|t| t.id)
+                .collect();
+            stored.pin(&ids, &ready);
+        }
         let lines =
             crate::stems::Separation::fill_activity(config, models, db, &mut self.plan, &ready);
         for (id, (spans, source)) in lines {
@@ -90,6 +103,9 @@ impl Tracks {
     /// Adds `more` (a track already here keeps its analysis and takes its new place). Returns
     /// the ids that were not here.
     pub(crate) fn extend(&mut self, more: Tracks) -> Vec<TrackId> {
+        if self.stored.is_none() {
+            self.stored = more.stored.clone();
+        }
         let mut added = Vec::new();
         for t in more.plan {
             let known = self.paths.contains_key(&t.id);
@@ -112,6 +128,18 @@ impl Tracks {
             }
         }
         added
+    }
+
+    /// A track's vocal lines and where they came from, where a source knows them: held with
+    /// the tracks, or read with its analysis (PF-06).
+    pub(crate) fn vocals(&self, id: TrackId) -> Option<(Vec<(f64, f64)>, dj_server::VocalSource)> {
+        if let (Some(lines), Some(source)) =
+            (self.vocal_lines.get(&id), self.vocal_sources.get(&id))
+        {
+            return Some((lines.clone(), *source));
+        }
+        let (loaded, source) = self.stored.as_ref()?.read(id)?;
+        Some((loaded.vocal_lines?.to_vec(), source?))
     }
 
     /// Display name of a track (its file name).
@@ -228,19 +256,56 @@ pub(crate) fn playable(
             },
         };
         paths.insert(track_id, path);
-        plan.push(PlanTrack {
-            // Set from the stem store by `Tracks::mark_stems`.
-            has_stems: false,
-            vocal_lines: None,
-            id: track_id,
-            analysis,
-            duration_s,
-        });
+        // `has_stems` and the vocal lines are set from the stem store by
+        // `Tracks::mark_stems`.
+        plan.push(PlanTrack::new(track_id, analysis, duration_s));
     }
+    tracks_of(plan, paths, None)
+}
+
+/// The playable tracks among `rows` (identity, file and stored summary, in path order), as
+/// [`playable`] makes them, but each keeping only its summary: its analysis is read from
+/// `stored` when needed (PF-06, ADR 0054). What a live set plays from.
+pub(crate) fn playable_stored(
+    rows: impl IntoIterator<Item = (TrackId, PathBuf, dj_library::StoredSummary)>,
+    config: &Config,
+    stored: &Arc<crate::stored::StoredAnalyses>,
+) -> Tracks {
+    let decoder = file_decoder().clone();
+    let sr = config.engine.sample_rate_hz;
+    let mut plan = Vec::new();
+    let mut paths = HashMap::new();
+    for (track_id, path, summary) in rows {
+        let track = match summary {
+            dj_library::StoredSummary::Complete(s) => {
+                let d = s.duration_s;
+                let source: Arc<dyn dj_planner::AnalysisSource> = stored.clone();
+                PlanTrack::stored(track_id, *s, d, source)
+            }
+            dj_library::StoredSummary::Failed => match TrackBuffer::load(&decoder, &path, sr) {
+                Ok(t) => PlanTrack::new(track_id, None, t.frames() as f64 / f64::from(sr)),
+                Err(e) => {
+                    tracing::warn!("leaving out {}: {e}", path.display());
+                    continue;
+                }
+            },
+        };
+        paths.insert(track_id, path);
+        plan.push(track);
+    }
+    tracks_of(plan, paths, Some(Arc::clone(stored)))
+}
+
+/// `plan` with its files and what is shown of each.
+fn tracks_of(
+    plan: Vec<PlanTrack>,
+    paths: HashMap<TrackId, PathBuf>,
+    stored: Option<Arc<crate::stored::StoredAnalyses>>,
+) -> Tracks {
     let meta = plan
         .iter()
         .map(|t| {
-            let tags = t.analysis.as_ref().map(|a| &a.tags);
+            let tags = t.summary();
             let meta = TrackMeta {
                 title: tags.and_then(|g| g.title.clone()),
                 artist: tags.and_then(|g| g.artist.clone()),
@@ -258,6 +323,7 @@ pub(crate) fn playable(
         vocal_sources: HashMap::new(),
         mashups: Vec::new(),
         mashup_work: crate::mashup::MapWork::default(),
+        stored,
     }
 }
 

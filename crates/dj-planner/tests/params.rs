@@ -55,8 +55,7 @@ fn timeline(planner: &Planner, step: &Step, spec: TransitionSpec) -> Timeline {
         first_start_s: planner
             .track(id("a"))
             .unwrap()
-            .analysis
-            .as_ref()
+            .analysis()
             .unwrap()
             .bounds
             .start_s,

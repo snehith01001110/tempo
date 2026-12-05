@@ -26,8 +26,10 @@ pub use api::{
     PendingSkipView, PlayingView, RequestView, STATUS_STEP_S, StatusView, TrackView,
     TransitionView, serve, status_sample,
 };
-pub use assets::{Fetch, TrackAssets};
-pub use detail::{TrackDetailView, VocalSource, VocalsView, WaveformInfo, track_detail};
+pub use assets::{DetailFetch, Fetch, TrackAssets};
+pub use detail::{
+    DetailParts, TrackDetailView, VocalSource, VocalsView, WaveformInfo, track_detail,
+};
 pub use feedback::{
     FeedbackCommand, FeedbackCounts, FeedbackLine, FeedbackRequest, Rateable, Rater, RaterKind,
     RatingView, Ratings, Reason, Verdict, rateable,
