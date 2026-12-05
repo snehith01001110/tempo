@@ -267,6 +267,11 @@ fn system_activity_is_kept_per_track_and_source() {
     assert_eq!(lib.system_activity(id, "sys:1").unwrap(), Some(frames));
     assert!(lib.has_system_activity(id, "sys:1").unwrap());
     assert_eq!(lib.system_activity(id, "sys:2").unwrap(), None);
+    assert_eq!(
+        lib.system_activity_tracks("sys:1").unwrap(),
+        [id].into_iter().collect()
+    );
+    assert!(lib.system_activity_tracks("sys:2").unwrap().is_empty());
 }
 
 #[test]
@@ -430,4 +435,151 @@ fn mashup_pairs_are_kept_per_ordered_pair_and_inputs() {
     assert_eq!(lib.mashup_pair(b, a, "x").unwrap(), Some(Vec::new()));
     // Other inputs (a layer measured again, another configuration): computed again.
     assert_eq!(lib.mashup_pair(a, b, "y").unwrap(), None);
+}
+
+/// A complete analysis as JSON, small but whole: no grid, a title and an artist.
+fn complete_json(track: &str, title: &str) -> String {
+    let k = key("dsp:1");
+    let prov = serde_json::to_value(k.provenance()).unwrap();
+    serde_json::json!({
+        "outcome": "complete",
+        "track_id": track,
+        "provenance": prov,
+        "source_sample_rate_hz": 44100,
+        "source_channels": 2,
+        "duration_s": 200.5,
+        "bounds": {"start_s": 0.25, "end_s": 199.0},
+        "loudness": {"integrated_lufs": -9.5, "true_peak_dbtp": -0.4,
+            "short_term_lufs": [-10.0, -9.0], "short_term_hop_s": 1.0},
+        "grid": null,
+        "key": {"key": null, "confidence": 0.0, "tonalness": 0.1, "harmonic_ratio": 0.2},
+        "sections": [],
+        "cues": [],
+        "energy": 0.625,
+        "tags": {"title": title, "artist": "Invented Artist", "album": null, "bpm": null,
+            "key": null}
+    })
+    .to_string()
+}
+
+#[test]
+fn a_library_written_before_the_summary_column_is_summarized_and_still_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("music");
+    std::fs::create_dir(&music).unwrap();
+    for (name, body) in [("a.mp3", "aaaa"), ("b.mp3", "bbbb"), ("c.mp3", "cccc")] {
+        std::fs::write(music.join(name), body).unwrap();
+    }
+    let db = dir.path().join("library.sqlite");
+    let k = key("dsp:1");
+    let ids: Vec<String> = ["a.mp3", "b.mp3", "c.mp3"]
+        .iter()
+        .map(|n| hash_file(&music.join(n)).unwrap().to_string())
+        .collect();
+    // The analyses table as the build before the summary made it (with `kind`), and its rows.
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version', '1');
+             CREATE TABLE tracks (track_id TEXT PRIMARY KEY, path TEXT NOT NULL,
+                 added_at INTEGER NOT NULL);
+             CREATE TABLE files (path TEXT PRIMARY KEY, size INTEGER NOT NULL,
+                 mtime_ns INTEGER NOT NULL, track_id TEXT NOT NULL REFERENCES tracks(track_id));
+             CREATE TABLE analyses (track_id TEXT PRIMARY KEY REFERENCES tracks(track_id),
+                 cache_key TEXT NOT NULL, outcome TEXT NOT NULL, analyzed_at INTEGER NOT NULL,
+                 kind TEXT);",
+        )
+        .unwrap();
+        for (i, name) in ["a.mp3", "b.mp3", "c.mp3"].iter().enumerate() {
+            let path = music.join(name);
+            let meta = std::fs::metadata(&path).unwrap();
+            conn.execute(
+                "INSERT INTO tracks VALUES (?1, ?2, 0)",
+                params![ids[i], path.to_string_lossy()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO files VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    path.to_string_lossy(),
+                    meta.len() as i64,
+                    mtime_ns(&meta),
+                    ids[i]
+                ],
+            )
+            .unwrap();
+        }
+        let a = complete_json(&ids[0], "Song A");
+        let b = serde_json::to_string(&failed_outcome()).unwrap();
+        for (id, outcome, kind) in [(&ids[0], a, "complete"), (&ids[1], b, "failed")] {
+            conn.execute(
+                "INSERT INTO analyses VALUES (?1, ?2, ?3, 0, ?4)",
+                params![id, k.key(), outcome, kind],
+            )
+            .unwrap();
+        }
+    }
+    let lib = Library::open(&db).unwrap();
+    let a: TrackId = TrackId(ids[0].parse().unwrap());
+    let b: TrackId = TrackId(ids[1].parse().unwrap());
+    let c: TrackId = TrackId(ids[2].parse().unwrap());
+    let Some(AnalysisOutcome::Complete(full)) = lib.outcome(a).unwrap() else {
+        panic!("a is complete");
+    };
+    let expected = dj_core::analysis::TrackSummary::of(&full);
+    assert_eq!(expected.title.as_deref(), Some("Song A"));
+    assert_eq!(expected.energy, 0.625);
+    assert_eq!(
+        lib.summary(a).unwrap(),
+        Some(StoredSummary::Complete(Box::new(expected.clone())))
+    );
+    assert_eq!(lib.summary(b).unwrap(), Some(StoredSummary::Failed));
+    assert_eq!(lib.summary(c).unwrap(), None);
+    // Made once, on open: stored with its version.
+    let (stored, version): (Option<String>, Option<u32>) = lib
+        .conn
+        .query_row(
+            "SELECT summary, summary_version FROM analyses WHERE track_id = ?1",
+            params![ids[0]],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(stored.is_some());
+    assert_eq!(version, Some(dj_core::analysis::TrackSummary::VERSION));
+    // An earlier build writing beside this one leaves no summary: it is made when asked.
+    lib.conn
+        .execute(
+            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at, kind)
+             VALUES (?1, ?2, ?3, 0, 'complete')",
+            params![ids[2], k.key(), complete_json(&ids[2], "Song C")],
+        )
+        .unwrap();
+    let Some(StoredSummary::Complete(s)) = lib.summary(c).unwrap() else {
+        panic!("c is complete");
+    };
+    assert_eq!(s.title.as_deref(), Some("Song C"));
+    // Opened again, it is stored.
+    drop(lib);
+    let lib = Library::open(&db).unwrap();
+    let version: Option<u32> = lib
+        .conn
+        .query_row(
+            "SELECT summary_version FROM analyses WHERE track_id = ?1",
+            params![ids[2]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, Some(dj_core::analysis::TrackSummary::VERSION));
+    // An earlier build rewriting an analysis: the summary follows the new one.
+    lib.conn
+        .execute(
+            "UPDATE analyses SET outcome = ?2 WHERE track_id = ?1",
+            params![ids[2], complete_json(&ids[2], "Song C, again")],
+        )
+        .unwrap();
+    let Some(StoredSummary::Complete(s)) = lib.summary(c).unwrap() else {
+        panic!("c is complete");
+    };
+    assert_eq!(s.title.as_deref(), Some("Song C, again"));
 }

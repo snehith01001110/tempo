@@ -124,6 +124,76 @@ pub struct TrackAnalysis {
     pub character: Option<crate::character::SoundCharacter>,
 }
 
+/// What every track keeps in memory of its analysis (PF-06, ADR 0054): what selection's first
+/// pass, the library listing and the set's records read. The full analysis (about 80 KB in
+/// memory, 150 KB stored) is read only for the tracks a choice looks at closely. Each field is
+/// the analysis' own value, so a summary read back gives the same numbers as the analysis.
+///
+/// It holds nothing that filling a track's activity from its stems or Apple's analysis
+/// changes (AN-03, ST-06), so it is made from the stored analysis.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackSummary {
+    /// Decoded length in seconds.
+    pub duration_s: f64,
+    /// Where the audible content starts and ends.
+    pub bounds: AudioBounds,
+    /// The beat grid's global tempo; `None` without a grid.
+    pub bpm: Option<f64>,
+    /// The grid's stability, 0..1; `None` without a grid.
+    pub grid_stability: Option<f32>,
+    /// How sure the bars are, 0..1; `None` without a grid.
+    pub meter_confidence: Option<f32>,
+    /// Key estimate.
+    pub key: KeyEstimate,
+    /// Integrated loudness, LUFS.
+    pub integrated_lufs: f64,
+    /// The mix map's body level, LUFS; `None` without a mix map.
+    pub body_lufs: Option<f32>,
+    /// Overall track energy, 0..1.
+    pub energy: f32,
+    /// The sound character's parts that rank its energy in the set besides `energy` (TX-10):
+    /// drum density, percussive share, folded tempo and low share; `None` each where unknown.
+    pub energy_parts: [Option<f32>; 4],
+    /// Title tag.
+    pub title: Option<String>,
+    /// Artist tag.
+    pub artist: Option<String>,
+    /// Beat tracker that ran, e.g. `dsp:1`.
+    pub beat_tracker: String,
+}
+
+impl TrackSummary {
+    /// Version of the summary's content: a library holding summaries of another version makes
+    /// them again from its analyses.
+    pub const VERSION: u32 = 1;
+
+    /// The summary of `a`.
+    pub fn of(a: &TrackAnalysis) -> Self {
+        let c = a.character.as_ref();
+        Self {
+            duration_s: a.duration_s,
+            bounds: a.bounds,
+            bpm: a.grid.as_ref().map(|g| g.tempo.bpm),
+            grid_stability: a.grid.as_ref().map(|g| g.grid_stability),
+            meter_confidence: a.grid.as_ref().map(|g| g.meter_confidence),
+            key: a.key.clone(),
+            integrated_lufs: a.loudness.integrated_lufs,
+            body_lufs: a.mix_map.as_ref().map(|m| m.body_lufs),
+            energy: a.energy,
+            energy_parts: [
+                c.and_then(|c| c.drum_density),
+                c.and_then(|c| c.percussive_share),
+                c.and_then(|c| c.tempo_folded_bpm),
+                c.and_then(|c| c.low_share),
+            ],
+            title: a.tags.title.clone(),
+            artist: a.tags.artist.clone(),
+            beat_tracker: a.provenance.beat_tracker.clone(),
+        }
+    }
+}
+
 /// Which bars repeat which (AN-01): the bar-to-bar similarity of instrumentation and rhythm
 /// that sections are found from, kept as a group per bar. Bars of sections that are the same
 /// material (two choruses, an intro and an outro made of the same loop) share a group.

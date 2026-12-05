@@ -14,7 +14,7 @@ pub use stems::FsStemStore;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dj_core::analysis::{AnalysisFailure, AnalysisOutcome, AnalysisProvenance};
+use dj_core::analysis::{AnalysisFailure, AnalysisOutcome, AnalysisProvenance, TrackSummary};
 use dj_core::ids::{Digest, TrackId};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -145,6 +145,15 @@ pub struct TrackRow {
     pub path: PathBuf,
     /// Stored analysis, if any.
     pub outcome: Option<AnalysisOutcome>,
+}
+
+/// A track's stored outcome as start-up reads it (PF-06): the summary of a complete analysis.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StoredSummary {
+    /// The analysis is complete: its summary.
+    Complete(Box<TrackSummary>),
+    /// Analysis failed for good (the track plays with a plain crossfade).
+    Failed,
 }
 
 /// Where one track of a folder stands, without its analysis (PF-03): what the live process
@@ -287,6 +296,7 @@ impl Library {
                  PRIMARY KEY (track_id, source));",
         )?;
         Self::add_outcome_kind(&conn)?;
+        Self::add_summary(&conn)?;
         let stored: Option<String> = conn
             .query_row(
                 "SELECT value FROM meta WHERE key = 'schema_version'",
@@ -329,6 +339,89 @@ impl Library {
                  ELSE 'failed' END
              WHERE kind IS NULL;",
         )?;
+        Ok(())
+    }
+
+    /// The analyses' `summary` column (PF-06, ADR 0054): each complete analysis' compact
+    /// [`TrackSummary`] as JSON, with its version in `summary_version`, so start-up reads a few
+    /// hundred bytes a track instead of its whole analysis (about 150 KB).
+    ///
+    /// Added to a library made before it, and made for every complete analysis without one or
+    /// with one of another version (written by an earlier build, which can still read and
+    /// write the library: the columns are only added). An analysis that does not parse is
+    /// left without one; reading it fails later as it did.
+    fn add_summary(conn: &Connection) -> Result<()> {
+        let has = |col: &str| -> Result<bool> {
+            Ok(conn
+                .prepare("SELECT 1 FROM pragma_table_info('analyses') WHERE name = ?1")?
+                .exists([col])?)
+        };
+        if !has("summary")? {
+            conn.execute("ALTER TABLE analyses ADD COLUMN summary TEXT", [])?;
+        }
+        if !has("summary_version")? {
+            conn.execute(
+                "ALTER TABLE analyses ADD COLUMN summary_version INTEGER",
+                [],
+            )?;
+        }
+        // The columns added after `outcome` sit behind it in each row: reading them from the
+        // table walks the analysis' overflow pages (about 150 KB a row). This index holds them,
+        // so start-up never reads an analysis it does not need.
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS analyses_summary
+                 ON analyses (track_id, kind, summary_version, summary)",
+            [],
+        )?;
+        // An earlier build that rewrites an analysis leaves the summary alone: dropped here, so
+        // a summary never outlives the analysis it was made from. (This build writes both in
+        // one statement; a summary it rewrites unchanged is dropped too, and made again.)
+        conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS analyses_summary_follows
+                 AFTER UPDATE OF outcome ON analyses
+                 WHEN NEW.outcome IS NOT OLD.outcome AND NEW.summary IS OLD.summary
+                 BEGIN
+                     UPDATE analyses SET summary = NULL, summary_version = NULL
+                         WHERE track_id = NEW.track_id;
+                 END",
+            [],
+        )?;
+        let stale: Vec<String> = conn
+            .prepare(
+                "SELECT track_id FROM analyses INDEXED BY analyses_summary
+                 WHERE kind = 'complete' AND (summary_version IS NULL OR summary_version != ?1)",
+            )?
+            .query_map(params![TrackSummary::VERSION], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        // Each analysis is parsed and dropped in turn; the summaries are small.
+        let mut made: Vec<(String, String)> = Vec::new();
+        for id in stale {
+            let text: Option<String> = conn
+                .query_row(
+                    "SELECT outcome FROM analyses WHERE track_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(Ok(AnalysisOutcome::Complete(a))) =
+                text.map(|t| serde_json::from_str::<AnalysisOutcome>(&t))
+            {
+                made.push((id, serde_json::to_string(&TrackSummary::of(&a))?));
+            }
+        }
+        if made.is_empty() {
+            return Ok(());
+        }
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut put = tx.prepare(
+                "UPDATE analyses SET summary = ?2, summary_version = ?3 WHERE track_id = ?1",
+            )?;
+            for (id, json) in &made {
+                put.execute(params![id, json, TrackSummary::VERSION])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -427,8 +520,9 @@ impl Library {
         let stale: Vec<(String, String)> = {
             // Only tracks a current file under `root` points to, analysed from that file.
             let mut stmt = tx.prepare(
+                // `kind` from its index: in the table it sits behind the analysis (PF-06).
                 "SELECT f.track_id, MIN(f.path) FROM files f
-                 LEFT JOIN analyses a ON a.track_id = f.track_id
+                 LEFT JOIN analyses a INDEXED BY analyses_kind ON a.track_id = f.track_id
                  LEFT JOIN jobs j ON j.track_id = f.track_id
                  WHERE substr(f.path, 1, length(?2)) = ?2
                    AND (a.cache_key IS NULL OR a.cache_key != ?1 OR a.kind = 'missing')
@@ -636,6 +730,21 @@ impl Library {
             .transpose()
     }
 
+    /// The tracks with activity frames from the system analysis `source` (ST-06), in one
+    /// query (PF-06: a set start asks for every track).
+    pub fn system_activity_tracks(
+        &self,
+        source: &str,
+    ) -> Result<std::collections::HashSet<TrackId>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id FROM system_activity WHERE source = ?1")?;
+        let ids: Vec<String> = stmt
+            .query_map(params![source], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        ids.iter().map(|s| parse_id(s)).collect()
+    }
+
     /// Whether a track has activity frames from the system analysis `source`.
     pub fn has_system_activity(&self, track: TrackId, source: &str) -> Result<bool> {
         Ok(self
@@ -678,18 +787,25 @@ impl Library {
     /// Stores a finished analysis and removes its job.
     pub fn complete_job(&mut self, job: &Job, outcome: &AnalysisOutcome) -> Result<()> {
         let json = serde_json::to_string(outcome)?;
+        let summary = match outcome {
+            AnalysisOutcome::Complete(a) => Some(serde_json::to_string(&TrackSummary::of(a))?),
+            AnalysisOutcome::Failed(_) => None,
+        };
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at, kind)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at, kind, summary,
+                 summary_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4,
-                 kind = ?5",
+                 kind = ?5, summary = ?6, summary_version = ?7",
             params![
                 job.track_id.to_string(),
                 job.cache_key,
                 json,
                 now_unix(),
-                outcome_kind(outcome)
+                outcome_kind(outcome),
+                summary,
+                summary.as_ref().map(|_| TrackSummary::VERSION)
             ],
         )?;
         tx.execute(
@@ -726,10 +842,11 @@ impl Library {
         let json = serde_json::to_string(&outcome)?;
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at, kind)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO analyses (track_id, cache_key, outcome, analyzed_at, kind, summary,
+                 summary_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL)
              ON CONFLICT(track_id) DO UPDATE SET cache_key = ?2, outcome = ?3, analyzed_at = ?4,
-                 kind = ?5",
+                 kind = ?5, summary = NULL, summary_version = NULL",
             params![
                 job.track_id.to_string(),
                 job.cache_key,
@@ -822,7 +939,7 @@ impl Library {
         let mut counts = OutcomeCounts::default();
         let mut stmt = self.conn.prepare(
             "SELECT a.kind, COUNT(DISTINCT f.track_id)
-             FROM files f JOIN analyses a ON a.track_id = f.track_id
+             FROM files f JOIN analyses a INDEXED BY analyses_summary ON a.track_id = f.track_id
              GROUP BY 1",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -932,6 +1049,39 @@ impl Library {
             });
         }
         Ok(out)
+    }
+
+    /// A track's stored outcome without its analysis (PF-06): the summary of a complete one,
+    /// or that it failed; `None` when nothing is stored. A complete analysis whose summary is
+    /// missing (written by an earlier build while this one had it open) is summarized now.
+    pub fn summary(&self, track: TrackId) -> Result<Option<StoredSummary>> {
+        let row: Option<(String, Option<String>, Option<u32>)> = self
+            .conn
+            .query_row(
+                "SELECT kind, summary, summary_version FROM analyses INDEXED BY analyses_summary
+                 WHERE track_id = ?1",
+                params![track.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((kind, summary, version)) = row else {
+            return Ok(None);
+        };
+        if kind != "complete" {
+            return Ok(Some(StoredSummary::Failed));
+        }
+        if let (Some(json), Some(TrackSummary::VERSION)) = (summary, version) {
+            return Ok(Some(StoredSummary::Complete(Box::new(
+                serde_json::from_str(&json)?,
+            ))));
+        }
+        Ok(match self.outcome(track)? {
+            Some(AnalysisOutcome::Complete(a)) => {
+                Some(StoredSummary::Complete(Box::new(TrackSummary::of(&a))))
+            }
+            Some(AnalysisOutcome::Failed(_)) => Some(StoredSummary::Failed),
+            None => None,
+        })
     }
 
     /// A track's stored analysis outcome, if any.
