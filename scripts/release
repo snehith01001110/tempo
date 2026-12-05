@@ -139,7 +139,7 @@ wall() {
       case "$rel" in
         MANIFEST.toml | licenses/*) continue ;;
       esac
-      if ! printf '%s\n' "$shippable" | grep -qxF "$rel"; then
+      if ! grep -qxF "$rel" <<<"$shippable"; then
         echo "it holds models/$rel, which is not a shippable model (ship = \"yes\")"
         ok=1
       fi

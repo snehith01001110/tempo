@@ -30,6 +30,9 @@
 # that the copy fails on it (and that an untouched copy passes). Copies go to
 # target/release-check and are deleted.
 set -euo pipefail
+# Under pipefail, `producer | grep -q` fails when grep exits at its first match while the
+# producer is still writing (SIGPIPE): a check that must find something would pass on a race.
+# Text already in a variable is searched with a here-string, never through a pipe.
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 expect_check=off
@@ -79,9 +82,9 @@ if [ "$self_test" = 1 ]; then
       rm -rf "$copy"
       return
     }
-    if printf '%s\n' "$out" | grep -qF "FAIL $cond "; then
+    if grep -qF "FAIL $cond " <<<"$out"; then
       printf 'self-test: ok   %-22s %s fails: %s\n' "$what" "$cond" \
-        "$(printf '%s\n' "$out" | grep -m1 -F "FAIL $cond " | cut -c1-110)"
+        "$(grep -m1 -F "FAIL $cond " <<<"$out" | cut -c1-110)"
     else
       echo "self-test: FAIL $what: check $cond did not fail; the check said:" >&2
       printf '%s\n' "$out" | grep '^FAIL' >&2 || true
@@ -248,10 +251,10 @@ done < <(find "$app" -type f -print0)
 check 1.research-files "no research-only weight or licence file in the bundle" "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad"
 tree="$(cd "$root" && cargo tree --offline --locked -p dj-cli -e normal,build,features --prefix none \
   ${features:+--features "$features"} 2>&1)" || tree="cargo tree failed: $tree"
-if printf '%s\n' "$tree" | grep -q 'cargo tree failed'; then
+if grep -q 'cargo tree failed' <<<"$tree"; then
   check 1.no-aac "the engine's dependency features hold no AAC decoder" 1 "$(printf '%s' "$tree" | tail -1)"
 else
-  printf '%s\n' "$tree" | grep -q 'symphonia-codec-aac\|symphonia feature "aac"' && ok=1 || ok=0
+  grep -q 'symphonia-codec-aac\|symphonia feature "aac"' <<<"$tree" && ok=1 || ok=0
   check 1.no-aac "the engine's dependency features hold no AAC decoder (RL-01)" "$ok" \
     "symphonia's AAC decoder is in the dependency tree"
 fi
@@ -282,7 +285,7 @@ while IFS='|' read -r mname mfile msha mship mlic; do
   # The provenance record (RL-02): every field counsel reads, non-empty, in the bundled manifest.
   record="$(awk -v n="$mname" '/^\[\[model\]\]/{on=0} $0=="name = \"" n "\""{on=1} on' "$bundled_manifest" 2>/dev/null || true)"
   for field in sha256 url code_license code_license_url weights_license weights_license_url upstream training_data training_data_note license_files ship_note; do
-    printf '%s\n' "$record" | grep -qE "^$field = .+[^\"\[]" || bad="$bad $mname: no $field in the bundled provenance record;"
+    grep -qE "^$field = .+[^\"\[]" <<<"$record" || bad="$bad $mname: no $field in the bundled provenance record;"
   done
   [ -n "$mlic" ] || bad="$bad $mname: no licence files named;"
   for l in $mlic; do
@@ -292,7 +295,7 @@ while IFS='|' read -r mname mfile msha mship mlic; do
 done < <(entries "$root/models/MANIFEST.toml")
 while IFS= read -r -d '' f; do
   rel="${f#"$resources/models/"}"
-  printf '%s\n' $expected | grep -qxF "$rel" || bad="$bad models/$rel is not a shippable model or its licence;"
+  grep -qxF "$rel" < <(printf '%s\n' $expected) || bad="$bad models/$rel is not a shippable model or its licence;"
 done < <(find "$resources/models" -type f -print0 2>/dev/null)
 check 2.models "every shippable model ($shipped) is inside at its hash, with its provenance record and licence texts" \
   "$([ -z "$bad" ] && echo 0 || echo 1)" "$bad"
@@ -318,7 +321,7 @@ helps="$(
     "$engine" "$c" --help 2>&1 || true
   done
 )"
-if printf '%s\n' "$helps" | grep -qi "$word"; then bad="$bad the engine's help;"; fi
+if grep -qi "$word" <<<"$helps"; then bad="$bad the engine's help;"; fi
 # The API's answers are read in 4 below, where the engine runs.
 
 # 4 and 5 need the engine running: as the shell starts it (Engine.swift), on a free port, with
@@ -356,7 +359,8 @@ else
     s_tok="$(code -H "Authorization: Bearer $token" "http://$addr/v1/status")"
     licence_json="$(curl -s --max-time 5 -H "Authorization: Bearer $token" "http://$addr/v1/licence")"
     for p in status library; do
-      curl -s --max-time 5 -H "Authorization: Bearer $token" "http://$addr/v1/$p" | grep -qi "$word" && bad="$bad the API's /v1/$p;"
+      answer="$(curl -s --max-time 5 -H "Authorization: Bearer $token" "http://$addr/v1/$p" || true)"
+      grep -qi "$word" <<<"$answer" && bad="$bad the API's /v1/$p;"
     done
   else
     s_tok="no token printed"
