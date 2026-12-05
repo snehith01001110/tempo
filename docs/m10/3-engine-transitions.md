@@ -464,6 +464,9 @@ lacks. Each family is on the listening checklist.
   saved with the session, recorded with each transition. It sets how long a song plays
   (V5's bands: write them here), which families are allowed and their wow values, the moment
   budget, and the tempo and pitch limits.
+  **V5's bands** (set by TX-10, ADR 0036): the median share of a song played, from its
+  arrival's pivot to its departure's, is at least 60 % below style 0.25, 45 to 75 % from 0.25
+  to 0.75, at most 60 % from 0.75.
 - Deterministic for a given library, seed, style and history.
 
 **Done when.** Property tests (no repeats beyond declared teases, deterministic). On the real

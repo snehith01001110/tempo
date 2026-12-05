@@ -257,3 +257,12 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   the room hear a deliberate break before a very different song?
 - [ ] TX-09: the riser (`.../riser`): at 15 dB under A, is it heard at all, and does it add
   tension without sounding cheap? Should it be quieter or gone at style 0.5?
+- [ ] TX-10: a set at style 0 and the same seed at style 1 (`dj audit <dir> --style 0` and
+  `--style 1`, `set.wav` of each): does style 0 sound like a regular night (songs heard
+  out, few moments) and style 1 like a funky one (shorter songs, more moments and
+  techniques), and is 0.5 between them?
+- [ ] TX-10: the energy waves (a trough, a peak half a wave later, then the release, every 3
+  to 5 songs): does the set breathe, or does a release sound like the set losing the room?
+- [ ] TX-10: a mashup passage the planner now allows on its map (key labels that clash, a
+  predicted hole up to 1 LU over the gate): do the vocal and the instrumental fit, and is
+  there a dip at the passage's start?
