@@ -161,12 +161,22 @@ pub struct TrackSummary {
     pub artist: Option<String>,
     /// Beat tracker that ran, e.g. `dsp:1`.
     pub beat_tracker: String,
+    /// The title's words (AN-06): what links two songs by a word (TX-11).
+    #[serde(default)]
+    pub title_words: Vec<String>,
+    /// The year tag (AN-06): what links a run from one era (TX-11).
+    #[serde(default)]
+    pub year: Option<i32>,
+    /// The sound character (AN-06) without its vocal share, which filling the activity sets:
+    /// what "sounds alike" and "contrast" read (TX-11).
+    #[serde(default)]
+    pub character: Option<crate::character::SoundCharacter>,
 }
 
 impl TrackSummary {
     /// Version of the summary's content: a library holding summaries of another version makes
-    /// them again from its analyses.
-    pub const VERSION: u32 = 1;
+    /// them again from its analyses. 2: title words, year and sound character (TX-11).
+    pub const VERSION: u32 = 2;
 
     /// The summary of `a`.
     pub fn of(a: &TrackAnalysis) -> Self {
@@ -190,6 +200,12 @@ impl TrackSummary {
             title: a.tags.title.clone(),
             artist: a.tags.artist.clone(),
             beat_tracker: a.provenance.beat_tracker.clone(),
+            title_words: a.title_words.clone(),
+            year: a.tags.year,
+            character: a.character.clone().map(|mut c| {
+                c.vocal_share = None;
+                c
+            }),
         }
     }
 }
