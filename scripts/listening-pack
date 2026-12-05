@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# Makes the listening pack (M10, TX-13): for each technique family that played in the given
+# audit runs, three clips (best, median and worst by score), the same for each kind of link,
+# and before-and-after clips of the same pair of songs from earlier runs, with a page that names
+# the family, what the software intended, its numbers, and a line to tick.
+#
+#   scripts/listening-pack --after LABEL=RUN [--after LABEL=RUN ...]
+#                          [--before LABEL=RUN ...] [--pairs N] [--out DIR] [--dj BIN] [--db DB]
+#
+# RUN is a `scripts/eval-real` run directory (seed-<n>/audit.json and clips/). A --before run
+# without clips (the M10 baseline) has its clips rendered from its timeline.json with
+# `dj render --from --seconds`; that needs --db (the library the run used, for the files'
+# paths) and a dj binary (--dj, default target/release/dj). The pack names songs: it goes under
+# target/listening/<date>/ (or --out, which must be under target/) and is never committed.
+# Open index.html; ticks are kept in the browser and sheet.txt has the same lines to tick.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+after=()
+before=()
+pairs=8
+out="$root/target/listening/$(date +%Y-%m-%d)"
+dj="$root/target/release/dj"
+db=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --after) after+=("$2"); shift 2 ;;
+    --before) before+=("$2"); shift 2 ;;
+    --pairs) pairs="$2"; shift 2 ;;
+    --out) out="$2"; shift 2 ;;
+    --dj) dj="$2"; shift 2 ;;
+    --db) db="$2"; shift 2 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    *) echo "listening-pack: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[ ${#after[@]} -gt 0 ] || { echo "listening-pack: give at least one --after LABEL=RUN" >&2; exit 2; }
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+case "$out" in
+  "$root"/target/*) ;;
+  *) echo "listening-pack: the pack names songs; --out must be under target/" >&2; exit 2 ;;
+esac
+work="$out/.work"
+rm -rf "$out/clips" "$work"
+mkdir -p "$out/clips" "$work"
+
+# Every transition of a run, one JSON object a line, with what the page shows.
+rows() {
+  local label="$1" dir="$2" when="$3"
+  for audit in "$dir"/seed-*/audit.json; do
+    local seed_dir seed
+    seed_dir="$(dirname "$audit")"
+    seed="${seed_dir##*seed-}"
+    jq -c --arg label "$label" --arg when "$when" --arg seed "$seed" --arg dir "$seed_dir" '
+      def r(n): if . == null then null else (. * pow(10; n) | round) / pow(10; n) end;
+      .tracks as $tracks
+      | .transitions[]
+      | . as $t
+      | .scorecard as $s
+      | {
+          when: $when, label: $label, seed: ($seed | tonumber), index: .index,
+          template: .template, variant: .variant, link: (.link // null),
+          from_id: $tracks[.from].id, to_id: $tracks[.to].id,
+          from: $tracks[.from].name, to: $tracks[.to].name,
+          b_played_s: (($tracks[.to].end_s - $tracks[.to].start_s) | r(0)),
+          score: ($s.score | r(1)), failures: $s.failures,
+          hole_lu: ($s.hole_lu | r(1)), jump_db: ($s.jump_db | r(1)),
+          predicted_hole_lu: ($s.predicted_hole_lu | r(1)),
+          predicted_jump_db: ($s.predicted_jump_db | r(1)),
+          exit_lu: ($s.exit_lu | r(1)), entry_lu: ($s.entry_lu | r(1)),
+          bass_clash_beats: ($s.bass_clash_beats | r(1)),
+          vocal_clash_bars: ($s.vocal_clash_bars | r(2)),
+          beat_worst_ms: ($s.beat_worst_ms | r(1)),
+          landing_ms: ($s.impact.landing_ms | r(1)),
+          seam_rise_db: ($s.seam_rise_db | r(1)),
+          moment: .declares.moment, build: .declares.build,
+          audition: (if .audition then
+            "\(.audition.mode), \(.audition.renders) render(s), \(.audition.repairs | length) repair(s)"
+            else null end),
+          start_s, end_s, clip_start_s,
+          clip: (if .clip then ($dir + "/" + .clip) else null end),
+          timeline: ($dir + "/timeline.json")
+        }' "$audit"
+  done
+}
+
+for spec in "${after[@]}"; do
+  rows "${spec%%=*}" "${spec#*=}" after
+done >"$work/after.jsonl"
+for spec in ${before[@]+"${before[@]}"}; do
+  rows "${spec%%=*}" "${spec#*=}" before
+done >"$work/before.jsonl"
+
+# The selection: best, median and worst by score per family and per link kind; and pairs of
+# songs heard before and after (a song the incoming side played under 45 s before first, then
+# a change of family, then the largest change of score), one per family after, `pairs` at most.
+jq -s --slurpfile before <(jq -s . "$work/before.jsonl") --argjson pairs "$pairs" '
+  def three(key):
+    group_by(key) | map(
+      sort_by(-.score, .hole_lu) as $g
+      | [ ($g[0] + {pick: "best"}),
+          ($g[($g | length) / 2 | floor] + {pick: "median"}),
+          ($g[-1] + {pick: "worst"}) ]
+      | unique_by(.clip)
+      | sort_by({best: 0, median: 1, worst: 2}[.pick])) | flatten(1);
+  (map(select(.clip != null))) as $after
+  | {
+      families: ($after | three(.template)),
+      links: ($after | map(select(.link != null)) | three(.link.kind)),
+      pairs: (
+        [ $before[0][] as $b
+          | $after[]
+          | select(.from_id == $b.from_id and .to_id == $b.to_id)
+          | {before: $b, after: .,
+             rank: [ (if $b.b_played_s < 45 and .b_played_s >= 45 then 0 else 1 end),
+                     (if $b.template != .template then 0 else 1 end),
+                     (-((.score - $b.score) | fabs)) ]} ]
+        | sort_by(.rank)
+        | unique_by([.after.from_id, .after.to_id])
+        | sort_by(.rank)
+        | unique_by(.after.template)
+        | sort_by(.rank)
+        | .[:$pairs]
+      )
+    }' "$work/after.jsonl" >"$work/pick.json"
+
+# Clips: copied from the runs, or rendered from a before run's timeline (paths from --db).
+copy_or_render() {
+  local row="$1" dest="$2" clip tl from seconds
+  clip="$(jq -r '.clip // empty' <<<"$row")"
+  if [ -n "$clip" ] && [ -f "$clip" ]; then
+    cp "$clip" "$dest"
+    return
+  fi
+  [ -n "$db" ] || { echo "listening-pack: a before run without clips needs --db" >&2; exit 2; }
+  tl="$work/$(jq -r '"\(.label)-\(.seed)"' <<<"$row").json"
+  if [ ! -f "$tl" ]; then
+    jq --slurpfile paths <(sqlite3 -json "$db" "select track_id, path from tracks") '
+      ($paths[0] | map({key: .track_id, value: .path}) | from_entries) as $p
+      | .clips |= map(.media.path = $p[.media.track_id])' \
+      "$(jq -r .timeline <<<"$row")" >"$tl"
+  fi
+  from="$(jq -r '.clip_start_s' <<<"$row")"
+  seconds="$(jq -r '(.end_s + 8) - .clip_start_s' <<<"$row")"
+  "$dj" render --timeline "$tl" "$work/render.wav" --db "$db" --from "$from" --seconds "$seconds" >/dev/null
+  afconvert -f WAVE -d LEI16 "$work/render.wav" "$dest" >/dev/null
+}
+
+n=0
+emit() {
+  local section="$1" row="$2" name
+  n=$((n + 1))
+  name="$(printf '%s-%03d.wav' "$section" "$n")"
+  copy_or_render "$row" "$out/clips/$name"
+  jq -c --arg section "$section" --arg file "clips/$name" '. + {section: $section, file: $file}' <<<"$row"
+}
+{
+  jq -c '.families[]' "$work/pick.json" | while read -r row; do emit family "$row"; done
+  jq -c '.links[]' "$work/pick.json" | while read -r row; do emit link "$row"; done
+  jq -c '.pairs | to_entries[]' "$work/pick.json" | while read -r pair; do
+    k="$(jq -r .key <<<"$pair")"
+    emit before "$(jq -c --argjson k "$k" '.value.before + {pair: $k}' <<<"$pair")"
+    emit after "$(jq -c --argjson k "$k" '.value.after + {pair: $k}' <<<"$pair")"
+  done
+} >"$work/items.jsonl"
+
+# Each family's intent, from the console's words (ui/src/display/techniques.ts).
+awk '
+  /^export const INTENT/ { on = 1; next }
+  on && /^};/ { exit }
+  on && /^  [a-z_]+:$/ { key = $1; sub(":", "", key); next }
+  on && /^    "/ { line = $0; sub(/^    "/, "", line); sub(/",$/, "", line); printf "%s\t%s\n", key, line }
+' "$root/ui/src/display/techniques.ts" | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add' >"$work/intent.json"
+
+commit="$(git -C "$root" rev-parse --short HEAD)"
+planner="$(sed -n 's/^pub const PLANNER_VERSION: u32 = \([0-9]*\);/\1/p' "$root/crates/dj-planner/src/lib.rs")"
+runs="$(printf '%s\n' "${after[@]}" ${before[@]+"${before[@]}"} | sed 's/=.*\//: /' | paste -sd ',' - | sed 's/,/, /g')"
+
+jq -s -r --slurpfile intent "$work/intent.json" --arg commit "$commit" --arg planner "$planner" \
+  --arg date "$(date +%Y-%m-%d)" --arg runs "$runs" '
+  def esc: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("\""; "&quot;");
+  def num(v; unit): if v == null then "—" else "\(v) \(unit)" end;
+  # What only ears can judge, per family (docs/listening-checklist.md, M10).
+  def listen:
+    {
+      echo_out: "Does the echo repeat on the beat and die away without piling up; does the new song land on its one as the echo fades?",
+      blend_bass_swap: "Only one bassline at any moment; no flam or phasing while both play; does the swap fall on the phrase?",
+      quick_blend: "Does the high-pass sweep carry the old song out cleanly; any clash in the few bars both play?",
+      tempo_ramp_blend: "Does the tempo move feel smooth, or does either song sound dragged or rushed?",
+      filter_fade: "Do the beats ever play against each other; does the filter sweep sound musical or like a hole?",
+      cut_on_one: "Is the cut on the one; does it feel like an edit a DJ meant, or an accident?",
+      plain_crossfade: "The fallback: is there a beat clash or a dip in the middle?",
+      vocal_safe_blend: "Never two voices at once; does the new vocal wait for the old line to end?",
+      part_swap: "Drums, bass, music, vocal hand over one at a time: does each part come from one song only; drum punch through the splitter?",
+      drums_bridge: "Only the old song'"'"'s drums under the new song'"'"'s music: drum punch through the splitter; any bleed of the old song'"'"'s harmony?",
+      acapella_bridge: "One voice alone over the other song: vocal artefacts (splitter warble, bleed); does it sit in time?",
+      mashup_passage: "One song'"'"'s voice over the other'"'"'s music: in key, in time, vocal artefacts?",
+      half_double_time: "One groove at a time; does the hand-over at the swap feel natural?",
+      tease_recall: "Does the tease feel musical (a promise kept later) or like a mistake; is the hook recognisable?",
+      loop_in: "Does the looped bar sound like an intro, or like a stuck record; any click at the loop seams?",
+      echo_hold: "Does the frozen bar spin without its bass and the drop feel earned or cheap?",
+      reverb_wash: "The reverb tail: smooth, or metallic and smeared; does the new song land clearly through it?",
+      roll_drop: "Does the roll tighten musically into the drop; does the drop land; the riser, if any?",
+      drop_swap: "Does the new drop land where the old one would; does it feel earned?",
+      double_drop: "Two drops with one bass: punch or mud?",
+      reset: "The brake (or spin-back): does it sound like a turntable, and does the floor feel cleared or just stopped?"
+    }[.] // "Does it sound like something a DJ would do on purpose?";
+  def link_listen:
+    {
+      title_word: "Does the shared word in the titles make a link a listener would notice?",
+      double: "The same artist twice: a deliberate double, or a repeat?",
+      era: "Does the run of one decade hold together?",
+      lift: "The key lift: does the energy rise, or does it sound out of tune?",
+      contrast: "After songs alike, one far in sound: a refreshing turn or a jolt?"
+    }[.] // "";
+  def facts:
+    "score \(.score) · hole \(num(.hole_lu; "LU")) (predicted \(num(.predicted_hole_lu; "LU"))) · jump \(num(.jump_db; "dB")) (predicted \(num(.predicted_jump_db; "dB"))) · exit \(num(.exit_lu; "LU")) and entry \(num(.entry_lu; "LU")) below body · bass clash \(num(.bass_clash_beats; "beats")) · vocal clash \(num(.vocal_clash_bars; "bars")) · beats worst bar \(num(.beat_worst_ms; "ms")) · landing \(num(.landing_ms; "ms")) · seams \(num(.seam_rise_db; "dB")) · the incoming song played \(.b_played_s) s"
+    + (if .audition then " · audition: \(.audition)" else "" end)
+    + (if (.failures | length) > 0 then " · fails: \(.failures | join("; "))" else " · meets every gate" end);
+  def where: "\(.label), seed \(.seed), transition \(.index + 1)";
+  def item:
+    "<div class=\"item\"><label><input type=\"checkbox\" data-id=\"\(.file)\"> heard</label> "
+    + "<b>\(.pick // .when)</b> · \(.variant | esc) · \(where | esc)<br>"
+    + "<span class=\"songs\">\(.from | esc) → \(.to | esc)</span>"
+    + (if .link then "<br>link: \(.link.kind) (\(.link.words | join(", ") | esc))" else "" end)
+    + "<br><audio controls preload=\"none\" src=\"\(.file)\"></audio>"
+    + "<div class=\"facts\">\(facts | esc)</div>"
+    + "<input class=\"note\" data-id=\"\(.file)-note\" placeholder=\"what you heard\"></div>";
+  def line: "[ ] \(.file)  \(.pick // .when)  \(.variant)  \(where)  \(.from) -> \(.to)  score \(.score)";
+  . as $items
+  | ($intent[0]) as $intent
+  | ($items | map(select(.section == "family")) | group_by(.template)) as $families
+  | ($items | map(select(.section == "link")) | group_by(.link.kind)) as $links
+  | ($items | map(select(.section == "before" or .section == "after")) | group_by(.pair)) as $pairs
+  | ("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Listening pack \($date)</title>"
+  + "<style>body{font:15px/1.45 -apple-system,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;background:#111;color:#ddd}"
+  + "h2{margin-top:2.5rem;border-bottom:1px solid #444}.item{margin:1rem 0;padding:.6rem;border:1px solid #333}"
+  + ".facts{font-size:13px;color:#aaa;font-variant-numeric:tabular-nums}.songs{color:#fff}.intent{color:#bbb}"
+  + ".listen{color:#e8c66a}audio{width:100%;margin:.4rem 0}.note{width:100%;background:#222;color:#ddd;border:1px solid #444}</style>"
+  + "<h1>Listening pack, \($date)</h1>"
+  + "<p>Commit \($commit), planner version \($planner). Runs: \($runs | esc). Every clip runs from 8 s before the transition to 8 s after it."
+  + " The numbers are what the audit measured; none of them says how it sounds. This page names songs: it stays under <code>target/</code>.</p>"
+  + "<p>For each family that played: the best, median and worst transition by score. Then each kind of link. Then the same pair of songs before and after.</p>"
+  + "<h2>Families</h2>"
+  + ($families | map(
+      "<h3>\(.[0].template)</h3><p class=\"intent\">Intended: \($intent[.[0].template] // "" | esc)</p>"
+      + "<p class=\"listen\">Listen for: \(.[0].template | listen | esc)</p>"
+      + (map(item) | join(""))) | join(""))
+  + "<h2>Links</h2>"
+  + (if ($links | length) == 0 then "<p>No link played in these runs.</p>" else
+      ($links | map("<h3>\(.[0].link.kind)</h3><p class=\"listen\">Listen for: \(.[0].link.kind | link_listen | esc)</p>"
+        + (map(item) | join(""))) | join("")) end)
+  + "<h2>Before and after</h2>"
+  + (if ($pairs | length) == 0 then "<p>No pair of songs is in both a before and an after run.</p>" else
+      ($pairs | map("<h3>\(.[0].from | esc) → \(.[0].to | esc)</h3>"
+        + "<p class=\"listen\">Listen for: which of the two would you rather hear in a set, and why?</p>"
+        + (sort_by(.when == "after") | map(item) | join(""))) | join("")) end)
+  + "<script>for (const el of document.querySelectorAll(\"[data-id]\")) {"
+  + "const k = \"pack:\" + el.dataset.id; const v = localStorage.getItem(k);"
+  + "if (el.type === \"checkbox\") { el.checked = v === \"1\"; el.onchange = () => localStorage.setItem(k, el.checked ? \"1\" : \"0\"); }"
+  + "else { el.value = v || \"\"; el.oninput = () => localStorage.setItem(k, el.value); } }</script></html>") as $page
+  | ("LISTENING PACK \($date) (commit \($commit), planner \($planner)). Tick a line once heard; write what you heard after it.\n"
+    + ($items | map(line) | join("\n"))) as $sheet
+  | $page, $sheet' "$work/items.jsonl" >"$work/both.txt"
+
+# jq printed the page, then the sheet (its first line starts with LISTENING PACK).
+awk -v page="$out/index.html" -v sheet="$out/sheet.txt" '
+  /^LISTENING PACK / { into = sheet } { print > (into ? into : page) }' "$work/both.txt"
+rm -rf "$work"
+echo "listening-pack: $(ls "$out/clips" | wc -l | tr -d ' ') clips; open $out/index.html"
