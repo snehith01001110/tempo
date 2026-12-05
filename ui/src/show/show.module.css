@@ -688,6 +688,58 @@ button.chip {
   gap: 8px;
   align-items: center;
 }
+/* The style slider (TX-10, SH-10): a control like the buttons beside it, in the controls'
+   one accent; its value in tabular digits. */
+.style {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--target-min);
+  padding: 0 10px;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  white-space: nowrap;
+}
+.styleLabel {
+  font-weight: var(--weight-medium);
+}
+.styleTrack {
+  position: relative;
+  display: block;
+  width: 112px;
+}
+.styleTrack input {
+  display: block;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.styleTrack input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* The ends' words under the track, inside the slider's 40 px target. */
+.styleEnds {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+.styleValue {
+  min-width: 4ch;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 .menu {
   position: absolute;
   margin: 0;
@@ -980,6 +1032,16 @@ button.chip {
 }
 .stage[data-inspecting="true"] .controls {
   right: calc(max(420px, 40%) + 24px);
+}
+/* Beside the inspector the style says its name only to a screen reader, so the cluster keeps
+   one row in a 1280 px window (SH-10); the value and the ends stay. */
+.stage[data-inspecting="true"] .styleLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 /* The caption stays whole, centred over what the inspector leaves of the show. */
 .stage[data-inspecting="true"] .caption {

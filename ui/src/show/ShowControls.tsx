@@ -4,13 +4,13 @@
 // They appear on input and fade after 3 s (`controls.ts`); a faded control can still be
 // reached by the keyboard, and reaching it shows them all again.
 
-import { useEffect, useId, useRef } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { shallowEqual, useStatus } from "../api/hooks.tsx";
 import type { TemplateKind, TransitionDetailView } from "../api/types.gen.ts";
 import { useCommand } from "../app/commands.ts";
 import { FolderButton, StopButton } from "../app/music.tsx";
 import { Badge, Button } from "../design/primitives.tsx";
-import { technique } from "../display/words.ts";
+import { familyName } from "../display/techniques.ts";
 import { DisplayButton } from "../host/DisplayButton.tsx";
 import { KeyHint } from "../host/kit.tsx";
 import s from "./show.module.css";
@@ -152,10 +152,113 @@ export function TechniqueMenu({
             onClose();
           }}
         >
-          {technique(t.template)} <span className={s.mono}>{t.cost.toFixed(2)}</span>
+          {familyName(t.template)} <span className={s.mono}>{t.cost.toFixed(2)}</span>
         </Button>
       ))}
     </fieldset>
+  );
+}
+
+/** The style slider's step: twenty positions from regular to funky. */
+export const STYLE_STEP = 0.05;
+/** Keys and the wheel settle this long before the style is sent, ms (each send replans). */
+export const STYLE_SETTLE_MS = 600;
+
+/** "0.50, between regular and funky": the slider's value as a screen reader says it. */
+export function styleWords(v: number | null): string {
+  if (v === null) return "no set playing";
+  const where = v <= 0.2 ? "regular" : v >= 0.8 ? "funky" : "between regular and funky";
+  return `${v.toFixed(2)}, ${where}`;
+}
+
+/**
+ * The style (TX-10, ADR 0036), from regular (0) to funky (1): how adventurous the DJ is from
+ * the next transition it plans. It shows the set's style from the status; a drag sends the
+ * value when it is let go, keys and the wheel once they have settled, so a sweep replans once.
+ * Until the status says the new value, the slider holds what was chosen.
+ */
+export function StyleControl() {
+  const style = useStatus((st) => st.status?.style ?? null);
+  const live = useStatus((st) => st.connection === "live");
+  const cmd = useCommand("Style");
+  const id = useId();
+  const [draft, setDraft] = useState<number | null>(null);
+  const dragging = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sent = useRef<number | null>(null);
+  const send = useCallback(
+    (v: number) => {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      if (style !== null && Math.abs(v - style) < 1e-9) {
+        setDraft(null);
+        return;
+      }
+      sent.current = v;
+      void cmd.send({ kind: "style", value: v }).then((ack) => {
+        // Refused or lost: the slider goes back to the set's style.
+        if (!ack?.accepted && sent.current === v) setDraft(null);
+      });
+    },
+    [cmd, style],
+  );
+  // The status caught up with what was sent: show the status again.
+  useEffect(() => {
+    if (draft !== null && style !== null && Math.abs(draft - style) < 1e-9 && !dragging.current)
+      setDraft(null);
+  }, [draft, style]);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const value = draft ?? style;
+  const disabled = !live || style === null;
+  return (
+    <div className={s.style}>
+      <label htmlFor={id} className={s.styleLabel}>
+        Style
+      </label>
+      <span className={s.styleTrack}>
+        <input
+          id={id}
+          type="range"
+          min={0}
+          max={1}
+          step={STYLE_STEP}
+          value={value ?? 0.5}
+          disabled={disabled}
+          aria-valuetext={styleWords(value)}
+          title="How adventurous the DJ is, from the next transition it plans"
+          onPointerDown={() => {
+            dragging.current = true;
+          }}
+          onPointerUp={(e) => {
+            dragging.current = false;
+            send(Number(Number((e.target as HTMLInputElement).value).toFixed(2)));
+          }}
+          onPointerCancel={(e) => {
+            dragging.current = false;
+            send(Number(Number((e.target as HTMLInputElement).value).toFixed(2)));
+          }}
+          onChange={(e) => {
+            const v = Math.round(Number(e.target.value) / STYLE_STEP) * STYLE_STEP;
+            setDraft(Number(v.toFixed(2)));
+            if (dragging.current) return;
+            if (timer.current) clearTimeout(timer.current);
+            timer.current = setTimeout(() => send(Number(v.toFixed(2))), STYLE_SETTLE_MS);
+          }}
+        />
+        <span className={s.styleEnds} aria-hidden="true">
+          <span>regular</span>
+          <span>funky</span>
+        </span>
+      </span>
+      <output htmlFor={id} className={s.styleValue} aria-hidden="true">
+        {value === null ? "—" : value.toFixed(2)}
+      </output>
+    </div>
   );
 }
 

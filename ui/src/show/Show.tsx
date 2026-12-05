@@ -1,7 +1,7 @@
 // The console's main route (SH-04, ADR 0031): the show, with its controls over it (SH-06,
 // section 2.5). While a set plays: the landscape, the words over it, the DJ's moments (SH-05),
 // the rate card, and the controls that appear on input and fade 3 s after it: the top bar,
-// the Next panel at the right edge (Take, requests), and Skip with Not this one and
+// the Next panel at the right edge (Take, requests), and Skip with the style, Not this one and
 // Technique at the bottom right. Before and after: the still states over the plain, or over
 // the last picture, dimmed, with the top bar. Every key is on the `?` sheet; none acts while
 // a field has focus. Library, Set log and Health open as sheets over the dimmed show (SH-08),
@@ -20,7 +20,13 @@ import { useControls } from "./controls.ts";
 import { InspectContext, LiveInspector } from "./LiveInspector.tsx";
 import { plainInput } from "./live.ts";
 import { closeSheet, Sheet, type SheetKind } from "./Sheet.tsx";
-import { KeysSheet, TechniqueMenu, TopBar, toggleFullscreen } from "./ShowControls.tsx";
+import {
+  KeysSheet,
+  StyleControl,
+  TechniqueMenu,
+  TopBar,
+  toggleFullscreen,
+} from "./ShowControls.tsx";
 import { Stage } from "./Stage.tsx";
 import { Still, type StillKind } from "./Still.tsx";
 import type { SceneInput } from "./scene.ts";
@@ -296,6 +302,7 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
             <div className={`${s.controls} ${s.fade}`} data-shown={controls.shown}>
               <fieldset className={s.steer} aria-label="Steer">
                 {techOpen && <TechniqueMenu detail={nextDetail} onClose={closeTech} />}
+                <StyleControl />
                 <Button
                   onClick={() => void veto.send({ kind: "veto" })}
                   pending={veto.pending}

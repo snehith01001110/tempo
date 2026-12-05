@@ -7,6 +7,7 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { startEngine, workspace } from "./engine.ts";
+import { faults, textBoxes } from "./text.ts";
 
 const DIST = process.env.DJ_UI_DIST ?? join(import.meta.dirname, "..", "dist");
 const SHOTS = join(import.meta.dirname, "..", "test-results", "screens", "show");
@@ -110,7 +111,14 @@ test("every control by keyboard alone, with a visible focus; the controls fade a
         if (!el || el === document.body) return null;
         const cs = getComputedStyle(el);
         return {
-          name: (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40),
+          name: (
+            el.getAttribute("aria-label") ??
+            (el as HTMLInputElement).labels?.[0]?.textContent ??
+            el.textContent ??
+            ""
+          )
+            .trim()
+            .slice(0, 40),
           outline: `${cs.outlineStyle} ${cs.outlineWidth}`,
         };
       });
@@ -129,6 +137,7 @@ test("every control by keyboard alone, with a visible focus; the controls fade a
       /^Keys/,
       /^Take /,
       /^Search the library/,
+      /^Style/,
       /^Not this one/,
       /^Technique/,
       /^Skip/,
@@ -153,6 +162,76 @@ test("every control by keyboard alone, with a visible focus; the controls fade a
     // A key brings them back.
     await page.keyboard.press("Shift");
     await expect(page.locator("[data-controls]")).toHaveAttribute("data-controls", "shown");
+  } finally {
+    await engine.stop();
+  }
+});
+
+test("the style slider (TX-10, SH-10): shows the set's style, sets a new one, the status follows", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  mkdirSync(SHOTS, { recursive: true });
+  const engine = await startEngine({ ...workspace(), port: 7995, ui: DIST });
+  const status = async () =>
+    (
+      await (
+        await fetch(`${engine.url}/v1/status`, {
+          headers: { Authorization: `Bearer ${engine.token}` },
+        })
+      ).json()
+    ).style as number | null;
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(engine.console());
+    await expect(page.getByText("Engine connection: live")).toBeVisible();
+    const slider = page.getByRole("slider", { name: "Style" });
+    await expect(slider).toBeEnabled({ timeout: 30_000 });
+    const box = page.locator("div", { has: slider }).last();
+    expect(await status()).toBe(0.5);
+    await expect(box).toContainText("0.50");
+    await page.screenshot({ path: join(SHOTS, "style-0.50-1440x900.png") });
+    // Four steps up by keys: one command once they settle, answered in words.
+    const ms = await answered(
+      page,
+      async () => {
+        await slider.focus();
+        for (let k = 0; k < 4; k++) await page.keyboard.press("ArrowRight");
+      },
+      "Style",
+    );
+    await expect(box).toContainText("0.70");
+    await expect.poll(status, { timeout: 10_000 }).toBe(0.7);
+    await expect(slider).toHaveValue("0.7");
+    await expect(page.getByRole("log", { name: "Notifications" })).toContainText(
+      "style 0.70 from the next transition planned",
+    );
+    // The slider takes arrows only: S still skips while it has the focus.
+    await answered(page, () => page.keyboard.press("s"), "Skip");
+    await page.screenshot({ path: join(SHOTS, "style-0.70-1440x900.png") });
+    expect(await violations(page)).toEqual([]);
+    // The cluster beside the inspector in the smallest window: Skip, the style and the rest in
+    // view, no text over text.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.keyboard.press("i");
+    await expect(page.getByRole("complementary")).toBeVisible();
+    await page.mouse.move(400, 300);
+    await page.waitForTimeout(500);
+    for (const control of [
+      page.getByRole("slider", { name: "Style" }),
+      page.getByRole("button", { name: /Not this one/ }),
+      page.getByRole("button", { name: "Skip" }),
+    ]) {
+      const box = await control.boundingBox();
+      expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+    }
+    await page.screenshot({ path: join(SHOTS, "style-inspector-1280x720.png") });
+    const overlaps = faults(await textBoxes(page, true), 1280, 720).filter(
+      (f) =>
+        f.includes("Style") || f.includes("regular") || f.includes("funky") || f.includes("0.70"),
+    );
+    expect(overlaps).toEqual([]);
+    writeFileSync(join(OUT, "style-answer-ms.json"), `${JSON.stringify({ style: ms })}\n`);
   } finally {
     await engine.stop();
   }

@@ -20,8 +20,10 @@ import s from "./control.module.css";
 import { why } from "./why.ts";
 
 /** Whether `el` takes typing (keys never act there). */
+/** A field that takes typed keys: the show's keys rest while it has the focus. A slider (the
+ * style) takes only arrows and Home, End and the page keys, so the letters still act. */
 export const editing = (el: Element | null) =>
-  el instanceof HTMLInputElement ||
+  (el instanceof HTMLInputElement && el.type !== "range") ||
   el instanceof HTMLTextAreaElement ||
   el instanceof HTMLSelectElement ||
   (el instanceof HTMLElement && el.isContentEditable);
