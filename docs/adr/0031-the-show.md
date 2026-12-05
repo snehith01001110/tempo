@@ -458,12 +458,42 @@ simplicity) and are constants in `ui/src/show/`:
   reverb wash (8 beats). A story of no bars is a landing on the one, as the cut was.
 - **Not done here:** the link caption (TX-11 has not landed).
 
+### SH-11: the proof
+
+- **The countdown speaks twice.** The "Next mix" timer stays a silent `timer`; beside it a
+  polite live region holds words that change only when the shown count reaches 0:30 and
+  0:10 ("Next mix in 30 seconds, into …", "Skipping in 10 seconds, into …"), and empties
+  once the mix begins. So a screen reader hears each mix announced twice, never a second
+  ticking (`spokenCountdown`, pure).
+- **A roll is said as one.** A run of jumps back to one place whose passes shorten (TX-09's
+  roll into a drop: 2 beats, 1, ½, ½) reads "A rolls 2 beats down to half a beat · 2 of 4",
+  and its last pass, not its first, bounds when the line shows.
+- **No word over another on the road.** Projection keeps the nearest word and leaves out a
+  farther one whose box would touch it (a roll's repeat marks come a fraction of a second
+  apart and piled up 6 s ahead with the section's name). Pure; a word left out comes back
+  as it nears and the gaps widen.
+- **Beside the inspector the bottom-left box rises over the controls.** The cluster then
+  reaches the window's left; the rate card and the toasts above it stand 172 px up (96 px
+  plus Skip's 64 px plus a gap), so no toast or card lies over a control. They may lie over
+  the lower part of the mix panel, as the corner's toasts did.
+- **The inspector's body takes the keyboard focus** (it scrolls; axe's
+  `scrollable-region-focusable`), with the focus outline of the panel.
+- **The look book's roll story is the recorded one** (`story=roll`): the transition an
+  audition settled, as the engine planned it, the outgoing song played from its deck's first
+  warp point. The mock-ups index (`#/mock`) lists every state of the show as a query of
+  `#/mock/show`: the moments, five points through each mix, the engine's parts, clips and
+  effects, the roll, techniques in words, a pending skip, Reduce Motion, an unmatched blend,
+  long titles, the still states, the sheets and the inspector four ways. The M9 scenes stay
+  listed below them.
+- **The audio check's bound is 1.5 times the quiet run** (was twice), or the quiet run plus
+  250 µs when its worst block is that small; the ratio itself is reported.
+
 ## Consequences
 
 - `AGENTS.md`'s host UI rule names this ADR: the display route keeps ADR 0030's rule; the show
   carries the controls.
-- The M9 mock-ups (`#/mock/<scene>`) stay until the show's own frozen frames replace them
-  (SH-11). Display tests that hold on to roles and names are kept or changed with a reason in
+- The M9 mock-ups (`#/mock/<scene>`) stay listed below the show's own states (SH-11).
+  Display tests that hold on to roles and names are kept or changed with a reason in
   the same commit (SH-04).
 - What only eyes can judge is on `docs/ui/visual-checklist.md` under M10.
 - The pulse limits are tested in the browser (SH-03): the region's size, and that no pixel

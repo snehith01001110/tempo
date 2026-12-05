@@ -457,9 +457,8 @@ Frames: `npm run build:kit`, then `npx playwright test e2e/engineparts.spec.ts -
       tabular digits. Are the end words legible on a laptop? Is the focus outline around the
       track (yellow) clear, and does the thumb read as the accent?
 - [ ] Beside the inspector at 1280 × 720 (`style-inspector-1280x720.png`): the word "Style" is
-      dropped to keep one row. The Style and Skip toasts lie over the left of the cluster for
-      their six seconds (the toasts already covered Not this one there before SH-10): is that
-      acceptable, or should the toasts move while the inspector is open?
+      dropped to keep one row. Since SH-11 the toasts and the rate card stand above the
+      cluster there (`sh11-toast-beside-inspector-1280x720.png`), not over it.
 - [ ] Drag the slider in the live console: the value follows the thumb, nothing is sent until it
       is let go (one "Style" toast), and the value stays where it was let go while the status
       catches up (no jump back).
@@ -493,3 +492,42 @@ Over the live show (`scripts/console --test`), press Skip twice and watch the bo
       move; with the card open, Good and Bad stay where they were.
 - [ ] With the Library or Set log open, a toast (Play next from the library) shows in the
       bottom-left corner over the sheet, as before.
+
+## M10: the show, proved (SH-11)
+
+Frames: `npm run build:kit`, then `npx playwright test e2e/proof.spec.ts` (`sh11-*` in
+`test-results/screens/show/`: the look book with the console's words at 1280 × 720,
+1440 × 900 and 1728 × 1117 at pixel ratio 2, a mashup, a tease, the recorded roll into a
+drop, the inspector over each) and `npx playwright test e2e/mockups.spec.ts` (every state of
+the show, `screens/mockups/show-*.png`; or open `#/mock` in a kit build). Live:
+`scripts/console --test`. Check on the DJ Mac's own screen and on the TV.
+
+- [ ] The terrain reads as the music: a loud passage is taller than the intro
+      (`sh11-quiet-intro-*` against `sh11-loud-hook-*`), a drop is visible coming
+      (`sh11-drop-*`, 31 s and 16 bars ahead), and a roll's repeats show as the same ridges
+      arriving again, ever closer (`sh11-roll-in-*`).
+- [ ] The glow after ten minutes of the live show, full screen: pleasant, or tiring?
+- [ ] The pulse at the now line feels on the beat at 124 and at 170 BPM, with the sync offset
+      of M9 set as on the night; with Reduce Motion on (System Settings, Accessibility,
+      Display) there is no pulse and the inspector appears without sliding.
+- [ ] A blend's two terrains are tellable apart at 25, 50 and 75 % (`sh11-blend-*`), and the
+      mashup's golden spine reads as the other song's voice (`sh11-mashup-passage-*`).
+- [ ] Captions at a glance from across the room: "Mixing · Long blend, bass swap · bar 9 of
+      16", "Voice of … · music of … · bar 5 of 16" (the second song's name is cut with an
+      ellipsis at 1440 × 900), "Mixing · Roll into a drop · bar 1 of 1".
+- [ ] Nothing shimmers: the far field and the 170 BPM song's sixteenth lines while the show
+      runs (not only in frozen frames).
+- [ ] The roll's words six seconds ahead: only the nearest repeat mark ("↻ 2 of 4") stays at
+      the gate's right post (the farther ones and "verse" are left out so no two words lie
+      over each other); inside the roll, "verse" with "↻ 3 of 4" just under it
+      (`sh11-roll-in-*`): legible, or a smudge?
+- [ ] The mix panel's roll line "A rolls 2 beats down to half a beat · 2 of 4": does it say
+      what the room hears?
+- [ ] What Chrome does with the show's window covered by another window but not hidden
+      (frames, and the audio: `xruns` stays 0 in Health).
+- [ ] Beside the inspector (1280 × 720, `sh11-toast-beside-inspector-1280x720.png`): the
+      toasts and the rate card now stand above the controls; whether they lie badly over the
+      mix panel there.
+- [ ] With VoiceOver on: the "Next mix" timer stays silent; "Next mix in 30 seconds, into …"
+      is spoken once and "… 10 seconds …" once before each mix; the progress bar reads its
+      position, the song's length and where the mix starts.

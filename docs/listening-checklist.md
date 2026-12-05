@@ -266,3 +266,12 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
 - [ ] TX-10: a mashup passage the planner now allows on its map (key labels that clash, a
   predicted hole up to 1 LU over the gate): do the vocal and the instrumental fit, and is
   there a dip at the passage's start?
+- [ ] SH-11: on the sound card (not `--mock`), the console's show open full screen on the DJ
+  Mac's own display (3456 × 2234) through three skips, then with the room display open on a
+  TV as well: no click, dropout or stutter in any transition (`xruns` stays 0 in Health).
+  The virtual device measured none (`e2e/audio.spec.ts`), but it is a sleeping thread, not
+  CoreAudio.
+- [ ] SH-11: the recorded roll into a drop (hiphop_85 into house_48k_124, `scripts/console
+  --test` until the planner picks one, or the audit's clips): do the four repeats (2 beats,
+  1, ½, ½) sound like a roll tightening into the drop, as the mix panel's words say ("A
+  rolls 2 beats down to half a beat")?
