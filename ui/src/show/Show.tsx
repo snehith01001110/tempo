@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatus } from "../api/hooks.tsx";
 import { useCommand } from "../app/commands.ts";
 import { useLibraryStatus, useMusicAction, usePickFolder } from "../app/music.tsx";
+import { ToastsAbove } from "../app/toasts.tsx";
 import { editing, NextCard, Requests } from "../control/ControlScreen.tsx";
 import { Button } from "../design/primitives.tsx";
 import { KeyHint } from "../host/kit.tsx";
@@ -264,10 +265,14 @@ export function Show({ sheet = null }: { sheet?: SheetKind | null }) {
         mix={show.mixList}
         // While a sheet is open the rate card waits under it, keys and all, and comes back when
         // the sheet closes (one level at a time; the set log shows each rating).
+        // The toasts stack above it, never over it (with a sheet open, the corner has them).
         bottomLeft={
-          <div className={s.rate} hidden={sheet !== null}>
-            <RateCard resting={sheet !== null} controlsShown={controls.shown} />
-          </div>
+          <>
+            <ToastsAbove active={sheet === null} />
+            <div className={s.rate} hidden={sheet !== null}>
+              <RateCard resting={sheet !== null} controlsShown={controls.shown} />
+            </div>
+          </>
         }
       >
         <InspectContext.Provider value={openInspector}>{view}</InspectContext.Provider>

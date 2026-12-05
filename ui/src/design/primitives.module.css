@@ -193,6 +193,15 @@
   max-width: min(400px, calc(100vw - 2 * var(--space-5)));
   z-index: 10;
 }
+/* Over the show, the bottom left holds the rate card: the toasts stack above it and never
+ * cover it, nor move it (a toast over the card held a click on it for 3 s). */
+.toastAbove {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin-bottom: var(--space-3);
+  width: max-content;
+}
 .toast {
   display: flex;
   align-items: flex-start;

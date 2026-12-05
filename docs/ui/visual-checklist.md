@@ -444,3 +444,15 @@ with `DJ_HOME` under `target/`.
 - [ ] Health, in that app and in a browser: a "Licence" panel between Ratings and Licences with
       the trial's line and "Add a licence file…", which opens the system panel; the answer
       appears under the button.
+
+## M10: toasts and the result chip over the show (WebKit e2e flake)
+
+Over the live show (`scripts/console --test`), press Skip twice and watch the bottom left.
+
+- [ ] The two Skip toasts stack above the rate card (and above the result chip when it shows),
+      never over the card's "Rate" pill or its open card; they cover the Mixing panel's lower
+      part for their six seconds, as the corner's toasts did.
+- [ ] As the transition ends, the result chip appears above the rate card and the card does not
+      move; with the card open, Good and Bad stay where they were.
+- [ ] With the Library or Set log open, a toast (Play next from the library) shows in the
+      bottom-left corner over the sheet, as before.

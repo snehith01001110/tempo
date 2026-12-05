@@ -183,16 +183,27 @@ function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: string)
   );
 }
 
-/** Where toasts appear; announced politely to screen readers. */
+/**
+ * Where toasts appear; announced politely to screen readers. `above`: stacked just above the
+ * box it is placed in (which must be positioned), taking no room in it, instead of fixed at
+ * the bottom left.
+ */
 export function ToastRegion({
   toasts,
   onDismiss,
+  above = false,
 }: {
   toasts: ToastData[];
   onDismiss: (id: string) => void;
+  above?: boolean;
 }) {
   return (
-    <div className={s.toastRegion} role="log" aria-live="polite" aria-label="Notifications">
+    <div
+      className={cx(s.toastRegion, above && s.toastAbove)}
+      role="log"
+      aria-live="polite"
+      aria-label="Notifications"
+    >
       {toasts.map((t) => (
         <Toast key={t.id} toast={t} onDismiss={onDismiss} />
       ))}

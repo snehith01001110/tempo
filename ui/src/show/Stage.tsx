@@ -48,7 +48,7 @@ export interface StageProps {
   /** The inspector is open: the controls move to its left. */
   inspecting?: boolean;
   reduceMotion?: boolean;
-  /** Bottom left, above the song strip, over the result chip (the console's rate card). */
+  /** Bottom left, above the song strip, under the result chip (the console's rate card). */
   bottomLeft?: ReactNode;
   /** The console's top bar sits above the words: they move down to leave it room. */
   bar?: boolean;
@@ -223,10 +223,13 @@ export function Stage(p: StageProps) {
       )}
       {(p.bottomLeft || shown2?.m.chip) && (
         <div className={s.bottomLeft}>
-          {p.bottomLeft}
+          {/* The chip above the slot: the column grows upwards from its bottom, so the chip
+              arriving as a transition ends never moves the rate card under the pointer (it
+              took a click meant for Bad, in WebKit's end-to-end run). */}
           {shown2 && p.words !== false && (
             <ResultChip m={shown2.m} {...(p.onChip ? { onOpen: p.onChip } : {})} />
           )}
+          {p.bottomLeft}
         </div>
       )}
       {p.children}
