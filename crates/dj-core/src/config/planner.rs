@@ -46,6 +46,167 @@ pub struct PlannerConfig {
     pub loop_in: LoopInConfig,
     /// The big moments (TX-09): echo hold, reverb wash, roll, drop swap, double drop, reset.
     pub moments: MomentsConfig,
+    /// What the style value (`variety.style`) moves, at style 0 and 1 (TX-10, ADR 0036).
+    pub style: StyleConfig,
+}
+
+/// What the style value moves (TX-10, TR-13, ADR 0036). The style is one number from 0
+/// (regular) to 1 (funky), `variety.style`. Each pair here is `[at style 0, at style 1]`; the
+/// value at style 0.5 is the setting's own (named on each field), and between them the value
+/// is linear in the style. [`PlannerConfig::styled`] applies them. A family's
+/// `planner.templates.<family>.min_style` says from which style it is offered at all, and
+/// its wow counts twice the style (`variety.wow_weight`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct StyleConfig {
+    /// How long a song plays at least once its entry is over, seconds
+    /// (`points.min_play_s`): a regular set lets a song play out, a funky one moves on.
+    pub min_play_s: [f64; 2],
+    /// How many times its hook plays before a song may be left (`points.hooks_heard`;
+    /// rounded).
+    pub hooks_heard: [f64; 2],
+    /// From which share of a song without a hook exits are looked for
+    /// (`selection.exit_from_fraction`).
+    pub exit_from_fraction: [f64; 2],
+    /// The share of a song an exit aims to have played (`selection.play_share`).
+    pub play_share: [f64; 2],
+    /// The moment budget's share (`variety.moment_max_share`; the set scorecard's V4 bands are
+    /// at most 1 in 8 at style 0, 1 in 6 to 1 in 3 at 0.5, 1 in 4 to 1 in 2 at 1). The
+    /// budget's window grows to hold at least one moment.
+    pub moment_max_share: [f64; 2],
+    /// The largest pitch shift, semitones (`key.max_pitch_shift_semitones`; rounded).
+    pub max_pitch_shift_semitones: [f64; 2],
+    /// The fastest tempo ramp, a fraction of tempo per bar
+    /// (`tempo.ramp_max_change_per_bar`).
+    pub ramp_max_change_per_bar: [f64; 2],
+    /// A wave's length in songs (`energy.wave_songs`).
+    pub wave_songs: [f64; 2],
+    /// A wave's height (`energy.wave_height`).
+    pub wave_height: [f64; 2],
+    /// A stem technique's worth (`variety.stems_bonus`).
+    pub stems_bonus: [f64; 2],
+    /// A family new to the spread window's worth (`variety.range_bonus`).
+    pub range_bonus: [f64; 2],
+    /// What a pair of mashup partners is worth in the song choice
+    /// (`mashup.partner_bonus`).
+    pub partner_bonus: [f64; 2],
+}
+
+impl Default for StyleConfig {
+    fn default() -> Self {
+        Self {
+            min_play_s: [90.0, 40.0],
+            hooks_heard: [3.0, 1.0],
+            exit_from_fraction: [0.6, 0.4],
+            play_share: [0.8, 0.4],
+            moment_max_share: [0.125, 0.5],
+            max_pitch_shift_semitones: [1.0, 2.0],
+            ramp_max_change_per_bar: [0.004, 0.0075],
+            wave_songs: [5.0, 3.0],
+            wave_height: [0.05, 0.25],
+            stems_bonus: [0.0, 0.3],
+            range_bonus: [0.0, 0.1],
+            partner_bonus: [0.0, 0.4],
+        }
+    }
+}
+
+impl StyleConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        let pairs = [
+            (self.min_play_s, 0.0, 600.0, "planner.style.min_play_s"),
+            (self.hooks_heard, 0.0, 8.0, "planner.style.hooks_heard"),
+            (
+                self.exit_from_fraction,
+                0.0,
+                1.0,
+                "planner.style.exit_from_fraction",
+            ),
+            (self.play_share, 0.0, 1.0, "planner.style.play_share"),
+            (
+                self.moment_max_share,
+                0.0,
+                1.0,
+                "planner.style.moment_max_share",
+            ),
+            (
+                self.max_pitch_shift_semitones,
+                0.0,
+                6.0,
+                "planner.style.max_pitch_shift_semitones",
+            ),
+            (
+                self.ramp_max_change_per_bar,
+                0.0,
+                0.1,
+                "planner.style.ramp_max_change_per_bar",
+            ),
+            (self.wave_songs, 0.0, 16.0, "planner.style.wave_songs"),
+            (self.wave_height, 0.0, 0.5, "planner.style.wave_height"),
+            (self.stems_bonus, 0.0, 10.0, "planner.style.stems_bonus"),
+            (self.range_bonus, 0.0, 10.0, "planner.style.range_bonus"),
+            (self.partner_bonus, 0.0, 10.0, "planner.style.partner_bonus"),
+        ];
+        for (pair, lo, hi, field) in pairs {
+            for v in pair {
+                in_range(v, lo, hi, field)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `[at style 0, at style 1]` with `mid` at style 0.5, linear in between.
+fn at_style(style: f64, ends: [f64; 2], mid: f64) -> f64 {
+    let s = style.clamp(0.0, 1.0);
+    if s <= 0.5 {
+        ends[0] + (mid - ends[0]) * 2.0 * s
+    } else {
+        mid + (ends[1] - mid) * 2.0 * (s - 0.5)
+    }
+}
+
+impl PlannerConfig {
+    /// This configuration as the planner plays it at its style (`variety.style`, TX-10): each
+    /// setting [`StyleConfig`] names takes its value at that style. At style 0.5 nothing
+    /// changes. Apply it once, to the configuration as written.
+    pub fn styled(&self) -> PlannerConfig {
+        let s = self.variety.style.clamp(0.0, 1.0);
+        let st = &self.style;
+        let mut c = self.clone();
+        c.points.min_play_s = at_style(s, st.min_play_s, self.points.min_play_s);
+        c.points.hooks_heard = at_style(s, st.hooks_heard, f64::from(self.points.hooks_heard))
+            .round()
+            .max(0.0) as u32;
+        c.selection.exit_from_fraction =
+            at_style(s, st.exit_from_fraction, self.selection.exit_from_fraction);
+        c.selection.play_share = at_style(s, st.play_share, self.selection.play_share);
+        let share = at_style(s, st.moment_max_share, self.variety.moment_max_share);
+        c.variety.moment_max_share = share;
+        if share > 1e-9 {
+            // The window holds at least one moment.
+            let fits = (1.0 / share - 1e-9).ceil() as u32;
+            c.variety.moment_window = self.variety.moment_window.max(fits);
+        }
+        c.key.max_pitch_shift_semitones = at_style(
+            s,
+            st.max_pitch_shift_semitones,
+            f64::from(self.key.max_pitch_shift_semitones),
+        )
+        .round()
+        .clamp(0.0, 12.0) as u8;
+        c.tempo.ramp_max_change_per_bar = at_style(
+            s,
+            st.ramp_max_change_per_bar,
+            self.tempo.ramp_max_change_per_bar,
+        );
+        c.energy.wave_songs = at_style(s, st.wave_songs, self.energy.wave_songs);
+        c.energy.wave_height = at_style(s, st.wave_height, self.energy.wave_height);
+        c.variety.stems_bonus = at_style(s, st.stems_bonus, self.variety.stems_bonus);
+        c.variety.range_bonus = at_style(s, st.range_bonus, self.variety.range_bonus);
+        c.mashup.partner_bonus = at_style(s, st.partner_bonus, self.mashup.partner_bonus);
+        c
+    }
 }
 
 /// The big moments (TX-09, ADR 0053): the across-the-gap alternatives to an echo-out, each
@@ -276,6 +437,10 @@ pub struct MashupConfig {
     pub partner_bonus: f64,
     /// What each unit of score under 1 adds to a passage's cost.
     pub misfit_cost: f64,
+    /// How far over the hole gate (S1) a passage's predicted hole may go before the
+    /// prediction counts it as failing, LU (TX-10: the prediction ran 1.3 to 2.3 LU high on
+    /// the fixture passages, TX-07; the audition measures every passage before it plays).
+    pub hole_allowance_lu: f64,
 }
 
 impl Default for MashupConfig {
@@ -300,6 +465,7 @@ impl Default for MashupConfig {
             partners: 3,
             partner_bonus: 0.15,
             misfit_cost: 0.5,
+            hole_allowance_lu: 1.0,
         }
     }
 }
@@ -320,11 +486,11 @@ impl Default for MashupConfig {
 pub struct PointsConfig {
     /// Use the rules. Off, every song is left and entered as before TX-05.
     pub enabled: bool,
-    /// The least a song plays alone before it may be left, seconds, at style 0.5 (TX-10 moves
-    /// it with the style). Counted from where the song's own entry transition ended.
+    /// The least a song plays alone before it may be left, seconds, at style 0.5
+    /// (`planner.style.min_play_s` moves it). Counted from where the song's own entry transition ended.
     pub min_play_s: f64,
     /// How many times a song's hook plays after its entry before it may be left, at style 0.5
-    /// (TX-10 moves it with the style): a song often leaves after its second hook. Fewer when
+    /// (`planner.style.hooks_heard` moves it): a song often leaves after its second hook. Fewer when
     /// fewer are left after the entry; a song without a hook keeps `exit_from_fraction`.
     pub hooks_heard: u32,
     /// Share of a point's score that its events give, 0..1.
@@ -690,6 +856,12 @@ impl PlannerConfig {
         in_range(f64::from(mu.partners), 1.0, 16.0, "planner.mashup.partners")?;
         in_range(mu.partner_bonus, 0.0, 2.0, "planner.mashup.partner_bonus")?;
         in_range(mu.misfit_cost, 0.0, 4.0, "planner.mashup.misfit_cost")?;
+        in_range(
+            mu.hole_allowance_lu,
+            0.0,
+            3.0,
+            "planner.mashup.hole_allowance_lu",
+        )?;
         let au = &self.audition;
         in_range(
             f64::from(au.candidates),
@@ -949,6 +1121,7 @@ impl PlannerConfig {
             in_range(cost.base, 0.0, 10.0, field)?;
             in_range(cost.tonal_overlap, 0.0, 1.0, field)?;
             in_range(cost.wow, 0.0, 1.0, field)?;
+            in_range(cost.min_style, 0.0, 1.0, field)?;
         }
         let sel = &self.selection;
         for (value, field) in [
@@ -1058,6 +1231,7 @@ impl PlannerConfig {
             (v.style, "planner.variety.style"),
             (v.recency_decay, "planner.variety.recency_decay"),
             (v.moment_max_share, "planner.variety.moment_max_share"),
+            (v.spread_share, "planner.variety.spread_share"),
         ] {
             in_range(value, 0.0, 1.0, field)?;
         }
@@ -1072,13 +1246,32 @@ impl PlannerConfig {
             (v.wow_weight, "planner.variety.wow_weight"),
             (v.choice_margin, "planner.variety.choice_margin"),
             (v.safety_margin, "planner.variety.safety_margin"),
+            (v.stems_bonus, "planner.variety.stems_bonus"),
+            (v.spread_penalty, "planner.variety.spread_penalty"),
+            (v.range_bonus, "planner.variety.range_bonus"),
         ] {
             in_range(value, 0.0, 10.0, field)?;
         }
         ensure(
-            v.window >= 1 && v.moment_window >= 1,
+            v.window >= 1 && v.moment_window >= 1 && (1..=64).contains(&v.spread_window),
             "planner.variety.window",
-            "window and moment_window must be at least 1",
+            "window and moment_window must be at least 1, spread_window within 1..=64",
+        )?;
+        self.style.validate()?;
+        let e = &self.energy;
+        in_range(e.wave_songs, 0.0, 16.0, "planner.energy.wave_songs")?;
+        in_range(e.wave_height, 0.0, 0.5, "planner.energy.wave_height")?;
+        in_range(
+            self.selection.play_share,
+            0.0,
+            1.0,
+            "planner.selection.play_share",
+        )?;
+        in_range(
+            self.selection.play_share_tolerance,
+            0.01,
+            1.0,
+            "planner.selection.play_share_tolerance",
         )?;
         let pt = &self.points;
         for (value, field) in [
@@ -1227,8 +1420,14 @@ pub struct EnergyConfig {
     pub max_drop_without_arc: f64,
     /// Target track energy over the set: piecewise linear in set position (0 = first track,
     /// 1 = last). The default warms up, builds to a peak late in the set and eases off at the
-    /// end.
+    /// end. The waves ride on it.
     pub arc: Vec<ArcPoint>,
+    /// Energy moves in waves of a few songs over the arc (TX-10): rise, peak, release. A wave's
+    /// length in songs, at style 0.5 (`planner.style.wave_songs` moves it).
+    pub wave_songs: f64,
+    /// How far a wave's peak sits above the arc, and its trough below, 0..1 of energy, at
+    /// style 0.5 (`planner.style.wave_height`).
+    pub wave_height: f64,
 }
 
 impl Default for EnergyConfig {
@@ -1253,6 +1452,8 @@ impl Default for EnergyConfig {
                     energy: 0.7,
                 },
             ],
+            wave_songs: 4.0,
+            wave_height: 0.15,
         }
     }
 }
@@ -1284,6 +1485,23 @@ impl EnergyConfig {
             }
         }
         self.arc.last().map_or(0.5, |p| p.energy)
+    }
+
+    /// The wave at song `position` of the set (0 = the opening song), −`wave_height` at a
+    /// wave's start, rising to +`wave_height` half a wave later, then released (TX-10).
+    pub fn wave(&self, position: usize) -> f64 {
+        if self.wave_songs < 1.0 || self.wave_height <= 0.0 {
+            return 0.0;
+        }
+        let phase = (position as f64 / self.wave_songs).fract();
+        -self.wave_height * (std::f64::consts::TAU * phase).cos()
+    }
+
+    /// Target energy of the song at `position` in a set of `set_length` songs: the arc there
+    /// plus the wave, within 0..1.
+    pub fn target_at(&self, position: usize, set_length: usize) -> f64 {
+        let span = set_length.saturating_sub(1).max(1) as f64;
+        (self.target(position as f64 / span) + self.wave(position)).clamp(0.0, 1.0)
     }
 }
 
@@ -1410,10 +1628,14 @@ pub struct TemplateCost {
     /// (a cut barely overlaps, a long blend fully).
     pub tonal_overlap: f64,
     /// What the family adds to a set that a listener notices, 0..1, subtracted from its cost
-    /// and scaled by the style (ADR 0033; until TX-10 the style is 0.5). A plain crossfade has
+    /// and scaled by the style (ADR 0033, ADR 0036: twice the style). A plain crossfade has
     /// none.
     #[serde(default)]
     pub wow: f64,
+    /// The family is offered only from this style on (TX-10, ADR 0036): the regular end of the
+    /// scale keeps to the moves a listener expects. 0: at every style.
+    #[serde(default)]
+    pub min_style: f64,
 }
 
 /// Base cost, tonal overlap and wow of each family. Lower base cost means preferred when
@@ -1474,7 +1696,10 @@ impl Default for TemplateCosts {
             base,
             tonal_overlap,
             wow,
+            min_style: 0.0,
         };
+        // Families a regular set (style below 0.25 or 0.5) leaves out (TX-10).
+        let from = |min_style, cost: TemplateCost| TemplateCost { min_style, ..cost };
         Self {
             blend_bass_swap: c(0.0, 1.0, 0.1),
             quick_blend: c(0.15, 0.6, 0.05),
@@ -1493,10 +1718,10 @@ impl Default for TemplateCosts {
             loop_in: c(0.1, 0.6, 0.2),
             echo_hold: c(0.35, 0.05, 0.25),
             reverb_wash: c(0.35, 0.1, 0.2),
-            roll_drop: c(0.35, 0.05, 0.3),
+            roll_drop: from(0.25, c(0.35, 0.05, 0.3)),
             drop_swap: c(0.25, 0.05, 0.4),
-            double_drop: c(0.15, 1.0, 0.45),
-            reset: c(0.45, 0.0, 0.2),
+            double_drop: from(0.25, c(0.15, 1.0, 0.45)),
+            reset: from(0.5, c(0.45, 0.0, 0.2)),
         }
     }
 }
@@ -1652,6 +1877,15 @@ pub struct SelectionConfig {
     /// How near its S16 limit a moment's predicted first bar counts as failing it, LU (TX-03:
     /// on real music cuts predicted inside the limit landed 0.2 to 0.4 LU outside it).
     pub impact_margin: f64,
+    /// The share of a song an exit point aims to have played, from where its entry ended,
+    /// over its audible span, at style 0.5 (TX-10, the set scorecard's V5;
+    /// `planner.style.play_share`: a regular set plays a song longer, a funky one leaves
+    /// sooner). An exit point's position score is how near it comes (within
+    /// `play_share_tolerance`, half its score at the tolerance).
+    pub play_share: f64,
+    /// See `play_share`: the distance from it, as a share, at which a point's position score
+    /// is half.
+    pub play_share_tolerance: f64,
 }
 
 impl Default for SelectionConfig {
@@ -1688,6 +1922,8 @@ impl Default for SelectionConfig {
             drop_jump_gate_db: 8.0,
             gate_margin: 0.3,
             impact_margin: 0.7,
+            play_share: 0.6,
+            play_share_tolerance: 0.15,
         }
     }
 }
@@ -1803,8 +2039,10 @@ impl Default for RequestConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct VarietyConfig {
-    /// How funky the set is, 0 (regular) to 1: scales each family's wow and sets the moment
-    /// budget. Fixed at 0.5 until the style value is built (TX-10).
+    /// The style: how funky the set is, 0 (regular) to 1 (TX-10, TR-13, ADR 0036). It scales
+    /// each family's wow and moves what `planner.style` names (how long a song plays, the
+    /// moment budget, the families offered, the waves, the tempo and pitch limits). The
+    /// default; a live set changes it with `POST /v1/style` and saves it with the session.
     pub style: f64,
     /// How many of the last transitions the repetition term remembers.
     pub window: u32,
@@ -1845,6 +2083,20 @@ pub struct VarietyConfig {
     /// A reset (TX-09, `TemplateKind::Reset`) is refused while one was played in the last
     /// `reset_window − 1` transitions: at most one in this many.
     pub reset_window: u32,
+    /// What a stem technique played with both songs' stems is worth over its stemless rivals,
+    /// at style 0.5 (TX-10, the set scorecard's V7; `planner.style.stems_bonus` moves it).
+    pub stems_bonus: f64,
+    /// The spread term's window, transitions (TX-10, V1 and V3): the family shares of the last
+    /// this many transitions.
+    pub spread_window: u32,
+    /// A family's share of the spread window (this transition counted) above which each more
+    /// share costs `spread_penalty` (V1 gates the most used family at 40 %).
+    pub spread_share: f64,
+    /// Cost per unit of share over `spread_share`.
+    pub spread_penalty: f64,
+    /// What a family absent from the spread window is worth, at style 0.5 (V3's range;
+    /// `planner.style.range_bonus` moves it).
+    pub range_bonus: f64,
 }
 
 impl VarietyConfig {
@@ -1852,6 +2104,7 @@ impl VarietyConfig {
     pub fn history(&self) -> usize {
         self.window
             .max(self.moment_window)
+            .max(self.spread_window)
             .max(self.reset_window.saturating_sub(1)) as usize
     }
 }
@@ -1872,6 +2125,11 @@ impl Default for VarietyConfig {
             choice_margin: 0.02,
             safety_margin: 1.0,
             reset_window: 10,
+            stems_bonus: 0.15,
+            spread_window: 20,
+            spread_share: 0.34,
+            spread_penalty: 4.0,
+            range_bonus: 0.05,
         }
     }
 }

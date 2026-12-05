@@ -240,7 +240,9 @@
               "energy": 0.7
             }
           ],
-          "max_drop_without_arc": 0.2
+          "max_drop_without_arc": 0.2,
+          "wave_height": 0.15,
+          "wave_songs": 4.0
         },
         "key": {
           "cost_adjacent": 0.15,
@@ -266,6 +268,7 @@
           "bleed_cost": 0.15,
           "body_tolerance_lu": 3.0,
           "enabled": true,
+          "hole_allowance_lu": 1.0,
           "incoming_remaining_s": 60.0,
           "incoming_until_fraction": 0.5,
           "max_shift_semitones": 2,
@@ -385,6 +388,8 @@
           "level_step_weight": 0.15,
           "level_tolerance_lu": 3.0,
           "level_weight": 0.15,
+          "play_share": 0.6,
+          "play_share_tolerance": 0.15,
           "predicted_gate_cost": 3.0,
           "tempo_weight": 0.3,
           "vocal_activity_threshold": 0.5,
@@ -407,6 +412,56 @@
           "step_s": 0.1,
           "unknown_lufs": -14.0
         },
+        "style": {
+          "exit_from_fraction": [
+            0.6,
+            0.4
+          ],
+          "hooks_heard": [
+            3.0,
+            1.0
+          ],
+          "max_pitch_shift_semitones": [
+            1.0,
+            2.0
+          ],
+          "min_play_s": [
+            90.0,
+            40.0
+          ],
+          "moment_max_share": [
+            0.125,
+            0.5
+          ],
+          "partner_bonus": [
+            0.0,
+            0.4
+          ],
+          "play_share": [
+            0.8,
+            0.4
+          ],
+          "ramp_max_change_per_bar": [
+            0.004,
+            0.0075
+          ],
+          "range_bonus": [
+            0.0,
+            0.1
+          ],
+          "stems_bonus": [
+            0.0,
+            0.3
+          ],
+          "wave_height": [
+            0.05,
+            0.25
+          ],
+          "wave_songs": [
+            5.0,
+            3.0
+          ]
+        },
         "tease": {
           "bars": [
             4,
@@ -426,106 +481,127 @@
         "templates": {
           "acapella_bridge": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.3
           },
           "blend_bass_swap": {
             "base": 0.0,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.1
           },
           "cut_on_one": {
             "base": 0.35,
+            "min_style": 0.0,
             "tonal_overlap": 0.05,
             "wow": 0.07
           },
           "double_drop": {
             "base": 0.15,
+            "min_style": 0.25,
             "tonal_overlap": 1.0,
             "wow": 0.45
           },
           "drop_swap": {
             "base": 0.25,
+            "min_style": 0.0,
             "tonal_overlap": 0.05,
             "wow": 0.4
           },
           "drums_bridge": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 0.0,
             "wow": 0.2
           },
           "echo_hold": {
             "base": 0.35,
+            "min_style": 0.0,
             "tonal_overlap": 0.05,
             "wow": 0.25
           },
           "echo_out": {
             "base": 0.3,
+            "min_style": 0.0,
             "tonal_overlap": 0.15,
             "wow": 0.05
           },
           "filter_fade": {
             "base": 0.25,
+            "min_style": 0.0,
             "tonal_overlap": 0.5,
             "wow": 0.1
           },
           "half_double_time": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.15
           },
           "loop_in": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 0.6,
             "wow": 0.2
           },
           "mashup_passage": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.5
           },
           "part_swap": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.2
           },
           "plain_crossfade": {
             "base": 0.8,
+            "min_style": 0.0,
             "tonal_overlap": 0.7,
             "wow": 0.0
           },
           "quick_blend": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 0.6,
             "wow": 0.05
           },
           "reset": {
             "base": 0.45,
+            "min_style": 0.5,
             "tonal_overlap": 0.0,
             "wow": 0.2
           },
           "reverb_wash": {
             "base": 0.35,
+            "min_style": 0.0,
             "tonal_overlap": 0.1,
             "wow": 0.2
           },
           "roll_drop": {
             "base": 0.35,
+            "min_style": 0.25,
             "tonal_overlap": 0.05,
             "wow": 0.3
           },
           "tease_recall": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.35
           },
           "tempo_ramp_blend": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.1
           },
           "vocal_safe_blend": {
             "base": 0.05,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.12
           }
@@ -601,10 +677,15 @@
           "moment_max_share": 0.3333333333333333,
           "moment_over_budget_cost": 1.0,
           "moment_window": 6,
+          "range_bonus": 0.05,
           "recency_decay": 0.6,
           "reset_window": 10,
           "run_penalty": 1.0,
           "safety_margin": 1.0,
+          "spread_penalty": 4.0,
+          "spread_share": 0.34,
+          "spread_window": 20,
+          "stems_bonus": 0.15,
           "style": 0.5,
           "variant_margin": 0.5,
           "window": 4,
@@ -1063,7 +1144,7 @@
       "type": "object",
       "properties": {
         "arc": {
-          "description": "Target track energy over the set: piecewise linear in set position (0 = first track,\n1 = last). The default warms up, builds to a peak late in the set and eases off at the\nend.",
+          "description": "Target track energy over the set: piecewise linear in set position (0 = first track,\n1 = last). The default warms up, builds to a peak late in the set and eases off at the\nend. The waves ride on it.",
           "type": "array",
           "default": [
             {
@@ -1092,6 +1173,18 @@
           "type": "number",
           "format": "double",
           "default": 0.2
+        },
+        "wave_height": {
+          "description": "How far a wave's peak sits above the arc, and its trough below, 0..1 of energy, at\nstyle 0.5 (`planner.style.wave_height`).",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
+        "wave_songs": {
+          "description": "Energy moves in waves of a few songs over the arc (TX-10): rise, peak, release. A wave's\nlength in songs, at style 0.5 (`planner.style.wave_songs` moves it).",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
         }
       },
       "additionalProperties": false
@@ -1744,6 +1837,12 @@
           "type": "boolean",
           "default": true
         },
+        "hole_allowance_lu": {
+          "description": "How far over the hole gate (S1) a passage's predicted hole may go before the\nprediction counts it as failing, LU (TX-10: the prediction ran 1.3 to 2.3 LU high on\nthe fixture passages, TX-07; the audition measures every passage before it plays).",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
         "incoming_remaining_s": {
           "description": "After the incoming song's passage, at least this much of it is left to play, seconds.",
           "type": "number",
@@ -2262,7 +2361,9 @@
                 "energy": 0.7
               }
             ],
-            "max_drop_without_arc": 0.2
+            "max_drop_without_arc": 0.2,
+            "wave_height": 0.15,
+            "wave_songs": 4.0
           }
         },
         "key": {
@@ -2300,6 +2401,7 @@
             "bleed_cost": 0.15,
             "body_tolerance_lu": 3.0,
             "enabled": true,
+            "hole_allowance_lu": 1.0,
             "incoming_remaining_s": 60.0,
             "incoming_until_fraction": 0.5,
             "max_shift_semitones": 2,
@@ -2435,6 +2537,8 @@
             "level_step_weight": 0.15,
             "level_tolerance_lu": 3.0,
             "level_weight": 0.15,
+            "play_share": 0.6,
+            "play_share_tolerance": 0.15,
             "predicted_gate_cost": 3.0,
             "tempo_weight": 0.3,
             "vocal_activity_threshold": 0.5,
@@ -2466,6 +2570,60 @@
             "unknown_lufs": -14.0
           }
         },
+        "style": {
+          "description": "What the style value (`variety.style`) moves, at style 0 and 1 (TX-10, ADR 0036).",
+          "$ref": "#/$defs/StyleConfig",
+          "default": {
+            "exit_from_fraction": [
+              0.6,
+              0.4
+            ],
+            "hooks_heard": [
+              3.0,
+              1.0
+            ],
+            "max_pitch_shift_semitones": [
+              1.0,
+              2.0
+            ],
+            "min_play_s": [
+              90.0,
+              40.0
+            ],
+            "moment_max_share": [
+              0.125,
+              0.5
+            ],
+            "partner_bonus": [
+              0.0,
+              0.4
+            ],
+            "play_share": [
+              0.8,
+              0.4
+            ],
+            "ramp_max_change_per_bar": [
+              0.004,
+              0.0075
+            ],
+            "range_bonus": [
+              0.0,
+              0.1
+            ],
+            "stems_bonus": [
+              0.0,
+              0.3
+            ],
+            "wave_height": [
+              0.05,
+              0.25
+            ],
+            "wave_songs": [
+              5.0,
+              3.0
+            ]
+          }
+        },
         "tease": {
           "description": "Tease and recall (TX-08).",
           "$ref": "#/$defs/TeaseConfig",
@@ -2492,106 +2650,127 @@
           "default": {
             "acapella_bridge": {
               "base": 0.15,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.3
             },
             "blend_bass_swap": {
               "base": 0.0,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.1
             },
             "cut_on_one": {
               "base": 0.35,
+              "min_style": 0.0,
               "tonal_overlap": 0.05,
               "wow": 0.07
             },
             "double_drop": {
               "base": 0.15,
+              "min_style": 0.25,
               "tonal_overlap": 1.0,
               "wow": 0.45
             },
             "drop_swap": {
               "base": 0.25,
+              "min_style": 0.0,
               "tonal_overlap": 0.05,
               "wow": 0.4
             },
             "drums_bridge": {
               "base": 0.15,
+              "min_style": 0.0,
               "tonal_overlap": 0.0,
               "wow": 0.2
             },
             "echo_hold": {
               "base": 0.35,
+              "min_style": 0.0,
               "tonal_overlap": 0.05,
               "wow": 0.25
             },
             "echo_out": {
               "base": 0.3,
+              "min_style": 0.0,
               "tonal_overlap": 0.15,
               "wow": 0.05
             },
             "filter_fade": {
               "base": 0.25,
+              "min_style": 0.0,
               "tonal_overlap": 0.5,
               "wow": 0.1
             },
             "half_double_time": {
               "base": 0.1,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.15
             },
             "loop_in": {
               "base": 0.1,
+              "min_style": 0.0,
               "tonal_overlap": 0.6,
               "wow": 0.2
             },
             "mashup_passage": {
               "base": 0.15,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.5
             },
             "part_swap": {
               "base": 0.1,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.2
             },
             "plain_crossfade": {
               "base": 0.8,
+              "min_style": 0.0,
               "tonal_overlap": 0.7,
               "wow": 0.0
             },
             "quick_blend": {
               "base": 0.15,
+              "min_style": 0.0,
               "tonal_overlap": 0.6,
               "wow": 0.05
             },
             "reset": {
               "base": 0.45,
+              "min_style": 0.5,
               "tonal_overlap": 0.0,
               "wow": 0.2
             },
             "reverb_wash": {
               "base": 0.35,
+              "min_style": 0.0,
               "tonal_overlap": 0.1,
               "wow": 0.2
             },
             "roll_drop": {
               "base": 0.35,
+              "min_style": 0.25,
               "tonal_overlap": 0.05,
               "wow": 0.3
             },
             "tease_recall": {
               "base": 0.1,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.35
             },
             "tempo_ramp_blend": {
               "base": 0.1,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.1
             },
             "vocal_safe_blend": {
               "base": 0.05,
+              "min_style": 0.0,
               "tonal_overlap": 1.0,
               "wow": 0.12
             }
@@ -2679,10 +2858,15 @@
             "moment_max_share": 0.3333333333333333,
             "moment_over_budget_cost": 1.0,
             "moment_window": 6,
+            "range_bonus": 0.05,
             "recency_decay": 0.6,
             "reset_window": 10,
             "run_penalty": 1.0,
             "safety_margin": 1.0,
+            "spread_penalty": 4.0,
+            "spread_share": 0.34,
+            "spread_window": 20,
+            "stems_bonus": 0.15,
             "style": 0.5,
             "variant_margin": 0.5,
             "window": 4,
@@ -2738,7 +2922,7 @@
           "default": 0.1
         },
         "hooks_heard": {
-          "description": "How many times a song's hook plays after its entry before it may be left, at style 0.5\n(TX-10 moves it with the style): a song often leaves after its second hook. Fewer when\nfewer are left after the entry; a song without a hook keeps `exit_from_fraction`.",
+          "description": "How many times a song's hook plays after its entry before it may be left, at style 0.5\n(`planner.style.hooks_heard` moves it): a song often leaves after its second hook. Fewer when\nfewer are left after the entry; a song without a hook keeps `exit_from_fraction`.",
           "type": "integer",
           "format": "uint32",
           "default": 2,
@@ -2776,7 +2960,7 @@
           "default": 4.0
         },
         "min_play_s": {
-          "description": "The least a song plays alone before it may be left, seconds, at style 0.5 (TX-10 moves\nit with the style). Counted from where the song's own entry transition ended.",
+          "description": "The least a song plays alone before it may be left, seconds, at style 0.5\n(`planner.style.min_play_s` moves it). Counted from where the song's own entry transition ended.",
           "type": "number",
           "format": "double",
           "default": 60.0
@@ -3073,6 +3257,18 @@
           "format": "double",
           "default": 0.15
         },
+        "play_share": {
+          "description": "The share of a song an exit point aims to have played, from where its entry ended,\nover its audible span, at style 0.5 (TX-10, the set scorecard's V5;\n`planner.style.play_share`: a regular set plays a song longer, a funky one leaves\nsooner). An exit point's position score is how near it comes (within\n`play_share_tolerance`, half its score at the tolerance).",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        },
+        "play_share_tolerance": {
+          "description": "See `play_share`: the distance from it, as a share, at which a point's position score\nis half.",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
         "predicted_gate_cost": {
           "description": "What an option pays for a predicted gate failure, on top of its other costs: more than\nany other part of a transition's cost, so it is chosen only when nothing else is left.",
           "type": "number",
@@ -3332,6 +3528,181 @@
       },
       "additionalProperties": false
     },
+    "StyleConfig": {
+      "description": "What the style value moves (TX-10, TR-13, ADR 0036). The style is one number from 0\n(regular) to 1 (funky), `variety.style`. Each pair here is `[at style 0, at style 1]`; the\nvalue at style 0.5 is the setting's own (named on each field), and between them the value\nis linear in the style. [`PlannerConfig::styled`] applies them. A family's\n`planner.templates.<family>.min_style` says from which style it is offered at all, and\nits wow counts twice the style (`variety.wow_weight`).",
+      "type": "object",
+      "properties": {
+        "exit_from_fraction": {
+          "description": "From which share of a song without a hook exits are looked for\n(`selection.exit_from_fraction`).",
+          "type": "array",
+          "default": [
+            0.6,
+            0.4
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "hooks_heard": {
+          "description": "How many times its hook plays before a song may be left (`points.hooks_heard`;\nrounded).",
+          "type": "array",
+          "default": [
+            3.0,
+            1.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "max_pitch_shift_semitones": {
+          "description": "The largest pitch shift, semitones (`key.max_pitch_shift_semitones`; rounded).",
+          "type": "array",
+          "default": [
+            1.0,
+            2.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "min_play_s": {
+          "description": "How long a song plays at least once its entry is over, seconds\n(`points.min_play_s`): a regular set lets a song play out, a funky one moves on.",
+          "type": "array",
+          "default": [
+            90.0,
+            40.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "moment_max_share": {
+          "description": "The moment budget's share (`variety.moment_max_share`; the set scorecard's V4 bands are\nat most 1 in 8 at style 0, 1 in 6 to 1 in 3 at 0.5, 1 in 4 to 1 in 2 at 1). The\nbudget's window grows to hold at least one moment.",
+          "type": "array",
+          "default": [
+            0.125,
+            0.5
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "partner_bonus": {
+          "description": "What a pair of mashup partners is worth in the song choice\n(`mashup.partner_bonus`).",
+          "type": "array",
+          "default": [
+            0.0,
+            0.4
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "play_share": {
+          "description": "The share of a song an exit aims to have played (`selection.play_share`).",
+          "type": "array",
+          "default": [
+            0.8,
+            0.4
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "ramp_max_change_per_bar": {
+          "description": "The fastest tempo ramp, a fraction of tempo per bar\n(`tempo.ramp_max_change_per_bar`).",
+          "type": "array",
+          "default": [
+            0.004,
+            0.0075
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "range_bonus": {
+          "description": "A family new to the spread window's worth (`variety.range_bonus`).",
+          "type": "array",
+          "default": [
+            0.0,
+            0.1
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "stems_bonus": {
+          "description": "A stem technique's worth (`variety.stems_bonus`).",
+          "type": "array",
+          "default": [
+            0.0,
+            0.3
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "wave_height": {
+          "description": "A wave's height (`energy.wave_height`).",
+          "type": "array",
+          "default": [
+            0.05,
+            0.25
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "wave_songs": {
+          "description": "A wave's length in songs (`energy.wave_songs`).",
+          "type": "array",
+          "default": [
+            5.0,
+            3.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false
+    },
     "SwapPoint": {
       "description": "Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of\nthe overlap where B's own material carries the mix, else the overlap's last beat.",
       "oneOf": [
@@ -3431,13 +3802,19 @@
           "type": "number",
           "format": "double"
         },
+        "min_style": {
+          "description": "The family is offered only from this style on (TX-10, ADR 0036): the regular end of the\nscale keeps to the moves a listener expects. 0: at every style.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
         "tonal_overlap": {
           "description": "How much tonal content of the two tracks overlaps, 0..1: scales the key-clash cost\n(a cut barely overlaps, a long blend fully).",
           "type": "number",
           "format": "double"
         },
         "wow": {
-          "description": "What the family adds to a set that a listener notices, 0..1, subtracted from its cost\nand scaled by the style (ADR 0033; until TX-10 the style is 0.5). A plain crossfade has\nnone.",
+          "description": "What the family adds to a set that a listener notices, 0..1, subtracted from its cost\nand scaled by the style (ADR 0033, ADR 0036: twice the style). A plain crossfade has\nnone.",
           "type": "number",
           "format": "double",
           "default": 0.0
@@ -3458,6 +3835,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.3
           }
@@ -3467,6 +3845,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.0,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.1
           }
@@ -3476,6 +3855,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.35,
+            "min_style": 0.0,
             "tonal_overlap": 0.05,
             "wow": 0.07
           }
@@ -3485,6 +3865,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.15,
+            "min_style": 0.25,
             "tonal_overlap": 1.0,
             "wow": 0.45
           }
@@ -3494,6 +3875,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.25,
+            "min_style": 0.0,
             "tonal_overlap": 0.05,
             "wow": 0.4
           }
@@ -3503,6 +3885,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 0.0,
             "wow": 0.2
           }
@@ -3512,6 +3895,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.35,
+            "min_style": 0.0,
             "tonal_overlap": 0.05,
             "wow": 0.25
           }
@@ -3521,6 +3905,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.3,
+            "min_style": 0.0,
             "tonal_overlap": 0.15,
             "wow": 0.05
           }
@@ -3530,6 +3915,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.25,
+            "min_style": 0.0,
             "tonal_overlap": 0.5,
             "wow": 0.1
           }
@@ -3539,6 +3925,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.15
           }
@@ -3548,6 +3935,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 0.6,
             "wow": 0.2
           }
@@ -3557,6 +3945,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.5
           }
@@ -3566,6 +3955,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.2
           }
@@ -3575,6 +3965,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.8,
+            "min_style": 0.0,
             "tonal_overlap": 0.7,
             "wow": 0.0
           }
@@ -3584,6 +3975,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.15,
+            "min_style": 0.0,
             "tonal_overlap": 0.6,
             "wow": 0.05
           }
@@ -3593,6 +3985,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.45,
+            "min_style": 0.5,
             "tonal_overlap": 0.0,
             "wow": 0.2
           }
@@ -3602,6 +3995,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.35,
+            "min_style": 0.0,
             "tonal_overlap": 0.1,
             "wow": 0.2
           }
@@ -3611,6 +4005,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.35,
+            "min_style": 0.25,
             "tonal_overlap": 0.05,
             "wow": 0.3
           }
@@ -3620,6 +4015,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.35
           }
@@ -3629,6 +4025,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.1,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.1
           }
@@ -3638,6 +4035,7 @@
           "$ref": "#/$defs/TemplateCost",
           "default": {
             "base": 0.05,
+            "min_style": 0.0,
             "tonal_overlap": 1.0,
             "wow": 0.12
           }
@@ -4003,6 +4401,12 @@
           "default": 6,
           "minimum": 0
         },
+        "range_bonus": {
+          "description": "What a family absent from the spread window is worth, at style 0.5 (V3's range;\n`planner.style.range_bonus` moves it).",
+          "type": "number",
+          "format": "double",
+          "default": 0.05
+        },
         "recency_decay": {
           "description": "Each step back multiplies the family penalty by this.",
           "type": "number",
@@ -4028,8 +4432,33 @@
           "format": "double",
           "default": 1.0
         },
+        "spread_penalty": {
+          "description": "Cost per unit of share over `spread_share`.",
+          "type": "number",
+          "format": "double",
+          "default": 4.0
+        },
+        "spread_share": {
+          "description": "A family's share of the spread window (this transition counted) above which each more\nshare costs `spread_penalty` (V1 gates the most used family at 40 %).",
+          "type": "number",
+          "format": "double",
+          "default": 0.34
+        },
+        "spread_window": {
+          "description": "The spread term's window, transitions (TX-10, V1 and V3): the family shares of the last\nthis many transitions.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 20,
+          "minimum": 0
+        },
+        "stems_bonus": {
+          "description": "What a stem technique played with both songs' stems is worth over its stemless rivals,\nat style 0.5 (TX-10, the set scorecard's V7; `planner.style.stems_bonus` moves it).",
+          "type": "number",
+          "format": "double",
+          "default": 0.15
+        },
         "style": {
-          "description": "How funky the set is, 0 (regular) to 1: scales each family's wow and sets the moment\nbudget. Fixed at 0.5 until the style value is built (TX-10).",
+          "description": "The style: how funky the set is, 0 (regular) to 1 (TX-10, TR-13, ADR 0036). It scales\neach family's wow and moves what `planner.style` names (how long a song plays, the\nmoment budget, the families offered, the waves, the tempo and pitch limits). The\ndefault; a live set changes it with `POST /v1/style` and saves it with the session.",
           "type": "number",
           "format": "double",
           "default": 0.5

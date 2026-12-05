@@ -126,6 +126,8 @@ pitch_shift_penalty = 0.3
 
 [planner.energy]
 max_drop_without_arc = 0.2
+wave_songs = 4.0
+wave_height = 0.15
 
 [[planner.energy.arc]]
 at = 0.0
@@ -205,106 +207,127 @@ express_crossfade_s = 3.0
 base = 0.0
 tonal_overlap = 1.0
 wow = 0.1
+min_style = 0.0
 
 [planner.templates.quick_blend]
 base = 0.15
 tonal_overlap = 0.6
 wow = 0.05
+min_style = 0.0
 
 [planner.templates.tempo_ramp_blend]
 base = 0.1
 tonal_overlap = 1.0
 wow = 0.1
+min_style = 0.0
 
 [planner.templates.echo_out]
 base = 0.3
 tonal_overlap = 0.15
 wow = 0.05
+min_style = 0.0
 
 [planner.templates.filter_fade]
 base = 0.25
 tonal_overlap = 0.5
 wow = 0.1
+min_style = 0.0
 
 [planner.templates.cut_on_one]
 base = 0.35
 tonal_overlap = 0.05
 wow = 0.07
+min_style = 0.0
 
 [planner.templates.plain_crossfade]
 base = 0.8
 tonal_overlap = 0.7
 wow = 0.0
+min_style = 0.0
 
 [planner.templates.vocal_safe_blend]
 base = 0.05
 tonal_overlap = 1.0
 wow = 0.12
+min_style = 0.0
 
 [planner.templates.part_swap]
 base = 0.1
 tonal_overlap = 1.0
 wow = 0.2
+min_style = 0.0
 
 [planner.templates.drums_bridge]
 base = 0.15
 tonal_overlap = 0.0
 wow = 0.2
+min_style = 0.0
 
 [planner.templates.acapella_bridge]
 base = 0.15
 tonal_overlap = 1.0
 wow = 0.3
+min_style = 0.0
 
 [planner.templates.half_double_time]
 base = 0.1
 tonal_overlap = 1.0
 wow = 0.15
+min_style = 0.0
 
 [planner.templates.mashup_passage]
 base = 0.15
 tonal_overlap = 1.0
 wow = 0.5
+min_style = 0.0
 
 [planner.templates.tease_recall]
 base = 0.1
 tonal_overlap = 1.0
 wow = 0.35
+min_style = 0.0
 
 [planner.templates.loop_in]
 base = 0.1
 tonal_overlap = 0.6
 wow = 0.2
+min_style = 0.0
 
 [planner.templates.echo_hold]
 base = 0.35
 tonal_overlap = 0.05
 wow = 0.25
+min_style = 0.0
 
 [planner.templates.reverb_wash]
 base = 0.35
 tonal_overlap = 0.1
 wow = 0.2
+min_style = 0.0
 
 [planner.templates.roll_drop]
 base = 0.35
 tonal_overlap = 0.05
 wow = 0.3
+min_style = 0.25
 
 [planner.templates.drop_swap]
 base = 0.25
 tonal_overlap = 0.05
 wow = 0.4
+min_style = 0.0
 
 [planner.templates.double_drop]
 base = 0.15
 tonal_overlap = 1.0
 wow = 0.45
+min_style = 0.25
 
 [planner.templates.reset]
 base = 0.45
 tonal_overlap = 0.0
 wow = 0.2
+min_style = 0.5
 
 [planner.selection]
 tempo_weight = 0.3
@@ -338,6 +361,8 @@ jump_gate_db = 4.0
 drop_jump_gate_db = 8.0
 gate_margin = 0.3
 impact_margin = 0.7
+play_share = 0.6
+play_share_tolerance = 0.15
 
 [planner.confidence]
 min_grid_stability_for_sync = 0.7
@@ -384,6 +409,11 @@ wow_weight = 1.0
 choice_margin = 0.02
 safety_margin = 1.0
 reset_window = 10
+stems_bonus = 0.15
+spread_window = 20
+spread_share = 0.34
+spread_penalty = 4.0
+range_bonus = 0.05
 
 [planner.audition]
 enabled = true
@@ -437,6 +467,7 @@ partner_score = 0.5
 partners = 3
 partner_bonus = 0.15
 misfit_cost = 0.5
+hole_allowance_lu = 1.0
 
 [planner.tease]
 enabled = true
@@ -503,6 +534,56 @@ riser_beats = 16
 riser_under_db = 15.0
 riser_from_hz = 300.0
 riser_to_hz = 8000.0
+
+[planner.style]
+min_play_s = [
+    90.0,
+    40.0,
+]
+hooks_heard = [
+    3.0,
+    1.0,
+]
+exit_from_fraction = [
+    0.6,
+    0.4,
+]
+play_share = [
+    0.8,
+    0.4,
+]
+moment_max_share = [
+    0.125,
+    0.5,
+]
+max_pitch_shift_semitones = [
+    1.0,
+    2.0,
+]
+ramp_max_change_per_bar = [
+    0.004,
+    0.0075,
+]
+wave_songs = [
+    5.0,
+    3.0,
+]
+wave_height = [
+    0.05,
+    0.25,
+]
+stems_bonus = [
+    0.0,
+    0.3,
+]
+range_bonus = [
+    0.0,
+    0.1,
+]
+partner_bonus = [
+    0.0,
+    0.4,
+]
 
 [engine]
 sample_rate_hz = 48000
