@@ -1,11 +1,12 @@
 // Audio first: an open console must not disturb the engine. Two runs of equal length on the
-// silent virtual device, one with no browser page and one with the console open, compared on
-// the engine's own metrics.
+// silent virtual device, one with no browser page and one with the console (the show, SH-11)
+// and the room display open, compared on the engine's own metrics.
 //
 // A smoke test only. The mock device is a sleeping thread, not CoreAudio, and render p99 is a
 // log2 bucket edge since start (it hides anything short of a doubling), so the check uses
 // underruns and the longest block render time. The real check, on a sound card, is on
 // docs/ui/visual-checklist.md.
+import { loadavg } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { metrics, startEngine, workspace } from "./engine.ts";
@@ -51,6 +52,13 @@ test(`an open console and display do not disturb the engine (${SECONDS} s each)`
       render_p99_us: open.dj_render_p99_microseconds,
     },
     budget_us: open.dj_block_budget_microseconds,
+    // SH-11: the longest block with the show open, against the run with no browser.
+    ratio: Number(
+      (
+        (open.dj_render_max_microseconds ?? 0) / Math.max(1, alone.dj_render_max_microseconds ?? 0)
+      ).toFixed(2),
+    ),
+    load: loadavg().map((l) => Number(l.toFixed(1))),
   };
   await test
     .info()
@@ -71,8 +79,9 @@ test(`an open console and display do not disturb the engine (${SECONDS} s each)`
   const budget = open.dj_block_budget_microseconds ?? 0;
   const before = alone.dj_render_max_microseconds ?? 0;
   const after = open.dj_render_max_microseconds ?? 0;
-  // "Not meaningfully above": within twice the quiet run plus a quarter-millisecond of
-  // scheduling noise, and always inside the real-time budget of a block.
-  expect(after).toBeLessThanOrEqual(Math.max(2 * before, before + 250));
+  // "Not meaningfully above": within 1.5 times the quiet run (SH-11; twice before it), or a
+  // quarter-millisecond of scheduling noise when the quiet run's worst is that small, and
+  // always inside the real-time budget of a block. The ratio itself is in the report.
+  expect(after).toBeLessThanOrEqual(Math.max(1.5 * before, before + 250));
   expect(after).toBeLessThan(budget);
 });

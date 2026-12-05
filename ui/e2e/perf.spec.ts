@@ -4,8 +4,9 @@
 // to test-results/perf.json for the acceptance record. Headless Chromium on this Mac: the
 // real check is on the TV, with a real browser window (docs/ui/visual-checklist.md).
 import { mkdirSync, writeFileSync } from "node:fs";
+import { loadavg } from "node:os";
 import { join } from "node:path";
-import { chromium, expect, test } from "@playwright/test";
+import { chromium, expect, type Page, test } from "@playwright/test";
 import { startEngine, workspace } from "./engine.ts";
 import { scenesSeen, watchScenes } from "./scenes.ts";
 
@@ -22,6 +23,38 @@ type Perf = { draws?: Record<string, number[]>; frames?: Record<string, number[]
 
 // Chromium draws the show on the GPU through Metal on a Mac (playwright.config.ts).
 
+/** The governor's levels, best first (`src/show/governor.ts`). */
+const LEVELS = ["full", "bloom-quarter", "ratio-1.5", "ratio-1", "30-fps", "canvas"];
+
+/** An init script: the page keeps the governor's worst level while it runs (every 100 ms). */
+function keepWorstLevel() {
+  const w = window as unknown as { __djShow?: { level: number }; __djWorst?: number };
+  w.__djWorst = 0;
+  setInterval(() => {
+    const l = w.__djShow?.level;
+    if (l !== undefined && l > (w.__djWorst ?? 0)) w.__djWorst = l;
+  }, 100);
+}
+
+/** What drew the show: its renderer, the governor's level now and its worst, the GL device. */
+async function shown(p: Page) {
+  const r = await p.evaluate(() => {
+    const w = window as unknown as {
+      __djShow?: { renderer: string };
+      __djWorst?: number;
+    };
+    const c = document.createElement("canvas").getContext("webgl2");
+    const e = c?.getExtension("WEBGL_debug_renderer_info");
+    return {
+      renderer: w.__djShow?.renderer ?? null,
+      level: document.querySelector("[data-level]")?.getAttribute("data-level") ?? null,
+      worst: w.__djWorst ?? null,
+      gl: e && c ? String(c.getParameter(e.UNMASKED_RENDERER_WEBGL)) : null,
+    };
+  });
+  return { ...r, worst: r.worst === null ? null : (LEVELS[r.worst] ?? String(r.worst)) };
+}
+
 test("the display stays within its frame budget", async ({ page, context }) => {
   test.setTimeout(400_000);
   const results: Record<string, unknown> = {};
@@ -36,6 +69,7 @@ test("the display stays within its frame budget", async ({ page, context }) => {
       await context.addInitScript(() => {
         (window as unknown as { __djPerf: object }).__djPerf = {};
       });
+      await context.addInitScript(keepWorstLevel);
       const [display] = await Promise.all([
         context.waitForEvent("page"),
         page.getByRole("button", { name: "Open display" }).click(),
@@ -62,6 +96,8 @@ test("the display stays within its frame budget", async ({ page, context }) => {
       await display.waitForTimeout(3000);
       const perf =
         (await display.evaluate(() => (window as unknown as { __djPerf: Perf }).__djPerf)) ?? {};
+      // What drew it: the renderer, the governor's level now and its lowest, the GL device.
+      const drawn = await shown(display);
       const scenes = new Set([...Object.keys(perf.draws ?? {}), ...Object.keys(perf.frames ?? {})]);
       const row: Record<string, unknown> = {};
       for (const sc of scenes) {
@@ -77,6 +113,8 @@ test("the display stays within its frame budget", async ({ page, context }) => {
       row.all = {
         draw_ms_p95: q(all("draws"), 0.95),
         frame_ms_p95: q(all("frames"), 0.95),
+        ...drawn,
+        load: loadavg().map((l) => Number(l.toFixed(1))),
       };
       results[`${w}x${h}`] = row;
       await display.close();
@@ -122,7 +160,9 @@ test("the show stays within its frame budget at 3456 × 2234", async ({ browser 
     await ctx.addInitScript(() => {
       (window as unknown as { __djPerf: object }).__djPerf = {};
     });
+    await ctx.addInitScript(keepWorstLevel);
     const page = await ctx.newPage();
+    const load0 = loadavg();
     // Six seconds before the blend, through all 16 bars of it, with the console's words and
     // panels over it (the Up next card, the mix panel moving its now ten times a second).
     await page.goto(
@@ -132,12 +172,6 @@ test("the show stays within its frame budget at 3456 × 2234", async ({ browser 
     await page.waitForTimeout(36_000);
     const perf =
       (await page.evaluate(() => (window as unknown as { __djPerf: Perf }).__djPerf)) ?? {};
-    const level = await page.locator("[data-level]").getAttribute("data-level");
-    const gl = await page.evaluate(() => {
-      const c = document.createElement("canvas").getContext("webgl2");
-      const e = c?.getExtension("WEBGL_debug_renderer_info");
-      return e && c ? String(c.getParameter(e.UNMASKED_RENDERER_WEBGL)) : null;
-    });
     const d = perf.draws?.show ?? [];
     const f = perf.frames?.show ?? [];
     const row = {
@@ -145,8 +179,9 @@ test("the show stays within its frame budget at 3456 × 2234", async ({ browser 
       draws: d.length,
       draw_ms: { median: q(d, 0.5), p95: q(d, 0.95), worst: q(d, 1) },
       frame_ms: { median: q(f, 0.5), p95: q(f, 0.95), worst: q(f, 1) },
-      level,
-      gl,
+      ...(await shown(page)),
+      load_before: load0.map((l) => Number(l.toFixed(1))),
+      load_after: loadavg().map((l) => Number(l.toFixed(1))),
     };
     mkdirSync(OUT, { recursive: true });
     writeFileSync(join(OUT, "perf-show.json"), `${JSON.stringify(row, null, 2)}\n`);
@@ -158,7 +193,100 @@ test("the show stays within its frame budget at 3456 × 2234", async ({ browser 
         .annotations.push({ type: "show budget (report only)", description: JSON.stringify(row) });
       return;
     }
-    expect(level).toBe("full");
+    expect(row.level).toBe("full");
+    expect(row.worst).toBe("full");
+    expect(row.draw_ms.p95 ?? 99).toBeLessThanOrEqual(6);
+    expect(row.frame_ms.p95 ?? 99).toBeLessThanOrEqual(17.5);
+  } finally {
+    await gpu?.close();
+    await engine.stop();
+  }
+});
+
+// The show through three transitions (SH-11): the console, which is the show, on the live
+// engine at 1728 × 1117 CSS pixels with pixel ratio 2 (3456 × 2234 device pixels), WebGL at
+// full quality, the GPU through Metal on a Mac; three skips, each played through. The same
+// budget as above, over every frame from the page's load to the third transition's end, and the
+// governor never steps down (its worst level, kept every 100 ms, stays full). Written to
+// test-results/perf-show-live.json with the load averages.
+test("the show stays within its frame budget through three transitions at 3456 × 2234", async ({
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  const engine = await startEngine({ ...workspace(), port: 7995, ui: DIST });
+  const gpu =
+    process.platform === "darwin" ? await chromium.launch({ args: ["--use-angle=metal"] }) : null;
+  const status = async () =>
+    (await (
+      await fetch(`${engine.url}/v1/status`, {
+        headers: { Authorization: `Bearer ${engine.token}` },
+      })
+    ).json()) as { transition: unknown | null; playing: { track: { id: string } } | null };
+  try {
+    const ctx = await (gpu ?? browser).newContext({
+      viewport: { width: 1728, height: 1117 },
+      deviceScaleFactor: 2,
+      colorScheme: "dark",
+    });
+    await ctx.addInitScript(() => {
+      (window as unknown as { __djPerf: object }).__djPerf = {};
+    });
+    await ctx.addInitScript(keepWorstLevel);
+    const page = await ctx.newPage();
+    const load0 = loadavg();
+    await page.goto(engine.console());
+    await expect(page.getByText("Engine connection: live")).toBeVisible();
+    await expect(page.locator("[data-renderer]")).toHaveAttribute("data-renderer", "webgl");
+    const played: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      await page.waitForTimeout(4000);
+      const skip = page.getByRole("button", { name: "Skip", exact: true });
+      const before = (await status()).playing?.track.id;
+      const from = Date.now();
+      await skip.click();
+      await page.waitForTimeout(500);
+      await skip.click();
+      // Played through: another song plays and no transition runs (a sooner one can be shorter
+      // than a poll's interval, so the song is what is watched).
+      await expect
+        .poll(
+          async () => {
+            const st = await status();
+            return st.transition === null && st.playing?.track.id !== before;
+          },
+          { timeout: 90_000, intervals: [250] },
+        )
+        .toBe(true);
+      played.push((Date.now() - from) / 1000);
+    }
+    await page.waitForTimeout(2000);
+    const perf =
+      (await page.evaluate(() => (window as unknown as { __djPerf: Perf }).__djPerf)) ?? {};
+    const d = perf.draws?.show ?? [];
+    const f = perf.frames?.show ?? [];
+    const row = {
+      size: "3456x2234",
+      skip_to_next_song_s: played.map((s) => Number(s.toFixed(1))),
+      draws: d.length,
+      draw_ms: { median: q(d, 0.5), p95: q(d, 0.95), worst: q(d, 1) },
+      frame_ms: { median: q(f, 0.5), p95: q(f, 0.95), worst: q(f, 1) },
+      ...(await shown(page)),
+      load_before: load0.map((l) => Number(l.toFixed(1))),
+      load_after: loadavg().map((l) => Number(l.toFixed(1))),
+    };
+    mkdirSync(OUT, { recursive: true });
+    writeFileSync(join(OUT, "perf-show-live.json"), `${JSON.stringify(row, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(row)}\n`);
+    await ctx.close();
+    if (process.env.AUDIO_CHECK_ENFORCE === "0") {
+      test.info().annotations.push({
+        type: "show budget, live (report only)",
+        description: JSON.stringify(row),
+      });
+      return;
+    }
+    expect(row.renderer).toBe("webgl");
+    expect(row.worst).toBe("full");
     expect(row.draw_ms.p95 ?? 99).toBeLessThanOrEqual(6);
     expect(row.frame_ms.p95 ?? 99).toBeLessThanOrEqual(17.5);
   } finally {
