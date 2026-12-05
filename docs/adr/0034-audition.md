@@ -54,7 +54,11 @@ own audio over the span its clip plays (the outgoing song from its entry to the 
 incoming one from its entry to its end, since its exit is not planned yet), with the same
 meter, moved by the clip's trim; each song once per auditioner. Against the whole-set audit
 of the same sets the audition's hole and jump agree within 0.2 to 0.5 LU and 0.1 to 0.3 dB
-at the 90th percentile on the fixture sets (TX-04's record).
+at the 90th percentile on the fixture sets (TX-04's record). The body level is the 70th
+percentile of short-term loudness or the integrated loudness, whichever is higher, as
+analysis defines it (ADR 0023): without the integrated floor a played part that is mostly
+breakdown and kick outro read 12 dB under its drops (TX-10's follow-up, the small-model S15
+miss).
 
 **Bounded by count, not time, where a set must be repeatable.** An audition renders the
 candidates in order and stops at the first that passes; a candidate that fails is repaired

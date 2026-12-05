@@ -238,6 +238,23 @@ pub fn power_mean(levels: &[f32]) -> f32 {
     db(p)
 }
 
+/// Integrated loudness (ITU-R BS.1770-4) from a momentary curve: its values are the 400 ms
+/// gating blocks, one every [`STEP_S`] (75 % overlap), gated at −70 LUFS and then 10 LU under
+/// the mean of what passed. The floor when nothing passes.
+pub fn integrated(momentary: &[f32]) -> f32 {
+    let loud: Vec<f32> = momentary
+        .iter()
+        .copied()
+        .filter(|x| *x > FLOOR_DB)
+        .collect();
+    if loud.is_empty() {
+        return FLOOR_DB;
+    }
+    let gate = power_mean(&loud) - 10.0;
+    let kept: Vec<f32> = loud.into_iter().filter(|x| *x > gate).collect();
+    power_mean(&kept)
+}
+
 /// The `q`-quantile (0..=1) of `values`, ignoring the floor (silence), or the floor.
 pub fn quantile(values: &[f32], q: f64) -> f32 {
     let mut v: Vec<f32> = values
@@ -328,6 +345,9 @@ mod tests {
         assert_eq!(quantile(&[-10.0, -20.0, -30.0, FLOOR_DB], 1.0), -10.0);
         assert_eq!(quantile(&[-10.0, -20.0, -30.0], 0.0), -30.0);
         assert!((power_mean(&[-10.0, -10.0]) + 10.0).abs() < 1e-4);
+        // Integrated loudness: silence out, then blocks 10 LU under the mean out.
+        assert!((integrated(&[-10.0, -10.0, -40.0, FLOOR_DB]) + 10.0).abs() < 1e-4);
+        assert_eq!(integrated(&[FLOOR_DB]), FLOOR_DB);
         // Equal energy at -10 and silence: 3 dB lower.
         assert!((power_mean(&[-10.0, -100.0]) + 13.01).abs() < 0.05);
     }

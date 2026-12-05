@@ -22,7 +22,7 @@ measured, and measured the same way every time.
   envelope (the rise of energy over a 10 ms window against the 10 ms before, so a bassline's
   ripple does not read as attacks). The scorecard and its gates are the plan's section 4:
   - S1 hole ≤ 3 LU below the quieter song's body level (70th percentile of its short-term
-    loudness);
+    loudness, or its integrated loudness if higher, as ADR 0023 defines it);
   - S2 jump ≤ 4 dB (8 dB for a declared drop): the mix's largest rise in momentary
     loudness over 0.5 s, from 1 s before the transition to 2 s after it, beyond the larger
     of the two songs' own largest rises over an equally long stretch just outside it (the

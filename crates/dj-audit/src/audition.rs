@@ -35,7 +35,7 @@ use dj_planner::{
 use serde::{Deserialize, Serialize};
 
 use crate::meter::{Curves, Meter, quantile};
-use crate::metrics::{Bodies, Gates, Scorecard};
+use crate::metrics::{self, Bodies, Gates, Scorecard};
 use crate::run::{AuditError, Lines, scorecard};
 use crate::seams::SeamTaps;
 
@@ -388,7 +388,10 @@ impl<'a> Auditioner<'a> {
             });
         let r = own.range(lo / sr, hi / sr);
         let trim = clip.trim_db;
-        let level = quantile(own.short_term.get(r.clone()).unwrap_or(&[]), 0.7) + trim;
+        let level = metrics::body_of(
+            own.short_term.get(r.clone()).unwrap_or(&[]),
+            own.momentary.get(r.clone()).unwrap_or(&[]),
+        ) + trim;
         let bass = quantile(own.bass.get(r).unwrap_or(&[]), 0.7) + trim;
         Ok((level, bass))
     }

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::meter::{Curves, FLOOR_DB, ONSET_STEP_S, STEP_S, power_mean, quantile};
+use crate::meter::{Curves, FLOOR_DB, ONSET_STEP_S, STEP_S, integrated, power_mean, quantile};
 
 /// Thresholds a transition must meet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -210,9 +210,16 @@ pub struct Scorecard {
 }
 
 /// A song's body level: what it sounds like when it is going (70th percentile of its
-/// short-term loudness, silence ignored).
+/// short-term loudness, silence ignored, or its integrated loudness if higher), as analysis
+/// defines it (ADR 0023): a played part that is mostly quiet stretches (breakdowns, a kick
+/// outro) would otherwise put the body in them, 10 dB or more under its drops.
 pub fn body_level(c: &Curves) -> f32 {
-    quantile(&c.short_term, 0.7)
+    body_of(&c.short_term, &c.momentary)
+}
+
+/// [`body_level`] from a stretch of short-term and momentary loudness.
+pub fn body_of(short_term: &[f32], momentary: &[f32]) -> f32 {
+    quantile(short_term, 0.7).max(integrated(momentary))
 }
 
 /// A song's body bass level (70th percentile of its bass band).
@@ -901,6 +908,21 @@ mod tests {
         assert!(jump_touching(&mix, 19.0, 32.0, 20.0, 30.0 + METER_WINDOW_S) < 0.01);
         // The same slam while A still sounds counts.
         assert!((jump_touching(&mix, 19.0, 32.0, 20.0, 31.2) - 17.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_played_part_mostly_quiet_has_its_body_in_its_loud_part() {
+        // 75 s of breakdown and kick outro at -28, 25 s of drop at -12: the 70th percentile
+        // sits in the quiet stretches, integrated loudness gates them out (ADR 0023).
+        let mut c = flat(0.0, 100.0, -28.0);
+        for i in c.range(10.0, 35.0) {
+            c.momentary[i] = -12.0;
+            c.short_term[i] = -12.0;
+        }
+        assert!((quantile(&c.short_term, 0.7) + 28.0).abs() < 1e-3);
+        assert!((body_level(&c) + 12.0).abs() < 1e-3);
+        // Steady music keeps its 70th percentile.
+        assert!((body_level(&flat(0.0, 60.0, -14.0)) + 14.0).abs() < 1e-3);
     }
 
     #[test]

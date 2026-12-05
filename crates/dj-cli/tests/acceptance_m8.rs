@@ -59,8 +59,12 @@ fn expected_dsp(set: &str) -> Record {
         // cut taken now lands 2.4 LU under the incoming body (S16, gate 2). TX-04: audition
         // rejects the cut that does not land and one hole for candidates that pass; one hole
         // is left where no candidate within eight renders passed. TX-09: a roll into a drop
-        // where the hole was, and every gate met.
-        "songs" => record(7, 7, &[]),
+        // where the hole was, and every gate met. The audit's body level gained analysis's
+        // integrated-loudness floor (ADR 0023): the trap song's body over what it plays rose
+        // from its 70th percentile (-15.4) to -14.0, as the planner has it, and the echo-out
+        // into it measures 3.5 LU (predicted 2.7); none of the eight candidates auditioned
+        // passes.
+        "songs" => record(7, 6, &[("hole", 1)]),
         _ => unreachable!(),
     }
 }
