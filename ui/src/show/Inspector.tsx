@@ -9,67 +9,16 @@
 // waveform's DeckCanvas) restyled, not rewritten.
 
 import { memo, useEffect, useId, useMemo, useRef } from "react";
-import type {
-  CandidateNote,
-  Cause,
-  TemplateKind,
-  TrackView,
-  TransitionDetailView,
-} from "../api/types.gen.ts";
+import type { CandidateNote, Cause, TrackView, TransitionDetailView } from "../api/types.gen.ts";
 import { trackLabel } from "../design/format.ts";
 import { Button } from "../design/primitives.tsx";
 import { transitionDecks, type Visuals } from "../display/model.ts";
 import { MoveCurves } from "../display/Reveal.tsx";
-import { technique, where } from "../display/words.ts";
+import { howSentence, INTENT, techniqueName } from "../display/techniques.ts";
+import { where } from "../display/words.ts";
 import { fixed, KeyHint, PartsBar, signedPct } from "../host/kit.tsx";
 import { DeckCanvas } from "../waveform/DeckCanvas.tsx";
 import s from "./show.module.css";
-
-/** Each technique's musical intent, in one sentence (from its doc comment in `dj-core`). */
-export const INTENT: Record<TemplateKind, string> = {
-  blend_bass_swap:
-    "The long blend of beat-matched dance music: both songs play together and the bass swaps from one to the other on a phrase, so only one bassline ever plays.",
-  quick_blend:
-    "A short beat-matched blend when there is no room for a long one: the old song is swept out with a rising high-pass while the new one lands on its phrase.",
-  tempo_ramp_blend:
-    "A beat-matched blend across a bigger tempo gap: the tempo moves gradually before, during and after the overlap, so each song plays at its own speed outside it.",
-  echo_out:
-    "Works for any pair: the old song's last phrase feeds an echo and stops on a phrase, and the new song drops on its one while the echo fades.",
-  filter_fade:
-    "A filter sweep carries one song out while the other comes in across a passage without beats, so mismatched beats never play together.",
-  cut_on_one:
-    "A clean edit on a phrase: the old song stops and the new one starts on its one, the classic way to switch genre.",
-  plain_crossfade:
-    "A crossfade without beat alignment: the fallback when the analysis is missing or not trusted.",
-  vocal_safe_blend:
-    "A blend that keeps the two vocals apart: the new song's drums come first, and its vocal waits until the old song's line is over.",
-  part_swap:
-    "The songs trade parts one at a time, drums, then bass, then music, then vocal, so each part plays from one song at a time.",
-  drums_bridge:
-    "Only the old song's drums carry the beat under the new song's music, so no two keys ever sound together.",
-  acapella_bridge:
-    "One song's vocal sings alone over the other song's beat and music: never two vocals at once.",
-  mashup_passage:
-    "One song's vocal sings over the other song's beat and music for a passage, in a key that fits: never two vocals at once.",
-  half_double_time:
-    "A blend between songs a tempo octave apart (70 with 140): one groove at a time, the drums handing over at the bass swap.",
-  tease_recall:
-    "A few bars of the new song's hook play under the old song and go away; the new song arrives for real later, on that hook.",
-  loop_in:
-    "A bar of the new song's beat loops under the old song to make the intro it never had, then runs on into the song.",
-  echo_hold:
-    "The old song's last bar freezes in the echo and spins without its bass, then the new song drops on its one.",
-  reverb_wash:
-    "The old song dissolves into a reverb tail over a few beats while the new song enters on its one.",
-  roll_drop:
-    "The old song's last bar loops shorter and shorter under a rising filter, then the new song lands.",
-  drop_swap:
-    "The old song's build plays, and where its own drop would land, the new song's drop lands instead.",
-  double_drop:
-    "Both songs' drops play together for 8 or 16 bars with one bass, then the old song leaves.",
-  reset:
-    "The old song slows to a stop like a turntable (or spins back), clearing the floor before a very different song.",
-};
 
 const CAUSE: Record<Cause, string> = {
   planned: "The DJ's own choice.",
@@ -367,6 +316,15 @@ function InspectorPanel(p: InspectorProps) {
     };
   }, []);
   const d = p.detail;
+  // What the planner chose for this one, in words (SH-10): the old song and the new one, as
+  // the intents say.
+  const how = d
+    ? howSentence(d.spec, {
+        a: "the old song",
+        b: "the new song",
+        beatsPerBar: p.visuals.details.get(d.from)?.beats_per_bar ?? 4,
+      })
+    : null;
   const name = (id: string) => {
     const t = p.names.get(id) ?? p.visuals.details.get(id)?.track;
     return t ? trackLabel(t) : "—";
@@ -393,7 +351,8 @@ function InspectorPanel(p: InspectorProps) {
         ) : (
           <>
             <p className={s.inspectLead}>
-              {technique(d.template)} · {p.next ? "next" : d.end_s <= p.now ? "played" : "now"}
+              {techniqueName(d.spec)} · {p.next ? "next" : d.end_s <= p.now ? "played" : "now"}
+              {d.style !== null && d.style !== undefined && ` · style ${d.style.toFixed(2)}`}
             </p>
             <WhyThisSong p={p} d={d} />
             <LineUp p={p} d={d} />
@@ -405,8 +364,9 @@ function InspectorPanel(p: InspectorProps) {
             <Expected d={d} />
             <Part title="The technique">
               <p>
-                <b>{technique(d.template)}.</b> {INTENT[d.template]}
+                <b>{techniqueName(d.spec)}.</b> {INTENT[d.template]}
               </p>
+              {how && <p data-how="">{how}</p>}
             </Part>
           </>
         )}

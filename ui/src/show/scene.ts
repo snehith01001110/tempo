@@ -21,7 +21,7 @@ import type {
 } from "../api/types.gen.ts";
 import type { Visuals } from "../display/model.ts";
 import { mixerGain } from "../display/model.ts";
-import { TEMPLATE_LABELS } from "../screens/now/templates.ts";
+import { techniqueName } from "../display/techniques.ts";
 import {
   laneAt,
   peakOver,
@@ -1130,7 +1130,7 @@ function gateOf(input: SceneInput, states: DeckState[]): Gate | null {
     u: tr.start_s,
     z,
     template: tr.template,
-    label: TEMPLATE_LABELS[tr.template],
+    label: techniqueName(tr.spec),
     barsUntil: z >= 0 ? bars : null,
     inS: Math.max(0, z),
     skipping: n.skipping,

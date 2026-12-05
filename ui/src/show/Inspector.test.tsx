@@ -3,8 +3,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { TrackView, TransitionDetailView } from "../api/types.gen.ts";
+import { INTENT } from "../display/techniques.ts";
 import { recordedVisuals } from "../test/recording.ts";
-import { auditionLine, INTENT, Inspector, type InspectorProps, scoreRows } from "./Inspector.tsx";
+import { auditionLine, Inspector, type InspectorProps, scoreRows } from "./Inspector.tsx";
 import {
   auditionedTransition,
   fixtureVisuals,
@@ -201,4 +202,37 @@ test("the technique's intent in a sentence; the panel takes the focus and closes
 test("while the next transition is planned it says so", () => {
   open({ detail: null });
   expect(screen.getByRole("complementary")).toHaveTextContent("Planning the next transition");
+});
+
+test("the technique in words: its name with its parameters, what was chosen, and the style it was planned at (SH-10)", () => {
+  const d = recorded();
+  d.template = "mashup_passage";
+  d.spec = {
+    ...d.spec,
+    template: "mashup_passage",
+    params: { ...d.spec.params, acapella: "incoming", mashup: { bars: 16, score: 0.8 } },
+  };
+  d.style = 0.75;
+  const { part } = open({ detail: d });
+  const tech = part("The technique");
+  expect(tech).toHaveTextContent(`Mashup passage. ${INTENT.mashup_passage}`);
+  expect(tech).toHaveTextContent("The new song's voice over the old song's music for 16 bars.");
+  expect(screen.getByText(/Mashup passage · next/)).toHaveTextContent("style 0.75");
+});
+
+test("before the style existed, no style is said; a vocal echo-out is named so", () => {
+  const d = recorded();
+  d.style = null;
+  d.template = "echo_out";
+  d.spec = {
+    ...d.spec,
+    template: "echo_out",
+    params: {
+      ...d.spec.params,
+      echo: { delay_beats: 0.75, feedback: 0.5, tail_bars: 2, vocal_only: true },
+    },
+  };
+  const { part } = open({ detail: d });
+  expect(screen.getByText(/Vocal echo out · next/)).not.toHaveTextContent("style");
+  expect(part("The technique")).toHaveTextContent("A ¾-beat echo ringing 2 bars.");
 });

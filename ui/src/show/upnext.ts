@@ -2,7 +2,12 @@
 // owner requests): the next song in a card that stays, and the transition's mixer moves while
 // it plays. Pure functions of data and an output time, so frozen frames can hold them.
 
-import type { TemplateKind, TrackView, TransitionDetailView } from "../api/types.gen.ts";
+import type {
+  TechniqueParams,
+  TemplateKind,
+  TrackView,
+  TransitionDetailView,
+} from "../api/types.gen.ts";
 import { jumpsOf } from "./scene.ts";
 
 /** The mix panel shows this long before a transition starts, s. */
@@ -18,6 +23,9 @@ export interface UpNext {
   /** Whether its artwork can be asked for. */
   art: boolean;
   template: TemplateKind;
+  /** The parameters the planner chose, once the transition's detail is known: the card
+   * names the technique with them ("Vocal echo out"). */
+  params?: TechniqueParams | null;
   /** Output time the mix into it starts, s. */
   start_s: number;
   /** It comes by a pending skip. */

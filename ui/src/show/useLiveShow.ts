@@ -221,6 +221,10 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
       track: n.to,
       art: facts.current.visuals.details.get(n.to.id)?.art ?? false,
       template: n.template,
+      params:
+        facts.current.nextDetail?.id === n.id && facts.current.nextDetail.template === n.template
+          ? facts.current.nextDetail.spec.params
+          : null,
       start_s: n.start_s,
       skipping: st?.pending_skip != null,
     };

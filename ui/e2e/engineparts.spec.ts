@@ -132,3 +132,93 @@ test("SH-10 frames: the song with stems, its sung lines, events ahead, a loop; n
   }
   expect(errors).toEqual([]);
 });
+
+type WordBook = { words: { name: string; story: string; at: number }[] };
+
+test("SH-10 third part: techniques in words on the console and in the inspector; no overlaps", async ({
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  mkdirSync(SHOTS, { recursive: true });
+  const engine = await startEngine({ home: workspace().home, port: 8348, ui: KIT_DIST });
+  const errors: string[] = [];
+  const report: Record<string, string[]> = {};
+  // What each frame must say: the caption's words before the gate, the mix panel's while it runs.
+  const says: Record<string, { region: string; text: string }> = {
+    "why-echo": {
+      region: "What the DJ is doing",
+      text: "Echo out over 4 bars: a ½-beat echo ringing 1 bar",
+    },
+    "why-tease": {
+      region: "What the DJ is doing",
+      text: "Tease and recall: 4 bars of the next song's hook without its voice, 16 bars ahead",
+    },
+    "why-mashup": {
+      region: "What the DJ is doing",
+      text: "Mashup passage: the next song's voice over this song's music for 8 bars",
+    },
+    "why-wash": {
+      region: "What the DJ is doing",
+      text: "Reverb wash: this song washed out over 8 beats",
+    },
+    "why-brake": { region: "What the DJ is doing", text: "Brake to a stop: over 2 beats" },
+    "mix-echo": { region: "The mix", text: "a ½-beat echo ringing 1 bar" },
+    "mix-tease": { region: "The mix", text: "4 bars of B's hook without its voice, 16 bars ahead" },
+    "mix-mashup": { region: "The mix", text: "B's voice over A's music for 8 bars" },
+    "mix-wash": { region: "The mix", text: "A washed out over 8 beats" },
+    "mix-brake": { region: "The mix", text: "Brake to a stop" },
+  };
+  try {
+    for (const size of SIZES) {
+      const ctx = await browser.newContext({
+        viewport: { width: size.width, height: size.height },
+        deviceScaleFactor: size.ratio,
+        colorScheme: "dark",
+      });
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => errors.push(e.message));
+      await open(page, engine.url, "?at=1&hold=1");
+      const book = await page.evaluate(
+        () => (window as unknown as { __djLookbook: WordBook }).__djLookbook,
+      );
+      const tag = `${size.width}x${size.height}`;
+      for (const f of book.words) {
+        await open(
+          page,
+          engine.url,
+          `?story=${f.story}&at=${f.at}&hold=1&hud=1&console=1&moments=1`,
+        );
+        const want = says[f.name];
+        if (want)
+          await expect(page.getByRole("region", { name: want.region })).toContainText(want.text);
+        const name = `sh10-words-${f.name}-${tag}`;
+        await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+        report[name] = [...faults(await textBoxes(page), size.width, size.height)];
+      }
+      // The inspector: the name with its parameters, what was chosen in a sentence, the style.
+      for (const story of ["mashup", "tease", "wash"] as const) {
+        await open(page, engine.url, `?story=${story}&at=60&hold=1&moments=1&inspect=next`);
+        const tech = page.getByRole("region", { name: "The technique" });
+        await expect(tech).toContainText(
+          story === "mashup"
+            ? "The new song's voice over the old song's music for 8 bars."
+            : story === "tease"
+              ? "4 bars of the new song's hook without its voice, 16 bars ahead."
+              : "The old song washed out over 8 beats.",
+        );
+        await expect(page.getByRole("complementary")).toContainText("style 0.50");
+        await tech.scrollIntoViewIfNeeded();
+        const name = `sh10-words-inspect-${story}-${tag}`;
+        await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+        // As the inspector's own frames: the words the panel lies over are not counted.
+        report[name] = [...faults(await textBoxes(page, true), size.width, size.height)];
+      }
+      await ctx.close();
+    }
+  } finally {
+    await engine.stop();
+  }
+  writeFileSync(join(OUT, "sh10-words.json"), `${JSON.stringify({ overlaps: report }, null, 2)}\n`);
+  for (const [k, v] of Object.entries(report)) expect(v, k).toEqual([]);
+  expect(errors).toEqual([]);
+});

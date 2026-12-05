@@ -39,6 +39,7 @@ import {
   storyAt,
   storyMoments,
   storyTransition,
+  wordFrames,
 } from "./lookbook.ts";
 import { Sheet, sheetOf } from "./Sheet.tsx";
 import { ShowCanvas } from "./ShowCanvas.tsx";
@@ -137,6 +138,7 @@ export function ShowFrame({ search }: { search: string }) {
       frames: lookbook(v),
       mix: mixFrames(v),
       engine: engineFrames(v),
+      words: wordFrames(v),
       bar: onTheBar(v),
     };
   }, []);
@@ -280,6 +282,7 @@ export function ShowFrame({ search }: { search: string }) {
             },
             art: to.art,
             template: tr.template,
+            params: tr.spec.params,
             start_s: tr.start_s,
             skipping,
           }

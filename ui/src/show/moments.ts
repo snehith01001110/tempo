@@ -11,8 +11,8 @@ import type {
   TrackDetailView,
   TransitionDetailView,
 } from "../api/types.gen.ts";
+import { familyName, saysOverlap, techniqueHow, techniqueName } from "../display/techniques.ts";
 import { where } from "../display/words.ts";
-import { TEMPLATE_LABELS } from "../screens/now/templates.ts";
 import { laneAt } from "../waveform/data.ts";
 
 /** The candidate tiles stay this long after a choice is made or changes, s. */
@@ -217,18 +217,31 @@ function tilesOf(i: MomentsInput): Tiles | null {
   };
 }
 
-/** "Long blend, bass swap over 16 bars, leaving at bar 89, full". */
+/** The transition's name in words, with its parameters once its detail is known. */
+const nameOf = (n: MomentTransition) =>
+  n.detail ? techniqueName(n.detail.spec) : familyName(n.template);
+
+/** The why caption's words fit one line of the caption (900 px at 22 px) up to this many
+ * characters; past it, where the song is left gives way to what the technique does. */
+export const WHY_MAX_CHARS = 84;
+
+/** "Long blend, bass swap over 16 bars: the bass swaps late, leaving at bar 89, full";
+ * "Tease and recall: 4 bars of the next song's hook without its voice, 16 bars ahead" (what
+ * the planner chose in words, SH-10; where it leaves is left out when the line is full). */
 export function whyText(i: MomentsInput, n: MomentTransition): string {
   const d = n.detail;
-  const label = TEMPLATE_LABELS[n.template];
+  const label = nameOf(n);
   if (!d) return label;
   const from = i.details.get(n.from) ?? null;
   const bpb = from?.beats_per_bar ?? 4;
-  const bars = Math.round(d.spec.length_beats / bpb);
+  const bars = saysOverlap(d.spec.template) ? Math.round(d.spec.length_beats / bpb) : 0;
+  const how = techniqueHow(d.spec, { a: "this song", b: "the next song", beatsPerBar: bpb });
   const at = where(from, d.spec.outgoing_s, d.exit_point, false);
-  return `${label}${bars > 0 ? ` over ${bars} ${bars === 1 ? "bar" : "bars"}` : ""}${
-    at ? `, leaving at ${at}` : ""
+  const what = `${label}${bars > 0 ? ` over ${bars} ${bars === 1 ? "bar" : "bars"}` : ""}${
+    how ? `: ${how}` : ""
   }`;
+  const whole = `${what}${at ? `, leaving at ${at}` : ""}`;
+  return whole.length <= WHY_MAX_CHARS ? whole : what;
 }
 
 /** When the why caption shows for the next transition: [from, to) in heard time, or null. */
@@ -274,7 +287,7 @@ function mixingOf(i: MomentsInput): Mixing | null {
     : null;
   return {
     voice,
-    technique: TEMPLATE_LABELS[r.template],
+    technique: nameOf(r),
     bar: Math.min(of, Math.floor(k * of) + 1),
     of,
     from: titleOf(i, r.from),
@@ -307,7 +320,7 @@ function chipOf(i: MomentsInput): Chip | null {
   return {
     id: l.id,
     template: l.template,
-    label: TEMPLATE_LABELS[l.template],
+    label: nameOf(l),
     checks: checksOf(l.detail?.measured ?? null),
   };
 }
@@ -328,7 +341,7 @@ export function moments(i: MomentsInput): Moments {
     const mss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     caption = {
       kind: "skip",
-      text: `${i.skip.sooner ? "Skipping sooner" : "Skipping"} · ${TEMPLATE_LABELS[i.next.template]} into ${titleOf(i, i.next.to)} in ${mss}`,
+      text: `${i.skip.sooner ? "Skipping sooner" : "Skipping"} · ${nameOf(i.next)} into ${titleOf(i, i.next.to)} in ${mss}`,
     };
   } else if (i.next) {
     const w = whyWindow(i);

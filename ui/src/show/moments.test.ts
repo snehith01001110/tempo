@@ -18,6 +18,7 @@ import {
   SHORT_WARNING_S,
   TILES_S,
   WHY_LEAD_S,
+  WHY_MAX_CHARS,
 } from "./moments.ts";
 import { describeScene, filterGain } from "./scene.ts";
 
@@ -201,4 +202,49 @@ test("a cut lands: the now line's light across the road for one beat, none with 
   const reduced = describeScene(storyInput(v, "cut", cut.pivot_s + 0.05, { reduceMotion: true }));
   expect(reduced.landing).toBe(0);
   expect(describeScene(storyInput(v, "blend", blend.pivot_s + 0.05)).landing).toBe(0);
+});
+
+test("techniques in words (SH-10): the why caption, the mixing caption, the chip and the gate say what was chosen", () => {
+  const withParams = (
+    template: typeof blend.template,
+    params: Partial<typeof blend.spec.params>,
+  ) => ({
+    ...blend,
+    template,
+    spec: { ...blend.spec, template, params: { ...blend.spec.params, ...params } },
+  });
+  // A blend's swap point after its length; where it leaves stays last.
+  const late = withParams("blend_bass_swap", { bass_swap: "late" });
+  const why = (d: typeof blend) =>
+    moments(at(d.start_s - WHY_LEAD_S + 1, {}, d)).caption?.text ?? "";
+  expect(why(late)).toMatch(
+    /^Long blend, bass swap over 16 bars: the bass swaps late, leaving at bar 65/,
+  );
+  // A tease says its own story and no overlap in bars; where it leaves gives way when the line
+  // is full.
+  const tease = withParams("tease_recall", {
+    tease: { bars: 4, gap_bars: 16, hook_bar: 17, vocal: false },
+  });
+  expect(why(tease)).toBe(
+    "Tease and recall: 4 bars of the next song's hook without its voice, 16 bars ahead",
+  );
+  for (const d of [late, tease]) expect(why(d).length).toBeLessThanOrEqual(WHY_MAX_CHARS);
+  // A vocal-only echo-out is named so everywhere: caption, mixing, chip, gate.
+  const vocal = withParams("echo_out", {
+    echo: { delay_beats: 0.75, feedback: 0.5, tail_bars: 2, vocal_only: true },
+  });
+  expect(why(vocal)).toMatch(/^Vocal echo out over 16 bars: a ¾-beat echo ringing 2 bars/);
+  expect(moments(at(vocal.start_s + 1, {}, vocal)).mixing?.technique).toBe("Vocal echo out");
+  expect(moments(at(vocal.end_s + 1, {}, vocal)).chip?.label).toBe("Vocal echo out");
+  const input = storyInput(v, "blend", vocal.start_s - 10);
+  const scene = describeScene({
+    ...input,
+    transitions: input.transitions.map((x) => (x.id === vocal.id ? vocal : x)),
+  });
+  expect(scene.gate?.label).toBe("Vocal echo out");
+  // Before the detail arrives: the family's name.
+  const bare = { ...fromDetail(vocal), detail: null };
+  expect(moments(at(vocal.start_s - WHY_LEAD_S + 1, { next: bare }, vocal)).caption?.text).toBe(
+    "Echo out",
+  );
 });

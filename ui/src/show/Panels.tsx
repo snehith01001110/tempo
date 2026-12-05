@@ -6,7 +6,7 @@ import type { CSSProperties } from "react";
 import type { TransitionDetailView } from "../api/types.gen.ts";
 import { Artwork } from "../design/Artwork.tsx";
 import { MoveCurves } from "../display/Reveal.tsx";
-import { technique } from "../display/words.ts";
+import { techniqueHow, techniqueName } from "../display/techniques.ts";
 import { mss } from "../host/kit.tsx";
 import type { Tiles } from "./moments.ts";
 import s from "./show.module.css";
@@ -89,7 +89,9 @@ export function UpNextCard({ n, t, tiles, reduceMotion }: UpNextCardProps) {
                 {titleOf(n.track)}
               </strong>
               {n.track.artist && <span className={s.upArtist}>{n.track.artist}</span>}
-              <span className={s.upTech}>{technique(n.template)}</span>
+              <span className={s.upTech}>
+                {techniqueName({ template: n.template, params: n.params ?? null })}
+              </span>
             </div>
           </div>
         </>
@@ -112,6 +114,8 @@ export function MixPanel({ d, t, opacity, name }: MixPanelProps) {
   const state = t < d.start_s ? "coming" : t <= d.end_s ? "mixing" : "done";
   // Loops and jumps (EN-01), in words: which song repeats, and which pass is playing.
   const loops = loopWords(d, t);
+  // What the planner chose, in words, with the panel's A and B (SH-10).
+  const how = techniqueHow(d.spec, { a: "A", b: "B" });
   return (
     <section className={s.mixPanel} aria-label="The mix" style={{ opacity }}>
       <p className={s.mixHead}>
@@ -130,8 +134,9 @@ export function MixPanel({ d, t, opacity, name }: MixPanelProps) {
             → <b>B</b> {name(d.to)}
           </span>
         </span>
-        <span className={s.mixTech}>{technique(d.template)}</span>
+        <span className={s.mixTech}>{techniqueName(d.spec)}</span>
       </p>
+      {how && <p className={s.mixLoops}>{how}</p>}
       {loops && <p className={s.mixLoops}>{loops}</p>}
       <div className={s.mixCurves}>
         <MoveCurves d={d} now={t} />

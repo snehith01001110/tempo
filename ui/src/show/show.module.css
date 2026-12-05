@@ -866,6 +866,7 @@ button.chip {
 .inspectLead {
   margin: 0;
   color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 .inspectPart {
   display: grid;

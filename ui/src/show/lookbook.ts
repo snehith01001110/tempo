@@ -96,7 +96,8 @@ export function makeTransition(
   if (!od || !id) throw new Error("missing fixture detail");
   const start = barTime(v, out, opts.fromBar);
   const beats = opts.bars * 4;
-  const cut = opts.template === "cut_on_one";
+  // A cut, or a moment that lands on the one with no overlap (a reset, a wash: TX-09).
+  const cut = opts.template === "cut_on_one" || opts.bars === 0;
   const echo = opts.template === "echo_out";
   const end = cut ? start : barTime(v, out, opts.fromBar + opts.bars);
   const pivot = cut ? start : barTime(v, out, opts.fromBar + Math.floor(opts.bars / 2));
@@ -364,7 +365,7 @@ function makeTease(v: Visuals): TransitionDetailView {
   const house = songId(v, SONGS.house);
   const pop = songId(v, SONGS.pop);
   const t = makeTransition(v, {
-    template: "blend_bass_swap",
+    template: "tease_recall",
     into: SONGS.pop,
     fromBar: 73,
     bars: 16,
@@ -372,6 +373,12 @@ function makeTease(v: Visuals): TransitionDetailView {
     entryBar: 17,
     id: "lookbook:tease",
   });
+  // As TX-08 plans it: four hook bars from bar 17 without the vocal, 16 bars before the entry.
+  t.spec.params = {
+    ...t.spec.params,
+    echo: null,
+    tease: { bars: 4, gap_bars: 16, hook_bar: 17, vocal: false },
+  };
   const warp = beatWarp(v, house, 53, pop, 17, 16);
   const a = warp[0]?.[0] ?? 0;
   const b = warp[warp.length - 1]?.[0] ?? 0;
@@ -401,7 +408,7 @@ function makeMashup(v: Visuals): TransitionDetailView {
   const edm = songId(v, SONGS.edm);
   const pop = songId(v, SONGS.pop);
   const t = makeTransition(v, {
-    template: "blend_bass_swap",
+    template: "mashup_passage",
     from: SONGS.edm,
     into: SONGS.pop,
     fromBar: 64,
@@ -410,6 +417,13 @@ function makeMashup(v: Visuals): TransitionDetailView {
     entryBar: 25,
     id: "lookbook:mashup",
   });
+  // As TX-07 plans it: the incoming song's vocal over the outgoing song's music, 8 bars.
+  t.spec.params = {
+    ...t.spec.params,
+    echo: null,
+    acapella: "incoming",
+    mashup: { bars: 8, score: 0.8 },
+  };
   const a = barTime(v, edm, 56);
   const pivot = barTime(v, edm, 64);
   const end = barTime(v, edm, 72);
@@ -613,13 +627,19 @@ export function engineFrames(v: Visuals): { name: string; story: Story; at: numb
  */
 function makeEffect(v: Visuals, kind: "brake" | "wash"): TransitionDetailView {
   const t = makeTransition(v, {
-    template: "cut_on_one",
+    template: kind === "brake" ? "reset" : "reverb_wash",
     into: SONGS.hiphop,
     fromBar: 57,
     bars: 0,
     matched: false,
     id: `lookbook:${kind}`,
   });
+  // As TX-09 plans them: a brake over two beats; a wash over two bars.
+  t.spec.params = {
+    ...t.spec.params,
+    echo: null,
+    moment: { beats: kind === "brake" ? 2 : 8, gap_beats: 0, riser: false, spin_back: false },
+  };
   const house = songId(v, SONGS.house);
   const cut = t.pivot_s;
   const out = t.decks[0];
@@ -670,6 +690,23 @@ export function clipFrames(v: Visuals): { name: string; story: Story; at: number
     { name: "wash-ahead", story: "wash", at: cut - 6 },
     { name: "wash-in", story: "wash", at: cut - 1 },
   ];
+}
+
+/**
+ * Techniques in words (SH-10, third part): the console over each story with a technique's
+ * parameters, where its words show: the why caption before the gate (`why-*`, 17 s before the
+ * transition, inside the caption's window), the mix panel and the mixing caption while it runs
+ * (`mix-*`).
+ */
+export function wordFrames(v: Visuals): { name: string; story: Story; at: number }[] {
+  const out: { name: string; story: Story; at: number }[] = [];
+  for (const story of ["echo", "tease", "mashup", "wash", "brake"] as const) {
+    const tr = storyTransition(v, story);
+    out.push({ name: `why-${story}`, story, at: tr.start_s - 17 });
+    const mid = tr.end_s > tr.start_s ? (tr.start_s + tr.end_s) / 2 : tr.start_s - 3;
+    out.push({ name: `mix-${story}`, story, at: mid });
+  }
+  return out;
 }
 
 /** Output time of a bar's first beat in the blend story while the first song plays alone. */
