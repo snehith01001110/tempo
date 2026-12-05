@@ -343,7 +343,8 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
 
 `GET /v1/transitions` lists this set's played transitions, newest first (HU-20): `id`,
 `start_s`, `from`, `to`, `template`, `cause`, `cost` and its `parts`, the `predicted` hole
-and jump, the host's `rating` and the `measured` numbers once measured.
+and jump, the host's `rating`, the `measured` numbers once measured, and the `style` its
+record keeps (null in records before TX-10).
 
 `GET /v1/transitions/{id}` (HU-05) for the running transition, the planned ones the status
 lists, and the latest finished ones that can still be rated; `404` otherwise. Built by the
@@ -371,7 +372,9 @@ control loop when the plan changes, never per tick:
   `predicted` (with the `reason`), the renders made, the `repairs` that made what plays,
   every candidate tried (its variant, the repair that made it, the gates it failed, its
   measured hole and jump) and which one plays (`chosen`). A played transition that was
-  auditioned is measured by its audition.
+  auditioned is measured by its audition;
+- `style`, 0 (regular) to 1 (funky) (TX-10, SH-10): the set's style while the transition
+  waits, the style its record keeps once it has started.
 
 ## Schema
 

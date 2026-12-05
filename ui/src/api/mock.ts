@@ -51,6 +51,7 @@ export function recordedSetLog(
         predicted: null,
         rating: t.rating,
         measured: d?.measured ?? null,
+        style: d?.style ?? null,
       };
     });
 }

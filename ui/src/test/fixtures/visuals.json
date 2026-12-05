@@ -2265,8 +2265,8 @@
   },
   "transitions": {
     "planned": {
-      "1a244d2555a-1271:1": {
-        "id": "1a244d2555a-1271:1",
+      "1a2453f5daa-5f90:1": {
+        "id": "1a2453f5daa-5f90:1",
         "recipe": "31b4dc9ee8928a79",
         "template": "echo_out",
         "from": "0791f99d506404c24f92d1255bcc13abfd578f0ea2ca450b0954f9a6dbdf0eb8",
@@ -2729,12 +2729,13 @@
           "jump_limit_db": 3.5
         },
         "measured": null,
-        "audition": null
+        "audition": null,
+        "style": 0.5
       }
     },
     "running": {
-      "1a244d2555a-1271:1": {
-        "id": "1a244d2555a-1271:1",
+      "1a2453f5daa-5f90:1": {
+        "id": "1a2453f5daa-5f90:1",
         "recipe": "fa861b79865817eb",
         "template": "echo_out",
         "from": "0791f99d506404c24f92d1255bcc13abfd578f0ea2ca450b0954f9a6dbdf0eb8",
@@ -2888,12 +2889,13 @@
           "jump_limit_db": 3.5
         },
         "measured": null,
-        "audition": null
+        "audition": null,
+        "style": 0.5
       }
     },
     "auditioned": {
-      "1a244d2555a-1271:3": {
-        "id": "1a244d2555a-1271:3",
+      "1a2453f5daa-5f90:3": {
+        "id": "1a2453f5daa-5f90:3",
         "recipe": "5b603df85b88cd57",
         "template": "roll_drop",
         "from": "9538d2df3e745dd5afee43867307ef480980fa6233c3ac7ffbe9cdf176b84f9b",
@@ -3265,7 +3267,8 @@
             }
           ],
           "chosen": 0
-        }
+        },
+        "style": 0.5
       }
     }
   }

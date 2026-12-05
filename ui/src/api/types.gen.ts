@@ -949,6 +949,8 @@ export type SetLogEntry = {
   rating: RatingView | null;
   /** Output time it started, seconds. */
   start_s: number;
+  /** The style its record keeps, 0 (regular) to 1 (funky) (TX-10); absent before TX-10. */
+  style: number | null;
   /** The technique. */
   template: TemplateKind;
   /** Incoming song. */
@@ -1327,6 +1329,11 @@ export type TransitionDetailView = {
   spec: TransitionSpec;
   /** Output time it starts, seconds. */
   start_s: number;
+  /**
+   * The style it is planned at, 0 (regular) to 1 (funky) (TX-10, ADR 0036): the set's
+   * style while it waits, its record's once it has started (SH-10).
+   */
+  style: number | null;
   /**
    * The best option of each technique for this pair, cheapest first (the next transition
    * only; empty for the others).

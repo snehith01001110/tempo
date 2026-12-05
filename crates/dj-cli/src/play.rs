@@ -1635,6 +1635,10 @@ impl LiveSet {
                 .transition_detail(i, &self.session_id, i == started)
             {
                 d.measured = self.measured.get(&d.id).cloned();
+                // Started: the style its record keeps, not the set's now (SH-10).
+                if let Some(e) = self.set_log.iter().rev().find(|e| e.id == d.id) {
+                    d.style = e.style;
+                }
                 map.insert(d.id.clone(), Arc::new(d));
             }
         }
@@ -1845,6 +1849,7 @@ impl LiveSet {
                 predicted: record.predicted.map(|p| [p.hole_lu, p.jump_db]),
                 rating: None,
                 measured: None,
+                style: record.style,
             });
             self.set_log_dirty = true;
             // Auditioned as it played: its record takes the audition's numbers (TX-04).

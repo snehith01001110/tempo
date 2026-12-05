@@ -36,6 +36,7 @@ const entry: SetLogEntry = {
     mix_start_s: 100,
     mix_lufs: [],
   },
+  style: 0.5,
 };
 
 test("the set log lists transitions and opens one", async () => {

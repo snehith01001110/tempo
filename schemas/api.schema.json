@@ -2680,6 +2680,15 @@
           "format": "double",
           "type": "number"
         },
+        "style": {
+          "default": null,
+          "description": "The style its record keeps, 0 (regular) to 1 (funky) (TX-10); absent before TX-10.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "template": {
           "$ref": "#/$defs/TemplateKind",
           "description": "The technique."
@@ -2700,7 +2709,8 @@
         "parts",
         "predicted",
         "rating",
-        "measured"
+        "measured",
+        "style"
       ],
       "type": "object"
     },
@@ -3916,6 +3926,15 @@
           "format": "double",
           "type": "number"
         },
+        "style": {
+          "default": null,
+          "description": "The style it is planned at, 0 (regular) to 1 (funky) (TX-10, ADR 0036): the set's\nstyle while it waits, its record's once it has started (SH-10).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "techniques": {
           "description": "The best option of each technique for this pair, cheapest first (the next transition\nonly; empty for the others).",
           "items": {
@@ -3954,7 +3973,8 @@
         "entry_point",
         "prediction",
         "measured",
-        "audition"
+        "audition",
+        "style"
       ],
       "type": "object"
     },

@@ -1999,6 +1999,7 @@ impl Session {
             prediction,
             measured: None,
             audition: self.audition_note(i).cloned(),
+            style: Some(self.planner.style()),
         })
     }
 

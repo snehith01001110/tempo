@@ -185,6 +185,10 @@ pub struct TransitionDetailView {
     /// rendered, each one's measured hole and jump and the gates it failed, the repairs that
     /// made what plays; absent when no audition has settled it (yet).
     pub audition: Option<AuditionNote>,
+    /// The style it is planned at, 0 (regular) to 1 (funky) (TX-10, ADR 0036): the set's
+    /// style while it waits, its record's once it has started (SH-10).
+    #[serde(default)]
+    pub style: Option<f64>,
 }
 
 /// Breakpoints of a lane in output seconds.
@@ -285,6 +289,9 @@ pub struct SetLogEntry {
     pub rating: Option<crate::feedback::RatingView>,
     /// What it measured, once measured.
     pub measured: Option<MeasuredView>,
+    /// The style its record keeps, 0 (regular) to 1 (funky) (TX-10); absent before TX-10.
+    #[serde(default)]
+    pub style: Option<f64>,
 }
 
 /// `GET /v1/transitions`: this set's played transitions, newest first.
