@@ -1438,9 +1438,10 @@ pub(crate) const SCALE_START_S: [f64; 2] = [5.0, 10.0];
 pub(crate) const SCALE_EXTRA_MB: [f64; 2] = [150.0, 400.0];
 
 /// A library of `n` tracks without `n` songs: one real track from the set, analysed the
-/// normal way, and `n - 1` short distinct WAV files, each given a copy of its analysis, stored
-/// straight into the library under this build's cache key. What start-up reads, plans and
-/// lists is what `n` analysed songs would give; the set starts on the real one.
+/// normal way, and `n - 1` short distinct WAV files, each given a copy of its analysis (and of
+/// Apple's activity analysis, where the real track has one, ST-06), stored straight into the
+/// library under this build's cache key. What start-up reads, plans and lists is what `n`
+/// analysed songs would give, warm; the set starts on the real one.
 fn scale_library(
     out: &Path,
     real: &Path,
@@ -1493,12 +1494,18 @@ fn scale_library(
             _ => None,
         })
         .context("the real track did not analyse")?;
+    let system = lib.system_activity(template.track_id, dj_core::stems::SYSTEM_ACTIVITY_SOURCE)?;
     lib.scan(&dir, &|p: &Path| p.extension().is_some_and(|e| e == "wav"))?;
     lib.enqueue_stale(&key, &dir)?;
     while let Some(job) = lib.claim_job(1)? {
         let mut a = template.clone();
         a.track_id = job.track_id;
         lib.complete_job(&job, &dj_core::analysis::AnalysisOutcome::Complete(a))?;
+        // Warm as an analysed library is: Apple's answer is stored with the analysis, so
+        // start-up does not ask for it again.
+        if let Some(frames) = &system {
+            lib.store_system_activity(job.track_id, frames)?;
+        }
     }
     Ok((dir, db))
 }
