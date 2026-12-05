@@ -216,6 +216,18 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
                     audition_s += started.elapsed().as_secs_f64();
                     repaired += u64::from(done.outcome.repaired());
                     seq += 1;
+                    // What the refusal was about, for the report (TX-13).
+                    let about = format!(
+                        "{:.1} s, {}: {} predicted, {} chosen",
+                        now as f64 / f64::from(sr),
+                        if job.skip.is_some() {
+                            "skip"
+                        } else {
+                            "planned"
+                        },
+                        done.result.predicted.variant(),
+                        done.result.plays.variant()
+                    );
                     let ack = session.command(
                         Command {
                             caller: "audition".into(),
@@ -227,8 +239,8 @@ pub(crate) fn run(args: SoakArgs) -> anyhow::Result<ExitCode> {
                     );
                     if !ack.accepted {
                         // Once: it plays as predicted (as live, where a pick is handed over once).
-                        println!("audition refused: {}", ack.message);
-                        violations.push(format!("audition refused: {}", ack.message));
+                        println!("audition refused: {} ({about})", ack.message);
+                        violations.push(format!("audition refused: {} ({about})", ack.message));
                         refused = Some(chosen_spec);
                     }
                     if let Err(e) = session.check() {
