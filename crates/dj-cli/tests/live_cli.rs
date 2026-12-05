@@ -765,7 +765,7 @@ fn a_set_starts_on_the_first_tracks_and_takes_in_a_track_added_mid_set() {
         state.clone().into(),
         "--mock".into(),
         "--seconds".into(),
-        "150".into(),
+        "300".into(),
     ];
     let args: Vec<&std::ffi::OsStr> = args.iter().map(|s| s.as_os_str()).collect();
     let (mut child, addr) = spawn_serve(&args, &[]);
@@ -811,15 +811,35 @@ fn a_set_starts_on_the_first_tracks_and_takes_in_a_track_added_mid_set() {
     let ask = r#"{"caller":"t","request_id":"n","kind":"play_next","track":"edm_drop_128"}"#;
     let (_, ack) = http(&addr, "POST", "/v1/commands", ask);
     assert!(ack.contains("\"accepted\":true"), "{ack}");
-    let skip = r#"{"caller":"t","request_id":"s","kind":"skip"}"#;
-    let (_, ack) = http(&addr, "POST", "/v1/commands", skip);
-    assert!(ack.contains("\"accepted\":true"), "{ack}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let skips = std::cell::Cell::new(0);
+    let skip = || {
+        skips.set(skips.get() + 1);
+        let body = format!(
+            r#"{{"caller":"t","request_id":"s{}","kind":"skip"}}"#,
+            skips.get()
+        );
+        let (_, ack) = http(&addr, "POST", "/v1/commands", &body);
+        assert!(ack.contains("\"accepted\":true"), "{ack}");
+    };
+    let skipped_from = status(&addr)["playing"]["track"]["name"].clone();
+    skip();
+    // On a loaded machine the analysis ends late, and the request can come when the next
+    // transition is already committed: the skip then plays that one (TX-12) and the request
+    // comes after it. Once that song plays, with the requested one next, the test skips it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
     loop {
         let s = status(&addr);
         if s["playing"]["track"]["name"] == "edm_drop_128" {
             assert_eq!(s["session_id"], session, "the same set");
             break;
+        }
+        if skips.get() == 1
+            && s["playing"]["track"]["name"] != skipped_from
+            && s["pending_skip"].is_null()
+            && s["transition"].is_null()
+            && s["upcoming"][0]["to"]["name"] == "edm_drop_128"
+        {
+            skip();
         }
         assert!(std::time::Instant::now() < deadline, "never played: {s}");
         std::thread::sleep(std::time::Duration::from_millis(250));
