@@ -1,6 +1,6 @@
 // The show on the fixture set, for the mock-ups, the look book and the frame budget (SH-03,
 // SH-04): `#/mock/show` in a kit build. The query sets what is drawn:
-// `?story=blend|cut|echo|stems|loop|edm|pop|tease|mashup|brake|wash&at=<output s>&hold=1&renderer=webgl|canvas&level=<0..5>&pulse=0&unmatched=1&reduce=1`.
+// `?story=blend|cut|echo|stems|loop|edm|pop|tease|mashup|brake|wash|roll&at=<output s>&hold=1&renderer=webgl|canvas&level=<0..5>&pulse=0&unmatched=1&reduce=1`.
 // With `hold=1` it draws the frame at `at` and stops; without, it plays on from `at`.
 // `moments=1` (with `since`, `cause`, `rank`, `skip=1`) adds the DJ's choices as moments;
 // `hud=1` adds the words over the show (title, countdown, song strip) as the console shows
@@ -32,6 +32,7 @@ import {
   measuredByAudition,
   mixFrames,
   onTheBar,
+  proofFrames,
   repairedTransition,
   SOLO,
   STORIES,
@@ -139,6 +140,7 @@ export function ShowFrame({ search }: { search: string }) {
       mix: mixFrames(v),
       engine: engineFrames(v),
       words: wordFrames(v),
+      proof: proofFrames(v),
       bar: onTheBar(v),
     };
   }, []);

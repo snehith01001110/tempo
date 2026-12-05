@@ -291,7 +291,7 @@ export function makeTransition(
 /** The look book's timelines: a 16-bar bass-swap blend, a cut on the one, a 4-bar echo-out;
  * and for SH-10 the blend into the song with stems (entering on its sung breakdown), the blend
  * with the outgoing song playing its bar 77 four times before the pivot, and the song with
- * stems alone. */
+ * stems alone; for SH-11 the recorded roll into a drop, as the engine planned and played it. */
 export type Story =
   | "blend"
   | "cut"
@@ -303,7 +303,8 @@ export type Story =
   | "tease"
   | "mashup"
   | "brake"
-  | "wash";
+  | "wash"
+  | "roll";
 
 /** The stories a URL may ask for. */
 export const STORIES: Story[] = [
@@ -318,6 +319,7 @@ export const STORIES: Story[] = [
   "mashup",
   "brake",
   "wash",
+  "roll",
 ];
 
 /** `beats` beats of song `inId` from its bar `inBar`, warped onto song `outId`'s beats from its
@@ -498,6 +500,7 @@ export interface StoryOpts {
 
 /** The transition a fixture story turns on. */
 export function storyTransition(v: Visuals, story: Story, o: StoryOpts = {}): TransitionDetailView {
+  if (story === "roll") return auditionedTransition();
   if (story === "tease") return makeTease(v);
   if (story === "mashup") return makeMashup(v);
   if (story === "brake" || story === "wash") return makeEffect(v, story);
@@ -560,8 +563,12 @@ export function storyAt(v: Visuals, story: Story, o: StoryOpts = {}): (t: number
   }
   const tr = storyTransition(v, story, o);
   const next = { id: tr.id, skipping: o.skipping ?? false };
-  // As the live console bounds it: the steady play ends where the transition starts.
-  const playing = { track: tr.from, position: 0, rate: 1, at: 0, until: tr.start_s };
+  // As the live console bounds it: the steady play ends where the transition starts. The made
+  // stories start their first song at output 0; a recorded one plays it from its deck's first
+  // warp point.
+  const w0 = story === "roll" ? tr.decks[0]?.warp[0] : undefined;
+  const position = w0 ? w0[1] - w0[0] : 0;
+  const playing = { track: tr.from, position, rate: 1, at: 0, until: tr.start_s };
   const transitions = [tr];
   return (t) => ({
     t,
@@ -706,6 +713,71 @@ export function wordFrames(v: Visuals): { name: string; story: Story; at: number
     const mid = tr.end_s > tr.start_s ? (tr.start_s + tr.end_s) / 2 : tr.start_s - 3;
     out.push({ name: `mix-${story}`, story, at: mid });
   }
+  return out;
+}
+
+/**
+ * The proof of the show (SH-11): the console's words over a mashup passage, a tease, and the
+ * recorded roll into a drop (ahead, its second repeat, the drop, after), at a frame each.
+ */
+export function proofFrames(v: Visuals): { name: string; story: Story; at: number }[] {
+  const roll = storyTransition(v, "roll");
+  const bar = 4 * (60 / (roll.decks[0]?.played_bpm ?? 120));
+  const clips = clipFrames(v).filter((f) =>
+    ["mashup-passage", "tease-ahead", "tease-in"].includes(f.name),
+  );
+  return [
+    ...clips,
+    { name: "roll-ahead", story: "roll", at: roll.start_s - 6 },
+    // In its second repeat: two beats, one, a half, a half (the recorded warp).
+    { name: "roll-in", story: "roll", at: roll.start_s + bar * 0.6 },
+    { name: "roll-drop", story: "roll", at: roll.pivot_s + 0.05 },
+    { name: "roll-after", story: "roll", at: roll.pivot_s + 4 },
+  ];
+}
+
+/**
+ * Every state of the show on frozen data (SH-11), for the mock-ups route (`#/mock`): a name
+ * and the query `#/mock/show` takes. The look book's moments, five points through each mix,
+ * the engine's parts, the clips and effects, the roll, the techniques in words, each with the
+ * console's words over it; a pending skip, Reduce Motion, an unmatched blend, long titles;
+ * the still states; the three sheets; the inspector four ways.
+ */
+export function showStates(v: Visuals): { name: string; query: string }[] {
+  const out: { name: string; query: string }[] = [];
+  const add = (name: string, query: string) => {
+    if (!out.some((x) => x.name === name)) out.push({ name, query });
+  };
+  const words = "hold=1&hud=1&console=1&moments=1";
+  const at = (t: number) => Number(t.toFixed(3));
+  for (const f of [
+    ...lookbook(v),
+    ...mixFrames(v),
+    ...engineFrames(v),
+    ...clipFrames(v),
+    ...proofFrames(v),
+    ...wordFrames(v),
+  ])
+    add(f.name, `story=${f.story}&at=${at(f.at)}&${words}`);
+  const blend = storyTransition(v, "blend");
+  add("skip-pending", `story=blend&at=${at(blend.start_s - 10)}&${words}&skip=1`);
+  add("reduce-motion", `story=blend&at=72&${words}&reduce=1`);
+  add(
+    "unmatched-50",
+    `story=blend&at=${at((blend.start_s + blend.end_s) / 2)}&${words}&unmatched=1`,
+  );
+  add("long-titles", `story=blend&at=72&${words}&tags=1`);
+  for (const state of ["empty", "analysing", "ready", "failed", "stopped", "lost"])
+    add(`still-${state}`, `story=blend&at=72&hold=1&state=${state}`);
+  for (const sheet of ["library", "log", "health"])
+    add(`sheet-${sheet}`, `story=blend&at=72&hold=1&sheet=${sheet}`);
+  add("inspect-next", "story=blend&at=60&hold=1&moments=1&inspect=next");
+  add("inspect-played", "story=echo&at=150&hold=1&moments=1&inspect=played");
+  add(
+    "inspect-auditioned",
+    `story=roll&at=${at(storyTransition(v, "roll").pivot_s + 4)}&hold=1&moments=1&inspect=auditioned`,
+  );
+  add("inspect-repaired", "story=blend&at=60&hold=1&moments=1&inspect=repaired");
   return out;
 }
 

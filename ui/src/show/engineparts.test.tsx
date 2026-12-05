@@ -14,7 +14,10 @@ import { hudOf } from "./hud.ts";
 import {
   engineFrames,
   fixtureVisuals,
+  proofFrames,
   SONGS,
+  STORIES,
+  showStates,
   songId,
   storyInput,
   storyTransition,
@@ -178,6 +181,76 @@ test("the mix panel says which song loops and which pass plays", () => {
   expect(screen.getByRole("region", { name: "The mix" })).toHaveTextContent(
     "A repeats 4 beats · 2 of 4",
   );
+});
+
+test("the recorded roll into a drop (SH-11): its repeats shrink, and the words say so", () => {
+  const tr = storyTransition(v, "roll");
+  expect(tr.template).toBe("roll_drop");
+  const roll = new Map(proofFrames(v).map((f) => [f.name, f.at]));
+  const [run] = loopsOf(tr);
+  expect(run?.passes).toBe(4);
+  expect([run?.beats, run?.lastBeats]).toEqual([2, 0.5]);
+  expect(loopWords(tr, tr.start_s - 5)).toBe("A rolls 2 beats down to half a beat ×4");
+  expect(loopWords(tr, roll.get("roll-in") ?? 0)).toBe(
+    "A rolls 2 beats down to half a beat · 2 of 4",
+  );
+  // Done with the drop: the last pass is half a beat, not the first's two.
+  expect(loopWords(tr, tr.pivot_s + 0.05)).toBe("A rolls 2 beats down to half a beat ×4");
+  // The story plays the outgoing song where its deck has it: the drop lands on the incoming
+  // song's recorded entry.
+  const before = glance(storyInput(v, "roll", tr.start_s - 0.01)).lead;
+  expect(before?.track).toBe(tr.from);
+  expect(before?.position).toBeCloseTo(tr.spec.outgoing_s - 1.4117 - 0.01, 1);
+  const after = glance(storyInput(v, "roll", (roll.get("roll-drop") ?? 0) + 0.2)).lead;
+  expect(after?.track).toBe(tr.to);
+  expect(after?.position).toBeCloseTo(tr.spec.incoming_s + 0.27, 1);
+  // Inside its last, quarter-second passes the song still plays at its own speed: the title
+  // block knows its tempo.
+  for (const dt of [0.8, 1.1, 1.3])
+    expect(glance(storyInput(v, "roll", tr.start_s + dt)).lead?.rate).toBeCloseTo(1, 3);
+  // Six seconds ahead its three repeat marks and a section's name lie within 0.7 s of each
+  // other: drawn, only the nearest stays, and no two words touch.
+  const scene = describeScene(storyInput(v, "roll", roll.get("roll-ahead") ?? 0));
+  expect(scene.labels.filter((l) => l.side === "right").map((l) => l.text)).toEqual([
+    "verse",
+    "↻ 4 of 4",
+    "↻ 3 of 4",
+    "↻ 2 of 4",
+  ]);
+  for (const size of [
+    { width: 1280, height: 720 },
+    { width: 1728, height: 1117 },
+  ]) {
+    const right = project(scene, size).labels.filter((l) => l.align === "left");
+    expect(right.map((l) => l.text)).toEqual(["↻ 2 of 4"]);
+  }
+});
+
+test("the mock-ups route lists every state of the show once (SH-11)", () => {
+  const states = showStates(v);
+  const names = states.map((x) => x.name);
+  expect(new Set(names).size).toBe(names.length);
+  for (const want of [
+    "loud-hook",
+    "blend-50",
+    "cut-on",
+    "mashup-passage",
+    "tease-in",
+    "roll-in",
+    "brake-in",
+    "why-tease",
+    "skip-pending",
+    "reduce-motion",
+    "still-lost",
+    "sheet-health",
+    "inspect-auditioned",
+  ])
+    expect(names).toContain(want);
+  for (const st of states) {
+    const q = new URLSearchParams(st.query);
+    expect(STORIES).toContain(q.get("story"));
+    expect(Number.isFinite(Number(q.get("at")))).toBe(true);
+  }
 });
 
 test("the title block says when a song's stems are ready", () => {

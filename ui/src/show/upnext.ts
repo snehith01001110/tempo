@@ -8,7 +8,7 @@ import type {
   TrackView,
   TransitionDetailView,
 } from "../api/types.gen.ts";
-import { jumpsOf } from "./scene.ts";
+import { type Jump, jumpsOf } from "./scene.ts";
 
 /** The mix panel shows this long before a transition starts, s. */
 export const MIX_LEAD_S = 8;
@@ -49,11 +49,15 @@ export function mixAt(
 }
 
 /** A loop inside a transition (EN-01): which song repeats, how long a pass is (beats of the
- * song, and output seconds), how many passes it plays, and the output times of its jumps. */
+ * song, and output seconds), how many passes it plays, and the output times of its jumps. A
+ * roll (TX-09) repeats ever shorter passes: `lastBeats` and `lastS` are its last pass's (the
+ * one before the last jump, as long as the last pass; a loop's are its `beats` and `passS`). */
 export interface LoopRun {
   deck: "A" | "B";
   beats: number;
   passS: number;
+  lastBeats: number;
+  lastS: number;
   passes: number;
   jumps: number[];
 }
@@ -66,18 +70,24 @@ export function loopsOf(d: TransitionDetailView): LoopRun[] {
     const beat = 60 / Math.max(40, native);
     const rate = (deck.played_bpm ?? native) / native;
     let run: LoopRun | null = null;
+    const beats = (j: Jump) => Math.round(((j.from - j.to) / beat) * 4) / 4;
+    const secs = (j: Jump) => (j.from - j.to) / Math.max(0.01, rate);
     for (const j of jumpsOf(deck.warp)) {
       if (!run || j.pass === 2) {
         run = {
           deck: k === 0 ? "A" : "B",
-          beats: Math.round(((j.from - j.to) / beat) * 4) / 4,
-          passS: (j.from - j.to) / Math.max(0.01, rate),
+          beats: beats(j),
+          passS: secs(j),
+          lastBeats: beats(j),
+          lastS: secs(j),
           passes: j.passes,
           jumps: [],
         };
         out.push(run);
       }
       run.jumps.push(j.u);
+      run.lastBeats = beats(j);
+      run.lastS = secs(j);
     }
   });
   return out.sort((x, y) => (x.jumps[0] ?? 0) - (y.jumps[0] ?? 0));
@@ -85,6 +95,12 @@ export function loopsOf(d: TransitionDetailView): LoopRun[] {
 
 const beatWords = (b: number) =>
   b === 0.5 ? "half a beat" : b === 1 ? "1 beat" : `${b.toLocaleString("en")} beats`;
+
+/** "A repeats 4 beats", or for a roll "A rolls 2 beats down to half a beat". */
+const runWords = (r: LoopRun) =>
+  r.lastBeats === r.beats
+    ? `${r.deck} repeats ${beatWords(r.beats)}`
+    : `${r.deck} rolls ${beatWords(r.beats)} down to ${beatWords(r.lastBeats)}`;
 
 /** The mix panel's line for the loops at `t`: the one playing says which pass it is on;
  * otherwise every loop, briefly. Null when the transition has none. */
@@ -94,11 +110,11 @@ export function loopWords(d: TransitionDetailView, t: number): string | null {
   for (const r of runs) {
     const first = r.jumps[0] ?? 0;
     const last = r.jumps[r.jumps.length - 1] ?? 0;
-    if (t < first - r.passS || t >= last + r.passS) continue;
+    if (t < first - r.passS || t >= last + r.lastS) continue;
     const pass = 1 + r.jumps.filter((u) => u <= t + 1e-9).length;
-    return `${r.deck} repeats ${beatWords(r.beats)} · ${pass} of ${r.passes}`;
+    return `${runWords(r)} · ${pass} of ${r.passes}`;
   }
-  return runs.map((r) => `${r.deck} repeats ${beatWords(r.beats)} ×${r.passes}`).join(", ");
+  return runs.map((r) => `${runWords(r)} ×${r.passes}`).join(", ");
 }
 
 /** Seconds until the next mix at `t`, whole and rounded up; null once it has begun. */

@@ -1,6 +1,7 @@
 // Static mock-ups of every display scene and of the control screen (HU-08), frozen on the
 // recorded fixture set, for the owner to judge before the scenes are wired live. Kit builds
-// only: `#/mock` lists them, `#/mock/<name>` shows one.
+// only: `#/mock` lists them, `#/mock/<name>` shows one. The index lists every state of the
+// show first (SH-11), each a query of `#/mock/show`.
 
 import { type ReactNode, useMemo } from "react";
 import { StatusProvider } from "../api/hooks.tsx";
@@ -16,6 +17,7 @@ import type { Visuals } from "../display/model.ts";
 import { Analysing, Idle, LostVeil, SettleLine } from "../display/Other.tsx";
 import { Reveal, type RevealStep } from "../display/Reveal.tsx";
 import { Solo } from "../display/Solo.tsx";
+import { fixtureVisuals, showStates } from "../show/lookbook.ts";
 import { ShowFrame } from "../show/ShowFrame.tsx";
 import {
   fromBase64,
@@ -192,10 +194,21 @@ function ControlMock() {
 }
 
 export function MockupIndex() {
+  const states = useMemo(() => showStates(fixtureVisuals()), []);
   return (
     <main style={{ padding: "var(--space-5)" }}>
       <h1>Mock-ups</h1>
-      <ul>
+      <h2>The show</h2>
+      <p>Every state of the show, frozen on the recorded fixture set (SH-11).</p>
+      <ul aria-label="States of the show">
+        {states.map((st) => (
+          <li key={st.name}>
+            <a href={`?${st.query}#/mock/show`}>{st.name}</a>
+          </li>
+        ))}
+      </ul>
+      <h2>The M9 scenes</h2>
+      <ul aria-label="M9 scenes">
         {MOCKUPS.map((m) => (
           <li key={m}>
             <a href={`#/mock/${m}`}>{m}</a>

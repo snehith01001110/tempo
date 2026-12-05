@@ -1176,13 +1176,15 @@ export function glance(input: SceneInput): Glance {
   const position = src?.map.song(t) ?? null;
   let lead: Glance["lead"] = null;
   if (d && src && position !== null) {
-    // A one-sided difference at the song's first or last moment (a cut lands at its start).
-    const before = src.map.song(t - 0.25);
-    const after = src.map.song(t + 0.25);
-    const a = before ?? position;
-    const b = after ?? position;
-    const span = (before === null ? 0 : 0.25) + (after === null ? 0 : 0.25);
-    lead = { track: d.track, position, rate: span > 0 ? (b - a) / span : null };
+    // A one-sided difference at the song's first or last moment (a cut lands at its start);
+    // inside a stretch shorter than half a second (a roll's last passes, SH-11), a closer one.
+    const slope = (h: number) => {
+      const before = src.map.song(t - h);
+      const after = src.map.song(t + h);
+      const span = (before === null ? 0 : h) + (after === null ? 0 : h);
+      return span > 0 ? ((after ?? position) - (before ?? position)) / span : null;
+    };
+    lead = { track: d.track, position, rate: slope(0.25) ?? slope(0.02) };
   }
   const gains = states.map((x) => (sourceAt(x, t) ? fader(x, t) : 0));
   const sum = gains.reduce((x, y) => x + y, 0);

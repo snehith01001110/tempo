@@ -104,6 +104,36 @@ export interface ProjectedLabel {
   align: "right" | "left";
 }
 
+/** A word's box as drawn, roughly: its width from the text's length, its height from the size. */
+function wordBox(l: ProjectedLabel) {
+  const w = l.text.length * l.size * 0.62;
+  const x0 = l.align === "left" ? l.x : l.x - w;
+  return { x0, x1: x0 + w, y0: l.y - l.size * 1.2, y1: l.y };
+}
+
+/**
+ * The words on the road with none over another (SH-11: a roll's repeat marks come a fraction
+ * of a second apart and would pile up far ahead): nearest first, a farther word whose box
+ * would touch one kept is left out. `z` is each word's distance ahead, s. Pure.
+ */
+export function apart(labels: ProjectedLabel[], z: number[]): ProjectedLabel[] {
+  const order = labels.map((_, i) => i).sort((a, b) => (z[a] ?? 0) - (z[b] ?? 0));
+  const kept: number[] = [];
+  for (const i of order) {
+    const l = labels[i];
+    if (!l) continue;
+    const b = wordBox(l);
+    const touches = kept.some((j) => {
+      const k = labels[j];
+      if (!k) return false;
+      const c = wordBox(k);
+      return b.x0 < c.x1 && c.x0 < b.x1 && b.y0 < c.y1 && c.y0 < b.y1;
+    });
+    if (!touches) kept.push(i);
+  }
+  return kept.sort((a, b) => a - b).flatMap((i) => (labels[i] ? [labels[i]] : []));
+}
+
 export interface Frame {
   width: number;
   height: number;
@@ -250,7 +280,7 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
   });
   const ny = nowY(v);
   const road = roadPx(v);
-  const labels: ProjectedLabel[] = scene.labels.map((l) => {
+  const placed: ProjectedLabel[] = scene.labels.map((l) => {
     const k = depthScale(l.z);
     const edge = l.side === "left" ? l.offset - 0.5 : l.offset + 0.5;
     const pad = 10 * k;
@@ -267,6 +297,10 @@ export function project(scene: Scene, v: Viewport, palette: ShowPalette = DEFAUL
       align: l.side === "left" ? "right" : "left",
     };
   });
+  const labels = apart(
+    placed,
+    scene.labels.map((l) => l.z),
+  );
   const gate = scene.gate
     ? (() => {
         const g = scene.gate;
