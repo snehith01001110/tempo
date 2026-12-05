@@ -1,6 +1,6 @@
 # ADR 0050: Leave and enter like a DJ
 
-Status: Accepted (2026-12-04). M10 TX-05. Amends ADR 0022 (S10 for short families) and
+Status: Accepted (2026-12-04), amended 2026-12-05 (TX-13). M10 TX-05. Amends ADR 0022 (S10 for short families) and
 ADR 0034 (the order of the repairs for a vocal cut).
 
 ## Context
@@ -71,3 +71,16 @@ echo-out (ADR 0034 listed the echo-out first); a later exit keeps the family.
   reads lines from whichever source the audit uses, so stems change only the lines.
 - The weights are first guesses, chosen so that an event outweighs a few LU of level but
   not a predicted gate; they are configuration and documented in `dj_core::config`.
+
+## Amendment (2026-12-05, TX-13): a filter fade's entry stays in the entry window
+
+A filter fade into a song that starts without a beat takes the latest phrase start of that
+beatless stretch that leaves room for the shortest fade, so that the song's beat arrives as
+the outgoing one leaves. In a song beatless for most of its length (an overture, an ambient
+piece) that phrase start lay near the song's end: on the real set such songs were entered at
+about 70 % of their length and played 17 to 36 s before the next transition, five of the
+33 failing transitions of TX-11's runs were on or next to them, and the listener never heard
+the song. The phrase start is now also at most where every other entry may be
+(`selection.entry_until_fraction` of the song, unless the entry point itself is later), so
+the fade lasts its usual length and the song keeps most of its length after it.
+`PLANNER_VERSION` is 15.

@@ -39,7 +39,7 @@ use dj_core::timeline::TimelineError;
 /// Version of what the planner plays. Bump it whenever planning, templates, prediction or
 /// compilation change what is played for the same inputs, so feedback records (ADR 0027) say
 /// which planner made each transition.
-pub const PLANNER_VERSION: u32 = 14;
+pub const PLANNER_VERSION: u32 = 15;
 
 /// Planning errors.
 #[derive(Debug, thiserror::Error)]

@@ -1911,14 +1911,23 @@ fn unsynced(
                 // B starts in its beatless stretch on one of its phrase starts (S10): the
                 // latest one that leaves room for the shortest fade. The fade lasts at most
                 // `cap`; where A has filtered away, B's intro carries the mix alone until its
-                // beat, so it must be loud enough to.
+                // beat, so it must be loud enough to. Never past B's entry window
+                // (`entry_until_fraction`) unless the entry itself is: in a song beatless for
+                // most of its length the latest phrase start lay near its end, and B played
+                // 17 to 36 s from 70 % of its length before the next transition (TX-13).
                 let min_s = f64::from(tr.filter_fade_min_beats) * period;
-                let b_in =
-                    p.b.phrase_starts
-                        .iter()
-                        .rev()
-                        .filter_map(|&bar| p.b.bar_time(bar))
-                        .find(|&t| t >= entry.time - EPS_S && t + min_s <= b_end + EPS_S);
+                let (b_start, b_stop) = p.b.audible();
+                let latest = (b_start + cfg.selection.entry_until_fraction * (b_stop - b_start))
+                    .max(entry.time);
+                let b_in = p
+                    .b
+                    .phrase_starts
+                    .iter()
+                    .rev()
+                    .filter_map(|&bar| p.b.bar_time(bar))
+                    .find(|&t| {
+                        t >= entry.time - EPS_S && t <= latest + EPS_S && t + min_s <= b_end + EPS_S
+                    });
                 let floor = p.a.level_db(exit.time - 1.5).min(p.b.level_db(b_end + 3.0))
                     - tr.filter_fade_max_dip_lu;
                 b_in.filter(|_| p.b.level_db(b_end - 1.5) >= floor)
