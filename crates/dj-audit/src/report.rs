@@ -165,6 +165,9 @@ pub struct SetsSummary {
     pub range_min: usize,
     /// V4: share of all transitions that declare a moment.
     pub moments_share: f32,
+    /// V5: the lowest and highest set's median share of a song played (TX-10).
+    #[serde(default)]
+    pub song_length: Option<[f32; 2]>,
     /// V6: the largest level step between neighbours in any set, LU.
     pub level_step_worst_lu: f32,
     /// V6: neighbours over the gate, over all sets.
@@ -226,6 +229,12 @@ pub fn summarize_sets(sets: &[SetScorecard]) -> Option<SetsSummary> {
         variant_repeats: sets.iter().map(|s| s.variant_repeats).sum(),
         range_min: sets.iter().map(|s| s.range).min().unwrap_or(0),
         moments_share: sets.iter().map(|s| s.moments.0).sum::<usize>() as f32 / total.max(1) as f32,
+        song_length: sets
+            .iter()
+            .filter_map(|s| s.song_length)
+            .fold(None, |acc: Option<[f32; 2]>, x| {
+                Some(acc.map_or([x, x], |[lo, hi]| [lo.min(x), hi.max(x)]))
+            }),
         level_step_worst_lu: sets.iter().map(|s| s.level_steps.0).fold(0.0, f32::max),
         level_steps_over: sets.iter().map(|s| s.level_steps.1).sum(),
         stems_used: {
@@ -466,7 +475,7 @@ pub fn summary_text(s: &Summary) -> String {
     if let Some(v) = &s.sets {
         let _ = writeln!(
             o,
-            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 n/a; V6 level steps over 3 LU {} (largest {:.1} LU); V7 {}; V8 mashup passages {}",
+            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 {}; V6 level steps over 3 LU {} (largest {:.1} LU); V7 {}; V8 mashup passages {}",
             v.sets,
             v.judged,
             v.passing,
@@ -475,6 +484,10 @@ pub fn summary_text(s: &Summary) -> String {
             v.variant_repeats,
             v.range_min,
             v.moments_share * 100.0,
+            v.song_length.map_or_else(
+                || "n/a".to_owned(),
+                |[lo, hi]| format!("song played {:.0} to {:.0} %", lo * 100.0, hi * 100.0)
+            ),
             v.level_steps_over,
             v.level_step_worst_lu,
             v.stems_used.map_or_else(
@@ -531,13 +544,15 @@ fn set_html(s: &SetScorecard) -> String {
         o,
         "<table><tr><td>V1 spread</td><td>{spread}</td><td>V2 runs</td><td>{} family, {} variant</td></tr>\
          <tr><td>V3 range</td><td>{} families</td><td>V4 moments</td><td>{} ({:.0} %)</td></tr>\
-         <tr><td>V5 song length</td><td>{na}</td><td>V6 level steps</td><td>{} over 3 LU, largest {:.1} LU</td></tr>\
+         <tr><td>V5 song length</td><td>{}</td><td>V6 level steps</td><td>{} over 3 LU, largest {:.1} LU</td></tr>\
          <tr><td>V7 stems used</td><td>{}</td><td>V8 wow inventory</td><td>{} mashup passages</td></tr></table>",
         s.family_runs,
         s.variant_repeats,
         s.range,
         s.moments.0,
         s.moments.1 * 100.0,
+        s.song_length
+            .map_or_else(|| na.to_owned(), |x| format!("{:.0} % played", x * 100.0)),
         s.level_steps.1,
         s.level_steps.0,
         s.stems_used.map_or_else(

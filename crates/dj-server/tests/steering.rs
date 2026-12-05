@@ -136,3 +136,25 @@ fn steering_survives_a_restart() {
     r.update(0, 0);
     assert!(!r.plan().order().contains(&pick));
 }
+
+/// The style (TX-10, ADR 0036): set by a command, refused outside 0 to 1, said in the
+/// status, kept in the snapshot and back after a restart.
+#[test]
+fn the_style_is_set_kept_and_restored() {
+    use dj_server::StyleValue;
+    let cfg = Config::default();
+    let (mut s, now) = fresh();
+    assert_eq!(s.style_value(), cfg.planner.variety.style);
+    let ack = send(&mut s, CommandKind::Style(StyleValue(1.5)), now);
+    assert!(!ack.accepted, "{ack:?}");
+    let ack = send(&mut s, CommandKind::Style(StyleValue(0.0)), now);
+    assert!(ack.accepted, "{ack:?}");
+    assert_eq!(s.style_value(), 0.0);
+    assert_eq!(s.status(now).style, 0.0);
+    s.check().unwrap();
+    let snap: Snapshot =
+        serde_json::from_str(&serde_json::to_string(&s.snapshot(now)).unwrap()).unwrap();
+    assert_eq!(snap.style, Some(0.0));
+    let r = Session::resume(planner(&cfg), &cfg, &snap).unwrap();
+    assert_eq!(r.style_value(), 0.0);
+}

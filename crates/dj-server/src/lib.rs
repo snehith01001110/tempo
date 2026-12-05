@@ -40,7 +40,9 @@ pub use library::{KeyNotation, LibraryTrack, LibraryView, library_tracks};
 pub use licence::{LicenceAck, LicenceCommand, LicenceState, LicenceView, Licensing};
 pub use record::{Cause, RecordContext, TransitionRecord};
 pub use schema::api_schema;
-pub use session::{Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot};
+pub use session::{
+    Ack, Command, CommandKind, LogEntry, Session, SessionStatus, Snapshot, StyleValue,
+};
 pub use signals::{SignalKind, SignalLine, signal, signal_for_command};
 pub use transition_detail::{MeasuredView, SetLogEntry, SetLogView, TransitionDetailView};
 pub use ui::UiFiles;

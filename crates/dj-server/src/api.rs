@@ -114,6 +114,25 @@ pub enum ApiKind {
         /// The technique.
         template: TemplateKind,
     },
+    /// Play at this style from the next transition planned (TX-10): 0 regular to 1 funky.
+    /// `POST /v1/style` sends it too.
+    Style {
+        /// The style, 0 to 1.
+        value: crate::session::StyleValue,
+    },
+}
+
+/// `POST /v1/style`: the set's style (TX-10, ADR 0036).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StyleCommand {
+    /// The style, 0 (regular) to 1 (funky).
+    pub value: crate::session::StyleValue,
+    /// Who sends it (default `api`).
+    #[serde(default)]
+    pub caller: Option<String>,
+    /// Caller-chosen id, echoed in the acknowledgement (default `style`).
+    #[serde(default)]
+    pub request_id: Option<String>,
 }
 
 /// A command as it arrives over HTTP.
@@ -330,6 +349,10 @@ pub struct StatusView {
     /// A skip waiting to start: what the DJ will do (ADR 0026).
     #[serde(default)]
     pub pending_skip: Option<PendingSkipView>,
+    /// The style the set plays at, 0 (regular) to 1 (funky) (TX-10); `null` before a set
+    /// plays.
+    #[serde(default)]
+    pub style: Option<f64>,
     /// The music folder: none yet, being analysed, playing, or failed.
     pub library: LibraryStatus,
     /// Health counters.
@@ -549,6 +572,7 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
                 };
                 let app = Router::new()
                     .route("/v1/commands", post(command))
+                    .route("/v1/style", post(style))
                     .route("/v1/feedback", post(feedback))
                     .route("/v1/feedback/summary", get(feedback_summary))
                     .route("/v1/tracks/{id}", get(track_detail))
@@ -602,6 +626,21 @@ pub fn serve(listen: SocketAddr, options: ApiOptions) -> std::io::Result<(ApiSer
             personal_build: options.personal_build,
         },
     ))
+}
+
+/// `POST /v1/style`: the style as a command (TX-10).
+async fn style(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<StyleCommand>,
+) -> Response {
+    let cmd = ApiCommand {
+        caller: body.caller.unwrap_or_else(|| "api".to_owned()),
+        request_id: body.request_id.unwrap_or_else(|| "style".to_owned()),
+        idempotency_key: None,
+        kind: ApiKind::Style { value: body.value },
+    };
+    command(State(state), headers, axum::Json(cmd)).await
 }
 
 async fn command(

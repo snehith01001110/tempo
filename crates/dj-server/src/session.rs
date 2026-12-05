@@ -83,6 +83,10 @@ pub struct Snapshot {
     /// Absent in snapshots written before it existed.
     #[serde(default)]
     pub requested: Vec<TrackId>,
+    /// The style the set played at (TX-10); absent in snapshots written before it existed,
+    /// which resume at the configured style.
+    #[serde(default)]
+    pub style: Option<f64>,
 }
 
 /// What an operator (or, later, a guest) asks for.
@@ -126,6 +130,9 @@ pub enum CommandKind {
     /// the timing was. Applied only while the transition it settles is still the next one
     /// and not committed.
     Auditioned(Box<dj_planner::AuditionResult>),
+    /// Play at this style from the next replan on (TX-10, `POST /v1/style`): 0 regular to 1
+    /// funky. Logged like any command, so a replay plays each transition at the style it had.
+    Style(StyleValue),
     /// The set's pool of tracks changed (PF-03): `added` finished analysis (or came back),
     /// `removed` left the folder. Sent by the engine, never by a client, and logged like any
     /// command, so a replay of the log sees the pool grow at the same moments. The first such
@@ -137,6 +144,14 @@ pub enum CommandKind {
         removed: Vec<TrackId>,
     },
 }
+
+/// A style value, 0 (regular) to 1 (funky) (TX-10, ADR 0036). Never NaN (commands with one
+/// are refused before they reach a session), so equality is total.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct StyleValue(pub f64);
+
+impl Eq for StyleValue {}
 
 /// A command with its provenance (ADR 0015).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +194,8 @@ pub struct LogEntry {
 /// A snapshot for operators.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionStatus {
+    /// The style the set plays at, 0 (regular) to 1 (funky) (TX-10).
+    pub style: f64,
     /// Output position, in seconds.
     pub now_s: f64,
     /// The track playing (the incoming one once a transition has started).
@@ -618,6 +635,7 @@ impl Session {
                 }
             }
             CommandKind::Auditioned(r) => self.auditioned(r, now, &command.request_id),
+            CommandKind::Style(style) => self.style(style.0, now, &command.request_id),
             CommandKind::Library { .. } => Self::reject(
                 &command.request_id,
                 "the pool of tracks changes with the folder, not by command",
@@ -675,6 +693,36 @@ impl Session {
             .collect()
     }
 
+    /// The style the set plays at, 0 (regular) to 1 (funky) (TX-10).
+    pub fn style_value(&self) -> f64 {
+        self.planner.style()
+    }
+
+    /// `style`: plays at it from the next replan on. Committed transitions keep the style
+    /// they were planned at.
+    fn style(&mut self, style: f64, now: u64, request_id: &str) -> Ack {
+        if !(0.0..=1.0).contains(&style) {
+            return Self::reject(request_id, "the style is a number from 0 to 1");
+        }
+        // Planners made later (the pool changes) start from the session's config.
+        self.config.planner.variety.style = style;
+        if !self.planner.set_style(style) {
+            return Ack {
+                request_id: request_id.to_owned(),
+                accepted: true,
+                effective_at_s: None,
+                message: format!("style already {style:.2}"),
+            };
+        }
+        self.replan(now);
+        Ack {
+            request_id: request_id.to_owned(),
+            accepted: true,
+            effective_at_s: None,
+            message: format!("style {style:.2} from the next transition planned"),
+        }
+    }
+
     /// What a restart needs to resume from output position `now`.
     pub fn snapshot(&self, now: u64) -> Snapshot {
         let order = self.plan.order();
@@ -711,6 +759,7 @@ impl Session {
             },
             forced: self.forced,
             taken: self.taken.clone(),
+            style: Some(self.planner.style()),
         }
     }
 
@@ -722,6 +771,15 @@ impl Session {
         snapshot: &Snapshot,
     ) -> Result<Self, PlanError> {
         let sr = f64::from(config.engine.sample_rate_hz);
+        // The style the set had (TX-10): this config and its planners play at it.
+        let mut planner = planner;
+        let mut config = config.clone();
+        if let Some(style) = snapshot.style.filter(|s| s.is_finite()) {
+            let style = style.clamp(0.0, 1.0);
+            config.planner.variety.style = style;
+            planner.set_style(style);
+        }
+        let config = &config;
         let opening = planner.begin_at(snapshot.current, snapshot.position_s, RESUME_FADE_S)?;
         let compiled = compile(&planner, &opening, config)?;
         let known: Vec<TrackId> = snapshot
@@ -1787,7 +1845,7 @@ impl Session {
                 .map(|(hole_lu, jump_db)| Predicted { hole_lu, jump_db }),
             cause: self.cause(i),
             cut_short: step.cut_short.is_some(),
-            style: None,
+            style: Some(self.planner.style()),
             situation: Situation {
                 played,
                 position: self.prior.len() + i + 1,
@@ -1999,6 +2057,7 @@ impl Session {
             .map(|src| src / self.sr);
         let rate = clip.and_then(|c| c.warp.ratio_at(now));
         SessionStatus {
+            style: self.planner.style(),
             now_s: self.s(now),
             current,
             transition,

@@ -12,7 +12,7 @@
 # beat model from models/ (fetched if missing); output under target/eval/<date>-<label>/.
 # Per-seed reports name the owner's files and stay there; summary.json and the printed
 # aggregate have no names and are the only things copied into docs/. Extra arguments go to
-# `dj audit` (for example `--style 0.5` once the planner has a style).
+# `dj audit` (for example `--style 0` to plan at another style, ADR 0036).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,6 +56,9 @@ side_by_side() {
       row("V2 family runs / variant repeats"; if .sets then "\(.sets.family_runs) / \(.sets.variant_repeats)" else null end),
       row("V3 range, poorest set"; .sets.range_min),
       row("V4 moments"; .sets.moments_share | pct),
+      row("V5 song played, lowest / highest set"; if .sets.song_length then "\(.sets.song_length[0] | pct) / \(.sets.song_length[1] | pct)" else null end),
+      row("V7 stems used"; .sets.stems_used | pct),
+      row("V8 mashup passages"; .sets.mashup_passages),
       row("V6 level steps over 3 LU"; .sets.level_steps_over),
       row("audition: first picks rejected / repaired"; if .audition then "\(.audition.rejected) / \(.audition.repaired)" else null end),
       row("audition: none passed / renders"; if .audition then "\(.audition.none_passed) / \(.audition.renders)" else null end),

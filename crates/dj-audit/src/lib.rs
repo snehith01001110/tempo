@@ -22,6 +22,6 @@ pub use metrics::{Gates, Impact, Scorecard, TransitionMeasure};
 pub use run::{
     Audit, AuditError, AuditExtras, AuditTrack, AuditTransition, LIMITER_HOLD_DB,
     LIMITER_HOLD_MAX_S, MeasuredTransition, audit, audit_with_stems, limiter_hold_s,
-    score_transition,
+    score_transition, uses_stems,
 };
 pub use set::{SetGates, SetScorecard};

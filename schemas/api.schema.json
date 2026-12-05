@@ -178,6 +178,24 @@
             "template"
           ],
           "type": "object"
+        },
+        {
+          "description": "Play at this style from the next transition planned (TX-10): 0 regular to 1 funky.\n`POST /v1/style` sends it too.",
+          "properties": {
+            "kind": {
+              "const": "style",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/StyleValue",
+              "description": "The style, 0 to 1."
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -2949,6 +2967,15 @@
           "description": "Identifies the server process. It changes when `dj serve` restarts (including\n`--resume`), when output time and `revision` start again from zero.",
           "type": "string"
         },
+        "style": {
+          "default": null,
+          "description": "The style the set plays at, 0 (regular) to 1 (funky) (TX-10); `null` before a set\nplays.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "transition": {
           "anyOf": [
             {
@@ -2979,6 +3006,7 @@
         "upcoming",
         "requests",
         "pending_skip",
+        "style",
         "library",
         "metrics",
         "feedback"
@@ -3072,6 +3100,40 @@
         "full"
       ],
       "type": "object"
+    },
+    "StyleCommand": {
+      "description": "`POST /v1/style`: the set's style (TX-10, ADR 0036).",
+      "properties": {
+        "caller": {
+          "default": null,
+          "description": "Who sends it (default `api`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "default": null,
+          "description": "Caller-chosen id, echoed in the acknowledgement (default `style`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/StyleValue",
+          "description": "The style, 0 (regular) to 1 (funky)."
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "StyleValue": {
+      "description": "A style value, 0 (regular) to 1 (funky) (TX-10, ADR 0036). Never NaN (commands with one\nare refused before they reach a session), so equality is total.",
+      "format": "double",
+      "type": "number"
     },
     "SwapPoint": {
       "description": "Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of\nthe overlap where B's own material carries the mix, else the overlap's last beat.",

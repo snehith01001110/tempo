@@ -58,9 +58,10 @@ curl -s localhost:7878/v1/status -H "Authorization: Bearer $token"
 | `caller` | string | Who sends it (operator, booth tablet, later a guest). Recorded in the command log. |
 | `request_id` | string | Chosen by the caller, echoed in the acknowledgement. |
 | `idempotency_key` | string, optional | Commands with the same key are applied once; a repeat gets the first acknowledgement, also after the engine restarts (the keys are read back from `commands.jsonl` in the state directory). The `Idempotency-Key` header fills it when the body leaves it out. |
-| `kind` | `play_next`, `play_soon`, `skip`, `take`, `veto`, `technique`, `status` | What is asked. |
+| `kind` | `play_next`, `play_soon`, `skip`, `take`, `veto`, `technique`, `style`, `status` | What is asked. |
 | `track` | string | For `play_next`, `play_soon` and `take` (and optionally `veto`): a track id (64 hex digits) or file name (or an unambiguous start of it). |
 | `template` | string | For `technique`: one of the planner's techniques (`echo_out`, …). |
+| `value` | number | For `style`: the style, 0 (regular) to 1 (funky). |
 | `within` | integer, optional | For `play_soon`: the deadline in tracks (default `planner.requests.play_soon_default_within`). |
 
 ```sh
@@ -106,6 +107,11 @@ Semantics (ADR 0015):
   request for it still plays it. Refused once its transition has started (use Skip).
 - **`technique`:** the next transition uses this technique, if the pair allows it, until it
   starts or the next song changes; otherwise refused with the techniques it allows.
+- **`style`:** the set plays at this style (0 regular to 1 funky, ADR 0036) from the next
+  transition planned; committed transitions keep theirs. `POST /v1/style` with
+  `{"value": 0.7}` (optionally `caller` and `request_id`) sends the same command. The status
+  says the style (`style`), `session.json` keeps it and every transition record holds the
+  style it was planned at.
 - **`status`:** changes nothing.
 
 ## Feedback
@@ -447,7 +453,8 @@ In `--state-dir` (default `$DJ_HOME`):
 - `session.json` is written atomically every `engine.output.persist_interval_ms` and on exit.
   It holds the sounding track and its position, the tracks played before it, the forced queue,
   the `play_soon` deadlines, which queued tracks were requested (rather than added by the
-  planner as bridges) or taken from the shortlist, the vetoes and a forced technique.
+  planner as bridges) or taken from the shortlist, the vetoes, a forced technique and the
+  style.
 - `commands.jsonl` gets one line per command: arrival time, the command with its caller,
   request id and idempotency key, and the acknowledgement. Changes of the set's pool are
   logged the same way, with caller `library` and kind `library` (`added` and `removed` track

@@ -26,6 +26,7 @@ pub fn api_schema() -> Result<Value, String> {
         .for_deserialize()
         .into_generator();
     add::<ApiCommand>(&mut requests);
+    add::<crate::api::StyleCommand>(&mut requests);
     add::<FolderCommand>(&mut requests);
     add::<PlayCommand>(&mut requests);
     add::<FeedbackCommand>(&mut requests);
@@ -145,7 +146,8 @@ mod tests {
                 "status",
                 "take",
                 "veto",
-                "technique"
+                "technique",
+                "style"
             ]
         );
     }

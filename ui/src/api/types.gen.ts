@@ -123,6 +123,24 @@ export type ApiCommand =
     kind: "technique";
     /** The technique. */
     template: TemplateKind;
+  }
+  /**
+   * Play at this style from the next transition planned (TX-10): 0 regular to 1 funky.
+   * `POST /v1/style` sends it too.
+   */
+  | {
+    /** Who sends it. */
+    caller: string;
+    /**
+     * Applied once per key; repeats get the first acknowledgement. The `Idempotency-Key`
+     * header fills it when the body leaves it out.
+     */
+    idempotency_key?: string | null;
+    /** Caller-chosen id, echoed in the acknowledgement. */
+    request_id: string;
+    kind: "style";
+    /** The style, 0 to 1. */
+    value: StyleValue;
   };
 
 /** What a record or an audit keeps of an audition (TX-04). */
@@ -1029,6 +1047,11 @@ export type StatusView = {
    * `--resume`), when output time and `revision` start again from zero.
    */
   session_id: string;
+  /**
+   * The style the set plays at, 0 (regular) to 1 (funky) (TX-10); `null` before a set
+   * plays.
+   */
+  style: number | null;
   /** The transition in progress. */
   transition: TransitionView | null;
   /** The next transitions. */
@@ -1061,6 +1084,22 @@ export type StemsView = {
   /** Tracks of the folder. */
   total: number;
 };
+
+/** `POST /v1/style`: the set's style (TX-10, ADR 0036). */
+export type StyleCommand = {
+  /** Who sends it (default `api`). */
+  caller?: string | null;
+  /** Caller-chosen id, echoed in the acknowledgement (default `style`). */
+  request_id?: string | null;
+  /** The style, 0 (regular) to 1 (funky). */
+  value: StyleValue;
+};
+
+/**
+ * A style value, 0 (regular) to 1 (funky) (TX-10, ADR 0036). Never NaN (commands with one
+ * are refused before they reach a session), so equality is total.
+ */
+export type StyleValue = number;
 
 /**
  * Where a blend hands the low end from A to B (ADR 0033): the first bar from this share of

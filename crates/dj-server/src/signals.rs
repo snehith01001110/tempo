@@ -148,6 +148,7 @@ pub fn signal_for_command(
         | CommandKind::StemsGone(_)
         | CommandKind::MashupFits(_)
         | CommandKind::Auditioned(_)
+        | CommandKind::Style(_)
         | CommandKind::Library { .. } => return None,
     };
     let mut line = signal(session, session_id, now, sample_rate_hz, kind, at_unix_ms);

@@ -125,6 +125,17 @@ fn commands_status_metrics_and_events() {
     assert!(ack.accepted);
     assert_eq!(ack.effective_at_s, Some(12.5));
 
+    // The style (TX-10): its own route, the same command.
+    let (code, body) = http(
+        addr,
+        "POST",
+        "/v1/style",
+        &[("Content-Type", "application/json")],
+        r#"{"value":0.25}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    assert!(serde_json::from_str::<Ack>(&body).unwrap().accepted);
+
     let (code, body) = http(addr, "GET", "/v1/status", &[], "");
     assert_eq!(code, 200);
     let v: StatusView = serde_json::from_str(&body).unwrap();
@@ -174,7 +185,13 @@ fn commands_status_metrics_and_events() {
         stop.store(true, std::sync::atomic::Ordering::Release);
     });
     let (seen, link) = control.join().unwrap();
-    assert_eq!(seen.len(), 1);
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        seen[1].kind,
+        ApiKind::Style {
+            value: dj_server::StyleValue(0.25)
+        }
+    );
     assert_eq!(seen[0].caller, "booth");
     assert_eq!(seen[0].idempotency_key.as_deref(), Some("k-1"));
     assert_eq!(

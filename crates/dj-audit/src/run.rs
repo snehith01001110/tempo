@@ -614,12 +614,22 @@ pub fn audit_with_stems(
         })
         .collect();
     let bodies: Vec<f32> = tracks.iter().map(|t| t.body_lufs).collect();
-    let set = set::score_set(
+    let mut set = set::score_set(
         &entries,
         &bodies,
         extras.style,
         extras.stems,
         &SetGates::default(),
+    );
+    let spans = |id: TrackId| {
+        analyses
+            .get(&id)
+            .map(|a| (a.bounds.start_s, a.bounds.end_s))
+    };
+    set::judge_song_length(
+        &mut set,
+        set::song_length(&extras.specs, &spans),
+        extras.style,
     );
     Ok(Audit {
         gates,

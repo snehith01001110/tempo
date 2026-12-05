@@ -68,6 +68,7 @@ export const status = (over: Partial<StatusView> = {}): StatusView => ({
   upcoming: [],
   requests: [],
   pending_skip: null,
+  style: 0.5,
   library: {
     folder: "/Users/dj/Music/set",
     state: "ready",

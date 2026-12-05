@@ -67,6 +67,66 @@ pub fn moments_band(style: f64) -> (f32, f32) {
     }
 }
 
+/// V5's band at a style value (TX-10, ADR 0036): the median share of a song that is played,
+/// lowest and highest. A regular set lets songs play out, a funky one moves on: the bands fall
+/// as the style rises.
+pub fn song_length_band(style: f64) -> (f32, f32) {
+    if style < 0.25 {
+        (0.60, 1.0)
+    } else if style < 0.75 {
+        (0.45, 0.75)
+    } else {
+        (0.0, 0.60)
+    }
+}
+
+/// V5: the median share of a song that is played (TX-10), over every song that both arrives
+/// and leaves by a transition in `specs` (the set's transitions in order): from where it is at
+/// its arrival's pivot (`incoming_s`) to where it is at its departure's (`outgoing_s`), over
+/// its audible span (`spans`, seconds of the song). `None` with fewer than two transitions.
+pub fn song_length(
+    specs: &[dj_core::transition::TransitionSpec],
+    spans: &dyn Fn(dj_core::ids::TrackId) -> Option<(f64, f64)>,
+) -> Option<f32> {
+    let mut shares: Vec<f64> = specs
+        .windows(2)
+        .filter(|w| w[0].incoming == w[1].outgoing)
+        .filter_map(|w| {
+            let (start, end) = spans(w[1].outgoing)?;
+            let span = end - start;
+            (span > 1e-6).then(|| ((w[1].outgoing_s - w[0].incoming_s) / span).clamp(0.0, 1.0))
+        })
+        .collect();
+    if shares.is_empty() {
+        return None;
+    }
+    shares.sort_by(f64::total_cmp);
+    let n = shares.len();
+    let median = if n % 2 == 1 {
+        shares[n / 2]
+    } else {
+        0.5 * (shares[n / 2 - 1] + shares[n / 2])
+    };
+    Some(median as f32)
+}
+
+/// Adds V5 to `card` (TX-10): the median share played, and a failure when the set is judged
+/// and planned with a style whose band it misses.
+pub fn judge_song_length(card: &mut SetScorecard, share: Option<f32>, style: Option<f64>) {
+    card.song_length = share;
+    if let (true, Some(share), Some(style)) = (card.judged, share, style) {
+        let (lo, hi) = song_length_band(style);
+        if share < lo - 1e-6 || share > hi + 1e-6 {
+            card.failures.push(format!(
+                "song length: {:.0} % played (band {:.0} to {:.0} % at style {style:.2})",
+                share * 100.0,
+                lo * 100.0,
+                hi * 100.0
+            ));
+        }
+    }
+}
+
 /// One transition as the set scorecard sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetEntry {
@@ -99,7 +159,7 @@ pub struct SetScorecard {
     /// V4: transitions that declare a moment, and the share of moments (a tease and recall or
     /// a loop-in counting half, TX-08).
     pub moments: (usize, f32),
-    /// V5: median share of a song that is played (not applicable until TX-10).
+    /// V5: median share of a song that is played (TX-10, [`song_length`]).
     pub song_length: Option<f32>,
     /// V6: the largest body level difference between neighbouring songs, LU, and how many
     /// neighbours differ by more than the gate.
@@ -348,6 +408,45 @@ mod tests {
         }
         let s = score_set(&entries, &[], None, false, &SetGates::default());
         assert_eq!(s.range, 2);
+    }
+
+    #[test]
+    fn song_length_is_the_median_share_between_pivots_and_judged_by_style() {
+        use dj_core::ids::TrackId;
+        use dj_core::transition::TransitionSpec;
+        let id = |n: u8| TrackId(dj_core::ids::Digest::of_bytes(&[n]));
+        // Songs 1 and 2 play from 20 s to 120 s and from 10 s to 70 s of 200 s spans.
+        let step = |a: u8, b: u8, out_s: f64, in_s: f64| TransitionSpec {
+            template: TemplateKind::EchoOut,
+            express: false,
+            outgoing: id(a),
+            incoming: id(b),
+            outgoing_bar: None,
+            outgoing_s: out_s,
+            incoming_bar: None,
+            incoming_s: in_s,
+            length_beats: 16,
+            length_s: 8.0,
+            tempo: dj_core::transition::TempoPlan::Native,
+            pitch_shift_semitones: 0,
+            params: Default::default(),
+        };
+        let specs = [
+            step(0, 1, 150.0, 20.0),
+            step(1, 2, 120.0, 10.0),
+            step(2, 3, 70.0, 0.0),
+        ];
+        let spans = |_: TrackId| Some((0.0, 200.0));
+        let share = song_length(&specs, &spans).unwrap();
+        assert!((share - 0.4).abs() < 1e-6, "{share}");
+        let entries: Vec<SetEntry> = (0..12).map(|i| entry("x", i)).collect();
+        let mut card = score_set(&entries, &[], Some(0.0), false, &SetGates::default());
+        judge_song_length(&mut card, Some(share), Some(0.0));
+        assert!(card.failures.iter().any(|f| f.starts_with("song length")));
+        let mut card = score_set(&entries, &[], Some(1.0), false, &SetGates::default());
+        judge_song_length(&mut card, Some(share), Some(1.0));
+        assert!(!card.failures.iter().any(|f| f.starts_with("song length")));
+        assert_eq!(card.song_length, Some(share));
     }
 
     #[test]

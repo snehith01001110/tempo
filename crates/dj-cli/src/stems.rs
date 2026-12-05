@@ -654,10 +654,13 @@ impl Separation {
         let with_layer = dj_library::Library::open(db)
             .and_then(|lib| lib.stem_layer_tracks(&separator))
             .unwrap_or_default();
+        // For `dj audit --plan-only` only (TX-10): plan as if the measured stems were stored,
+        // which a planner needs and a render does not have.
+        let layer_only = std::env::var_os("DJ_PLAN_WITH_STEM_LAYER").is_some();
         tracks
             .iter()
             .copied()
-            .filter(|id| with_layer.contains(id) && store.contains(*id, &separator))
+            .filter(|id| with_layer.contains(id) && (layer_only || store.contains(*id, &separator)))
             .collect()
     }
 

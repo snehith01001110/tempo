@@ -290,6 +290,8 @@ pub(crate) fn run(args: ReplayArgs) -> anyhow::Result<ExitCode> {
             cache.insert(id, Arc::clone(&b));
             Ok(b)
         };
+        // At the style the transition was planned at (TX-10); records before it, the config's.
+        planner.set_style(r.style.unwrap_or(config.planner.variety.style));
         let new = match replan(r, &planner) {
             Ok(s) => s,
             Err(e) => {

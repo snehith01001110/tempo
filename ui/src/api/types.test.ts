@@ -20,6 +20,8 @@ test("a command narrows on kind", () => {
         return `veto ${c.track ?? "the next song"}`;
       case "technique":
         return c.template;
+      case "style":
+        return `style ${c.value}`;
     }
   };
   expect(summarize({ caller: "t", request_id: "r", kind: "skip" })).toBe(undefined);

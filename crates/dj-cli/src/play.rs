@@ -2223,6 +2223,12 @@ fn resolve(kind: &ApiKind, library: &Tracks) -> Result<CommandKind, String> {
             CommandKind::Veto(t.as_deref().map(|t| track(t, library)).transpose()?)
         }
         ApiKind::Technique { template } => CommandKind::Technique(*template),
+        ApiKind::Style { value } => {
+            if !value.0.is_finite() {
+                return Err("the style is a number from 0 to 1".to_owned());
+            }
+            CommandKind::Style(*value)
+        }
     })
 }
 
@@ -2372,6 +2378,7 @@ fn view(
                     sooner,
                 })
         }),
+        style: Some(st.style),
         // Filled in by the supervisor.
         library: LibraryStatus::default(),
         // Filled in by the live set.

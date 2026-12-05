@@ -57,6 +57,10 @@ pub(crate) struct AuditArgs {
     /// (`<name>.truth.json`), for S6 and S11. Fixture folders only.
     #[arg(long)]
     pub(crate) vocals_from_truth: bool,
+    /// Plan the sets by prediction only and print their set scorecard, families and why
+    /// mashup passages lost, without rendering (a quick look while tuning selection, TX-10).
+    #[arg(long, hide = true)]
+    pub(crate) plan_only: bool,
 }
 
 /// The vocal lines in a fixture's ground truth file (`dj-fixtures` writes it beside the WAV).
@@ -145,7 +149,11 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     {
         anyhow::bail!("--style must be within 0..=1");
     }
-    let config = load_config(args.common.config.as_deref())?;
+    let mut config = load_config(args.common.config.as_deref())?;
+    if let Some(style) = args.style {
+        // The style steers the planner (TX-10).
+        config.planner.variety.style = style;
+    }
     let mut library =
         crate::library::tracks(&args.dir, &args.common, args.workers, &config, false, None)?;
     // Vocal lines for S6 and S11: the fixtures' truth when asked, else what the stems or
@@ -162,6 +170,17 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
     };
     let mut planner = Planner::new(library.plan.clone(), &config);
     planner.add_mashups(&library.mashups);
+    if args.plan_only {
+        let mut ids: Vec<TrackId> = library.plan.iter().map(|t| t.id).collect();
+        ids.sort();
+        let seeds = if args.seeds.is_empty() {
+            vec![args.seed]
+        } else {
+            args.seeds.clone()
+        };
+        plan_only(&planner, &ids, &seeds, &config);
+        return Ok(ExitCode::SUCCESS);
+    }
     let analyses: HashMap<TrackId, Arc<dj_core::analysis::TrackAnalysis>> = library
         .plan
         .iter()
@@ -257,7 +276,7 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         let extras = dj_audit::AuditExtras {
             specs: plan.steps.iter().map(|s| s.transition.clone()).collect(),
             vocal_lines: vocals.clone(),
-            style: args.style,
+            style: Some(planner.style()),
             stems: !with_stems.is_empty(),
             alternatives: alternatives(&planner, &plan, &config)?,
             auditions,
@@ -279,11 +298,9 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
             &extras,
         )?;
         let title = format!(
-            "Transition audit: {} songs, seed {seed}{}",
+            "Transition audit: {} songs, seed {seed}, style {:.2}",
             audit.tracks.len(),
-            args.style
-                .map(|s| format!(", style {s:.2}"))
-                .unwrap_or_default()
+            planner.style()
         );
         dj_audit::report::write(&audit, &out, &title)?;
         if args.check_single {
@@ -370,4 +387,186 @@ pub(crate) fn run(args: AuditArgs) -> anyhow::Result<ExitCode> {
         }
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// `--plan-only`: each seed's set planned by prediction alone, with its set scorecard, its
+/// families, the predicted gate failures, and for every transition where a mashup passage was
+/// playable, why it lost (TX-10). Aggregates only: no names.
+#[allow(clippy::print_stdout)] // the diagnostic is the command's output
+fn plan_only(planner: &Planner, ids: &[TrackId], seeds: &[u64], config: &dj_core::config::Config) {
+    use dj_core::transition::TemplateKind;
+    let mut families: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut lost: std::collections::BTreeMap<String, usize> = Default::default();
+    let (mut steps_n, mut predicted_fail, mut passages, mut feasible) = (0, 0, 0, 0);
+    let mut partner_steps = 0;
+    for seed in seeds {
+        let first = if *seed == 0 {
+            None
+        } else {
+            ids.get((*seed as usize - 1) % ids.len().max(1)).copied()
+        };
+        let Ok(plan) = planner.plan_set(first, &[]) else {
+            println!("seed {seed}: no plan");
+            continue;
+        };
+        let order = plan.order();
+        let mut entries = Vec::new();
+        for (i, step) in plan.steps.iter().enumerate() {
+            let t = &step.transition;
+            *families
+                .entry(dj_audit::set::family(t.template))
+                .or_default() += 1;
+            steps_n += 1;
+            if step.parts.predicted_gates > 0.0 {
+                predicted_fail += 1;
+            }
+            if t.template == TemplateKind::MashupPassage {
+                passages += 1;
+            }
+            if !planner
+                .mashup_partners(order[i])
+                .iter()
+                .all(|(p, _)| *p != step.track)
+            {
+                partner_steps += 1;
+            }
+            entries.push(dj_audit::set::SetEntry {
+                family: dj_audit::set::family(t.template),
+                variant: t.variant(),
+                moment: t.declarations().moment,
+                stems: dj_audit::uses_stems(t.template, &t.variant())
+                    && planner.has_stems(t.outgoing)
+                    && planner.has_stems(t.incoming),
+            });
+            // A passage that was playable here: why it lost.
+            let (pitch, free_from) = match i.checked_sub(1).and_then(|k| plan.steps.get(k)) {
+                Some(prev) => (prev.transition.pitch_shift_semitones, prev.free_from_s),
+                None => (0, plan.first_start_s),
+            };
+            let state = SetState {
+                history: order[..=i].to_vec(),
+                current_pitch: pitch,
+                current_free_from_s: free_from,
+                set_length: planner.len(),
+                recent: plan.steps[i.saturating_sub(config.planner.variety.history())..i]
+                    .iter()
+                    .map(|s| dj_planner::RecentTechnique::of(&s.transition))
+                    .collect(),
+                seed: dj_planner::seed_of(plan.first),
+            };
+            if t.template == TemplateKind::MashupPassage {
+                continue;
+            }
+            let Ok(options) = planner.techniques(&state, step.track) else {
+                continue;
+            };
+            if let Some(m) = options
+                .iter()
+                .find(|o| o.transition.template == TemplateKind::MashupPassage)
+            {
+                feasible += 1;
+                let mut why = Vec::new();
+                if let Some(pr) = planner.predict(&m.transition) {
+                    let sel = &config.planner.selection;
+                    if pr.hole_lu > sel.hole_gate_lu - sel.gate_margin {
+                        why.push(format!("hole {:.1}", pr.hole_lu));
+                    }
+                    if pr.jump_db > sel.jump_gate_db - sel.gate_margin {
+                        why.push(format!("jump {:.1}", pr.jump_db));
+                    }
+                    if pr.bass_clash_beats > sel.bass_clash_max_beats {
+                        why.push(format!("bass {:.1}", pr.bass_clash_beats));
+                    }
+                    if pr
+                        .vocal_clash_bars
+                        .is_some_and(|v| v > sel.vocal_clash_max_bars)
+                    {
+                        why.push(format!(
+                            "vocal clash {:.1}",
+                            pr.vocal_clash_bars.unwrap_or(0.0)
+                        ));
+                    }
+                    if pr.vocal_cut == Some(true) {
+                        why.push("vocal cut".to_owned());
+                    }
+                    if pr.both_audible_s > sel.key_clash_max_s && m.parts.predicted_gates > 0.0 {
+                        why.push(format!("both audible {:.1} s", pr.both_audible_s));
+                    }
+                }
+                let key = if m.parts.predicted_gates > 0.0 {
+                    format!("predicted gate: {}", why.join(", "))
+                } else {
+                    format!(
+                        "cost {:+.2} over the chosen (technique {:.2}, key {:.2}, moment {:.2}, overlap {:.2}, level {:.2}, variety {:.2})",
+                        m.cost - step.cost,
+                        m.parts.technique,
+                        m.parts.key,
+                        m.parts.moment,
+                        m.parts.overlap,
+                        m.parts.level,
+                        m.parts.variety
+                    )
+                };
+                println!("  seed {seed} step {i}: passage lost, {key}");
+                *lost
+                    .entry(
+                        if m.parts.predicted_gates > 0.0 {
+                            "predicted gate"
+                        } else {
+                            "cost"
+                        }
+                        .to_owned(),
+                    )
+                    .or_default() += 1;
+            }
+        }
+        let mut card = dj_audit::set::score_set(
+            &entries,
+            &[],
+            Some(planner.style()),
+            planner_has_stems(planner, ids),
+            &dj_audit::set::SetGates::default(),
+        );
+        let specs: Vec<_> = plan.steps.iter().map(|s| s.transition.clone()).collect();
+        let spans = |id: TrackId| {
+            planner
+                .track(id)
+                .and_then(|t| t.analysis.as_ref())
+                .map(|a| (a.bounds.start_s, a.bounds.end_s))
+        };
+        dj_audit::set::judge_song_length(
+            &mut card,
+            dj_audit::set::song_length(&specs, &spans),
+            Some(planner.style()),
+        );
+        println!(
+            "seed {seed}: {} transitions; V1 {}; V2 runs {} repeats {}; V3 {}; V4 {:.1} %; V5 {}; V7 {}; failures: {}",
+            card.transitions,
+            card.spread
+                .as_ref()
+                .map_or_else(String::new, |(f, x)| format!("{f} {:.1} %", x * 100.0)),
+            card.family_runs,
+            card.variant_repeats,
+            card.range,
+            card.moments.1 * 100.0,
+            card.song_length
+                .map_or_else(|| "n/a".to_owned(), |x| format!("{:.1} %", x * 100.0)),
+            card.stems_used
+                .map_or_else(|| "n/a".to_owned(), |x| format!("{:.1} %", x * 100.0)),
+            card.failures.join("; ")
+        );
+    }
+    println!(
+        "style {:.2}: {steps_n} transitions, {predicted_fail} predicted to fail a gate, {passages} mashup passages, {partner_steps} between partners, {feasible} more where a passage was playable (lost: {lost:?})",
+        planner.style()
+    );
+    let mut f: Vec<(String, usize)> = families.into_iter().collect();
+    f.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let f: Vec<String> = f.iter().map(|(n, c)| format!("{n} {c}")).collect();
+    println!("families: {}", f.join(", "));
+}
+
+/// Whether any of the planner's tracks has stems ready.
+fn planner_has_stems(planner: &Planner, ids: &[TrackId]) -> bool {
+    ids.iter().any(|id| planner.has_stems(*id))
 }
