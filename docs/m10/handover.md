@@ -35,8 +35,9 @@ What changed since M9:
   Library, set log and health slide over it. "Open display" gives a clean feed for a second
   window.
 - **Performance.** On the 12-song bench set a set starts 18 to 20 s after you choose a folder
-  nothing has analysed yet (200 s at the baseline), and analysis carries on behind it. Playing memory is 353 MB steady, 532 MB peak
-  without stems; separation runs in the background in about 1.5 GB.
+  nothing has analysed yet (200 s at the baseline), and analysis carries on behind it. Playing
+  memory without stems went from 725 MB to 353 MB steady at PF-04, but measured 429 to 449 MB
+  at hand-over (budget 400); separation runs in the background in about 1.5 GB.
 - **A sellable build exists, switched off:** the app bundle, a disk image, signing and
   notarization scripted, updates and the licence file built but off, notices, a licences
   screen, a token on the API, and `scripts/release --dry-run` that proves the bundle is the
@@ -108,17 +109,22 @@ Plainly; causes and numbers are under "Not met" in `docs/acceptance/m10.md`.
   double drop never played on your music; they are proven on the test tracks only.
 - **19 big moments in 2,880 transitions do not land** (S16), 12 of them into one song.
 - **Audition and the final audit disagree** on about 10 transitions in 480.
-- **Performance:** four decks with stems and effects reach 30 % of the audio block's time at
-  worst (budget 25 %; no underrun, the ring never came close to draining). Start-up at 5,000
-  tracks is 5.9 s (budget 5). Analysis runs at 6.2 tracks a minute (budget 8). `scripts/perf`
-  takes far longer than 15 minutes. Replan time and warm start at 107 tracks were never
-  measured.
-- **The release dry run** passes every step but the performance budgets above.
+- **Performance:** four decks with stems and effects take 39 to 42 % of the audio block's
+  time at worst (budget 25 %); that is worse than the 30 % recorded on 3 December, and the
+  cause was not found. No underrun: the output ring stayed full. Playing memory is 429 to
+  449 MB steady (budget 400; it was 353 at PF-04). Start-up at 5,000 tracks is 5.9 to 6.4 s
+  (budget 5). Analysis runs at 6.2 tracks a minute with the full model (budget 8).
+  `scripts/perf` takes about 40 minutes (budget 15). Replan time and warm start at 107 tracks
+  were never measured.
+- **The release dry run** passes every step on what the build is, except those performance
+  budgets.
 - **Not built:** sung words (Whisper missed its bars); per-stem notes; drums from our own
   split; SCNet as a second splitter; the show does not draw a reverb's tail after the fader
   or a spin-back's backward part.
 - **Not shown:** a licence that verifies through the app (needs your keys); signing and
   notarization (need your account); three green CI runs in a row (lanes kept cancelling each
   other's runs).
-- **A bug found at hand-over, not fixed:** `scripts/eval-real --style 0` reads the `0` as a
-  seed list; write `--style=0` (backlog).
+- **Bugs found at hand-over, not fixed** (backlog): `scripts/eval-real --style 0` reads the
+  `0` as a seed list (write `--style=0`); `scripts/release --dry-run --out <relative dir>`
+  reports its npm and fixture steps as failed although they pass (leave `--out` at its
+  default).
