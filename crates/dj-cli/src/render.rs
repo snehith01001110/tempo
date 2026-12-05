@@ -12,7 +12,8 @@ use dj_core::config::Config;
 use dj_core::ids::TrackId;
 use dj_core::timeline::{Timeline, TimelineLimits};
 use dj_engine::{
-    EngineError, TrackBuffer, WavSink, render_range_with_stems, render_windowed, timeline_length,
+    EngineError, TrackBuffer, WavSink, render_range, render_range_with_stems, render_windowed,
+    timeline_length,
 };
 use dj_library::Library;
 use dj_planner::{Compiled, Planner, compile};
@@ -45,6 +46,13 @@ pub(crate) struct RenderArgs {
     /// Seconds rendered after the last clip ends, so effect tails finish.
     #[arg(long, default_value_t = 2.0)]
     pub(crate) tail: f64,
+    /// Render only from this second of the timeline on (with `--seconds`): one transition of a
+    /// set, as the audit's clips are cut (TX-13's listening pack renders earlier sets' clips).
+    #[arg(long, requires = "seconds")]
+    pub(crate) from: Option<f64>,
+    /// How many seconds to render from `--from`.
+    #[arg(long, requires = "from")]
+    pub(crate) seconds: Option<f64>,
 }
 
 #[allow(clippy::print_stdout)] // the summary is the command's output
@@ -75,8 +83,23 @@ pub(crate) fn run(args: RenderArgs) -> anyhow::Result<ExitCode> {
         }
         (None, None) => bail!("give --timeline or --auto"),
     };
-    let frames = timeline_length(&timeline, args.tail);
     let sr = config.engine.sample_rate_hz;
+    let range = match (args.from, args.seconds) {
+        (Some(from), Some(seconds)) => {
+            if !(from >= 0.0 && seconds > 0.0 && seconds <= 3600.0) {
+                bail!("--from must be at least 0 and --seconds within 0..=3600");
+            }
+            dj_engine::RenderRange {
+                from: (from * f64::from(sr)).round() as u64,
+                frames: (seconds * f64::from(sr)).round() as usize,
+                limiter: true,
+                clips: None,
+                riser: true,
+            }
+        }
+        _ => dj_engine::RenderRange::whole(timeline_length(&timeline, args.tail)),
+    };
+    let frames = range.frames;
     let started = Instant::now();
     let mut sink = WavSink::create(&args.output, sr)?;
     let decoder = file_decoder().clone();
@@ -92,13 +115,16 @@ pub(crate) fn run(args: RenderArgs) -> anyhow::Result<ExitCode> {
         Some(source) => render_range_with_stems(
             &config.engine,
             &timeline,
-            &dj_engine::RenderRange::whole(frames),
+            &range,
             &mut load,
             &mut |id, mix, spans| source.load(id, mix, spans, sr),
             &mut write,
             &mut |_| {},
         )?,
-        None => render_windowed(&config.engine, &timeline, frames, &mut load, &mut write)?,
+        None if range.from == 0 => {
+            render_windowed(&config.engine, &timeline, frames, &mut load, &mut write)?;
+        }
+        None => render_range(&config.engine, &timeline, &range, &mut load, &mut write)?,
     }
     let peak = sink.peak();
     sink.finish()?;

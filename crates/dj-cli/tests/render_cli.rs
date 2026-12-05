@@ -235,6 +235,38 @@ fn render_mixes_two_synced_tracks_from_a_timeline() {
     let both = mean_click(&a_clicks[13..20]) / mean_click(&a_clicks[2..8]);
     println!("click energy with both decks / A alone: {both:.2}");
     assert!(both > 1.6 && both < 2.5, "{both}");
+
+    // A part of the timeline (TX-13: one transition of a set, for the listening pack): the
+    // same samples as the whole render over that span.
+    let part_path = tmp.path().join("part.wav");
+    let (from, seconds) = (2.0, 3.0);
+    let out = Command::new(env!("CARGO_BIN_EXE_dj"))
+        .args(["render", "--timeline"])
+        .arg(&tl_path)
+        .arg(&part_path)
+        .args(["--from", "2", "--seconds", "3"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let part: Vec<f32> = hound::WavReader::open(&part_path)
+        .unwrap()
+        .samples::<f32>()
+        .step_by(2)
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(part.len(), (seconds * OUT_RATE) as usize);
+    let at = (from * OUT_RATE) as usize;
+    let worst = part
+        .iter()
+        .zip(&left[at..])
+        .map(|(p, w)| (p - w).abs())
+        .fold(0.0f32, f32::max);
+    println!("part against the whole render: worst sample difference {worst:.2e}");
+    assert!(worst < 1e-4, "{worst}");
 }
 
 #[test]
