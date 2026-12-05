@@ -332,7 +332,11 @@ impl Planner {
         self.window_steps(state, spec.incoming, spec.express, window)
             .ok()?
             .into_iter()
-            .find(|s| s.transition == *spec)
+            .find(|s| same_move(&s.transition, spec))
+            .map(|s| Step {
+                transition: spec.clone(),
+                ..s
+            })
     }
 
     /// Every feasible option from the current track into `to` inside a skip's `window`, as
@@ -349,6 +353,21 @@ impl Planner {
         input.window = Some(window);
         let options = within(templates::all_options(&input, self.config()), window);
         Ok(self.as_steps(state, to, options))
+    }
+}
+
+/// Whether `x` and `y` play the same move: equal but for the link (TX-13). The link is a
+/// name for the move, given where the option was found clean (TX-11): an option the audition's
+/// short list took from the pruned per-family list was never predicted there, so it could carry
+/// a link that the same option, predicted in the full list, does not. The soak on real music
+/// found the session refusing such an audition ("not an option of the pair").
+fn same_move(x: &TransitionSpec, y: &TransitionSpec) -> bool {
+    TransitionSpec {
+        link: None,
+        ..x.clone()
+    } == TransitionSpec {
+        link: None,
+        ..y.clone()
     }
 }
 
@@ -506,7 +525,11 @@ impl Planner {
         self.all_steps(state, spec.incoming, spec.express)
             .ok()?
             .into_iter()
-            .find(|s| s.transition == *spec)
+            .find(|s| same_move(&s.transition, spec))
+            .map(|s| Step {
+                transition: spec.clone(),
+                ..s
+            })
     }
 
     /// Every feasible option from the current track into `to` (not express), as steps with

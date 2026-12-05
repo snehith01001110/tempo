@@ -212,3 +212,39 @@ fn sets_with_links_are_deterministic_and_every_link_is_clean() {
     }
     assert!(links > 0, "a library of shared title words links somewhere");
 }
+
+/// TX-13: an audition names the move it chose with the link the short list gave it; the full
+/// list predicts every option and may give the same move no link (an unpredicted option of the
+/// pruned list carried one). The session still finds the move, and plays it with its name.
+#[test]
+fn an_auditioned_move_is_found_whatever_its_link() {
+    let lib = [
+        song("a", "Night Moves", "A", 9),
+        song("b", "Night Drive", "B", 9),
+        song("c", "Filler", "C", 4),
+    ];
+    let planner = Planner::new(lib.iter().map(plan_track).collect(), &one_ahead());
+    let st = state("a", lib.len());
+    let option = planner.options(&st, id("b")).unwrap().remove(0);
+    for link in [
+        None,
+        Some(dj_core::transition::SongLink {
+            kind: LinkKind::Double,
+            words: vec!["A".into()],
+        }),
+    ] {
+        let mut spec = option.transition.clone();
+        spec.link = link;
+        let found = planner
+            .step_with(&st, &spec)
+            .expect("the move is an option");
+        assert_eq!(
+            found.transition, spec,
+            "played as auditioned, link included"
+        );
+    }
+    // Another move is still not found.
+    let mut other = option.transition.clone();
+    other.outgoing_s += 1.0;
+    assert!(planner.step_with(&st, &other).is_none());
+}
