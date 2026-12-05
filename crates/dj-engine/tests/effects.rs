@@ -397,6 +397,7 @@ fn a_deck_starting_inside_a_tail_reads_where_one_playing_through_would() {
             frames: s as usize,
             limiter: false,
             clips: None,
+            riser: true,
         },
         &mut |_| Ok(media.get(&id("src")).unwrap()),
         &mut |l, _| {
@@ -430,25 +431,30 @@ fn the_riser_sounds_at_its_level_the_same_every_time() {
     let level = db(rms(&once[(s / 2) as usize..]) / 0.05);
     println!("riser at 0.05 RMS, 1 kHz: {level:+.2} dB of the level");
     assert!(level.abs() < 1.5, "{level}");
-    // A render of chosen clips leaves it out.
-    let mut part = Vec::new();
-    render_range(
-        &cfg,
-        &t,
-        &RenderRange {
-            from: 0,
-            frames: s as usize,
-            limiter: false,
-            clips: Some(Vec::new()),
-        },
-        &mut |_| unreachable!(),
-        &mut |l, _| {
-            part.extend_from_slice(l);
-            Ok(())
-        },
-    )
-    .unwrap();
-    assert!(part.iter().all(|&v| v == 0.0));
+    // A song rendered alone leaves it out; the mix of chosen clips keeps it.
+    let alone = |riser: bool| {
+        let mut part = Vec::new();
+        render_range(
+            &cfg,
+            &t,
+            &RenderRange {
+                from: 0,
+                frames: s as usize,
+                limiter: false,
+                clips: Some(Vec::new()),
+                riser,
+            },
+            &mut |_| unreachable!(),
+            &mut |l, _| {
+                part.extend_from_slice(l);
+                Ok(())
+            },
+        )
+        .unwrap();
+        part
+    };
+    assert!(alone(false).iter().all(|&v| v == 0.0));
+    assert!(alone(true) == once[..s as usize]);
 }
 
 /// Two decks with every effect: reverb sends on both, an echo hold and its cut on deck A, a

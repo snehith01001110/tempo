@@ -481,6 +481,7 @@ pub fn audit_with_stems(
             frames: (to - from) as usize,
             limiter: false,
             clips: Some(own),
+            riser: false,
         };
         let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
             meter.push(l, r);
@@ -811,6 +812,7 @@ pub fn score_transition(
             frames: (to - from) as usize,
             limiter: false,
             clips: Some(own),
+            riser: false,
         };
         let mut sink = |l: &[f32], r: &[f32]| -> Result<(), EngineError> {
             meter.push(l, r);
@@ -833,6 +835,7 @@ pub fn score_transition(
         frames: ((to_s - from_s) * sr) as usize,
         limiter: true,
         clips: Some(heard.clone()),
+        riser: true,
     };
     let mut seams = SeamTaps::new(
         timeline,

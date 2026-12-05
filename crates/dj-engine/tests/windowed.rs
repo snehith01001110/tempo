@@ -105,6 +105,7 @@ fn a_clip_rendered_alone_from_mid_set_matches_its_part_of_a_whole_render() {
         frames: total,
         limiter: false,
         clips: Some(vec![1]),
+        riser: false,
     };
     let mut sink = |l: &[f32], _r: &[f32]| {
         from_zero.extend_from_slice(l);
@@ -120,6 +121,7 @@ fn a_clip_rendered_alone_from_mid_set_matches_its_part_of_a_whole_render() {
         frames: (41 * u) as usize,
         limiter: false,
         clips: Some(vec![1]),
+        riser: false,
     };
     let mut sink = |l: &[f32], _r: &[f32]| {
         seeked.extend_from_slice(l);

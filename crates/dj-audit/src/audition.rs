@@ -517,6 +517,7 @@ impl<'a> Auditioner<'a> {
             frames,
             limiter: true,
             clips: Some(clips.clone()),
+            riser: true,
         };
         // The two songs' audio, kept between renders.
         let (a_buf, b_buf) = (self.track(a_id, load)?, self.track(b_id, load)?);

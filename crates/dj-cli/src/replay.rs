@@ -436,6 +436,7 @@ fn write_clip(
                 frames: ((to_s - from_s) * sr) as usize,
                 limiter: true,
                 clips: None,
+                riser: true,
             },
             load,
             &mut write,

@@ -114,9 +114,11 @@ pub struct RenderRange {
     pub frames: usize,
     /// Run the master limiter (as live). Off, the output is the bare mix bus.
     pub limiter: bool,
-    /// Only these clips (indices into the timeline's clips); `None` for all. With chosen
-    /// clips the master riser is left out: it belongs to no song.
+    /// Only these clips (indices into the timeline's clips); `None` for all.
     pub clips: Option<Vec<usize>>,
+    /// Play the master riser. It belongs to no song (ADR 0025): a song rendered alone leaves
+    /// it out; the mix of a transition keeps it, as the room hears it.
+    pub riser: bool,
 }
 
 impl RenderRange {
@@ -127,6 +129,7 @@ impl RenderRange {
             frames,
             limiter: true,
             clips: None,
+            riser: true,
         }
     }
 }
@@ -258,8 +261,8 @@ fn render_range_inner(
         None => timeline.clips.clone(),
     };
     let mut master = timeline.master.clone();
-    if range.clips.is_some() {
-        // The riser is no song's (ADR 0025): a render of chosen clips leaves it out.
+    if !range.riser {
+        // The riser is no song's (ADR 0025): a song alone leaves it out.
         master.riser_level = None;
         master.riser_hz = None;
     }
