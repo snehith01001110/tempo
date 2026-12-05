@@ -103,5 +103,5 @@ plans exactly as one made at it (`crates/dj-planner/tests/style.rs`).
   no longer played (club fixtures: prediction error p90 for S2 2.1 to 0.7 dB).
 - Session snapshots carry the style; older ones resume at the configured style.
 - The show draws the slider later (SH-10): the API and status carry the value now.
-- The planner still holds every track's full analysis (PF-06's large-library memory): see
-  `docs/acceptance/m10.md`.
+- The planner held every track's full analysis; since PF-06 it keeps a summary per track and
+  loads analyses through a fixed-size cache (ADR 0054).
