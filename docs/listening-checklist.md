@@ -275,3 +275,10 @@ per track (clicks on beats, accented downbeats, a tone at phrase boundaries).
   --test` until the planner picks one, or the audit's clips): do the four repeats (2 beats,
   1, ½, ½) sound like a roll tightening into the drop, as the mix panel's words say ("A
   rolls 2 beats down to half a beat")?
+- [ ] TX-11: links (`spec.link` in each record; the audit's report counts them in V8). For each
+  kind that played: does a shared title word (`title_word`) register as a nod when the second
+  song's title is sung, or pass unheard? Does a deliberate double (`double`) sound like a
+  choice or like a repeat? Does a lift (`lift`, one or two semitones up, often through a cut
+  or an echo-out) raise the room, or sound off-key against what just played? Does a contrast
+  (`contrast`, after three songs alike) refresh the set, or break its flow? Does an era run
+  (`era`) feel like a run?
