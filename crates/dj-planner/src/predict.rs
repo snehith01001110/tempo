@@ -603,8 +603,15 @@ pub(crate) fn predict(
                 // a high-pass rising over the roll; silent over the gap (TX-09).
                 let loops = crate::compile::roll_loops(moment.beats);
                 let beats: f64 = loops.iter().sum();
-                let len = beats * period;
-                let gap = f64::from(moment.gap_beats) * period;
+                // As compile: the roll starts `beats` whole beats before the pivot's beat, at
+                // the local beat there.
+                let start = a
+                    .beat_index_at(spec.outgoing_s)
+                    .and_then(|j| a.beat_time(j.round() - beats))
+                    .unwrap_or(spec.outgoing_s - beats * period);
+                let local = (spec.outgoing_s - start) / beats.max(1.0);
+                let len = beats * local;
+                let gap = f64::from(moment.gap_beats) * local;
                 let top = f64::from(cfg.moments.roll_highpass_hz);
                 let src = move |u: f64| -> Option<f64> {
                     if u < -len {
@@ -612,9 +619,9 @@ pub(crate) fn predict(
                     }
                     let mut x = u + len;
                     for seg in &loops {
-                        let d = seg * period;
+                        let d = seg * local;
                         if x < d {
-                            return Some(spec.outgoing_s - len + x);
+                            return Some(start + x);
                         }
                         x -= d;
                     }
