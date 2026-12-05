@@ -307,6 +307,14 @@ fn run_all(p: &PairInput<'_>, cfg: &PlannerConfig, out: Best) -> Vec<Choice> {
 }
 
 fn run_into(p: &PairInput<'_>, cfg: &PlannerConfig, mut out: Best) -> (Choice, Best) {
+    // Families the style leaves out (TX-10): `planner.templates.<family>.min_style`.
+    out.refused = TemplateKind::ALL
+        .into_iter()
+        .filter(|&t| {
+            t != TemplateKind::PlainCrossfade
+                && cfg.templates.get(t).min_style > cfg.variety.style + 1e-9
+        })
+        .collect();
     let exits = exits(p, cfg);
     let entries = entries(p.b, cfg);
     let plain_only = p.a.capability == MixCapability::PlainCrossfadeOnly
@@ -349,10 +357,15 @@ struct Best {
     alternates: Option<Vec<Choice>>,
     /// When set, every option offered, none pruned (TX-04).
     all: Option<Vec<Choice>>,
+    /// Families the style does not offer (TX-10): their options are dropped.
+    refused: Vec<TemplateKind>,
 }
 
 impl Best {
     fn offer(&mut self, choice: Choice) {
+        if self.refused.contains(&choice.spec.template) {
+            return;
+        }
         if let Some(all) = self.all.as_mut() {
             all.push(choice.clone());
         }
@@ -576,6 +589,17 @@ fn predicted_cost(
         sel.jump_gate_db
     };
     let vocals = cfg.points.enabled;
+    // A mashup passage (TX-10): the map's notes, not the key labels, say whether it fits (the
+    // audition still hears S9), and its predicted hole runs high (TX-07: 2.6 LU predicted
+    // against 0.3 and 1.3 measured on the fixtures), so it has `mashup.hole_allowance_lu`.
+    let passage = spec.template == TemplateKind::MashupPassage;
+    let keys_clash = keys_clash && !passage;
+    let hole_gate = sel.hole_gate_lu
+        + if passage {
+            cfg.mashup.hole_allowance_lu
+        } else {
+            0.0
+        };
     // Gates the prediction fails with `margin` LU or dB to spare on the loudness gates and
     // `share` of the limit on the time gates.
     let fails = |margin: f64, share: f64| {
@@ -585,7 +609,7 @@ fn predicted_cost(
                 spec.declarations().moment
                     && !lands(p.b, spec.incoming_s, cfg, margin.max(sel.impact_margin)),
             )
-            + usize::from(pr.hole_lu > sel.hole_gate_lu - margin)
+            + usize::from(pr.hole_lu > hole_gate - margin)
             + usize::from(pr.jump_db > jump_gate - margin)
             // S6 and S11 where the vocal lines are known (TX-05).
             + usize::from(
@@ -690,7 +714,9 @@ fn exit_from(p: &PairInput<'_>, cfg: &PlannerConfig) -> f64 {
     let pt = &cfg.points;
     let (start, end) = a.audible();
     let alone = p.a_free_from_s.max(start);
-    let mut from = alone + pt.min_play_s;
+    // A song too short for `min_play_s` still plays half of what is left alone (TX-10, from
+    // TX-12: a short song entered late otherwise had no bar to itself).
+    let mut from = alone + pt.min_play_s.min(0.5 * (end - alone).max(0.0));
     let hooks = a.hook_occurrences();
     if hooks.is_empty() {
         return from.max(start + cfg.selection.exit_from_fraction * (end - start));
@@ -718,14 +744,20 @@ fn exit_points(
     rules: bool,
 ) -> Vec<Point> {
     let a = p.a;
-    let (_, end) = a.audible();
+    let (start, end) = a.audible();
+    let alone = p.a_free_from_s.max(start);
     let bar_s = a.beat_period().unwrap_or(0.5) * 4.0;
     let share = if rules { cfg.points.event_share } else { 0.0 };
     let point = |m: &MixPoint, half: bool| {
         let lateness = ((m.time_s - from) / (end - from).max(1e-6)).clamp(0.0, 1.0);
         let level = 1.0
             - (f64::from(-m.before_lu) - cfg.selection.level_tolerance_lu).clamp(0.0, 10.0) / 10.0;
-        let base = 0.5 * lateness + 0.5 * level;
+        // Its position: near the share of the song the style plays (TX-10), later when
+        // equally near.
+        let played = (m.time_s - alone) / (end - start).max(1e-6);
+        let off = (played - cfg.selection.play_share).abs() / cfg.selection.play_share_tolerance;
+        let position = 0.9 / (1.0 + off * off) + 0.1 * lateness;
+        let base = 0.5 * position + 0.5 * level;
         let event = if rules {
             exit_event(a, cfg, m.time_s)
         } else {

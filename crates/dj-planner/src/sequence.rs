@@ -131,6 +131,12 @@ impl RecentTechnique {
     }
 }
 
+/// Whether `family` after `recent` plays one family a third time in a row (V2's run).
+fn third_in_a_row(recent: &[RecentTechnique], family: TemplateKind) -> bool {
+    let last_two: Vec<&RecentTechnique> = recent.iter().rev().take(2).collect();
+    last_two.len() == 2 && last_two.iter().all(|r| r.family == family)
+}
+
 /// Whether `spec` after `recent` spends more than the moment budget (V4): a declared moment
 /// counts 1, a tease and recall or a loop-in half (TX-08, `TemplateKind::moment_weight`).
 /// Until a window's worth has played, the budget is the share of those played (with this
@@ -199,6 +205,9 @@ type PairKey = (usize, usize, i8, u64);
 /// The set planner. Pure: the same tracks, configuration and state give the same plan.
 #[derive(Debug)]
 pub struct Planner {
+    /// The configuration as written; `cfg` is it at the style (TX-10).
+    base: PlannerConfig,
+    /// The configuration as the planner plays it: `base` at its style.
     cfg: PlannerConfig,
     tracks: Vec<Prepared>,
     index: HashMap<TrackId, usize>,
@@ -235,7 +244,7 @@ impl Planner {
     pub fn new(mut tracks: Vec<PlanTrack>, config: &Config) -> Self {
         tracks.sort_by_key(|t| t.id);
         tracks.dedup_by_key(|t| t.id);
-        let prepared: Vec<Prepared> = tracks
+        let mut prepared: Vec<Prepared> = tracks
             .into_iter()
             .map(|t| {
                 Prepared::new(
@@ -246,6 +255,7 @@ impl Planner {
                 )
             })
             .collect();
+        crate::track::set_energies(&mut prepared);
         let index = prepared
             .iter()
             .enumerate()
@@ -263,7 +273,8 @@ impl Planner {
         Self {
             min_track_s: (config.planner.sequencing.min_track_fraction * median)
                 .min(config.planner.sequencing.min_track_max_s),
-            cfg: config.planner.clone(),
+            base: config.planner.clone(),
+            cfg: config.planner.styled(),
             tracks: prepared,
             index,
             cache: RefCell::new(HashMap::new()),
@@ -395,9 +406,33 @@ impl Planner {
         self.cache.borrow_mut().clear();
     }
 
-    /// Planner configuration.
+    /// Planner configuration, as played at the style (`PlannerConfig::styled`).
     pub fn config(&self) -> &PlannerConfig {
         &self.cfg
+    }
+
+    /// The style the planner plays at, 0 (regular) to 1 (funky) (TX-10).
+    pub fn style(&self) -> f64 {
+        self.cfg.variety.style
+    }
+
+    /// Plays at `style` (clamped to 0..=1) from the next plan on (TX-10, `POST /v1/style`).
+    /// Returns false when nothing changed.
+    pub fn set_style(&mut self, style: f64) -> bool {
+        let style = if style.is_finite() {
+            style.clamp(0.0, 1.0)
+        } else {
+            return false;
+        };
+        if (style - self.base.variety.style).abs() < 1e-12 {
+            return false;
+        }
+        self.base.variety.style = style;
+        self.cfg = self.base.styled();
+        // Pair choices were made at the old style.
+        self.cache.borrow_mut().clear();
+        self.keep_mashups();
+        true
     }
 
     /// Number of tracks.
@@ -1189,15 +1224,15 @@ impl Planner {
 
     /// Distance from the energy arc, plus any drop the arc does not ask for.
     fn arc_cost(&self, a: usize, b: usize, position: usize, set_length: usize) -> f64 {
-        let span = set_length.saturating_sub(1).max(1) as f64;
         let e = &self.cfg.energy;
-        let (pa, pb) = (
-            (position.saturating_sub(1)) as f64 / span,
-            position as f64 / span,
+        // The arc with its waves (TX-10).
+        let (ta, tb) = (
+            e.target_at(position.saturating_sub(1), set_length),
+            e.target_at(position, set_length),
         );
         let (ea, eb) = (self.tracks[a].energy(), self.tracks[b].energy());
-        let mut cost = (eb - e.target(pb)).abs();
-        let arc_drop = e.target(pa) - e.target(pb);
+        let mut cost = (eb - tb).abs();
+        let arc_drop = ta - tb;
         let drop = ea - eb;
         if drop > e.max_drop_without_arc && drop > arc_drop + e.max_drop_without_arc {
             cost += drop - e.max_drop_without_arc;
@@ -1285,7 +1320,21 @@ impl Planner {
                 c
             }
         };
-        let choice = self.choose(options, recent, seed, position);
+        // A pair of mashup partners whose passage is playable here and predicted clean is worth
+        // `mashup.partner_bonus` in the song choice itself (TX-10), whichever option plays.
+        let partner = self.cfg.mashup.enabled
+            && options.iter().any(|c| {
+                c.spec.template == TemplateKind::MashupPassage
+                    && !c.risky
+                    && c.parts.predicted_gates <= 0.0
+                    && self.wow(&c.spec) > 0.0
+            });
+        let mut choice = self.choose(options, recent, seed, position);
+        if partner {
+            // Counted with variety, so a step's parts still add up to its cost.
+            choice.cost -= self.cfg.mashup.partner_bonus;
+            choice.parts.variety -= self.cfg.mashup.partner_bonus;
+        }
         let cost = choice.cost + self.context_cost(a, b, &choice, position, set_length);
         (choice, cost)
     }
@@ -1306,6 +1355,23 @@ impl Planner {
             options
                 .into_iter()
                 .filter(|c| !reset_too_soon(v, recent, &c.spec))
+                .collect()
+        } else {
+            options
+        };
+        // A moment over the budget is refused while a clean option of another kind is offered
+        // (TX-10, plan 1.3: the style's V4 band holds; before, it only cost
+        // `moment_over_budget_cost`, which the spread term could outweigh).
+        let clean = |c: &Choice| {
+            !over_budget(v, recent, &c.spec)
+                && c.spec.template != TemplateKind::PlainCrossfade
+                && c.parts.predicted_gates <= 0.0
+                && !third_in_a_row(recent, c.spec.template)
+        };
+        let options: Vec<Choice> = if options.iter().any(clean) {
+            options
+                .into_iter()
+                .filter(|c| !over_budget(v, recent, &c.spec))
                 .collect()
         } else {
             options
@@ -1362,8 +1428,9 @@ impl Planner {
 
     /// The variety part of a transition's cost after `recent` (TX-03): its family again, more
     /// the more recent (a big moment within the moment window, in full); a third of a family
-    /// in a row; the same variant as the last; a moment over the budget; less its family's wow
-    /// at the style.
+    /// in a row; the same variant as the last; a moment over the budget; the family over its
+    /// share of the spread window, less a range bonus for one new to it and a stems bonus for
+    /// a stem technique (TX-10); less its family's wow at the style.
     fn variety_cost(&self, recent: &[RecentTechnique], spec: &TransitionSpec) -> f64 {
         let v = &self.cfg.variety;
         let family = spec.template;
@@ -1387,8 +1454,7 @@ impl Planner {
         {
             cost += v.family_penalty;
         }
-        let last_two: Vec<&RecentTechnique> = recent.iter().rev().take(2).collect();
-        if last_two.len() == 2 && last_two.iter().all(|r| r.family == family) {
+        if third_in_a_row(recent, family) {
             cost += v.run_penalty;
         }
         if recent.last().is_some_and(|r| r.variant == spec.variant()) {
@@ -1400,7 +1466,41 @@ impl Planner {
         if reset_too_soon(v, recent, spec) {
             cost += v.moment_over_budget_cost;
         }
+        // The set's spread and range (TX-10, V1 and V3): a family over its share of the last
+        // `spread_window` transitions, this one counted, pays for each share more; one absent
+        // from a full window is worth `range_bonus`.
+        let span = (v.spread_window as usize).max(1);
+        let earlier: Vec<&RecentTechnique> = recent.iter().rev().take(span - 1).collect();
+        let used = earlier.iter().filter(|r| r.family == family).count();
+        let share = (used + 1) as f64 / span as f64;
+        cost += v.spread_penalty * (share - v.spread_share).max(0.0);
+        if used == 0 && earlier.len() + 1 >= span {
+            cost -= v.range_bonus;
+        }
+        // A stem technique with both songs' stems playing (V7).
+        if self.plays_stems(spec) {
+            cost -= v.stems_bonus;
+        }
         cost - v.wow_weight * 2.0 * v.style * self.wow(spec)
+    }
+
+    /// Whether `spec` is a stem technique played with both songs' stems (the set scorecard's
+    /// V7, as the audit counts it).
+    fn plays_stems(&self, spec: &TransitionSpec) -> bool {
+        let stems = |id: TrackId| self.has_stems(id);
+        let family = matches!(
+            spec.template,
+            TemplateKind::VocalSafeBlend
+                | TemplateKind::PartSwap
+                | TemplateKind::DrumsBridge
+                | TemplateKind::AcapellaBridge
+                | TemplateKind::HalfDoubleTime
+                | TemplateKind::MashupPassage
+                | TemplateKind::LoopIn
+        ) || (spec.template == TemplateKind::EchoOut
+            && spec.variant().contains("/vocal"))
+            || (spec.template == TemplateKind::TeaseRecall && spec.variant().contains("/no-vocal"));
+        family && stems(spec.outgoing) && stems(spec.incoming)
     }
 
     /// What `spec`'s family adds to a set (ADR 0033): its wow value, except that a mashup
@@ -1413,10 +1513,10 @@ impl Planner {
         }
     }
 
-    /// The opening track: closest to the arc's starting energy, preferring fully mixable
-    /// tracks; ties by id.
+    /// The opening track: closest to the arc's starting energy (with its wave), preferring
+    /// fully mixable tracks; ties by id.
     fn opening(&self) -> usize {
-        let target = self.cfg.energy.target(0.0);
+        let target = self.cfg.energy.target_at(0, self.tracks.len());
         let mut best = (f64::INFINITY, 0usize);
         for (i, t) in self.tracks.iter().enumerate() {
             let penalty = match t.capability {

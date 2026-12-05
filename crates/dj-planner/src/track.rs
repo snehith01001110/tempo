@@ -60,6 +60,9 @@ pub(crate) struct Prepared {
     short_term_body: Option<f64>,
     /// The engine's reverb decay, seconds: how long a reverb wash's tail rings (TX-09).
     reverb_decay_s: f64,
+    /// Its energy in the set, 0..1: where it ranks in the library by its sound character
+    /// (TX-10, [`set_energies`]); the analysis' own number until ranked.
+    energy: f64,
 }
 
 impl Prepared {
@@ -102,7 +105,6 @@ impl Prepared {
             v.get(i).map(|x| f64::from(*x))
         });
         Self {
-            track,
             capability,
             downbeats,
             phrase_starts,
@@ -110,6 +112,11 @@ impl Prepared {
             target_lufs: engine.gain.target_loudness_lufs,
             short_term_body,
             reverb_decay_s: engine.reverb.decay_s,
+            energy: track
+                .analysis
+                .as_deref()
+                .map_or(0.5, |a| f64::from(a.energy)),
+            track,
         }
     }
 
@@ -265,9 +272,10 @@ impl Prepared {
         Some(i as f64 + (t - beats[i].time_s) / span)
     }
 
-    /// Track energy, 0..1 (0.5 when unknown).
+    /// Track energy in the set, 0..1 (0.5 when unknown): its rank in the library by sound
+    /// character (TX-10).
     pub(crate) fn energy(&self) -> f64 {
-        self.analysis().map_or(0.5, |a| f64::from(a.energy))
+        self.energy
     }
 
     /// Key and confidence, when the track is tonal.
@@ -443,4 +451,66 @@ fn trim_db(a: Option<&TrackAnalysis>, gain: &GainConfig) -> f32 {
         return 0.0;
     }
     (gain.target_loudness_lufs - lufs).clamp(-24.0, gain.max_track_gain_db) as f32
+}
+
+/// Each energy part's value (when known) and weight.
+type EnergyParts = [(Option<f32>, f64); 5];
+
+/// The parts of a song's sound character that make it feel energetic, each ranked across the
+/// library, with their weights (TX-10): the analysis' overall energy, how dense and percussive
+/// the drums are, the folded tempo and the low end's share.
+fn energy_parts(a: &TrackAnalysis) -> EnergyParts {
+    let c = a.character.as_ref();
+    [
+        (Some(a.energy), 2.0),
+        (c.and_then(|c| c.drum_density), 1.0),
+        (c.and_then(|c| c.percussive_share), 1.0),
+        (c.and_then(|c| c.tempo_folded_bpm), 1.0),
+        (c.and_then(|c| c.low_share), 0.5),
+    ]
+}
+
+/// Sets every track's energy in the set from its sound character (TX-10, AN-06): for each part
+/// of [`energy_parts`], the track's rank among the tracks that have it (0 the lowest, 1 the
+/// highest, ties sharing their mean rank), weighed together. A track without an analysis keeps
+/// 0.5. Ranks spread the library over the whole scale, so the waves' targets are met by real
+/// songs; the same library always gives the same energies.
+pub(crate) fn set_energies(tracks: &mut [Prepared]) {
+    let parts: Vec<Option<EnergyParts>> = tracks
+        .iter()
+        .map(|t| t.analysis().map(energy_parts))
+        .collect();
+    let mut sums = vec![(0.0f64, 0.0f64); tracks.len()];
+    for k in 0..5 {
+        let mut vals: Vec<(f32, usize)> = parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.as_ref().and_then(|p| p[k].0).map(|v| (v, i)))
+            .filter(|(v, _)| v.is_finite())
+            .collect();
+        if vals.len() < 2 {
+            continue;
+        }
+        vals.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let n = vals.len();
+        let mut j = 0;
+        while j < n {
+            let mut e = j;
+            while e + 1 < n && vals[e + 1].0 == vals[j].0 {
+                e += 1;
+            }
+            let rank = (j + e) as f64 / 2.0 / (n - 1) as f64;
+            for &(_, i) in &vals[j..=e] {
+                let w = parts[i].as_ref().map_or(0.0, |p| p[k].1);
+                sums[i].0 += w * rank;
+                sums[i].1 += w;
+            }
+            j = e + 1;
+        }
+    }
+    for (t, (sum, weight)) in tracks.iter_mut().zip(sums) {
+        if weight > 0.0 {
+            t.energy = sum / weight;
+        }
+    }
 }
