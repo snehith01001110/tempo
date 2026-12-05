@@ -129,7 +129,11 @@ line naming the next title is not a link: sung words were not built (AN-07, ADR 
 
 **Clever never beats clean.** The bonus is given only when the option the pair would play is
 predicted to fail no gate and is not risky (`Choice::risky`, within the safety margin of a
-gate); otherwise the link is not recorded. It is taken off the step after the technique is
+gate), and when its family is not over its share of the spread window (`spread_share`, this
+transition counted): a link never pays for the technique the set already plays most (the
+first real-music probe without this rule played 4 lifts and 3 contrasts, mostly echo-outs,
+and its echo-out share rose from 39 to 45 %, over V1's 40 %). Otherwise the link is not
+recorded. It is taken off the step after the technique is
 chosen, so it never changes which technique a pair plays, only which song: a linked song wins
 over another only when its step costs less than the bonus more. The bonus is the step's `link`
 part (`CostParts::link`, zero or negative), so a step's parts still add up to its cost. The
