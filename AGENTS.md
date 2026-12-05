@@ -39,6 +39,7 @@ and M9).
 | Render a timeline to WAV | `cargo run --release -p dj-cli -- render --timeline <t.json> <out.wav>` |
 | M8 acceptance (transition scorecard on fixture sets) | `cargo test --release -p dj-cli --test acceptance_m8 -- --nocapture` (add `DJ_MODELS_DIR=$PWD/models` for the small-model record) |
 | Audit real music by the M10 protocol (aggregate only is recorded) | `scripts/eval-real --label <name>` (seeds 1 to 5; music from `DJ_EVAL_MUSIC` or `~/.config/dj/eval-music`; `--compare target/eval/<older run>` prints before and after) |
+| The listening pack: best, median and worst clip per family and link, before and after (names songs: stays under `target/`) | `scripts/listening-pack --after default=target/eval/<run> --after personal=target/eval/<run> [--before baseline=target/eval/<older run> --db target/eval/home/library.sqlite]`, then open `target/listening/<date>/index.html` |
 | Audit transitions (scorecard, report, clips) | `cargo run --release -p dj-cli -- audit <dir> --out target/eval/<name>` (`--seed N` for another set; open `report.html`) |
 | Feedback report (approval, reasons, blind spots) from the ratings in a state directory | `cargo run --release -p dj-cli -- feedback report --state-dir <dir> --out target/feedback` (open `report.html`; it names songs, never commit it) |
 | Feedback benchmark: replay every rated transition with this build | `scripts/feedback-replay` (ratings from `DJ_FEEDBACK_HOME` or `~/.config/dj/feedback-home`, music as for `eval-real`) |
