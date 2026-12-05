@@ -264,8 +264,10 @@ fn audit(tmp: &Path) -> Vec<Value> {
 /// TX-08, not met). TX-09: the big moments (a roll, a wash, an echo hold) take the moment
 /// slots and move the order; seed 3 now also plays the blend every seed plays (the audition
 /// 3.9 dB, the audit 5.0 dB: the same disagreement, recorded in docs/acceptance/m10.md,
-/// TX-09, not met). Every moment meets every gate.
-const PASSING: [usize; 3] = [13, 13, 13];
+/// TX-09, not met). Every moment meets every gate. TX-10: the prediction follows compile's
+/// beat clock and fader points, so it sees that blend's jump (the 0.3 s was the tempo ramp)
+/// and the planner plays something else: every transition meets every gate.
+const PASSING: [usize; 3] = [14, 14, 14];
 
 /// Gates the pairs allowed and the planner still missed, as recorded. TX-03 left seed 2 with
 /// four families where five were possible together (variety has no term for the range); since

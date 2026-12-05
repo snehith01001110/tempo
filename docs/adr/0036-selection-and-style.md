@@ -96,6 +96,11 @@ plans exactly as one made at it (`crates/dj-planner/tests/style.rs`).
 ## Consequences
 
 - `PLANNER_VERSION` 13. Records before it have no style; a replay uses the configured one.
+- New orders put pairs side by side that the prediction had misjudged: a synced transition's
+  prediction now follows compile's beat clock (the tempo ramp; A's native time ran 0.4 s off
+  at a 4 % gap over 32 beats) and its per-beat fader points, and times a roll as compile does.
+  A blend whose outgoing song stops as the incoming body enters is predicted to fail S2 and
+  no longer played (club fixtures: prediction error p90 for S2 2.1 to 0.7 dB).
 - Session snapshots carry the style; older ones resume at the configured style.
 - The show draws the slider later (SH-10): the API and status carry the value now.
 - The planner still holds every track's full analysis (PF-06's large-library memory): see
