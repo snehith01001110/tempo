@@ -11,7 +11,8 @@
 // inspector on the story's transition, as the
 // next one (Take beside the others) or as played and measured (SH-07); `inspect=auditioned`
 // on the recorded transition an audition settled, and `inspect=repaired` on it as repaired
-// (SH-10).
+// (SH-10). `link=title_word|double|era|lift|contrast|words5` gives the story's transition a
+// link made by hand (`LINK_MOCKS`), for the link caption (SH-10, TX-11).
 
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { StatusProvider } from "../api/hooks.tsx";
@@ -27,6 +28,7 @@ import {
   auditionedTransition,
   engineFrames,
   fixtureVisuals,
+  linkFrames,
   lookbook,
   MEASURED_OK,
   measuredByAudition,
@@ -119,11 +121,13 @@ export function ShowFrame({ search }: { search: string }) {
     const since = q.get("since");
     const cause = q.get("cause");
     const rank = q.get("rank");
+    const link = q.get("link");
     return storyMoments(q.get("tags") === "1" ? tagged() : fixtureVisuals(), story, {
       skipping,
       ...(since === null ? {} : { since: Number(since) }),
       ...(cause === "request" || cause === "nudge" || cause === "skip" ? { cause } : {}),
       ...(rank === null ? {} : { rank: Number(rank) }),
+      ...(link === null ? {} : { link }),
     });
   }, [q, story, skipping]);
   const clock = useMemo(() => {
@@ -141,6 +145,7 @@ export function ShowFrame({ search }: { search: string }) {
       engine: engineFrames(v),
       words: wordFrames(v),
       proof: proofFrames(v),
+      links: linkFrames(v),
       bar: onTheBar(v),
     };
   }, []);

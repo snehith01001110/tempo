@@ -3,6 +3,9 @@
 // changes mid-way, and one with less than 8 s of warning. Then the effects drawn from lanes.
 import {
   fixtureVisuals,
+  LINK_MOCKS,
+  linkFrames,
+  linkMock,
   MEASURED_OK,
   SONGS,
   songId,
@@ -13,6 +16,9 @@ import {
   CAPTION_S,
   checksOf,
   fromDetail,
+  fromView,
+  linkText,
+  linkWindow,
   type MomentsInput,
   moments,
   SHORT_WARNING_S,
@@ -247,4 +253,94 @@ test("techniques in words (SH-10): the why caption, the mixing caption, the chip
   expect(moments(at(vocal.start_s - WHY_LEAD_S + 1, { next: bare }, vocal)).caption?.text).toBe(
     "Echo out",
   );
+});
+
+test("the link caption (SH-10, TX-11): each kind in one line of at most 84 characters", () => {
+  expect(linkText(linkMock("title_word"))).toBe("Both say ‘night’");
+  expect(linkText({ kind: "title_word", words: ["night", "city"] })).toBe(
+    "Both say ‘night’ and ‘city’",
+  );
+  expect(linkText(linkMock("words5"))).toBe(
+    "Both say ‘midnight’, ‘summer’, ‘city’, ‘lights’ and ‘forever’",
+  );
+  expect(linkText(linkMock("double"))).toBe("Two from Northern Lamps");
+  expect(linkText(linkMock("era"))).toBe("A run from the 1980s");
+  expect(linkText(linkMock("lift"))).toBe("Key lift +2 semitones (1m → 3m)");
+  expect(linkText({ kind: "lift", words: ["+1", "12d", "1d"] })).toBe(
+    "Key lift +1 semitone (12d → 1d)",
+  );
+  // As the console names keys: number-and-letter codes when it is set so.
+  expect(linkText(linkMock("lift"), "letter")).toBe("Key lift +2 semitones (8A → 10A)");
+  expect(linkText(linkMock("contrast"))).toBe("A change: slower and fewer drums");
+  expect(linkText({ kind: "contrast", words: ["faster"] })).toBe("A change: faster");
+  // Nothing to say, or words missing: no caption, or the kind alone.
+  expect(linkText(null)).toBeNull();
+  expect(linkText({ kind: "title_word", words: [] })).toBeNull();
+  expect(linkText({ kind: "double", words: [""] })).toBe("Two in a row from one artist");
+  expect(linkText({ kind: "lift", words: [] })).toBe("Key lift");
+  // Long words: fewer of them, else cut, never past one line.
+  const long = "w".repeat(30);
+  const many = linkText({ kind: "title_word", words: [long, long, long, long, long] }) ?? "";
+  expect(many).toBe(`Both say ‘${long}’ and ‘${long}’`);
+  const artist = linkText({ kind: "double", words: ["x".repeat(120)] }) ?? "";
+  expect(artist.length).toBe(WHY_MAX_CHARS);
+  expect(artist.endsWith("…")).toBe(true);
+  for (const link of Object.values(LINK_MOCKS))
+    expect((linkText(link) ?? "").length).toBeLessThanOrEqual(WHY_MAX_CHARS);
+});
+
+test("the link caption follows the why caption for 6 s, before the gate; one caption at a time", () => {
+  const linked = { ...blend, spec: { ...blend.spec, link: LINK_MOCKS.era } };
+  expect(sequence(linked.start_s - 45, linked.end_s + 10, () => ({}), linked)).toEqual([
+    "-",
+    "tiles:rise",
+    "tiles:choose",
+    "tiles:stay",
+    "-",
+    "caption:why",
+    "caption:link",
+    "-",
+    "caption:mixing",
+    "chip",
+    "-",
+  ]);
+  const w = linkWindow(at(linked.start_s - 30, {}, linked));
+  expect(w).toEqual([linked.start_s - WHY_LEAD_S + CAPTION_S, linked.start_s - 8]);
+  const c = moments(at(linked.start_s - 11, {}, linked)).caption;
+  expect(c).toEqual({ kind: "link", text: "A run from the 1980s" });
+  // The look book's link frames lie inside it and say what the mock says.
+  for (const f of linkFrames(v)) {
+    const d = { ...blend, spec: { ...blend.spec, link: linkMock(f.link) } };
+    expect(moments(at(f.at, {}, d)).caption).toEqual({ kind: "link", text: f.caption });
+  }
+  // Without a link: nothing after the why caption.
+  expect(moments(at(linked.start_s - 11)).caption).toBeNull();
+  // A pending skip says only that it skips.
+  expect(moments(at(linked.start_s - 11, { skip: { sooner: false } }, linked)).caption?.kind).toBe(
+    "skip",
+  );
+  // A choice with too little warning: the why caption runs to the gate, no link.
+  const late = linked.start_s - SHORT_WARNING_S + 2;
+  expect(linkWindow(at(late + 1, { recipeSince: late }, linked))).toBeNull();
+  // A choice made 10 s ahead: the tiles, then the why to the gate; no room for the link.
+  const close = linked.start_s - 10;
+  expect(linkWindow(at(close + 1, { recipeSince: close }, linked))).toBeNull();
+});
+
+test("the link comes from the status before the detail arrives, else from the detail", () => {
+  const view = {
+    id: blend.id,
+    recipe: blend.recipe,
+    start_s: blend.start_s,
+    end_s: blend.end_s,
+    outgoing_end_s: blend.outgoing_end_s,
+    template: blend.template,
+    from: { id: blend.from },
+    to: { id: blend.to },
+  };
+  expect(fromView({ ...view, link: LINK_MOCKS.lift }, null)?.link).toEqual(LINK_MOCKS.lift);
+  const detail = { ...blend, spec: { ...blend.spec, link: LINK_MOCKS.double } };
+  expect(fromView(view, detail)?.link).toEqual(LINK_MOCKS.double);
+  expect(fromView({ ...view, link: null }, blend)?.link).toBeNull();
+  expect(fromDetail(detail).link).toEqual(LINK_MOCKS.double);
 });

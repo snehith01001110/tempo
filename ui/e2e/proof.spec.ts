@@ -5,7 +5,8 @@
 // accessibility: the scene's names, the countdown spoken at 30 s and 10 s only, axe on frozen
 // frames with the inspector open; on the live console axe on the show, each sheet and the
 // inspector, reached by keyboard alone; Reduce Motion (no pulse, no slide); and beside the
-// inspector in a 1280 px window, a toast never lies over the controls.
+// inspector in a 1280 px window, a toast never lies over the controls. SH-10's link caption: a
+// link of each kind, made by hand, over the blend at the three sizes (`sh10-link-*.png`).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
@@ -24,8 +25,8 @@ const SIZES = [
   { width: 1728, height: 1117, ratio: 2 },
 ] as const;
 
-type Frame = { name: string; story: string; at: number };
-type Book = { frames: Frame[]; proof: Frame[] };
+type Frame = { name: string; story: string; at: number; link?: string; caption?: string };
+type Book = { frames: Frame[]; proof: Frame[]; links: Frame[] };
 
 async function violations(page: Page) {
   const result = await new AxeBuilder({ page }).withTags(TAGS).analyze();
@@ -41,7 +42,7 @@ async function open(page: Page, url: string, query: string) {
   await page.waitForTimeout(250);
 }
 
-test("SH-11 frames: the look book with the console's words at three sizes; a mashup, a tease, a roll into a drop, the inspector; no overlaps", async ({
+test("SH-11 frames: the look book with the console's words at three sizes; a mashup, a tease, a roll into a drop, the inspector, the link caption; no overlaps", async ({
   browser,
 }) => {
   test.setTimeout(400_000);
@@ -64,14 +65,24 @@ test("SH-11 frames: the look book with the console's words at three sizes; a mas
         () => (window as unknown as { __djLookbook: Book }).__djLookbook,
       );
       const tag = `${size.width}x${size.height}`;
-      for (const f of [...book.frames, ...book.proof]) {
+      for (const f of [...book.frames, ...book.proof, ...book.links]) {
+        const link = f.link ? `&link=${f.link}` : "";
         await open(
           page,
           engine.url,
-          `?story=${f.story}&at=${f.at}&hold=1&hud=1&console=1&moments=1&renderer=webgl`,
+          `?story=${f.story}&at=${f.at}&hold=1&hud=1&console=1&moments=1&renderer=webgl${link}`,
         );
         await expect(page.locator("[data-renderer]")).toHaveAttribute("data-renderer", "webgl");
-        const name = `sh11-${f.name}-${tag}`;
+        const name = `${f.link ? "sh10" : "sh11"}-${f.name}-${tag}`;
+        // The link caption says the mock's words whole, on one line, inside the window.
+        if (f.caption) {
+          const caption = page.locator("[data-caption='link']");
+          await expect(caption).toHaveText(f.caption);
+          const whole = await caption.evaluate(
+            (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height < 60,
+          );
+          expect(whole, `${name}: the link caption is cut or wraps`).toBe(true);
+        }
         await page.screenshot({ path: join(SHOTS, `${name}.png`) });
         if (f.name === "roll-ahead")
           await expect(page.getByRole("region", { name: "The mix" })).toContainText(

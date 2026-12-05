@@ -5,12 +5,12 @@
 // recorded transition's shape. SH-10 adds a song recorded with its stems (`songs.json`: its
 // events, labels and vocal lines) and a loop made the same way. Kit builds and tests only.
 
-import type { DeckView, TemplateKind, TransitionDetailView } from "../api/types.gen.ts";
+import type { DeckView, SongLink, TemplateKind, TransitionDetailView } from "../api/types.gen.ts";
 import type { Visuals } from "../display/model.ts";
 import { withStems } from "../host/visuals.tsx";
 import { fromBase64, recordedSongs, recordedVisuals } from "../test/recording.ts";
 import { parseWaveform } from "../waveform/data.ts";
-import { fromDetail, type Moments, moments } from "./moments.ts";
+import { fromDetail, linkText, type Moments, moments, WHY_LEAD_S } from "./moments.ts";
 import type { SceneInput } from "./scene.ts";
 
 /** The recorded songs, by the start of their ids (`dj-fixtures` names). */
@@ -759,6 +759,8 @@ export function showStates(v: Visuals): { name: string; query: string }[] {
     ...wordFrames(v),
   ])
     add(f.name, `story=${f.story}&at=${at(f.at)}&${words}`);
+  for (const f of linkFrames(v))
+    add(f.name, `story=${f.story}&at=${at(f.at)}&${words}&link=${f.link}`);
   const blend = storyTransition(v, "blend");
   add("skip-pending", `story=blend&at=${at(blend.start_s - 10)}&${words}&skip=1`);
   add("reduce-motion", `story=blend&at=72&${words}&reduce=1`);
@@ -779,6 +781,44 @@ export function showStates(v: Visuals): { name: string; query: string }[] {
   );
   add("inspect-repaired", "story=blend&at=60&hold=1&moments=1&inspect=repaired");
   return out;
+}
+
+/**
+ * TX-11's links, made by hand (SH-10's link caption): the recorded set has none (its fixture
+ * songs carry no tags). Invented words only, never a real library's: one of each kind, and a
+ * title word link with its five words.
+ */
+export const LINK_MOCKS = {
+  title_word: { kind: "title_word", words: ["night"] },
+  double: { kind: "double", words: ["Northern Lamps"] },
+  era: { kind: "era", words: ["1980s"] },
+  lift: { kind: "lift", words: ["+2", "1m", "3m"] },
+  contrast: { kind: "contrast", words: ["slower", "fewer drums"] },
+  words5: { kind: "title_word", words: ["midnight", "summer", "city", "lights", "forever"] },
+} as const satisfies Record<string, SongLink>;
+
+/** A link made by hand, by its name in `LINK_MOCKS` (the mock-ups' `link=` query). */
+export function linkMock(name: string | null | undefined): SongLink | null {
+  const m = Object.entries(LINK_MOCKS).find(([k]) => k === name)?.[1];
+  return m ? { kind: m.kind, words: [...m.words] } : null;
+}
+
+/**
+ * The link caption over the blend story (SH-10): each mock link 11 s before the transition,
+ * inside the link caption's window (it follows the why caption, from 14 s to 8 s before), with
+ * the words it should say.
+ */
+export function linkFrames(
+  v: Visuals,
+): { name: string; story: Story; at: number; link: string; caption: string }[] {
+  const blend = storyTransition(v, "blend");
+  return Object.keys(LINK_MOCKS).map((key) => ({
+    name: `link-${key}`,
+    story: "blend" as const,
+    at: blend.start_s - (WHY_LEAD_S - 9),
+    link: key,
+    caption: linkText(linkMock(key)) ?? "",
+  }));
 }
 
 /** Output time of a bar's first beat in the blend story while the first song plays alone. */
@@ -874,10 +914,14 @@ export function storyMoments(
     cause?: TransitionDetailView["cause"];
     /** Rank of the chosen song by step cost (0: the cheapest). */
     rank?: number;
+    /** What links the incoming song to the set (TX-11): a key of `LINK_MOCKS`. */
+    link?: string;
   } = {},
 ): (t: number) => Moments {
   const tr = storyTransition(v, story, o);
   if (o.cause) tr.cause = o.cause;
+  const link = linkMock(o.link);
+  if (link) tr.spec = { ...tr.spec, link };
   if (o.rank !== undefined) tr.chosen_rank = o.rank;
   const done = { ...tr, measured: MEASURED_OK };
   const since = o.since ?? tr.start_s - 40;

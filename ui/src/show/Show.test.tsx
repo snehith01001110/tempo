@@ -7,6 +7,7 @@ import { Hud } from "./Hud.tsx";
 import { barsBetween, hudOf, spokenCountdown } from "./hud.ts";
 import { levelOver, liveInput, meterAt, plainInput, steadyWindow } from "./live.ts";
 import { fixtureVisuals, SONGS, songId, storyInput, storyTransition } from "./lookbook.ts";
+import { Caption } from "./MomentsView.tsx";
 import { project } from "./project.ts";
 import { Still } from "./Still.tsx";
 import { describeScene, glance } from "./scene.ts";
@@ -243,4 +244,23 @@ test("a cut's first moment: the incoming song's tempo and time left are known; n
   expect(m.bpm).not.toBeNull();
   expect(m.leftS).not.toBeNull();
   expect(m.next).toEqual({ inS: null, bars: null, skipping: false });
+});
+
+test("the link caption: a region of its words; on the room display no button (SH-10)", () => {
+  const m = {
+    tiles: null,
+    mixing: null,
+    chip: null,
+    caption: { kind: "link" as const, text: "Both say ‘night’" },
+  };
+  const { unmount } = render(<Caption m={m} />);
+  const region = screen.getByRole("region", { name: "What links the songs" });
+  expect(region).toHaveTextContent("Both say ‘night’");
+  expect(within(region).queryByRole("button")).toBeNull();
+  unmount();
+  // On the console it opens the inspector, its words its description.
+  render(<Caption m={m} onOpen={() => undefined} />);
+  expect(screen.getByRole("button", { name: "Open the inspector" })).toHaveAccessibleDescription(
+    "Both say ‘night’",
+  );
 });

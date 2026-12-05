@@ -80,7 +80,13 @@ export function Caption({
     <section
       className={s.caption}
       data-caption={c.kind}
-      aria-label={c.kind === "mixing" ? "Transition" : "What the DJ is doing"}
+      aria-label={
+        c.kind === "mixing"
+          ? "Transition"
+          : c.kind === "link"
+            ? "What links the songs"
+            : "What the DJ is doing"
+      }
     >
       {onOpen ? (
         // Named for what it does; the words stay its description (and the region's text). The

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatus, useStore } from "../api/hooks.tsx";
 import type { TransitionDetailView, TransitionView } from "../api/types.gen.ts";
 import { countdown } from "../design/format.ts";
+import { currentKeyNotation } from "../design/keys.ts";
 import { HeardClock } from "../host/clock.ts";
 import { useTransitionDetail, useVisuals } from "../host/visuals.tsx";
 import type { HudFacts } from "./hud.ts";
@@ -208,6 +209,8 @@ export function useLiveShow(syncOffsetMs = 0): LiveShow {
         last: fromView(st?.last_transition ?? null, f.lastDetail),
         recipeSince: n ? recipe.current.at : null,
         details: f.visuals.details,
+        // A key lift's keys as the console names keys (SH-10, TX-11).
+        keyCodes: currentKeyNotation() === "letter" ? "letter" : "open_key",
       });
     },
     [store],

@@ -7,10 +7,12 @@
 import type {
   Cause,
   MeasuredView,
+  SongLink,
   TemplateKind,
   TrackDetailView,
   TransitionDetailView,
 } from "../api/types.gen.ts";
+import { letterCode, parseKeyCode } from "../design/keys.ts";
 import { familyName, saysOverlap, techniqueHow, techniqueName } from "../display/techniques.ts";
 import { where } from "../display/words.ts";
 import { laneAt } from "../waveform/data.ts";
@@ -69,6 +71,8 @@ export interface MomentTransition {
   template: TemplateKind;
   from: string;
   to: string;
+  /** What links its incoming song to the set (TX-11), as the status or the detail says. */
+  link: SongLink | null;
   /** Its detail, once fetched. */
   detail: TransitionDetailView | null;
 }
@@ -88,6 +92,9 @@ export interface MomentsInput {
   details: Map<string, TrackDetailView>;
   /** Names of songs the details do not have yet. */
   names?: Map<string, string>;
+  /** How a key lift names its keys: Open Key codes (the default) or number-and-letter codes,
+   * as the console's key notation says. */
+  keyCodes?: "open_key" | "letter";
 }
 
 export interface Tile {
@@ -113,7 +120,7 @@ export interface Tiles {
   note: string | null;
 }
 
-export type CaptionKind = "skip" | "why" | "mixing";
+export type CaptionKind = "skip" | "why" | "link" | "mixing";
 
 export interface Caption {
   kind: CaptionKind;
@@ -145,7 +152,7 @@ export interface Chip {
 
 export interface Moments {
   tiles: Tiles | null;
-  /** One caption at a time: the mix running, else a skip, else why. */
+  /** One caption at a time: the mix running, else a skip, else why, then the link. */
   caption: Caption | null;
   mixing: Mixing | null;
   chip: Chip | null;
@@ -257,6 +264,74 @@ export function whyWindow(i: MomentsInput): [number, number] | null {
   return [begin, Math.min(n.start_s, begin + CAPTION_S)];
 }
 
+/** "‘night’", "‘night’ and ‘city’", "‘a’, ‘b’ and ‘c’". */
+function quoted(words: string[]): string {
+  const q = words.map((w) => `‘${w}’`);
+  const last = q.pop();
+  return q.length ? `${q.join(", ")} and ${last}` : (last ?? "");
+}
+
+/** At most `WHY_MAX_CHARS`, cut with an ellipsis: the caption never wraps. */
+const oneLine = (s: string) =>
+  s.length <= WHY_MAX_CHARS ? s : `${s.slice(0, WHY_MAX_CHARS - 1).trimEnd()}…`;
+
+/**
+ * A link that helped choose the incoming song (TX-11, ADR 0036) in one line (SH-10): "Both
+ * say ‘night’", "Two from Northern Lamps", "A run from the 1980s", "Key lift +2 semitones (1m →
+ * 3m)", "A change: slower and fewer drums". Null with no link, or a title word link with no
+ * word. Pure.
+ */
+export function linkText(
+  link: SongLink | null | undefined,
+  keyCodes: "open_key" | "letter" = "open_key",
+): string | null {
+  if (!link) return null;
+  const words = link.words.map((w) => w.trim()).filter((w) => w.length > 0);
+  switch (link.kind) {
+    case "title_word": {
+      // As many of the shared words as fit the line, in the record's order.
+      for (let n = words.length; n > 1; n--) {
+        const s = `Both say ${quoted(words.slice(0, n))}`;
+        if (s.length <= WHY_MAX_CHARS) return s;
+      }
+      return words[0] ? oneLine(`Both say ${quoted(words.slice(0, 1))}`) : null;
+    }
+    case "double":
+      return oneLine(words[0] ? `Two from ${words[0]}` : "Two in a row from one artist");
+    case "era":
+      return words[0] ? `A run from the ${words[0]}` : "A run from one decade";
+    case "lift": {
+      const step = Math.abs(Number.parseInt(words[0] ?? "", 10));
+      const by =
+        Number.isFinite(step) && step > 0
+          ? ` +${step} ${step === 1 ? "semitone" : "semitones"}`
+          : "";
+      const code = (c: string | undefined) => {
+        if (!c) return null;
+        const p = parseKeyCode(c);
+        return p && keyCodes === "letter" ? letterCode(p) : c;
+      };
+      const [a, b] = [code(words[1]), code(words[2])];
+      return `Key lift${by}${a && b ? ` (${a} → ${b})` : ""}`;
+    }
+    case "contrast":
+      return words.length ? oneLine(`A change: ${words.slice(0, 2).join(" and ")}`) : "A change";
+  }
+}
+
+/**
+ * When the link caption shows for the next transition: [from, to) in heard time, or null. It
+ * follows the why caption for as long, and ends at the gate; without room after the why (a
+ * late choice, a skip) or without a link, none.
+ */
+export function linkWindow(i: MomentsInput): [number, number] | null {
+  const n = i.next;
+  if (!n?.link) return null;
+  const w = whyWindow(i);
+  if (!w || w[1] >= n.start_s) return null;
+  return [w[1], Math.min(n.start_s, w[1] + CAPTION_S)];
+}
+
 function mixingOf(i: MomentsInput): Mixing | null {
   const r = i.running;
   // The status names it running a moment before it is heard: bar 1 until then.
@@ -345,7 +420,10 @@ export function moments(i: MomentsInput): Moments {
     };
   } else if (i.next) {
     const w = whyWindow(i);
+    const l = linkWindow(i);
+    const link = linkText(i.next.link, i.keyCodes);
     if (w && i.t >= w[0] && i.t < w[1]) caption = { kind: "why", text: whyText(i, i.next) };
+    else if (l && link && i.t >= l[0] && i.t < l[1]) caption = { kind: "link", text: link };
   }
   return { tiles: tilesOf(i), caption, mixing, chip: chipOf(i) };
 }
@@ -361,6 +439,7 @@ export function fromDetail(d: TransitionDetailView): MomentTransition {
     template: d.template,
     from: d.from,
     to: d.to,
+    link: d.spec.link ?? null,
     detail: d,
   };
 }
@@ -376,10 +455,12 @@ export function fromView(
     template: TemplateKind;
     from: { id: string };
     to: { id: string };
+    link?: SongLink | null;
   } | null,
   detail: TransitionDetailView | null,
 ): MomentTransition | null {
   if (!t) return null;
+  const known = detail && detail.id === t.id ? detail : null;
   return {
     id: t.id,
     recipe: t.recipe,
@@ -389,6 +470,7 @@ export function fromView(
     template: t.template,
     from: t.from.id,
     to: t.to.id,
-    detail: detail && detail.id === t.id ? detail : null,
+    link: t.link ?? known?.spec.link ?? null,
+    detail: known,
   };
 }
