@@ -98,6 +98,7 @@ export const PART_LABELS: Record<keyof CostParts, string> = {
   tempo: "tempo",
   energy: "energy",
   variety: "variety",
+  link: "link",
 };
 
 /** The parts, in a fixed order, that make up a score. */

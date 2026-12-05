@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-04). M10 TX-10 (TR-13). Amends ADR 0014 (the planner's pair cost
 and beam search) and ADR 0033 (variety and pacing); extends ADR 0035 (mashup partners in the
-song choice) and ADR 0050 (where a song is left).
+song choice) and ADR 0050 (where a song is left). Links between songs added by TX-11
+(2026-12-05), below.
 
 ## Context
 
@@ -105,3 +106,51 @@ plans exactly as one made at it (`crates/dj-planner/tests/style.rs`).
 - The show draws the slider later (SH-10): the API and status carry the value now.
 - The planner held every track's full analysis; since PF-06 it keeps a summary per track and
   loads analyses through a fixed-size cache (ADR 0054).
+
+## Links (TX-11, 2026-12-05)
+
+**What a link is.** A small bonus off a candidate's step cost for something two songs share
+or a move a DJ makes on purpose, among candidates whose transition is already clean.
+`planner.links` holds one bonus per kind and one cap, `max_bonus` (0.12; the family penalty is
+0.4, a tenth of the energy scale away from the arc costs 0.04). The largest kind that applies
+is the link (ties in the order below), its bonus capped:
+
+| Kind | When | Bonus | Words (at most five) |
+|---|---|---|---|
+| `title_word` | both titles share a word: AN-06's title words less stop words, version and edition words ("explicit": a fifth of one real library's titles carried it), plain function words, single letters and numbers (`dj_core::words::linking_words`) | 0.12 | the shared words |
+| `double` | the same main artist twice in a row (`dj_core::words::main_artist`: lower case, guests cut), at most once in `double_every` (12) transitions and not when the artist played within artist separation before | 0.06 | the incoming song's artist tag, cut to five words |
+| `era` | a third song in a row from one decade, a decade holding at most `era_max_share` (35 %) of the library's dated songs | 0.04 | the decade ("1980s") |
+| `lift` | the incoming key one or two semitones above the outgoing one, both modes alike, as played (after pitch shifts), both keys at least 0.5 sure | 0.06 | "+1" or "+2", then both key codes |
+| `contrast` | the last three songs alike (neighbours' sound characters, scaled over the library, at most `similar_max` 1.0 apart) and the incoming one far (`contrast_min` 1.6) | 0.06 | what changes most, two of: faster/slower, more/less bass, brighter/darker, more/fewer drums, more dynamic/flatter, busier/simpler harmony, more swing/straighter, more/less tonal, more energy/calmer |
+
+The thresholds for "alike" and "far" are about the closest and farthest quarter of one real
+library's pairs (107 songs: 25th percentile 0.97, median 1.23, 75th percentile 1.57). A sung
+line naming the next title is not a link: sung words were not built (AN-07, ADR 0042).
+
+**Clever never beats clean.** The bonus is given only when the option the pair would play is
+predicted to fail no gate and is not risky (`Choice::risky`, within the safety margin of a
+gate); otherwise the link is not recorded. It is taken off the step after the technique is
+chosen, so it never changes which technique a pair plays, only which song: a linked song wins
+over another only when its step costs less than the bonus more. The bonus is the step's `link`
+part (`CostParts::link`, zero or negative), so a step's parts still add up to its cost. The
+same rule gives the same link in every place a step is made (the search, the techniques of
+the next pair, the audition's options, a request, a skip), so an audition that swaps the
+technique keeps the link when the new option is clean.
+
+**Doubles and separation.** Artist separation is unchanged. When a double is allowed, the
+best `double_candidates` (2) of the playing artist's songs by the pre-score are compared
+besides the candidate pool; the pool is not changed, so a set without links is the set as
+before.
+
+**What links read** is in the track summary (ADR 0054): `title_words`, `year` and the sound
+character without its vocal share (which filling the activity sets; the summary must not
+depend on it). `TrackSummary::VERSION` 2: a library makes its summaries again on open.
+
+**The record.** `TransitionSpec::link` (absent when none was used; records before TX-11 load
+without it) says the kind and its words. The status's transitions (`TransitionView::link`),
+the set log and the transition detail (through its spec) carry it, for the show's link caption
+(SH-10). The audit counts links by kind in V8 (`link_title_word` is the plan's "link by
+word", `link_lift` its "key lift").
+
+**Determinism.** A link reads the summaries and the order played: the same library, seed,
+style and history give the same links. `PLANNER_VERSION` 14.

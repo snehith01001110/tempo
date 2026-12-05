@@ -253,6 +253,21 @@
           "max_pitch_shift_semitones": 1,
           "pitch_shift_penalty": 0.3
         },
+        "links": {
+          "contrast_bonus": 0.06,
+          "contrast_min": 1.6,
+          "double_bonus": 0.06,
+          "double_candidates": 2,
+          "double_every": 12,
+          "enabled": true,
+          "era_bonus": 0.04,
+          "era_max_share": 0.35,
+          "lift_bonus": 0.06,
+          "lift_min_confidence": 0.5,
+          "max_bonus": 0.12,
+          "similar_max": 1.0,
+          "title_word_bonus": 0.12
+        },
         "loop_in": {
           "enabled": true,
           "entries": 2,
@@ -1765,6 +1780,92 @@
       },
       "additionalProperties": false
     },
+    "LinksConfig": {
+      "description": "Links between songs (TX-11, ADR 0036): what makes a choice clever. Each is a small bonus\ntaken off a candidate's step cost, the largest that applies, never more than `max_bonus`,\nand only when the transition it would play is predicted clean (it fails no gate and is not\nrisky): clever never beats clean, and a linked song wins only over others within the bonus.\nA sung line naming the next title is not offered: sung words were not built (AN-07, ADR\n0042).",
+      "type": "object",
+      "properties": {
+        "contrast_bonus": {
+          "description": "After three songs that sound alike, one that sounds different.",
+          "type": "number",
+          "format": "double",
+          "default": 0.06
+        },
+        "contrast_min": {
+          "description": "A song contrasts with the one playing from this distance on: about the farthest\nquarter (the 75th percentile there was 1.57).",
+          "type": "number",
+          "format": "double",
+          "default": 1.6
+        },
+        "double_bonus": {
+          "description": "The same main artist twice in a row (`dj_core::words::main_artist`).",
+          "type": "number",
+          "format": "double",
+          "default": 0.06
+        },
+        "double_candidates": {
+          "description": "Besides the candidate pool, this many of the playing artist's songs (best by the\npre-score) are compared when a double is allowed; the pool itself is unchanged.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        },
+        "double_every": {
+          "description": "A double is offered at most once in this many transitions; artist separation keeps the\nrest apart.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 12,
+          "minimum": 0
+        },
+        "enabled": {
+          "description": "Offer links. Off, the planner chooses as before TX-11.",
+          "type": "boolean",
+          "default": true
+        },
+        "era_bonus": {
+          "description": "A third song in a row from one decade.",
+          "type": "number",
+          "format": "double",
+          "default": 0.04
+        },
+        "era_max_share": {
+          "description": "... a decade holding at most this share of the library's songs with a year (a run from\nthe decade most of the library is from is no run).",
+          "type": "number",
+          "format": "double",
+          "default": 0.35
+        },
+        "lift_bonus": {
+          "description": "The incoming song one or two semitones above the outgoing one, both in one mode, as\nplayed (after any pitch shift).",
+          "type": "number",
+          "format": "double",
+          "default": 0.06
+        },
+        "lift_min_confidence": {
+          "description": "... both keys at least this sure.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        },
+        "max_bonus": {
+          "description": "The most a link takes off a step's cost (a tenth of a step of energy away from the\narc costs 0.04, the family penalty is 0.4).",
+          "type": "number",
+          "format": "double",
+          "default": 0.12
+        },
+        "similar_max": {
+          "description": "Two neighbours sound alike when their sound characters (AN-06, scaled over the\nlibrary) are at most this far apart: about the closest quarter of pairs (on one real\nlibrary of 107 songs, the 25th percentile of pair distances was 0.97, the median 1.23).",
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "title_word_bonus": {
+          "description": "Both titles share a word (AN-06's title words, less `dj_core::words::NOT_LINKING_EN`).",
+          "type": "number",
+          "format": "double",
+          "default": 0.12
+        }
+      },
+      "additionalProperties": false
+    },
     "LoopInConfig": {
       "description": "Loop-in (TX-08, `TemplateKind::LoopIn`): a bar of B's beat looped under A, then released\ninto the song. Planner parameters.",
       "type": "object",
@@ -2377,6 +2478,25 @@
             "cost_unsure": 0.4,
             "max_pitch_shift_semitones": 1,
             "pitch_shift_penalty": 0.3
+          }
+        },
+        "links": {
+          "description": "Links between songs (TX-11, ADR 0036): small bonuses among clean candidates.",
+          "$ref": "#/$defs/LinksConfig",
+          "default": {
+            "contrast_bonus": 0.06,
+            "contrast_min": 1.6,
+            "double_bonus": 0.06,
+            "double_candidates": 2,
+            "double_every": 12,
+            "enabled": true,
+            "era_bonus": 0.04,
+            "era_max_share": 0.35,
+            "lift_bonus": 0.06,
+            "lift_min_confidence": 0.5,
+            "max_bonus": 0.12,
+            "similar_max": 1.0,
+            "title_word_bonus": 0.12
           }
         },
         "loop_in": {

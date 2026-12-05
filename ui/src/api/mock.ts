@@ -18,6 +18,7 @@ const NO_PARTS: SetLogEntry["parts"] = {
   tempo: 0,
   energy: 0,
   variety: 0,
+  link: 0,
 };
 
 /**
@@ -52,6 +53,7 @@ export function recordedSetLog(
         rating: t.rating,
         measured: d?.measured ?? null,
         style: d?.style ?? null,
+        link: t.link,
       };
     });
 }

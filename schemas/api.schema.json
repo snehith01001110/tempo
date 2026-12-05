@@ -513,6 +513,12 @@
           "format": "double",
           "type": "number"
         },
+        "link": {
+          "default": 0.0,
+          "description": "What a link took off the step (TX-11, ADR 0036): zero or negative, at most\n`planner.links.max_bonus` off, only for a transition predicted clean.",
+          "format": "double",
+          "type": "number"
+        },
         "moment": {
           "description": "How good the exit and entry moments are (phrase starts, cues).",
           "format": "double",
@@ -567,7 +573,8 @@
         "tempo",
         "energy",
         "predicted_gates",
-        "variety"
+        "variety",
+        "link"
       ],
       "type": "object"
     },
@@ -1543,6 +1550,36 @@
         "problem"
       ],
       "type": "object"
+    },
+    "LinkKind": {
+      "description": "The kinds of link between two songs (TX-11).",
+      "oneOf": [
+        {
+          "const": "title_word",
+          "description": "Both titles share a word (\"Night Moves\" into \"Night Drive\").",
+          "type": "string"
+        },
+        {
+          "const": "double",
+          "description": "The same artist twice in a row, on purpose (artist separation otherwise keeps them\napart).",
+          "type": "string"
+        },
+        {
+          "const": "era",
+          "description": "A third song in a row from one decade, a decade that is not most of the library.",
+          "type": "string"
+        },
+        {
+          "const": "lift",
+          "description": "The incoming song is one or two semitones above the outgoing one, as played: a lift.",
+          "type": "string"
+        },
+        {
+          "const": "contrast",
+          "description": "After three songs that sound alike, one that sounds clearly different (the sound\ncharacter, AN-06).",
+          "type": "string"
+        }
+      ]
     },
     "LoopInParams": {
       "description": "A loop-in's parameters (TX-08).",
@@ -2636,6 +2673,18 @@
           "description": "Its id.",
           "type": "string"
         },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SongLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The link its record keeps, when a link helped choose the incoming song (TX-11)."
+        },
         "measured": {
           "anyOf": [
             {
@@ -2710,7 +2759,8 @@
         "predicted",
         "rating",
         "measured",
-        "style"
+        "style",
+        "link"
       ],
       "type": "object"
     },
@@ -2733,6 +2783,27 @@
       "required": [
         "session_id",
         "transitions"
+      ],
+      "type": "object"
+    },
+    "SongLink": {
+      "description": "A link that helped choose the incoming song (TX-11, ADR 0036): a small bonus among\ncandidates that are already clean. The show says it in one line.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LinkKind",
+          "description": "Which link."
+        },
+        "words": {
+          "description": "What links the songs, at most five entries, as a caption quotes them:\n- `title_word`: the words both titles share, lower case (\"night\");\n- `double`: the artist's name as the incoming song's tag gives it, cut to five words;\n- `era`: the decade (\"1980s\");\n- `lift`: the step up in semitones (\"+1\" or \"+2\"), then the outgoing and the incoming\n  key codes as played (\"1m\", \"3m\");\n- `contrast`: what changes most, in words (\"slower\", \"fewer drums\"), at most two.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "words"
       ],
       "type": "object"
     },
@@ -4013,6 +4084,17 @@
           "format": "double",
           "type": "number"
         },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SongLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What links the incoming song to the set, when a link helped choose it (TX-11, ADR\n0036): a word both titles share, the same artist twice, a run from one era, a key lift\nor a contrast. Absent when no link was used, and in records before TX-11. It says how\nthe song was chosen, not how it is mixed: compilation never reads it."
+        },
         "outgoing": {
           "$ref": "#/$defs/TrackId",
           "description": "Track being mixed out (A)."
@@ -4090,6 +4172,18 @@
           "description": "`\"<session_id>:<n>\"`: the set's `n`-th transition, counting from 1 (ADR 0027). A\nplanned transition keeps its id while its recipe may change.",
           "type": "string"
         },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SongLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What links its incoming song to the set, when a link helped choose it (TX-11, ADR\n0036): its kind and its words (at most five), what the show's link caption says."
+        },
         "outgoing_end_s": {
           "description": "Output time the outgoing track is out, in seconds.",
           "format": "double",
@@ -4150,7 +4244,8 @@
         "outgoing_end_s",
         "end_s",
         "rating",
-        "rateable_until_s"
+        "rateable_until_s",
+        "link"
       ],
       "type": "object"
     },

@@ -114,6 +114,9 @@ pub struct AuditTransition {
     /// hook or the transition's spec is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_hook: Option<bool>,
+    /// The link that helped choose its incoming song (TX-11), when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<dj_core::transition::SongLink>,
 }
 
 /// Whether a song left at `exit_s` of its audio is left just after a hook: from half a bar
@@ -595,6 +598,11 @@ pub fn audit_with_stems(
                         config.planner.transitions.phrase_bars,
                     )
                 }),
+            link: extras
+                .specs
+                .get(i)
+                .filter(|s| s.template == t.template)
+                .and_then(|s| s.link.clone()),
         });
     }
 
@@ -610,6 +618,7 @@ pub fn audit_with_stems(
                 stems: uses_stems(t.template, &t.variant)
                     && played(&placed.from)
                     && played(&placed.to),
+                link: t.link.as_ref().map(|l| l.kind),
             }
         })
         .collect();

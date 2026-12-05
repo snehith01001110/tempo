@@ -118,6 +118,10 @@ pub struct CostParts {
     /// the budget, less the family's wow (negative when the wow outweighs the rest).
     #[serde(default)]
     pub variety: f64,
+    /// What a link took off the step (TX-11, ADR 0036): zero or negative, at most
+    /// `planner.links.max_bonus` off, only for a transition predicted clean.
+    #[serde(default)]
+    pub link: f64,
 }
 
 impl CostParts {
@@ -134,6 +138,7 @@ impl CostParts {
             + self.tempo
             + self.energy
             + self.variety
+            + self.link
     }
 }
 
@@ -1334,6 +1339,7 @@ fn synced(
                                 },
                                 pitch_shift_semitones: pitch,
                                 params,
+                                link: None,
                             },
                             cost,
                             parts,
@@ -1715,6 +1721,7 @@ fn mashup(p: &PairInput<'_>, cfg: &PlannerConfig, ratio: f64, out: &mut Best) {
                     },
                     pitch_shift_semitones: pitch,
                     params,
+                    link: None,
                 },
                 cost: technique + level + penalty,
                 parts: parts(technique, 0.0, 0.0, level, (0.0, penalty)),
@@ -1809,6 +1816,7 @@ fn unsynced(
                     tempo: TempoPlan::Native,
                     pitch_shift_semitones: 0,
                     params: TechniqueParams::default(),
+                    link: None,
                 };
             // Echo-out: A's echo builds before the pivot; B lands on its one there. Each delay
             // and tail of the grid (ADR 0033); the express one keeps the shortest of each.
@@ -2031,6 +2039,7 @@ fn plain_spec(
         tempo: TempoPlan::Native,
         pitch_shift_semitones: 0,
         params: TechniqueParams::default(),
+        link: None,
     }
 }
 

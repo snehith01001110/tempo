@@ -138,6 +138,8 @@ pub struct SetEntry {
     pub moment: bool,
     /// A stem technique, played with both songs' stems (V7, TX-06).
     pub stems: bool,
+    /// The link that helped choose its incoming song (TX-11), if any.
+    pub link: Option<dj_core::transition::LinkKind>,
 }
 
 /// The set scorecard.
@@ -166,10 +168,10 @@ pub struct SetScorecard {
     pub level_steps: (f32, usize),
     /// V7: share of transitions using a stem technique (TX-06), when stems were ready.
     pub stems_used: Option<f32>,
-    /// V8: the wow inventory, counts by move: the moves that exist so far (TX-07: mashup
-    /// passages; TX-08: tease and recall; TX-09: drop swap, double drop, roll into a drop and
-    /// echo hold into a drop, the plan's "roll or freeze"). Links and key lifts join with
-    /// their tickets.
+    /// V8: the wow inventory, counts by move (TX-07: mashup passages; TX-08: tease and
+    /// recall; TX-09: drop swap, double drop, roll into a drop and echo hold into a drop, the
+    /// plan's "roll or freeze"; TX-11: links by kind, `link_title_word` the plan's "link by
+    /// word" and `link_lift` its "key lift").
     pub wow: Option<Vec<(String, usize)>>,
     /// Set gates not met, in words (reported, not asserted, until TX-03).
     pub failures: Vec<String>,
@@ -324,6 +326,12 @@ pub fn score_set(
                     entries.iter().filter(|e| e.family == f).count(),
                 )
             })
+            .chain(dj_core::transition::LinkKind::ALL.into_iter().map(|k| {
+                (
+                    format!("link_{}", k.name()),
+                    entries.iter().filter(|e| e.link == Some(k)).count(),
+                )
+            }))
             .collect(),
         ),
         failures,
@@ -342,6 +350,7 @@ mod tests {
             variant: format!("{family}/{len}"),
             moment: family == "cut_on_one",
             stems: false,
+            link: None,
         }
     }
 
@@ -430,6 +439,7 @@ mod tests {
             tempo: dj_core::transition::TempoPlan::Native,
             pitch_shift_semitones: 0,
             params: Default::default(),
+            link: None,
         };
         let specs = [
             step(0, 1, 150.0, 20.0),

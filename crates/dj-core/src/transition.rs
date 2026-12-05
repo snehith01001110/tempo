@@ -402,6 +402,68 @@ pub struct TransitionSpec {
     /// before TX-02: every parameter then takes the value the family had fixed before.
     #[serde(default)]
     pub params: TechniqueParams,
+    /// What links the incoming song to the set, when a link helped choose it (TX-11, ADR
+    /// 0036): a word both titles share, the same artist twice, a run from one era, a key lift
+    /// or a contrast. Absent when no link was used, and in records before TX-11. It says how
+    /// the song was chosen, not how it is mixed: compilation never reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<SongLink>,
+}
+
+/// A link that helped choose the incoming song (TX-11, ADR 0036): a small bonus among
+/// candidates that are already clean. The show says it in one line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SongLink {
+    /// Which link.
+    pub kind: LinkKind,
+    /// What links the songs, at most five entries, as a caption quotes them:
+    /// - `title_word`: the words both titles share, lower case ("night");
+    /// - `double`: the artist's name as the incoming song's tag gives it, cut to five words;
+    /// - `era`: the decade ("1980s");
+    /// - `lift`: the step up in semitones ("+1" or "+2"), then the outgoing and the incoming
+    ///   key codes as played ("1m", "3m");
+    /// - `contrast`: what changes most, in words ("slower", "fewer drums"), at most two.
+    pub words: Vec<String>,
+}
+
+/// The kinds of link between two songs (TX-11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    /// Both titles share a word ("Night Moves" into "Night Drive").
+    TitleWord,
+    /// The same artist twice in a row, on purpose (artist separation otherwise keeps them
+    /// apart).
+    Double,
+    /// A third song in a row from one decade, a decade that is not most of the library.
+    Era,
+    /// The incoming song is one or two semitones above the outgoing one, as played: a lift.
+    Lift,
+    /// After three songs that sound alike, one that sounds clearly different (the sound
+    /// character, AN-06).
+    Contrast,
+}
+
+impl LinkKind {
+    /// Every kind, in a fixed order.
+    pub const ALL: [LinkKind; 5] = [
+        LinkKind::TitleWord,
+        LinkKind::Double,
+        LinkKind::Era,
+        LinkKind::Lift,
+        LinkKind::Contrast,
+    ];
+
+    /// Its name on the wire (`title_word`, `double`, `era`, `lift`, `contrast`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            LinkKind::TitleWord => "title_word",
+            LinkKind::Double => "double",
+            LinkKind::Era => "era",
+            LinkKind::Lift => "lift",
+            LinkKind::Contrast => "contrast",
+        }
+    }
 }
 
 impl TransitionSpec {

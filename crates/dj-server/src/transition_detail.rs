@@ -292,6 +292,9 @@ pub struct SetLogEntry {
     /// The style its record keeps, 0 (regular) to 1 (funky) (TX-10); absent before TX-10.
     #[serde(default)]
     pub style: Option<f64>,
+    /// The link its record keeps, when a link helped choose the incoming song (TX-11).
+    #[serde(default)]
+    pub link: Option<dj_core::transition::SongLink>,
 }
 
 /// `GET /v1/transitions`: this set's played transitions, newest first.

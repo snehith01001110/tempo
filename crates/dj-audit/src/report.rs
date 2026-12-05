@@ -179,16 +179,41 @@ pub struct SetsSummary {
     /// V8: mashup passages over all sets (TX-07).
     #[serde(default)]
     pub mashup_passages: usize,
+    /// V8: links over all sets, by kind (TX-11: `title_word`, `double`, `era`, `lift`,
+    /// `contrast`, in that order).
+    #[serde(default)]
+    pub links: Vec<(String, usize)>,
     /// Set gates failed, by name, counted over sets.
     pub failing: Vec<(String, usize)>,
 }
 
 /// V8's count of mashup passages in a set.
 fn mashups(s: &SetScorecard) -> usize {
+    wow(s, "mashup_passage")
+}
+
+/// V8's count of `name` in a set.
+fn wow(s: &SetScorecard, name: &str) -> usize {
     s.wow
         .as_ref()
-        .and_then(|w| w.iter().find(|(m, _)| m == "mashup_passage"))
+        .and_then(|w| w.iter().find(|(m, _)| m == name))
         .map_or(0, |(_, c)| *c)
+}
+
+/// V8's links in a set by kind (TX-11), in `LinkKind::ALL`'s order.
+fn links(s: &SetScorecard) -> Vec<(String, usize)> {
+    dj_core::transition::LinkKind::ALL
+        .into_iter()
+        .map(|k| (k.name().to_owned(), wow(s, &format!("link_{}", k.name()))))
+        .collect()
+}
+
+/// Links by kind in words: "title_word 2, double 0, …".
+fn links_text(l: &[(String, usize)]) -> String {
+    l.iter()
+        .map(|(k, n)| format!("{k} {n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Aggregates set scorecards.
@@ -247,6 +272,16 @@ pub fn summarize_sets(sets: &[SetScorecard]) -> Option<SetsSummary> {
             (!with.is_empty()).then(|| used / n.max(1) as f32)
         },
         mashup_passages: sets.iter().map(mashups).sum(),
+        links: dj_core::transition::LinkKind::ALL
+            .into_iter()
+            .map(|k| {
+                let name = k.name();
+                (
+                    name.to_owned(),
+                    sets.iter().map(|s| wow(s, &format!("link_{name}"))).sum(),
+                )
+            })
+            .collect(),
         failing,
     })
 }
@@ -475,7 +510,7 @@ pub fn summary_text(s: &Summary) -> String {
     if let Some(v) = &s.sets {
         let _ = writeln!(
             o,
-            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 {}; V6 level steps over 3 LU {} (largest {:.1} LU); V7 {}; V8 mashup passages {}",
+            "  set scorecard ({} sets, {} long enough to judge, {} meet every set gate): V1 spread {:.0} % worst; V2 family runs {}, variant repeats {}; V3 range {} at poorest; V4 moments {:.0} %; V5 {}; V6 level steps over 3 LU {} (largest {:.1} LU); V7 {}; V8 mashup passages {}, links {}",
             v.sets,
             v.judged,
             v.passing,
@@ -494,7 +529,8 @@ pub fn summary_text(s: &Summary) -> String {
                 || "n/a (no stems)".to_owned(),
                 |x| format!("stems used {:.0} %", x * 100.0)
             ),
-            v.mashup_passages
+            v.mashup_passages,
+            links_text(&v.links)
         );
         if !v.failing.is_empty() {
             let f: Vec<String> = v.failing.iter().map(|(n, c)| format!("{n}: {c}")).collect();
@@ -545,7 +581,7 @@ fn set_html(s: &SetScorecard) -> String {
         "<table><tr><td>V1 spread</td><td>{spread}</td><td>V2 runs</td><td>{} family, {} variant</td></tr>\
          <tr><td>V3 range</td><td>{} families</td><td>V4 moments</td><td>{} ({:.0} %)</td></tr>\
          <tr><td>V5 song length</td><td>{}</td><td>V6 level steps</td><td>{} over 3 LU, largest {:.1} LU</td></tr>\
-         <tr><td>V7 stems used</td><td>{}</td><td>V8 wow inventory</td><td>{} mashup passages</td></tr></table>",
+         <tr><td>V7 stems used</td><td>{}</td><td>V8 wow inventory</td><td>{} mashup passages; links: {}</td></tr></table>",
         s.family_runs,
         s.variant_repeats,
         s.range,
@@ -559,7 +595,8 @@ fn set_html(s: &SetScorecard) -> String {
             || "<span class=\"muted\">no stems</span>".to_owned(),
             |x| format!("{:.0} %", x * 100.0)
         ),
-        mashups(s)
+        mashups(s),
+        escape(&links_text(&links(s)))
     );
     o
 }

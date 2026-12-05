@@ -89,6 +89,7 @@ fn offer_unsynced(p: &PairInput<'_>, cfg: &PlannerConfig, o: Unsynced<'_>, out: 
             moment: Some(o.params),
             ..TechniqueParams::default()
         },
+        link: None,
     };
     offer(
         out,
@@ -474,6 +475,7 @@ pub(super) fn double_drop(
                                 }),
                                 ..TechniqueParams::default()
                             },
+                            link: None,
                         },
                         cost: base + moment + overlap + level + harmony(cfg, p, template, 0),
                         parts: parts(

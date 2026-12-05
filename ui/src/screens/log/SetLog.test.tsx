@@ -24,6 +24,7 @@ const entry: SetLogEntry = {
     tempo: 0.01,
     energy: 0.01,
     variety: 0,
+    link: 0,
   },
   predicted: [1.2, 0.3],
   rating: { verdict: "down", reasons: ["too_abrupt"] },
@@ -37,6 +38,7 @@ const entry: SetLogEntry = {
     mix_lufs: [],
   },
   style: 0.5,
+  link: null,
 };
 
 test("the set log lists transitions and opens one", async () => {

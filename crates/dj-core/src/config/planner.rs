@@ -48,6 +48,114 @@ pub struct PlannerConfig {
     pub moments: MomentsConfig,
     /// What the style value (`variety.style`) moves, at style 0 and 1 (TX-10, ADR 0036).
     pub style: StyleConfig,
+    /// Links between songs (TX-11, ADR 0036): small bonuses among clean candidates.
+    pub links: LinksConfig,
+}
+
+/// Links between songs (TX-11, ADR 0036): what makes a choice clever. Each is a small bonus
+/// taken off a candidate's step cost, the largest that applies, never more than `max_bonus`,
+/// and only when the transition it would play is predicted clean (it fails no gate and is not
+/// risky): clever never beats clean, and a linked song wins only over others within the bonus.
+/// A sung line naming the next title is not offered: sung words were not built (AN-07, ADR
+/// 0042).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LinksConfig {
+    /// Offer links. Off, the planner chooses as before TX-11.
+    pub enabled: bool,
+    /// The most a link takes off a step's cost (a tenth of a step of energy away from the
+    /// arc costs 0.04, the family penalty is 0.4).
+    pub max_bonus: f64,
+    /// Both titles share a word (AN-06's title words, less `dj_core::words::NOT_LINKING_EN`).
+    pub title_word_bonus: f64,
+    /// The same main artist twice in a row (`dj_core::words::main_artist`).
+    pub double_bonus: f64,
+    /// A double is offered at most once in this many transitions; artist separation keeps the
+    /// rest apart.
+    pub double_every: u32,
+    /// Besides the candidate pool, this many of the playing artist's songs (best by the
+    /// pre-score) are compared when a double is allowed; the pool itself is unchanged.
+    pub double_candidates: u32,
+    /// A third song in a row from one decade.
+    pub era_bonus: f64,
+    /// ... a decade holding at most this share of the library's songs with a year (a run from
+    /// the decade most of the library is from is no run).
+    pub era_max_share: f64,
+    /// The incoming song one or two semitones above the outgoing one, both in one mode, as
+    /// played (after any pitch shift).
+    pub lift_bonus: f64,
+    /// ... both keys at least this sure.
+    pub lift_min_confidence: f32,
+    /// After three songs that sound alike, one that sounds different.
+    pub contrast_bonus: f64,
+    /// Two neighbours sound alike when their sound characters (AN-06, scaled over the
+    /// library) are at most this far apart: about the closest quarter of pairs (on one real
+    /// library of 107 songs, the 25th percentile of pair distances was 0.97, the median 1.23).
+    pub similar_max: f64,
+    /// A song contrasts with the one playing from this distance on: about the farthest
+    /// quarter (the 75th percentile there was 1.57).
+    pub contrast_min: f64,
+}
+
+impl Default for LinksConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_bonus: 0.12,
+            title_word_bonus: 0.12,
+            double_bonus: 0.06,
+            double_every: 12,
+            double_candidates: 2,
+            era_bonus: 0.04,
+            era_max_share: 0.35,
+            lift_bonus: 0.06,
+            lift_min_confidence: 0.5,
+            contrast_bonus: 0.06,
+            similar_max: 1.0,
+            contrast_min: 1.6,
+        }
+    }
+}
+
+impl LinksConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        for (v, field) in [
+            (self.max_bonus, "planner.links.max_bonus"),
+            (self.title_word_bonus, "planner.links.title_word_bonus"),
+            (self.double_bonus, "planner.links.double_bonus"),
+            (self.era_bonus, "planner.links.era_bonus"),
+            (self.lift_bonus, "planner.links.lift_bonus"),
+            (self.contrast_bonus, "planner.links.contrast_bonus"),
+        ] {
+            in_range(v, 0.0, 1.0, field)?;
+        }
+        in_range(
+            f64::from(self.double_every),
+            1.0,
+            100.0,
+            "planner.links.double_every",
+        )?;
+        in_range(
+            f64::from(self.double_candidates),
+            0.0,
+            16.0,
+            "planner.links.double_candidates",
+        )?;
+        in_range(self.era_max_share, 0.0, 1.0, "planner.links.era_max_share")?;
+        in_range(
+            f64::from(self.lift_min_confidence),
+            0.0,
+            1.0,
+            "planner.links.lift_min_confidence",
+        )?;
+        in_range(self.similar_max, 0.0, 10.0, "planner.links.similar_max")?;
+        in_range(self.contrast_min, 0.0, 10.0, "planner.links.contrast_min")?;
+        ensure(
+            self.similar_max < self.contrast_min,
+            "planner.links.similar_max",
+            "below contrast_min",
+        )
+    }
 }
 
 /// What the style value moves (TX-10, TR-13, ADR 0036). The style is one number from 0
@@ -1258,6 +1366,7 @@ impl PlannerConfig {
             "window and moment_window must be at least 1, spread_window within 1..=64",
         )?;
         self.style.validate()?;
+        self.links.validate()?;
         let e = &self.energy;
         in_range(e.wave_songs, 0.0, 16.0, "planner.energy.wave_songs")?;
         in_range(e.wave_height, 0.0, 0.5, "planner.energy.wave_height")?;

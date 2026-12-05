@@ -235,6 +235,11 @@ export type CostParts = {
   key: number;
   /** Each song's level just before it changes and just after it is alone, below its body. */
   level: number;
+  /**
+   * What a link took off the step (TX-11, ADR 0036): zero or negative, at most
+   * `planner.links.max_bonus` off, only for a transition predicted clean.
+   */
+  link: number;
   /** How good the exit and entry moments are (phrase starts, cues). */
   moment: number;
   /** Two bodies (or two vocals) playing over each other. */
@@ -579,6 +584,9 @@ export type LicenceView = {
   /** Whole days of the trial left, rounded up (`trial` only). */
   trial_days_left: number | null;
 };
+
+/** The kinds of link between two songs (TX-11). */
+export type LinkKind = "title_word" | "double" | "era" | "lift" | "contrast";
 
 /** A loop-in's parameters (TX-08). */
 export type LoopInParams = {
@@ -939,6 +947,8 @@ export type SetLogEntry = {
   from: TrackView;
   /** Its id. */
   id: string;
+  /** The link its record keeps, when a link helped choose the incoming song (TX-11). */
+  link: SongLink | null;
   /** What it measured, once measured. */
   measured: MeasuredView | null;
   /** The cost by part. */
@@ -963,6 +973,25 @@ export type SetLogView = {
   session_id: string;
   /** Played transitions, newest first. */
   transitions: SetLogEntry[];
+};
+
+/**
+ * A link that helped choose the incoming song (TX-11, ADR 0036): a small bonus among
+ * candidates that are already clean. The show says it in one line.
+ */
+export type SongLink = {
+  /** Which link. */
+  kind: LinkKind;
+  /**
+   * What links the songs, at most five entries, as a caption quotes them:
+   * - `title_word`: the words both titles share, lower case ("night");
+   * - `double`: the artist's name as the incoming song's tag gives it, cut to five words;
+   * - `era`: the decade ("1980s");
+   * - `lift`: the step up in semitones ("+1" or "+2"), then the outgoing and the incoming
+   *   key codes as played ("1m", "3m");
+   * - `contrast`: what changes most, in words ("slower", "fewer drums"), at most two.
+   */
+  words: string[];
 };
 
 /**
@@ -1372,6 +1401,13 @@ export type TransitionSpec = {
   length_beats: number;
   /** Length in seconds at A's native speed. */
   length_s: number;
+  /**
+   * What links the incoming song to the set, when a link helped choose it (TX-11, ADR
+   * 0036): a word both titles share, the same artist twice, a run from one era, a key lift
+   * or a contrast. Absent when no link was used, and in records before TX-11. It says how
+   * the song was chosen, not how it is mixed: compilation never reads it.
+   */
+  link?: SongLink | null;
   /** Track being mixed out (A). */
   outgoing: TrackId;
   /** A's bar at the pivot (`None` when A has no usable grid). */
@@ -1402,6 +1438,11 @@ export type TransitionView = {
    * planned transition keeps its id while its recipe may change.
    */
   id: string;
+  /**
+   * What links its incoming song to the set, when a link helped choose it (TX-11, ADR
+   * 0036): its kind and its words (at most five), what the show's link caption says.
+   */
+  link: SongLink | null;
   /** Output time the outgoing track is out, in seconds. */
   outgoing_end_s: number;
   /** Output time of its pivot (where the outgoing track hands over), in seconds. */

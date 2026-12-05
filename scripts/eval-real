@@ -59,6 +59,7 @@ side_by_side() {
       row("V5 song played, lowest / highest set"; if .sets.song_length then "\(.sets.song_length[0] | pct) / \(.sets.song_length[1] | pct)" else null end),
       row("V7 stems used"; .sets.stems_used | pct),
       row("V8 mashup passages"; .sets.mashup_passages),
+      row("V8 links: word / double / era / lift / contrast"; if .sets.links then (.sets.links | map(.[1] | tostring) | join(" / ")) else null end),
       row("V6 level steps over 3 LU"; .sets.level_steps_over),
       row("audition: first picks rejected / repaired"; if .audition then "\(.audition.rejected) / \(.audition.repaired)" else null end),
       row("audition: none passed / renders"; if .audition then "\(.audition.none_passed) / \(.audition.renders)" else null end),

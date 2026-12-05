@@ -437,6 +437,7 @@ fn plan_only(planner: &Planner, ids: &[TrackId], seeds: &[u64], config: &dj_core
                 stems: dj_audit::uses_stems(t.template, &t.variant())
                     && planner.has_stems(t.outgoing)
                     && planner.has_stems(t.incoming),
+                link: t.link.as_ref().map(|l| l.kind),
             });
             // A passage that was playable here: why it lost.
             let (pitch, free_from) = match i.checked_sub(1).and_then(|k| plan.steps.get(k)) {

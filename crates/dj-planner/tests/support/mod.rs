@@ -32,6 +32,10 @@ pub(crate) struct Synth {
     pub(crate) artist: Option<String>,
     /// Leading silence before the first beat, in seconds.
     pub(crate) offset_s: f64,
+    /// Title tag (its words link songs, TX-11).
+    pub(crate) title: Option<String>,
+    /// Year tag.
+    pub(crate) year: Option<i32>,
 }
 
 impl Synth {
@@ -50,6 +54,8 @@ impl Synth {
             meter_confidence: 0.9,
             artist: None,
             offset_s: 0.05,
+            title: None,
+            year: None,
         }
     }
 }
@@ -228,6 +234,8 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
         energy: s.energy,
         tags: TrackTags {
             artist: s.artist.clone(),
+            title: s.title.clone(),
+            year: s.year,
             ..TrackTags::default()
         },
         mix_map: None,
@@ -235,7 +243,11 @@ pub(crate) fn analysis(s: &Synth) -> TrackAnalysis {
         events: Vec::new(),
         hook: None,
         beat_notes: Vec::new(),
-        title_words: Vec::new(),
+        title_words: s
+            .title
+            .as_deref()
+            .map(dj_core::words::title_words)
+            .unwrap_or_default(),
         character: None,
     }
 }

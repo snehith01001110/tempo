@@ -18,6 +18,7 @@ const HURT: Record<keyof CostParts, string> = {
   tempo: "tempos far apart",
   energy: "the energy jumps",
   variety: "it repeats what just played",
+  link: "a link",
 };
 
 /** A part counts as what hurt when it is at least this share of the score, and this big. */

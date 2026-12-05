@@ -205,6 +205,11 @@ rated by the host: `set_played`, `set_rated`, `set_up`, `set_down` for this set,
 - A transition's `rating` is the host's latest rating of it (`verdict`, `reasons`), or
   `null`; `rateable_until_s` is the output time until which it can still be rated, `null`
   when it cannot be (a planned transition, or one too old).
+- A transition's `link` says what linked its incoming song to the set when a link helped
+  choose it (TX-11, ADR 0036), else `null`: its `kind` (`title_word`, `double`, `era`,
+  `lift`, `contrast`) and its `words`, at most five, for the show's link caption: the shared
+  title words; the artist; the decade ("1980s"); the step ("+1" or "+2") then both key codes
+  as played; what changes most ("slower", "fewer drums").
 - `upcoming` holds the planned transitions that have not started, never the running one. The set beyond them is replanned on every
   event, so there is no fixed set list to show.
 - `library` says where the music stands: `state` is `empty` (no folder yet), `analysing`
@@ -343,15 +348,16 @@ What a screen draws a song with (ADR 0028). Answered without the control loop.
 
 `GET /v1/transitions` lists this set's played transitions, newest first (HU-20): `id`,
 `start_s`, `from`, `to`, `template`, `cause`, `cost` and its `parts`, the `predicted` hole
-and jump, the host's `rating`, the `measured` numbers once measured, and the `style` its
-record keeps (null in records before TX-10).
+and jump, the host's `rating`, the `measured` numbers once measured, the `style` its
+record keeps (null in records before TX-10) and its `link` (null when none, TX-11).
 
 `GET /v1/transitions/{id}` (HU-05) for the running transition, the planned ones the status
 lists, and the latest finished ones that can still be rated; `404` otherwise. Built by the
 control loop when the plan changes, never per tick:
 
 - what the status says (`id`, `recipe`, `template`, `from`, `to` as track ids, the times),
-  the whole `spec`, the `cause`, the `cost` and its `parts`;
+  the whole `spec` (with its `link`, absent when none, TX-11), the `cause`, the `cost` and its
+  `parts` (`link` is what a link took off, zero or negative);
 - `shortlist` (the songs the DJ compared, best step cost first, each with its `cost`,
   `parts`, `path_cost` and whether it was `chosen`) and `chosen_rank`, empty when the song
   was not the DJ's own choice;

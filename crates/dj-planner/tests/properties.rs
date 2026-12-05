@@ -47,6 +47,8 @@ prop_compose! {
             meter_confidence: meter,
             artist: artist.map(str::to_owned),
             offset_s,
+            title: None,
+            year: None,
         }
     }
 }

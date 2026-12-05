@@ -166,6 +166,19 @@ fn over_budget(v: &VarietyConfig, recent: &[RecentTechnique], spec: &TransitionS
     used + this > budget + 1e-9
 }
 
+/// Whether `family` after `recent` is over its share of the spread window, this transition
+/// counted (TX-10's V1 term, `variety.spread_share`).
+fn over_spread(v: &VarietyConfig, recent: &[RecentTechnique], family: TemplateKind) -> bool {
+    let span = (v.spread_window as usize).max(1);
+    let used = recent
+        .iter()
+        .rev()
+        .take(span - 1)
+        .filter(|r| r.family == family)
+        .count();
+    (used + 1) as f64 / span as f64 > v.spread_share + 1e-9
+}
+
 /// Whether `spec` is a reset (TX-09) while another played in the last `reset_window − 1`
 /// transitions: at most one in `variety.reset_window`.
 fn reset_too_soon(v: &VarietyConfig, recent: &[RecentTechnique], spec: &TransitionSpec) -> bool {
@@ -233,6 +246,8 @@ pub struct Planner {
     /// The entries kept (the best `planner.mashup.partners` per song and role), by (outgoing,
     /// incoming) indices.
     pair_fits: HashMap<(usize, usize), Vec<MashupFit>>,
+    /// What links read of every track (TX-11).
+    links: crate::links::Library,
 }
 
 /// How many prepared tracks (each with its full analysis, about 100 KB) the planner keeps
@@ -283,6 +298,8 @@ impl Planner {
             .collect();
         spans.sort_by(f64::total_cmp);
         let median = spans.get(spans.len() / 2).copied().unwrap_or(0.0);
+        let summaries: Vec<_> = prepared.iter().map(|p| p.track.summary()).collect();
+        let links = crate::links::Library::of(&summaries, &config.planner.links);
         Self {
             min_track_s: (config.planner.sequencing.min_track_fraction * median)
                 .min(config.planner.sequencing.min_track_max_s),
@@ -298,6 +315,7 @@ impl Planner {
             mashups: std::collections::BTreeMap::new(),
             teases: config.engine.decks >= 4,
             pair_fits: HashMap::new(),
+            links,
         }
     }
 
@@ -759,14 +777,17 @@ impl Planner {
         let mut best_complete: Option<Node> = None;
         // Depth 0: every song compared for the next slot, with its step.
         let mut first: Vec<(usize, Step)> = Vec::new();
+        let history = self.played(state);
         for depth in 0..self.cfg.sequencing.lookahead_tracks as usize {
             let mut next = Vec::new();
             for node in &beams {
                 let position = state.history.len() + depth;
                 let path_ids: Vec<usize> = node.path.iter().map(|(i, _, _)| *i).collect();
+                // What links read: the songs played, then this path (TX-11).
+                let played: Vec<usize> = history.iter().chain(&path_ids).copied().collect();
                 for cand in self.candidates(state, &used, &path_ids, node) {
                     let (choice, cost) = self.pair_after(
-                        node.last,
+                        &played,
                         node.pitch,
                         node.free_from,
                         cand,
@@ -891,14 +912,17 @@ impl Planner {
             },
             &self.cfg,
         );
+        let played = self.played(state);
         Ok(choices
             .iter()
             .map(|c| {
-                // Each with its variety part after what was just played (TX-03).
+                // Each with its variety part after what was just played (TX-03), and its link
+                // (TX-11).
                 let mut c = c.clone();
                 let v = self.variety_cost(&state.recent, &c.spec);
                 c.cost += v;
                 c.parts.variety = v;
+                self.link(&played, state.current_pitch, b, &state.recent, &mut c);
                 let c = &c;
                 let cost = c.cost + self.context_cost(current, b, c, position, state.set_length);
                 self.step(b, c, cost, current, position, state.set_length)
@@ -924,12 +948,14 @@ impl Planner {
             return Vec::new();
         };
         let position = state.history.len();
+        let played = self.played(state);
         choices
             .into_iter()
             .map(|mut c| {
                 let v = self.variety_cost(&state.recent, &c.spec);
                 c.cost += v;
                 c.parts.variety = v;
+                self.link(&played, state.current_pitch, b, &state.recent, &mut c);
                 let cost = c.cost + self.context_cost(current, b, &c, position, state.set_length);
                 self.step(b, &c, cost, current, position, state.set_length)
             })
@@ -971,7 +997,7 @@ impl Planner {
             teases: self.teases,
         };
         let position = state.history.len();
-        let choice = if express {
+        let mut choice = if express {
             templates::best(&input, &self.cfg)
         } else {
             self.choose(
@@ -981,6 +1007,13 @@ impl Planner {
                 position,
             )
         };
+        self.link(
+            &self.played(state),
+            state.current_pitch,
+            b,
+            &state.recent,
+            &mut choice,
+        );
         let cost = choice.cost + self.context_cost(current, b, &choice, position, state.set_length);
         let (tempo, energy) = self.context_parts(current, b, &choice, position, state.set_length);
         Ok(Step {
@@ -1034,6 +1067,7 @@ impl Planner {
         let mut best: Option<Step> = None;
         let position = state.history.len();
         let pa = self.prep(current);
+        let played = self.played(state);
         for b in pool {
             let pb = self.prep(b);
             let input = PairInput {
@@ -1050,11 +1084,12 @@ impl Planner {
             // chooses (TX-12): with the variety terms after what was just played, so a skip
             // keeps V2 and the moment budget. "Sooner" takes the cheapest short technique.
             let options = within(templates::options(&input, &self.cfg), window);
-            let choice = if sooner || options.is_empty() {
+            let mut choice = if sooner || options.is_empty() {
                 templates::best(&input, &self.cfg)
             } else {
                 self.choose(options, &state.recent, state.seed, position)
             };
+            self.link(&played, state.current_pitch, b, &state.recent, &mut choice);
             let cost =
                 choice.cost + self.context_cost(current, b, &choice, position, state.set_length);
             if best.as_ref().is_none_or(|s| cost < s.cost) {
@@ -1168,7 +1203,9 @@ impl Planner {
     }
 
     /// Candidate next tracks after `node`: unplayed, respecting artist separation (relaxed if
-    /// nothing else is left), the best `candidate_pool` by a cheap pre-score.
+    /// nothing else is left), the best `candidate_pool` by a cheap pre-score; and, when a
+    /// deliberate double is allowed (TX-11), the best `links.double_candidates` of the playing
+    /// artist's songs besides.
     fn candidates(
         &self,
         state: &SetState,
@@ -1209,6 +1246,7 @@ impl Planner {
                     .is_none_or(|a| !recent.contains(&a))
             })
             .collect();
+        let doubles = self.double_candidates(state, path, node, &free, &separated);
         let pool = if separated.is_empty() {
             free
         } else {
@@ -1226,7 +1264,56 @@ impl Planner {
             .collect();
         scored.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         scored.truncate(self.cfg.sequencing.candidate_pool as usize);
-        scored.into_iter().map(|(_, i)| i).collect()
+        let mut out: Vec<usize> = scored.into_iter().map(|(_, i)| i).collect();
+        let mut extra: Vec<(f64, usize)> = doubles
+            .into_iter()
+            .filter(|i| !out.contains(i))
+            .map(|i| {
+                (
+                    self.prescore(node.last, node.pitch, i, position, state.set_length),
+                    i,
+                )
+            })
+            .collect();
+        extra.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        extra.truncate(self.cfg.links.double_candidates as usize);
+        out.extend(extra.into_iter().map(|(_, i)| i));
+        out
+    }
+
+    /// The playing artist's songs among `free` that separation left out, when a deliberate
+    /// double is allowed after the songs played and `path` (TX-11); empty otherwise.
+    fn double_candidates(
+        &self,
+        state: &SetState,
+        path: &[usize],
+        node: &Node,
+        free: &[usize],
+        separated: &[usize],
+    ) -> Vec<usize> {
+        let l = &self.cfg.links;
+        if !l.enabled || l.double_bonus <= 0.0 || l.double_candidates == 0 {
+            return Vec::new();
+        }
+        let played: Vec<usize> = self
+            .played(state)
+            .into_iter()
+            .chain(path.iter().copied())
+            .collect();
+        if played.last() != Some(&node.last)
+            || !self.links.double_allowed(
+                &played,
+                l,
+                self.cfg.sequencing.artist_separation_tracks as usize,
+            )
+        {
+            return Vec::new();
+        }
+        let artist = self.links.artist(node.last);
+        free.iter()
+            .copied()
+            .filter(|i| !separated.contains(i) && self.links.artist(*i) == artist)
+            .collect()
     }
 
     /// Cheap pre-score: tempo, key (full overlap) and energy, without transition planning.
@@ -1330,15 +1417,16 @@ impl Planner {
         position: usize,
         set_length: usize,
     ) -> (Choice, f64) {
-        self.pair_after(a, a_pitch, a_free_from, b, position, set_length, &[], 0)
+        self.pair_after(&[a], a_pitch, a_free_from, b, position, set_length, &[], 0)
     }
 
-    /// Transition and total cost of `a → b` at set `position`, after the transitions `recent`
+    /// Transition and total cost of `a → b` at set `position`, `a` the last of `played` (the
+    /// songs played, in order, never empty: what links read, TX-11), after the transitions `recent`
     /// (variety, TX-03), near-equal options chosen by `seed`.
     #[allow(clippy::too_many_arguments)]
     fn pair_after(
         &self,
-        a: usize,
+        played: &[usize],
         a_pitch: i8,
         a_free_from: f64,
         b: usize,
@@ -1347,6 +1435,7 @@ impl Planner {
         recent: &[RecentTechnique],
         seed: u64,
     ) -> (Choice, f64) {
+        let a = played.last().copied().unwrap_or(b);
         let key = (a, b, a_pitch, a_free_from.to_bits());
         let cached = self.cache.borrow().get(&key).cloned();
         let options = match cached {
@@ -1385,8 +1474,60 @@ impl Planner {
             choice.cost -= self.cfg.mashup.partner_bonus;
             choice.parts.variety -= self.cfg.mashup.partner_bonus;
         }
+        self.link(played, a_pitch, b, recent, &mut choice);
         let cost = choice.cost + self.context_cost(a, b, &choice, position, set_length);
         (choice, cost)
+    }
+
+    /// The tracks of `state.history` the planner has, in order (the song playing last).
+    fn played(&self, state: &SetState) -> Vec<usize> {
+        state
+            .history
+            .iter()
+            .filter_map(|id| self.index.get(id).copied())
+            .collect()
+    }
+
+    /// Gives `choice` (into `b`, after `played`, the song playing last at `a_pitch`, and the
+    /// transitions `recent`) the link it makes, if any (TX-11): its bonus comes off the cost,
+    /// in the `link` part, only when the transition is predicted clean (no gate predicted to
+    /// fail, not risky) and its family is not over its share of the spread window (V1: a link
+    /// never pays for the technique the set already plays most); a link that cannot be used is
+    /// not recorded.
+    fn link(
+        &self,
+        played: &[usize],
+        a_pitch: i8,
+        b: usize,
+        recent: &[RecentTechnique],
+        choice: &mut Choice,
+    ) {
+        if choice.spec.link.is_some()
+            || choice.risky
+            || choice.parts.predicted_gates > 0.0
+            || !self.cfg.links.enabled
+            || over_spread(&self.cfg.variety, recent, choice.spec.template)
+        {
+            return;
+        }
+        let Some(&a) = played.last() else {
+            return;
+        };
+        let keys = (
+            shifted(self.tracks[a].key(), a_pitch),
+            shifted(self.tracks[b].key(), choice.spec.pitch_shift_semitones),
+        );
+        if let Some((link, bonus)) = self.links.link(
+            played,
+            b,
+            keys,
+            &self.cfg.links,
+            self.cfg.sequencing.artist_separation_tracks as usize,
+        ) {
+            choice.spec.link = Some(link);
+            choice.cost -= bonus;
+            choice.parts.link = -bonus;
+        }
     }
 
     /// The option to play after `recent` (TX-03): each option's cost with its variety part

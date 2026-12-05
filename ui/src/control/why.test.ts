@@ -13,6 +13,7 @@ const parts = (over: Partial<CostParts> = {}): CostParts => ({
   variety: 0,
   tempo: 0,
   energy: 0,
+  link: 0,
   ...over,
 });
 const track = (bpm: number, key_code: string, energy: number) =>

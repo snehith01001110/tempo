@@ -233,6 +233,10 @@ pub struct TransitionView {
     /// any more).
     #[serde(default)]
     pub rateable_until_s: Option<f64>,
+    /// What links its incoming song to the set, when a link helped choose it (TX-11, ADR
+    /// 0036): its kind and its words (at most five), what the show's link caption says.
+    #[serde(default)]
+    pub link: Option<dj_core::transition::SongLink>,
 }
 
 /// A skip waiting to start.

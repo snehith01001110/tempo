@@ -54,6 +54,7 @@ export const transition = (
   end_s: 130,
   rating: null,
   rateable_until_s: null,
+  link: null,
   ...over,
 });
 

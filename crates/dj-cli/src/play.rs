@@ -1852,6 +1852,7 @@ impl LiveSet {
                 rating: None,
                 measured: None,
                 style: record.style,
+                link: record.spec.link.clone(),
             });
             self.set_log_dirty = true;
             // Auditioned as it played: its record takes the audition's numbers (TX-04).
@@ -2412,6 +2413,11 @@ fn view(
             pivot_s: t.pivot_s,
             outgoing_end_s: t.outgoing_end_s,
             end_s: t.end_s,
+            link: session
+                .plan()
+                .steps
+                .get(i)
+                .and_then(|s| s.transition.link.clone()),
         }
     };
     let running_index = st.transition.and_then(|(_, from, to, _)| {
